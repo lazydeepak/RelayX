@@ -115,7 +115,8 @@ class App:
     def status(self):
         relay = self.relay.status()
         return {"status": relay["status"], "expected_turn": relay["expected_speaker"],
-                "pending": relay["pending"], "unresolved": relay["unresolved"],
+                "pending": relay["pending"],
+                "unresolved": relay["unresolved"] if self.last_error else None,
                 "last_confirmed_turn": relay["last_confirmed_turn"],
                 "last_planner_id": relay["last_planner_id"], "last_worker_id": relay["last_worker_id"],
                 "extraction": "Waiting for new Planner assistant message" if relay["status"] == "running" else "Idle",

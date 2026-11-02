@@ -178,12 +178,6 @@ class RelayRunner:
             state = json.loads(self.state_path.read_text(encoding="utf8"))
             if state.get("planner_url") != self.planner_url or state.get("worker_session") != self.worker_session:
                 raise ValueError("connection identity mismatch")
-            pending = state.get("pending") or {}
-            if pending.get("stage") == "awaiting_worker":
-                state["pending"] = None
-            elif pending:
-                state["unresolved"] = {**pending, "reason": "process restarted before delivery was confirmed"}
-                state["pending"] = None
             return state
         except FileNotFoundError:
             return _empty_state(self.planner_url, self.worker_session)
@@ -206,8 +200,6 @@ class RelayRunner:
     def start(self):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
-            if self.state.get("unresolved"):
-                raise RuntimeError("Unresolved delivery must be reviewed; automatic resend is disabled")
             lock_path = self.runtime / "automation.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -216,21 +208,22 @@ class RelayRunner:
             except BlockingIOError:
                 os.close(self._lock_fd); self._lock_fd = None
                 raise RuntimeError("Another TerminalBot automation loop already owns this runtime")
-            # Capture a fresh baseline before launching the poll loop. Existing
-            # history is never replayed, even after settings are switched back.
+            # Every explicit Start begins a fresh observation window. Prior pending
+            # work is not retried; current identities become baseline so historical
+            # messages are not replayed.
             try:
                 planner = self.adapters.planner_latest(self.planner_url)
                 worker = self.adapters.worker_latest(self.worker_session)
-                if not self.state.get("last_planner_id"):
-                    self.state["last_planner_id"] = planner.get("id") if planner else None
-                if not self.state.get("last_worker_id"):
-                    self.state["last_worker_id"] = worker.get("id") if worker else None
-                if self.state.get("pending"):
-                    raise RuntimeError("Pending delivery is unresolved; refusing restart")
+                self.state["last_planner_id"] = planner.get("id") if planner else None
+                self.state["last_worker_id"] = worker.get("id") if worker else None
+                self.state["expected_speaker"] = "planner"
+                self.state["pending"] = None
+                self.state["unresolved"] = None
+                self.state["last_confirmed_turn"] = None
                 self._save()
                 self.stop_event.clear()
                 self.running = True
-                self._event("start", "Automation started from fresh conversation baselines")
+                self._event("start", "Fresh start: current Planner and Worker messages are baselines; prior work will not be replayed")
                 self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
                 self.thread.start()
             except Exception:

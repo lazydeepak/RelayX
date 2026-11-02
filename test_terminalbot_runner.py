@@ -49,7 +49,7 @@ class RelayRunnerTests(unittest.TestCase):
         time.sleep(.08); self.assertEqual(len(adapters.sent_worker), 1)
         runner.stop()
 
-    def test_restart_does_not_replay_and_ambiguous_result_is_held(self):
+    def test_restart_does_not_replay_and_new_start_clears_previous_ambiguous_block(self):
         adapters = FakeAdapters(); runner = self.make(adapters); runner.start(); runner.stop()
         restarted = self.make(adapters); restarted.start()
         self.assertEqual(adapters.sent_worker, [])
@@ -62,8 +62,10 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["last_planner_id"], "planner-old")
         runner.stop()
         recovered = self.make(adapters)
-        with self.assertRaisesRegex(RuntimeError, "Unresolved"):
-            recovered.start()
+        recovered.start()
+        self.assertIsNone(recovered.status()["unresolved"])
+        self.assertEqual(recovered.state["last_planner_id"], "planner-uncertain")
+        recovered.stop()
         self.assertEqual(len(adapters.sent_worker), 1)
 
     def test_connection_switching_keeps_state_isolated_and_stop_is_graceful(self):
