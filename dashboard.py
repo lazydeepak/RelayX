@@ -201,11 +201,20 @@ class App:
         adapters = self._synthetic_adapters(config)
         project_path = str(Path(worker["location"]).resolve(strict=True))
         project_id = worker.get("project_id") or hashlib.sha256(project_path.encode()).hexdigest()[:32]
+        synthetic_enrollment = {
+            "enrollment_mode": "fresh",
+            "evidence": "synthetic dashboard verification; no provider endpoints",
+            "watermarks": {
+                "planner": "synthetic-planner-baseline",
+                "worker": "synthetic-worker-baseline",
+            },
+        }
         binding = {"mode":"synthetic", "synthetic_only":True, "pair_id":"terminalbot-47bb3b7",
                    "project_id":project_id, "project_path":project_path, "source_sha":source_sha,
                    "planner_conversation_url":self.settings["planner_url"], "planner_conversation_id":planner["conversation_id"],
                    "worker_session_id":self.settings["worker_session"], "source_policy":"supervised_user_instruction",
-                   "synthetic_adapters":adapters, "identity_verification":{"planner_conversation_id":planner["conversation_id"],
+                   "synthetic_adapters":adapters, "synthetic_enrollment":synthetic_enrollment,
+                   "identity_verification":{"planner_conversation_id":planner["conversation_id"],
                    "worker_session_id":self.settings["worker_session"], "project_id":project_id, "project_path":project_path,
                    "verified_by":"TerminalBot read-only dashboard", "evidence":"synthetic verification"}}
         self.binding_path.write_text(json.dumps(binding, indent=2)+"\n"); os.chmod(self.binding_path,0o600); self.event("activate","Synthetic binding activated with mode 0600"); return {"ok":True,"mode":"0600","resolved_project_dir":project_path}
