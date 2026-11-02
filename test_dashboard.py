@@ -8,14 +8,32 @@ class Result:
 class DashboardTests(unittest.TestCase):
     def setUp(self): self.tmp=tempfile.TemporaryDirectory(); self.calls=[]
     def runner(self, cmd, **kwargs): self.calls.append(cmd); return Result()
+    def good_runner(self, cmd, **kwargs):
+        self.calls.append(cmd)
+        if cmd[0] == 'node':
+            return Result(json.dumps({
+                'conversation_url': 'https://example.test/c/conv',
+                'completion_status': 'completed', 'evidence_state': 'COMPLETED_OBSERVED',
+                'user_turns': [{'id': 'user-1', 'text': 'hello'}],
+                'diagnostics': {'rendered': True, 'tab_state': {'authBlocked': False}},
+            }))
+        if cmd[0] == 'opencode':
+            return Result(json.dumps({'data': {'location': {'directory': '/tmp/project'}}}))
+        return Result()
     def app(self): return App(self.tmp.name, controller='/not-used/controller.py', runner=self.runner)
     def test_settings_validation_and_safe_activation(self):
-        a=self.app(); a.save({'planner_url':'https://example.test/chat','worker_session':'ses_123','project_dir':'/tmp/project'})
+        a=self.app(); a.save({'planner_url':'https://example.test/c/conv','worker_session':'ses_123','project_dir':'/tmp/project'})
+        with self.assertRaises(ValueError): a.activate()
+        a.runner=self.good_runner; self.assertTrue(a.verify()['ok'])
         self.assertEqual(a.activate()['mode'],'0600'); self.assertEqual(oct(Path(a.binding_path).stat().st_mode & 0o777),'0o600')
         with self.assertRaises(ValueError): validate_settings({'planner_url':'nope','worker_session':'x','project_dir':'/tmp'})
     def test_status_is_stopped_and_no_provider_call(self):
         a=self.app(); s=a.status(); self.assertEqual(s['status'],'stopped'); self.assertEqual(s['expected_turn'],'Unknown — held')
         self.assertFalse(any('chatgpt' in str(x).lower() for x in self.calls))
+    def test_verify_requires_all_read_only_evidence(self):
+        a=self.app(); a.settings.update({'planner_url':'https://example.test/c/conv','worker_session':'ses_123','project_dir':'/tmp/project'})
+        result=a.verify(); self.assertFalse(result['ok']); self.assertEqual(result['provider_calls'],0)
+        a.runner=self.good_runner; result=a.verify(); self.assertTrue(result['ok']); self.assertTrue(result['planner']['stable_user_identities']); self.assertTrue(result['worker']['location_matches'])
     def test_mutation_lock_rejects_duplicate(self):
         entered=threading.Event(); release=threading.Event()
         def slow(cmd, **kw):

@@ -24,7 +24,7 @@ class App:
         self.runtime = Path(runtime or DEFAULT_RUNTIME).expanduser(); self.runtime.mkdir(parents=True, exist_ok=True)
         self.settings_path, self.binding_path, self.timeline_path = self.runtime/"settings.json", self.runtime/"binding.json", self.runtime/"timeline.jsonl"
         self.controller = Path(controller); self.runner = runner or subprocess.run
-        self.lock = threading.Lock(); self.busy = False; self.csrf = secrets.token_urlsafe(32)
+        self.lock = threading.Lock(); self.busy = False; self.csrf = secrets.token_urlsafe(32); self.last_verification = None
         self.settings = dict(DEFAULTS)
         if self.settings_path.exists():
             try: self.settings.update(json.loads(self.settings_path.read_text()))
@@ -60,15 +60,83 @@ class App:
         finally: self.busy=False; self.lock.release()
     def save(self, data):
         if self.status()["status"] not in ("stopped","unknown"): raise ValueError("Settings can only be saved while stopped")
-        self.settings=validate_settings(data); self.settings_path.write_text(json.dumps(self.settings,indent=2)+"\n"); os.chmod(self.settings_path,0o600); self.event("settings","Settings saved"); return self.settings
+        self.settings=validate_settings(data); self.last_verification=None; self.settings_path.write_text(json.dumps(self.settings,indent=2)+"\n"); os.chmod(self.settings_path,0o600); self.event("settings","Settings saved"); return self.settings
+    def _json_stdout(self, result):
+        """Parse the last JSON line, keeping extractor diagnostics on stderr."""
+        for line in reversed((result.stdout or "").splitlines()):
+            try: return json.loads(line)
+            except ValueError: continue
+        return {}
+
     def verify(self):
-        # Read-only by design: never contacts a provider or sends a message.
-        ok=bool(self.settings.get("planner_url") and self.settings.get("worker_session"))
-        self.event("verify","Read-only verification completed" if ok else "Verification incomplete", "info" if ok else "error")
-        return {"ok":ok,"planner":"URL syntax accepted (extraction not contacted)","worker":"Session identifier present (metadata not contacted)","provider_calls":0}
+        """Perform read-only evidence checks; never submit a provider message."""
+        self.last_verification = None
+        try:
+            settings = validate_settings(self.settings)
+        except ValueError as exc:
+            result = {"ok": False, "planner": {"error": str(exc)}, "worker": {"error": "settings invalid"}, "provider_calls": 0}
+            self.event("verify", "Verification incomplete", "error")
+            return result
+        requested = settings["planner_url"]
+        expected_id = (urlparse(requested).path.rstrip("/").split("/")[-1]
+                       if "/c/" in urlparse(requested).path else "")
+        planner = {"requested_url": requested, "conversation_id": expected_id,
+                   "conversation_url": None, "exact_url": False,
+                   "exact_conversation": False, "authBlocked": None,
+                   "rendered": False, "stable_user_identities": False,
+                   "completion_status": None, "evidence_state": None,
+                   "error": None}
+        worker = {"session_id": settings["worker_session"], "location": None,
+                  "location_matches": False, "error": None}
+        try:
+            extractor = self.controller.parent / "extract_chatgpt.js"
+            env = os.environ.copy()
+            env["BOT_CHROME_PROFILE"] = env.get("BOT_CHROME_PROFILE") or str(Path.home() / ".agent-relay/chrome-profile")
+            result = self.runner(["node", str(extractor), requested], capture_output=True,
+                                 text=True, timeout=75, env=env)
+            payload = self._json_stdout(result)
+            diagnostics = payload.get("diagnostics") or {}
+            tab_state = diagnostics.get("tab_state") or {}
+            observed_url = payload.get("conversation_url")
+            planner.update({
+                "conversation_url": observed_url,
+                "exact_url": observed_url == requested,
+                "exact_conversation": bool(expected_id and observed_url and
+                    urlparse(observed_url).path.rstrip("/").endswith("/c/" + expected_id)),
+                "authBlocked": tab_state.get("authBlocked"),
+                "rendered": bool(diagnostics.get("rendered")),
+                "stable_user_identities": bool(payload.get("user_turns")) and
+                    all(bool(turn.get("id")) for turn in payload.get("user_turns", [])),
+                "completion_status": payload.get("completion_status"),
+                "evidence_state": payload.get("evidence_state"),
+                "error": payload.get("error_reason") or (result.stderr or "").strip() or None,
+            })
+        except Exception as exc:
+            planner["error"] = str(exc)
+        try:
+            result = self.runner([os.environ.get("OPENCODE_BIN", "opencode"), "api", "session.get",
+                                  "--param", "sessionID=" + settings["worker_session"]],
+                                 capture_output=True, text=True, timeout=15, env=os.environ.copy())
+            payload = self._json_stdout(result)
+            metadata = payload.get("data", payload)
+            location = (metadata.get("location") or {}).get("directory")
+            worker.update({"location": location, "location_matches": bool(location) and
+                           os.path.realpath(location) == os.path.realpath(settings["project_dir"])})
+            if not location: worker["error"] = "OpenCode session has no location"
+        except Exception as exc:
+            worker["error"] = str(exc)
+        ok = (planner["exact_url"] and planner["exact_conversation"] and
+              planner["completion_status"] == "completed" and planner["authBlocked"] is False and
+              planner["rendered"] and planner["stable_user_identities"] and worker["location_matches"])
+        verification = {"ok": ok, "planner": planner, "worker": worker, "provider_calls": 0}
+        if ok: self.last_verification = {"settings": dict(settings), "result": verification}
+        self.event("verify", "Read-only verification completed" if ok else "Verification incomplete", "info" if ok else "error")
+        return verification
     def activate(self):
-        if self.status()["status"] not in ("stopped","unknown"): raise ValueError("Binding can only be activated while stopped")
-        self.verify(); self.binding_path.write_text(json.dumps({"planner_url":self.settings["planner_url"],"worker_session":self.settings["worker_session"],"project_dir":self.settings["project_dir"]})+"\n"); os.chmod(self.binding_path,0o600); self.event("activate","Binding activated with mode 0600"); return {"ok":True,"mode":"0600"}
+        if self.status()["status"] != "stopped": raise ValueError("Binding can only be activated while stopped")
+        if not self.last_verification or self.last_verification["settings"] != validate_settings(self.settings):
+            raise ValueError("A latest successful read-only verification is required before activation")
+        self.binding_path.write_text(json.dumps(self.settings)+"\n"); os.chmod(self.binding_path,0o600); self.event("activate","Binding activated with mode 0600"); return {"ok":True,"mode":"0600"}
 
 class Handler(BaseHTTPRequestHandler):
     server_version="TerminalBotDashboard/1.0"
