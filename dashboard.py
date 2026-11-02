@@ -231,10 +231,9 @@ class App:
 
     def _synthetic_adapters(self, config):
         """Create inert adapters under the isolated runtime, never in a checkout."""
-        planner_url = json.dumps(self.settings["planner_url"])
         files = {
             "fake_planner_extractor.js": f"""// synthetic adapter; no network or provider calls
-const url = process.argv[2] || {planner_url};
+const url = process.argv[2] || 'https://synthetic.invalid/c/synthetic-conversation';
 console.log(JSON.stringify({{conversation_url: url, completion_status: 'completed', evidence_state: 'COMPLETED_OBSERVED', message_identifier: 'synthetic-planner-message', extracted_text: 'synthetic planner baseline', user_turns: [{{id: 'synthetic-planner-message', text: 'synthetic planner baseline'}}], all_turns: [{{id: 'synthetic-planner-message', text: 'synthetic planner baseline'}}], diagnostics: {{rendered: true, tab_state: {{authBlocked: false}}}}}}));
 """,
             "fake_planner_sender.js": "// synthetic adapter; no network or provider calls\nconsole.log(JSON.stringify({status:'synthetic', delivered:true}));\n",
