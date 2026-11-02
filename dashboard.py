@@ -105,7 +105,10 @@ class App:
                     try:
                         stale_binding = not isinstance(json.loads(self.binding_path.read_text()).get("synthetic_enrollment"), dict)
                         extractor = self.runtime / "config/fake_planner_extractor.js"
-                        stale_binding = stale_binding or not extractor.exists() or "conversation_url" not in extractor.read_text()
+                        extractor_text = extractor.read_text() if extractor.exists() else ""
+                        stale_binding = (stale_binding or not extractor.exists()
+                                         or "conversation_url" not in extractor_text
+                                         or "chatgpt.com" in extractor_text)
                     except (OSError, ValueError):
                         stale_binding = True
                 if stale_binding:
