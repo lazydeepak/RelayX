@@ -2,8 +2,9 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 
-from terminalbot_runner import RelayRunner
+from terminalbot_runner import LiveAdapters, RelayRunner
 from test_dashboard import FakeAdapters
 
 
@@ -90,6 +91,18 @@ class RelayRunnerTests(unittest.TestCase):
         two.start()
         self.assertIsNone(two.status()["unresolved"])
         two.stop()
+
+    def test_worker_delivery_uses_run_completion_without_export_acceptance_check(self):
+        calls = []
+        def fake_process(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout='{}', stderr='')
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        receipt = adapter.deliver_worker("ses_selected", "Worker response payload")
+        self.assertTrue(receipt["confirmed"])
+        self.assertEqual(receipt["provenance"], "opencode.run.completed")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][-1], "Worker response payload")
 
 
 def json_load(path):

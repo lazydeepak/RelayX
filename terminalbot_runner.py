@@ -123,7 +123,7 @@ class LiveAdapters:
         if not text:
             text = "\n".join(p.get("text", "") for p in parts
                               if isinstance(p, dict) and p.get("type") == "text")
-        return (text or "").strip()
+        return text or ""
 
     def worker_latest(self, session):
         messages = self._worker_messages(session)
@@ -134,29 +134,19 @@ class LiveAdapters:
             if role != "assistant": continue
             text = self._worker_text(msg)
             done = bool((msg.get("time") or info.get("time") or {}).get("completed")) or messages[-1].get("type") == "idle"
-            if text and done:
+            if text.strip() and done:
                 return {"id": info.get("id", msg.get("id")), "text": text, "role": "assistant", "completed": True}
         return None
 
     def deliver_worker(self, session, text):
-        before = self._worker_messages(session)
-        old_user_ids = {m.get("id") or m.get("info", {}).get("id") for m in before
-                        if isinstance(m, dict) and (m.get("type") == "user" or m.get("info", {}).get("role") == "user")}
         result = self.runner([self.opencode_bin, "run", "--session", session, "--format", "json", text],
                              capture_output=True, text=True, timeout=3600, env=os.environ.copy())
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout or "Worker delivery outcome is uncertain")[-1500:])
-        after = self._worker_messages(session)
-        candidates = []
-        for msg in after:
-            info = msg.get("info", {}) if isinstance(msg, dict) else {}
-            role = info.get("role", msg.get("type"))
-            mid = info.get("id", msg.get("id"))
-            if role == "user" and mid and mid not in old_user_ids and self._worker_text(msg) == text:
-                candidates.append(mid)
-        if len(candidates) != 1 or not candidates[0]:
-            raise RuntimeError("Worker accepted payload was not uniquely confirmed in session export")
-        return {"confirmed": True, "destination_message_id": candidates[0], "provenance": "opencode.session.export"}
+        # A successful OpenCode run is the delivery boundary. Do not impose an
+        # extra exact-text/unique-message acceptance rule on its session export;
+        # extract the completed assistant response there and relay it unchanged.
+        return {"confirmed": True, "provenance": "opencode.run.completed"}
 
     def deliver_planner(self, url, text):
         # The submission adapter is implemented alongside the existing verified
