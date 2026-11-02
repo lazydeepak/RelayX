@@ -174,16 +174,9 @@ class RelayRunner:
         self.state = self._load()
 
     def _load(self):
-        try:
-            state = json.loads(self.state_path.read_text(encoding="utf8"))
-            if state.get("planner_url") != self.planner_url or state.get("worker_session") != self.worker_session:
-                raise ValueError("connection identity mismatch")
-            # Timeline history is informational, not control state. Each process
-            # starts with an empty in-memory activity view.
-            state["activity"] = []
-            return state
-        except FileNotFoundError:
-            return _empty_state(self.planner_url, self.worker_session)
+        # Disk state is diagnostic only. It is never used as a startup gate or
+        # replay cursor: every process and every explicit Start begins fresh.
+        return _empty_state(self.planner_url, self.worker_session)
 
     def _save(self):
         self.state["updated_at"] = time.time()
