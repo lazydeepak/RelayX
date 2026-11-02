@@ -54,7 +54,7 @@ class DashboardTests(unittest.TestCase):
             if '--mode' in cmd and 'start' in cmd: entered.set(); release.wait(1)
             if 'status' in cmd: return Result('{"status":"stopped"}')
             return Result('{"status":"running"}')
-        a=App(self.tmp.name, controller='/not-used', runner=slow); a.binding_path.write_text('{}'); errors=[]
+        a=App(self.tmp.name, controller='/not-used', runner=slow); a.binding_path.write_text('{"synthetic_enrollment":{}}'); errors=[]
         t=threading.Thread(target=lambda: a.mutate('start')); t.start(); entered.wait(1)
         with self.assertRaises(RuntimeError): a.mutate('start')
         release.set(); t.join()

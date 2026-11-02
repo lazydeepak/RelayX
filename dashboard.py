@@ -100,6 +100,14 @@ class App:
         self.busy=True
         try:
             if action == "start":
+                stale_binding = False
+                if self.binding_path.exists():
+                    try:
+                        stale_binding = not isinstance(json.loads(self.binding_path.read_text()).get("synthetic_enrollment"), dict)
+                    except (OSError, ValueError):
+                        stale_binding = True
+                if stale_binding:
+                    self.binding_path.unlink()
                 if not self.binding_path.exists(): self._prepare_binding()
                 args=["start","relay"]; msg="Controller start requested"
             elif action == "stop": args=["stop","relay"]; msg="Graceful controller stop requested"
