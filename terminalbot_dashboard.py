@@ -80,7 +80,7 @@ class App:
         for name in ("connections", "logs"):
             (self.runtime / name).mkdir(parents=True, exist_ok=True, mode=0o700)
         self.settings_path = self.runtime / "settings.json"
-        self.timeline_path = self.runtime / "timeline.jsonl"
+        self.events = []
         self.lock = threading.RLock()
         self.busy = False
         self.csrf = secrets.token_urlsafe(32)
@@ -103,14 +103,11 @@ class App:
 
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
-        with self.timeline_path.open("a", encoding="utf8") as stream:
-            stream.write(json.dumps(row) + "\n")
+        self.events.append(dict(row))
+        self.events = self.events[-30:]
 
     def timeline(self):
-        try:
-            rows = [json.loads(line) for line in self.timeline_path.read_text().splitlines()[-30:]]
-            return list(reversed(rows))
-        except (OSError, ValueError): return []
+        return list(reversed(self.events))
 
     def status(self):
         relay = self.relay.status()
