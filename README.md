@@ -1,59 +1,33 @@
-# TerminalBot Operations Dashboard
+# TerminalBot — independent conversation relay
 
-Permanent, local-only dashboard and lifecycle gate for the archived TerminalBot
-controller. The dashboard runtime is Python standard library only; it does not
-import or depend on Relay Beacon source, the Bot checkout, or provider
-credentials.
+TerminalBot is a one-pair, loopback-only ChatGPT Planner ↔ OpenCode Worker relay. It does not call Relay Beacon or its authority service, database, pair registry, or runtime.
 
 ## Start
 
 ```sh
 cd /Users/lazydeepak/dev/TerminalBot
 npm run dev
-# or: python3 dashboard.py --open
 ```
 
-The server binds only to `127.0.0.1` and asks the OS for port `0`, then prints
-the allocated URL. Ctrl+C closes the HTTP server cleanly. Runtime, logs,
-controller extraction, settings, and state live independently under
-`~/.local/state/terminalbot` (or `--runtime PATH`). Nothing starts
-automatically.
+The dashboard binds to `127.0.0.1` on an automatically allocated port and prints its URL. It never starts automation automatically. Runtime files, extracted adapters, its pinned Playwright dependency, connection-scoped state, and logs are stored under `~/.local/state/terminalbot/standalone` (or `--runtime PATH`). Existing Relay Beacon state and release archives are left untouched.
 
-## Controller archive
+## Use
 
-The immutable controller input is:
+The dashboard exposes only a Planner conversation URL and OpenCode Worker session ID. **Verify Connection** checks the exact Planner conversation and Worker session. **Start Automation** requires current verification and an explicit browser confirmation because it enables real messaging. **Graceful Stop** waits for the in-flight adapter call; uncertain sends remain held.
 
-```text
-controller/releases/47bb3b7/safeguarded-cli.tar.gz
-sha256: 91e1c11dabb812496ae011db9497ee3f2be74c64733d0fe2299344cd01d144f5
-```
+At startup, the runner records fresh message baselines and never replays historical messages. It forwards only new completed Planner assistant turns, verifies the submitted Worker user message in session export, waits for a completed Worker assistant response, then submits that response to the exact Planner conversation and verifies the unique post-submit user message. Planner user turns, streaming turns, and duplicate identities are not forwarded.
 
-On dashboard construction, the archive checksum is verified and the package is
-extracted into the independent runtime. No checkout is copied or symlinked and
-no credentials are read from a checkout. If declared Node dependencies are
-missing, they are installed with `npm install` in that independent runtime
-only; no Relay Beacon `node_modules` is reused.
+State is isolated by the Planner URL + Worker session identity. A process restart never resends an uncertain operation. Switching connections is allowed only while stopped and never transfers pending state between Workers. Review an unresolved-delivery warning manually; this small runner intentionally provides no authority migration or automatic recovery framework.
 
-## Safety and verification
+## Safety and development checks
 
-The dashboard surface is intentionally basic: editable Planner URL and Worker
-session fields, Save, read-only Validate session, Start, Stop, current state /
-turn, extraction and delivery status, errors, and a chronological activity
-timeline. Project location remains internal and read-only. Read-only verification uses
-the packaged extractor and OpenCode session metadata to prove the exact Planner
-conversation, authenticated/rendered/stable extraction evidence, and the
-resolved Worker project directory. That resolved directory is used for the
-stopped-only internal binding; it is not an editable authorization field.
-
-All mutation requests require the process CSRF token and exact same-origin
-Origin. Start is explicit and always invokes the packaged controller in
-`--mode synthetic`; Stop is graceful. Pause/Resume remain disabled. Verify
-never sends a provider message and reports `provider_calls: 0`.
-
-## Checks
+- The runner and dashboard are independent of Relay Beacon, either Bot checkout, Tailscale, Electron, and mobile hosts.
+- `send_chatgpt.js` uses the pinned DOM adapter and verifies exact conversation identity, dedicated browser ownership, and a unique post-submit destination message.
+- Worker acceptance is verified against a complete OpenCode session export after the pre-submit boundary.
+- No real provider messaging is performed by automated tests.
 
 ```sh
-python3 -m unittest -v test_dashboard.py test_synthetic_controller.py
-python3 -m py_compile dashboard.py test_dashboard.py test_synthetic_controller.py
-node --check "$HOME/.local/state/terminalbot/controller/47bb3b7/extract_chatgpt.js"
+python3 -m unittest discover -v
+python3 -m py_compile dashboard.py terminalbot_dashboard.py terminalbot_runner.py test_dashboard.py test_terminalbot_runner.py
+node --check --input-type=module < send_chatgpt.js
 ```

@@ -1,73 +1,98 @@
-import json, os, tempfile, threading, time, unittest
+import json
+import tempfile
+import threading
+import time
+import unittest
 from pathlib import Path
-from dashboard import App, install_controller_dependencies, make_server, validate_settings
+from urllib.request import Request, urlopen
 
-class Result:
-    def __init__(self, out='{"status":"stopped"}', code=0): self.stdout=out; self.stderr=''; self.returncode=code
+from dashboard import App, make_server, validate_settings
+
+
+class FakeAdapters:
+    def __init__(self, session="ses_one"):
+        self.session = session
+        self.planner = {"id": "planner-old", "text": "historical", "role": "assistant", "completed": True}
+        self.worker = {"id": "worker-old", "text": "old reply", "role": "assistant", "completed": True}
+        self.sent_worker = []
+        self.sent_planner = []
+        self.ambiguous_worker = False
+        self.auto_ack = True
+        self.n = 0
+
+    def verify(self, url, session):
+        return {"ok": True, "planner_conversation_id": url.rsplit("/", 1)[-1],
+                "worker_session": session, "worker_project": "/synthetic/project"}
+
+    def planner_latest(self, url): return dict(self.planner)
+    def worker_latest(self, session): return dict(self.worker)
+
+    def deliver_worker(self, session, text):
+        self.sent_worker.append((session, text))
+        if self.ambiguous_worker:
+            raise RuntimeError("synthetic timeout after submit boundary")
+        self.n += 1
+        self.worker = {"id": f"worker-reply-{self.n}", "text": f"reply:{text}",
+                       "role": "assistant", "completed": True}
+        return {"confirmed": True, "destination_message_id": f"worker-user-{self.n}"}
+
+    def deliver_planner(self, url, text):
+        self.sent_planner.append((url, text))
+        self.n += 1
+        if self.auto_ack and self.n == 2:
+            self.planner = {"id": "planner-ack", "text": "Acknowledged", "role": "assistant", "completed": True}
+        return {"confirmed": True, "destination_message_id": f"planner-user-{self.n}"}
+
 
 class DashboardTests(unittest.TestCase):
-    def setUp(self): self.tmp=tempfile.TemporaryDirectory(); self.calls=[]
-    def runner(self, cmd, **kwargs): self.calls.append(cmd); return Result()
-    def good_runner(self, cmd, **kwargs):
-        self.calls.append(cmd)
-        if cmd[0] == 'node':
-            return Result(json.dumps({
-                'conversation_url': 'https://example.test/c/conv',
-                'completion_status': 'completed', 'evidence_state': 'COMPLETED_OBSERVED',
-                'user_turns': [{'id': 'user-1', 'text': 'hello'}],
-                'diagnostics': {'rendered': True, 'tab_state': {'authBlocked': False}},
-            }))
-        if cmd[0] == 'opencode':
-            return Result(json.dumps({'data': {'location': {'directory': self.tmp.name}}}))
-        return Result()
-    def app(self): return App(self.tmp.name, controller='/not-used/controller.py', runner=self.runner)
-    def test_settings_validation_and_safe_activation(self):
-        a=self.app(); a.save({'planner_url':'https://example.test/c/conv','worker_session':'ses_123'})
-        a.controller = Path(self.tmp.name) / 'pkg' / 'controller.py'
-        a.controller.parent.mkdir(parents=True, exist_ok=True)
-        (a.controller.parent / 'controller-release.json').write_text(json.dumps({'source_sha':'test-sha'}))
-        with self.assertRaises(ValueError): a._prepare_binding()
-        a.runner=self.good_runner; self.assertTrue(a.verify()['ok'])
-        self.assertEqual(a._prepare_binding()['mode'],'0600'); self.assertEqual(oct(Path(a.binding_path).stat().st_mode & 0o777),'0o600')
-        with self.assertRaises(ValueError): validate_settings({'planner_url':'nope','worker_session':'x'})
-    def test_dependency_install_uses_independent_runtime(self):
-        self.tmp.cleanup()
-        import os
-        runtime=tempfile.mkdtemp(); Path(runtime, "package.json").write_text(json.dumps({"dependencies":{"playwright":"1","better-sqlite3":"1"}}))
-        class InstallResult: returncode=0; stdout=""; stderr=""
-        from unittest.mock import patch
-        with patch("dashboard.subprocess.run", return_value=InstallResult()) as run:
-            install_controller_dependencies(runtime)
-        self.assertEqual(run.call_args.kwargs["cwd"], runtime)
-        self.assertEqual(run.call_args.args[0][:2], ["npm", "install"])
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.adapters = FakeAdapters()
 
-    def test_status_is_stopped_and_no_provider_call(self):
-        a=self.app(); s=a.status(); self.assertEqual(s['status'],'stopped'); self.assertEqual(s['expected_turn'],'Not running'); self.assertEqual(s['delivery'],'Automation not running')
-        self.assertFalse(any('chatgpt' in str(x).lower() for x in self.calls))
-    def test_verify_requires_all_read_only_evidence(self):
-        a=self.app(); a.settings.update({'planner_url':'https://example.test/c/conv','worker_session':'ses_123'})
-        result=a.verify(); self.assertFalse(result['ok']); self.assertEqual(result['provider_calls'],0)
-        a.runner=self.good_runner; result=a.verify(); self.assertTrue(result['ok']); self.assertTrue(result['planner']['stable_user_identities']); self.assertTrue(result['worker']['location_matches'])
-    def test_mutation_lock_rejects_duplicate(self):
-        entered=threading.Event(); release=threading.Event()
-        def slow(cmd, **kw):
-            if '--mode' in cmd and 'start' in cmd: entered.set(); release.wait(1)
-            if 'status' in cmd: return Result('{"status":"stopped"}')
-            return Result('{"status":"running"}')
-        a=App(self.tmp.name, controller='/not-used', runner=slow)
-        a.binding_path.write_text('{"synthetic_enrollment":{}}')
-        (Path(self.tmp.name) / 'config/fake_planner_extractor.js').write_text('conversation_url synthetic')
-        errors=[]
-        t=threading.Thread(target=lambda: a.mutate('start')); t.start(); entered.wait(1)
-        with self.assertRaises(RuntimeError): a.mutate('start')
-        release.set(); t.join()
-    def test_cors_and_csrf_policy_is_declared(self):
-        a=self.app(); self.assertTrue(a.csrf); self.assertNotEqual(a.csrf,'')
-    def test_port_zero_allocates_loopback_url(self):
-        server=make_server(self.app())
+    def tearDown(self): self.tmp.cleanup()
+
+    def app(self): return App(self.tmp.name, adapters=self.adapters)
+
+    def test_settings_and_identity_validation(self):
+        app = self.app()
+        self.assertEqual(app.settings["worker_session"], "ses_e68a35de3ffep9JYScN5236MsG")
+        self.assertEqual(app.save({"planner_url": "https://chatgpt.com/c/test", "worker_session": "ses_switch"}),
+                         {"planner_url": "https://chatgpt.com/c/test", "worker_session": "ses_switch"})
+        self.assertEqual(app.relay.worker_session, "ses_switch")
+        self.assertEqual(validate_settings(app.settings)["worker_session"], "ses_switch")
+        with self.assertRaises(ValueError): validate_settings({"planner_url": "nope", "worker_session": "x"})
+
+    def test_verify_and_start_gate_are_current_connection_scoped(self):
+        app = self.app()
+        checked = app.verify()
+        self.assertTrue(checked["ok"])
+        self.assertEqual(checked["worker_session"], app.settings["worker_session"])
+        app.save({"planner_url": "https://chatgpt.com/c/new", "worker_session": "ses_new"})
+        with self.assertRaisesRegex(ValueError, "Verify"):
+            app.mutate("start")
+
+    def test_dashboard_to_runner_integration_shows_real_fake_activity(self):
+        app = self.app()
+        self.assertTrue(app.verify()["ok"])
+        server = make_server(app)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         try:
-            self.assertEqual(server.server_address[0],'127.0.0.1'); self.assertGreater(server.server_port,0)
-            self.assertTrue(('http://127.0.0.1:%d/' % server.server_port).startswith('http://127.0.0.1:'))
-        finally: server.server_close()
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            request = Request(base + "/api/start", data=b"{}", method="POST", headers={
+                "Content-Type": "application/json", "Origin": base, "X-CSRF-Token": csrf})
+            self.assertTrue(json.loads(urlopen(request).read())["ok"])
+            self.adapters.planner = {"id": "planner-1", "text": "hello", "role": "assistant", "completed": True}
+            deadline = time.time() + 3
+            while time.time() < deadline and not self.adapters.sent_planner: time.sleep(.01)
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["status"], "running")
+            self.assertTrue(any(x["kind"] == "delivery" and "Planner → Worker" in x["message"] for x in state["timeline"]))
+            request = Request(base + "/api/stop", data=b"{}", method="POST", headers={
+                "Content-Type": "application/json", "Origin": base, "X-CSRF-Token": csrf})
+            self.assertTrue(json.loads(urlopen(request).read())["ok"])
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
 
-if __name__=='__main__': unittest.main()
+
+if __name__ == "__main__": unittest.main()
