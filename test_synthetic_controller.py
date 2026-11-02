@@ -28,7 +28,7 @@ class SyntheticControllerHarnessTests(unittest.TestCase):
                            "worker": {"location": project, "project_id": "synthetic-project"}},
             }
             self.assertEqual(app.status()["status"], "stopped")
-            app.activate()
+            app._prepare_binding()
 
             result = []
             thread = threading.Thread(target=lambda: result.append(app.mutate("start")))

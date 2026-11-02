@@ -65,7 +65,7 @@ class App:
             (self.runtime / name).mkdir(parents=True, exist_ok=True, mode=0o700)
         self.settings_path, self.binding_path, self.timeline_path = self.runtime/"settings.json", self.runtime/"config/binding.json", self.runtime/"timeline.jsonl"
         self.controller = Path(controller) if controller else materialize_controller(self.runtime); self.runner = runner or subprocess.run
-        self.lock = threading.Lock(); self.busy = False; self.csrf = secrets.token_urlsafe(32); self.last_verification = None
+        self.lock = threading.Lock(); self.busy = False; self.csrf = secrets.token_urlsafe(32); self.last_verification = None; self.last_error = None
         self.settings = dict(DEFAULTS)
         if self.settings_path.exists():
             try:
@@ -89,26 +89,33 @@ class App:
         try:
             r=self.runner([sys.executable,str(self.controller),"--runtime",str(self.runtime),"status","relay"], capture_output=True,text=True,timeout=5)
             raw=(r.stdout or "").strip(); data=json.loads(raw) if raw else {}
-        except Exception as e: data={"status":"unknown","error":str(e)}
+        except Exception as e: data={"status":"unknown","error":str(e)}; self.last_error=str(e)
         state=data.get("status","unknown"); active=state in ("running","starting")
         known = state in ("stopped", "running", "starting")
         shown = state if known else "unknown"
         stopped = state == "stopped"
-        return {"status":shown,"controller":data,"expected_turn":"Planner" if active else ("Not running" if stopped else "Unknown — held"),"extraction":"Not sampled — controller stopped" if stopped else "Source unknown — identity not verified","latest_preview":"No safe preview available","delivery":"Streaming / held" if active else ("Automation not running" if stopped else "Held — source/operation unknown"),"pending":"not applicable" if stopped else ("unverified" if not known else 0),"ambiguous":"not applicable" if stopped else ("unverified" if not known else 0),"now":time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime()),"timeline":self.timeline(),"settings":self.settings,"worker_project_dir":(self.last_verification["result"]["worker"].get("location") if self.last_verification else None),"binding_active":self.binding_path.exists()}
+        return {"status":shown,"controller":data,"error":self.last_error,"expected_turn":"Planner" if active else ("Not running" if stopped else "Unknown — held"),"extraction":"Not sampled — controller stopped" if stopped else "Source unknown — identity not verified","latest_preview":"No safe preview available","delivery":"Streaming / held" if active else ("Automation not running" if stopped else "Held — source/operation unknown"),"pending":"not applicable" if stopped else ("unverified" if not known else 0),"ambiguous":"not applicable" if stopped else ("unverified" if not known else 0),"now":time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime()),"timeline":self.timeline(),"settings":self.settings}
     def mutate(self, action):
         if not self.lock.acquire(False): raise RuntimeError("Another controller operation is already in progress")
         self.busy=True
         try:
-            if action == "start": args=["start","relay"]; msg="Synthetic controller start requested"
+            if action == "start":
+                if not self.binding_path.exists(): self._prepare_binding()
+                args=["start","relay"]; msg="Controller start requested"
             elif action == "stop": args=["stop","relay"]; msg="Graceful controller stop requested"
             else: raise ValueError("Unsupported operation")
             r=self.runner([sys.executable,str(self.controller),"--runtime",str(self.runtime),"--mode","synthetic",*args],capture_output=True,text=True,timeout=20)
+            self.last_error = None if r.returncode == 0 else (r.stdout or r.stderr or "Controller operation failed").strip()
             self.event(action,msg,"info" if r.returncode==0 else "error")
             return {"ok":r.returncode==0,"output":(r.stdout or r.stderr or "").strip()}
+        except Exception as exc:
+            self.last_error=str(exc); self.event(action, self.last_error, "error"); raise
         finally: self.busy=False; self.lock.release()
     def save(self, data):
-        if self.status()["status"] not in ("stopped","unknown"): raise ValueError("Settings can only be saved while stopped")
-        self.settings=validate_settings(data); self.last_verification=None; self.settings_path.write_text(json.dumps(self.settings,indent=2)+"\n"); os.chmod(self.settings_path,0o600); self.event("settings","Settings saved"); return self.settings
+        if self.status()["status"] != "stopped": raise ValueError("Settings can only be saved while stopped")
+        self.settings=validate_settings(data); self.last_verification=None; self.last_error=None
+        if self.binding_path.exists(): self.binding_path.unlink()
+        self.settings_path.write_text(json.dumps(self.settings,indent=2)+"\n"); os.chmod(self.settings_path,0o600); self.event("settings","Settings saved"); return self.settings
     def _json_stdout(self, result):
         """Parse the last JSON line, keeping extractor diagnostics on stderr."""
         for line in reversed((result.stdout or "").splitlines()):
@@ -123,6 +130,7 @@ class App:
             settings = validate_settings(self.settings)
         except ValueError as exc:
             result = {"ok": False, "planner": {"error": str(exc)}, "worker": {"error": "settings invalid"}, "provider_calls": 0}
+            self.last_error = str(exc)
             self.event("verify", "Verification incomplete", "error")
             return result
         requested = settings["planner_url"]
@@ -178,10 +186,11 @@ class App:
               planner["completion_status"] == "completed" and planner["authBlocked"] is False and
               planner["rendered"] and planner["stable_user_identities"] and worker["location_matches"])
         verification = {"ok": ok, "planner": planner, "worker": worker, "provider_calls": 0}
+        self.last_error = None if ok else (planner.get("error") or worker.get("error") or "Read-only validation failed")
         if ok: self.last_verification = {"settings": dict(settings), "result": verification}
         self.event("verify", "Read-only verification completed" if ok else "Verification incomplete", "info" if ok else "error")
         return verification
-    def activate(self):
+    def _prepare_binding(self):
         if self.status()["status"] != "stopped": raise ValueError("Binding can only be activated while stopped")
         if not self.last_verification or self.last_verification["settings"] != validate_settings(self.settings):
             raise ValueError("A latest successful read-only verification is required before activation")
@@ -239,7 +248,6 @@ class Handler(BaseHTTPRequestHandler):
             if path=="/api/start" or path=="/api/stop": out=self.app().mutate(path.rsplit("/",1)[1])
             elif path=="/api/settings": out={"ok":True,"settings":self.app().save(data)}
             elif path=="/api/verify": out=self.app().verify()
-            elif path=="/api/activate": out=self.app().activate()
             else: return self.json(404,{"error":"not found"})
             self.json(200,out)
         except Exception as e: self.json(409,{"error":str(e)})

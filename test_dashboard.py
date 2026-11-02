@@ -26,9 +26,9 @@ class DashboardTests(unittest.TestCase):
         a.controller = Path(self.tmp.name) / 'pkg' / 'controller.py'
         a.controller.parent.mkdir(parents=True, exist_ok=True)
         (a.controller.parent / 'controller-release.json').write_text(json.dumps({'source_sha':'test-sha'}))
-        with self.assertRaises(ValueError): a.activate()
+        with self.assertRaises(ValueError): a._prepare_binding()
         a.runner=self.good_runner; self.assertTrue(a.verify()['ok'])
-        self.assertEqual(a.activate()['mode'],'0600'); self.assertEqual(oct(Path(a.binding_path).stat().st_mode & 0o777),'0o600')
+        self.assertEqual(a._prepare_binding()['mode'],'0600'); self.assertEqual(oct(Path(a.binding_path).stat().st_mode & 0o777),'0o600')
         with self.assertRaises(ValueError): validate_settings({'planner_url':'nope','worker_session':'x'})
     def test_dependency_install_uses_independent_runtime(self):
         self.tmp.cleanup()
@@ -51,9 +51,10 @@ class DashboardTests(unittest.TestCase):
     def test_mutation_lock_rejects_duplicate(self):
         entered=threading.Event(); release=threading.Event()
         def slow(cmd, **kw):
-            if 'start' in cmd: entered.set(); release.wait(1)
+            if '--mode' in cmd and 'start' in cmd: entered.set(); release.wait(1)
+            if 'status' in cmd: return Result('{"status":"stopped"}')
             return Result('{"status":"running"}')
-        a=App(self.tmp.name, controller='/not-used', runner=slow); errors=[]
+        a=App(self.tmp.name, controller='/not-used', runner=slow); a.binding_path.write_text('{}'); errors=[]
         t=threading.Thread(target=lambda: a.mutate('start')); t.start(); entered.wait(1)
         with self.assertRaises(RuntimeError): a.mutate('start')
         release.set(); t.join()

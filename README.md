@@ -36,11 +36,14 @@ only; no Relay Beacon `node_modules` is reused.
 
 ## Safety and verification
 
-Only Planner URL and Worker session are editable. Read-only verification uses
+The dashboard surface is intentionally basic: editable Planner URL and Worker
+session fields, Save, read-only Validate session, Start, Stop, current state /
+turn, extraction and delivery status, errors, and a chronological activity
+timeline. Project location remains internal and read-only. Read-only verification uses
 the packaged extractor and OpenCode session metadata to prove the exact Planner
 conversation, authenticated/rendered/stable extraction evidence, and the
 resolved Worker project directory. That resolved directory is used for the
-stopped-only synthetic binding; it is not an editable authorization field.
+stopped-only internal binding; it is not an editable authorization field.
 
 All mutation requests require the process CSRF token and exact same-origin
 Origin. Start is explicit and always invokes the packaged controller in
