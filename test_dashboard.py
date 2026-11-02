@@ -18,20 +18,23 @@ class DashboardTests(unittest.TestCase):
                 'diagnostics': {'rendered': True, 'tab_state': {'authBlocked': False}},
             }))
         if cmd[0] == 'opencode':
-            return Result(json.dumps({'data': {'location': {'directory': '/tmp/project'}}}))
+            return Result(json.dumps({'data': {'location': {'directory': self.tmp.name}}}))
         return Result()
     def app(self): return App(self.tmp.name, controller='/not-used/controller.py', runner=self.runner)
     def test_settings_validation_and_safe_activation(self):
-        a=self.app(); a.save({'planner_url':'https://example.test/c/conv','worker_session':'ses_123','project_dir':'/tmp/project'})
+        a=self.app(); a.save({'planner_url':'https://example.test/c/conv','worker_session':'ses_123'})
+        a.controller = Path(self.tmp.name) / 'pkg' / 'controller.py'
+        a.controller.parent.mkdir(parents=True, exist_ok=True)
+        (a.controller.parent / 'controller-release.json').write_text(json.dumps({'source_sha':'test-sha'}))
         with self.assertRaises(ValueError): a.activate()
         a.runner=self.good_runner; self.assertTrue(a.verify()['ok'])
         self.assertEqual(a.activate()['mode'],'0600'); self.assertEqual(oct(Path(a.binding_path).stat().st_mode & 0o777),'0o600')
-        with self.assertRaises(ValueError): validate_settings({'planner_url':'nope','worker_session':'x','project_dir':'/tmp'})
+        with self.assertRaises(ValueError): validate_settings({'planner_url':'nope','worker_session':'x'})
     def test_status_is_stopped_and_no_provider_call(self):
         a=self.app(); s=a.status(); self.assertEqual(s['status'],'stopped'); self.assertEqual(s['expected_turn'],'Unknown — held')
         self.assertFalse(any('chatgpt' in str(x).lower() for x in self.calls))
     def test_verify_requires_all_read_only_evidence(self):
-        a=self.app(); a.settings.update({'planner_url':'https://example.test/c/conv','worker_session':'ses_123','project_dir':'/tmp/project'})
+        a=self.app(); a.settings.update({'planner_url':'https://example.test/c/conv','worker_session':'ses_123'})
         result=a.verify(); self.assertFalse(result['ok']); self.assertEqual(result['provider_calls'],0)
         a.runner=self.good_runner; result=a.verify(); self.assertTrue(result['ok']); self.assertTrue(result['planner']['stable_user_identities']); self.assertTrue(result['worker']['location_matches'])
     def test_mutation_lock_rejects_duplicate(self):

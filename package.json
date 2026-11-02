@@ -1,0 +1,7 @@
+{
+  "name": "terminalbot-dashboard",
+  "private": true,
+  "scripts": {
+    "dev": "python3 dashboard.py"
+  }
+}

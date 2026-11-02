@@ -1,33 +1,66 @@
 #!/usr/bin/env python3
 """Safe, local-only dashboard for the packaged Terminal Bot controller."""
 from __future__ import annotations
-import argparse, json, os, secrets, subprocess, sys, threading, time, webbrowser
+import argparse, hashlib, json, os, secrets, shutil, subprocess, sys, tarfile, tempfile, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_CONTROLLER = Path.home() / "Library/Application Support/TerminalBotController/03c8e1f/revisions/47bb3b7/extracted/relay-beacon-cli/controller.py"
-DEFAULT_RUNTIME = Path.home() / ".local/state/terminal-bot-dashboard"
-DEFAULTS = {"planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/6ae4d33a-bee0-83ec-9308-7d48b781c915", "worker_session": "ses_e633ab8d1ffe1C0ztZtJXXfI0t", "project_dir": "/Users/lazydeepak/dev/Bot-architecture-recovery"}
+CONTROLLER_RELEASE = "47bb3b7"
+CONTROLLER_ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
+CONTROLLER_CHECKSUM = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz.sha256"
+DEFAULT_RUNTIME = Path.home() / ".local/state/terminalbot"
+DEFAULTS = {"planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/6ae4d33a-bee0-83ec-9308-7d48b781c915", "worker_session": "ses_e633ab8d1ffe1C0ztZtJXXfI0t"}
+
+def materialize_controller(runtime):
+    """Extract the pinned archive into the dashboard runtime, never the Bot checkout."""
+    expected = CONTROLLER_CHECKSUM.read_text().split()[0]
+    actual = hashlib.sha256(CONTROLLER_ARCHIVE.read_bytes()).hexdigest()
+    if actual != expected: raise RuntimeError("controller archive checksum mismatch")
+    # The controller's own launcher expects its package files (scripts/, relay
+    # module, and release manifest) relative to the supplied runtime.  The
+    # runtime is already an independent extraction location.
+    root = Path(runtime)
+    controller = root / "controller.py"
+    if controller.exists():
+        return controller
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp = Path(tempfile.mkdtemp(prefix="extract-", dir=root.parent))
+    try:
+        with tarfile.open(CONTROLLER_ARCHIVE, "r:gz") as archive:
+            for member in archive.getmembers():
+                target = (temp / member.name).resolve()
+                if temp.resolve() not in target.parents: raise RuntimeError("unsafe controller archive path")
+            archive.extractall(temp)
+        for item in (temp / "relay-beacon-cli").iterdir(): os.replace(item, root / item.name)
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+    return controller
 
 def validate_settings(data):
     from urllib.parse import urlparse
-    u, s, p = data.get("planner_url", "").strip(), data.get("worker_session", "").strip(), data.get("project_dir", "").strip()
+    u, s = data.get("planner_url", "").strip(), data.get("worker_session", "").strip()
     if urlparse(u).scheme not in ("http", "https") or not urlparse(u).netloc: raise ValueError("Planner URL must be an http(s) URL")
     if not s or any(c.isspace() for c in s): raise ValueError("Worker session is required and may not contain spaces")
-    if not p or not os.path.isabs(p): raise ValueError("Project directory must be an absolute path")
-    return {"planner_url": u, "worker_session": s, "project_dir": p}
+    return {"planner_url": u, "worker_session": s}
 
 class App:
-    def __init__(self, runtime=None, controller=DEFAULT_CONTROLLER, runner=None):
+    def __init__(self, runtime=None, controller=None, runner=None):
         self.runtime = Path(runtime or DEFAULT_RUNTIME).expanduser(); self.runtime.mkdir(parents=True, exist_ok=True)
-        self.settings_path, self.binding_path, self.timeline_path = self.runtime/"settings.json", self.runtime/"binding.json", self.runtime/"timeline.jsonl"
-        self.controller = Path(controller); self.runner = runner or subprocess.run
+        for name in ("config", "state", "logs", "tmp", "home"):
+            (self.runtime / name).mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.settings_path, self.binding_path, self.timeline_path = self.runtime/"settings.json", self.runtime/"config/binding.json", self.runtime/"timeline.jsonl"
+        self.controller = Path(controller) if controller else materialize_controller(self.runtime); self.runner = runner or subprocess.run
         self.lock = threading.Lock(); self.busy = False; self.csrf = secrets.token_urlsafe(32); self.last_verification = None
         self.settings = dict(DEFAULTS)
         if self.settings_path.exists():
-            try: self.settings.update(json.loads(self.settings_path.read_text()))
+            try:
+                raw = json.loads(self.settings_path.read_text())
+                self.settings.update({key: value for key, value in raw.items() if key in DEFAULTS})
+                if raw != self.settings:
+                    self.settings_path.write_text(json.dumps(self.settings, indent=2) + "\n")
+                    os.chmod(self.settings_path, 0o600)
             except (OSError, ValueError): pass
     def event(self, kind, message, level="info"):
         row={"time":time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),"kind":kind,"message":message,"level":level}
@@ -46,7 +79,7 @@ class App:
         except Exception as e: data={"status":"unknown","error":str(e)}
         state=data.get("status","unknown"); active=state in ("running","starting")
         known = state in ("stopped", "running", "starting")
-        return {"status":state if known else "unknown","controller":data,"expected_turn":"Planner" if active else "Unknown — held","extraction":"Source unknown — identity not verified","latest_preview":"No safe preview available","delivery":"Streaming / held" if active else "Held — controller not running","pending":"unverified" if not known else 0,"ambiguous":"unverified" if not known else 0,"timeline":self.timeline(),"settings":self.settings,"binding_active":self.binding_path.exists()}
+        return {"status":state if known else "unknown","controller":data,"expected_turn":"Planner" if active else "Unknown — held","extraction":"Source unknown — identity not verified","latest_preview":"No safe preview available","delivery":"Streaming / held" if active else "Held — controller not running","pending":"unverified" if not known else 0,"ambiguous":"unverified" if not known else 0,"timeline":self.timeline(),"settings":self.settings,"worker_project_dir":(self.last_verification["result"]["worker"].get("location") if self.last_verification else None),"binding_active":self.binding_path.exists()}
     def mutate(self, action):
         if not self.lock.acquire(False): raise RuntimeError("Another controller operation is already in progress")
         self.busy=True
@@ -86,8 +119,8 @@ class App:
                    "rendered": False, "stable_user_identities": False,
                    "completion_status": None, "evidence_state": None,
                    "error": None}
-        worker = {"session_id": settings["worker_session"], "location": None,
-                  "location_matches": False, "error": None}
+        worker = {"session_id": settings["worker_session"], "project_id": None,
+                  "location": None, "location_matches": False, "error": None}
         try:
             extractor = self.controller.parent / "extract_chatgpt.js"
             env = os.environ.copy()
@@ -120,8 +153,9 @@ class App:
             payload = self._json_stdout(result)
             metadata = payload.get("data", payload)
             location = (metadata.get("location") or {}).get("directory")
-            worker.update({"location": location, "location_matches": bool(location) and
-                           os.path.realpath(location) == os.path.realpath(settings["project_dir"])})
+            resolved = str(Path(location).resolve(strict=True)) if location else None
+            worker.update({"project_id": metadata.get("projectID"), "location": resolved,
+                           "location_matches": bool(resolved) and Path(resolved).is_dir()})
             if not location: worker["error"] = "OpenCode session has no location"
         except Exception as exc:
             worker["error"] = str(exc)
@@ -136,7 +170,31 @@ class App:
         if self.status()["status"] != "stopped": raise ValueError("Binding can only be activated while stopped")
         if not self.last_verification or self.last_verification["settings"] != validate_settings(self.settings):
             raise ValueError("A latest successful read-only verification is required before activation")
-        self.binding_path.write_text(json.dumps(self.settings)+"\n"); os.chmod(self.binding_path,0o600); self.event("activate","Binding activated with mode 0600"); return {"ok":True,"mode":"0600"}
+        planner = self.last_verification["result"]["planner"]
+        worker = self.last_verification["result"]["worker"]
+        source_sha = json.loads((self.controller.parent / "controller-release.json").read_text())["source_sha"]
+        config = self.runtime / "config"; config.mkdir(parents=True, exist_ok=True, mode=0o700)
+        adapters = self._synthetic_adapters(config)
+        project_path = str(Path(worker["location"]).resolve(strict=True))
+        project_id = worker.get("project_id") or hashlib.sha256(project_path.encode()).hexdigest()[:32]
+        binding = {"mode":"synthetic", "synthetic_only":True, "pair_id":"terminalbot-47bb3b7",
+                   "project_id":project_id, "project_path":project_path, "source_sha":source_sha,
+                   "planner_conversation_url":self.settings["planner_url"], "planner_conversation_id":planner["conversation_id"],
+                   "worker_session_id":self.settings["worker_session"], "source_policy":"supervised_user_instruction",
+                   "synthetic_adapters":adapters, "identity_verification":{"planner_conversation_id":planner["conversation_id"],
+                   "worker_session_id":self.settings["worker_session"], "project_id":project_id, "project_path":project_path,
+                   "verified_by":"TerminalBot read-only dashboard", "evidence":"synthetic verification"}}
+        self.binding_path.write_text(json.dumps(binding, indent=2)+"\n"); os.chmod(self.binding_path,0o600); self.event("activate","Synthetic binding activated with mode 0600"); return {"ok":True,"mode":"0600","resolved_project_dir":project_path}
+
+    def _synthetic_adapters(self, config):
+        """Create inert adapters under the isolated runtime, never in a checkout."""
+        files = {"fake_planner_extractor.js": "// synthetic adapter; no network or provider calls\nconsole.log(JSON.stringify({status:'synthetic'}));\n",
+                 "fake_planner_sender.js": "// synthetic adapter; no network or provider calls\nconsole.log(JSON.stringify({status:'synthetic'}));\n",
+                 "fake_worker": "#!/bin/sh\n# synthetic adapter; no network or provider calls\nprintf '%s\\n' synthetic-worker\n"}
+        paths = {}
+        for name, content in files.items():
+            path = config / name; path.write_text(content); os.chmod(path, 0o700); paths[name] = str(path)
+        return {"planner_extractor":paths["fake_planner_extractor.js"], "planner_sender":paths["fake_planner_sender.js"], "worker":paths["fake_worker"]}
 
 class Handler(BaseHTTPRequestHandler):
     server_version="TerminalBotDashboard/1.0"
