@@ -104,6 +104,8 @@ class App:
                 if self.binding_path.exists():
                     try:
                         stale_binding = not isinstance(json.loads(self.binding_path.read_text()).get("synthetic_enrollment"), dict)
+                        extractor = self.runtime / "config/fake_planner_extractor.js"
+                        stale_binding = stale_binding or not extractor.exists() or "conversation_url" not in extractor.read_text()
                     except (OSError, ValueError):
                         stale_binding = True
                 if stale_binding:
@@ -229,9 +231,24 @@ class App:
 
     def _synthetic_adapters(self, config):
         """Create inert adapters under the isolated runtime, never in a checkout."""
-        files = {"fake_planner_extractor.js": "// synthetic adapter; no network or provider calls\nconsole.log(JSON.stringify({status:'synthetic'}));\n",
-                 "fake_planner_sender.js": "// synthetic adapter; no network or provider calls\nconsole.log(JSON.stringify({status:'synthetic'}));\n",
-                 "fake_worker": "#!/bin/sh\n# synthetic adapter; no network or provider calls\nprintf '%s\\n' synthetic-worker\n"}
+        planner_url = json.dumps(self.settings["planner_url"])
+        files = {
+            "fake_planner_extractor.js": f"""// synthetic adapter; no network or provider calls
+const url = process.argv[2] || {planner_url};
+console.log(JSON.stringify({{conversation_url: url, completion_status: 'completed', evidence_state: 'COMPLETED_OBSERVED', message_identifier: 'synthetic-planner-message', extracted_text: 'synthetic planner baseline', user_turns: [{{id: 'synthetic-planner-message', text: 'synthetic planner baseline'}}], all_turns: [{{id: 'synthetic-planner-message', text: 'synthetic planner baseline'}}], diagnostics: {{rendered: true, tab_state: {{authBlocked: false}}}}}}));
+""",
+            "fake_planner_sender.js": "// synthetic adapter; no network or provider calls\nconsole.log(JSON.stringify({status:'synthetic', delivered:true}));\n",
+            "fake_worker": """#!/bin/sh
+# synthetic adapter; no network or provider calls
+if [ "$1" = "session" ] && [ "$2" = "export" ]; then
+  printf '%s\\n' '{"messages":[{"type":"idle","id":"synthetic-idle"}]}'
+elif [ "$1" = "api" ]; then
+  printf '%s\\n' '{"data":{"model":{"providerID":"synthetic","id":"synthetic-worker","variant":"default"}}}'
+else
+  printf '%s\\n' synthetic-worker
+fi
+"""
+        }
         paths = {}
         for name, content in files.items():
             path = config / name; path.write_text(content); os.chmod(path, 0o700); paths[name] = str(path)
