@@ -61,6 +61,7 @@ def _prepare_runtime(runtime):
                 text = text.replace("conversation_url: page.url(),", "conversation_url: page.url(),\n        conversation_id: convId,\n        latest_message_is_assistant: snap?.latest_message_is_assistant === true,")
             target.write_text(text, encoding="utf8")
     shutil.copy2(ROOT / "send_chatgpt.js", adapter_dir / "send_chatgpt.js")
+    shutil.copy2(ROOT / "chatgpt_composer.mjs", adapter_dir / "chatgpt_composer.mjs")
     package = runtime / "package.json"
     if not package.exists():
         package.write_text(json.dumps({"private": True, "type": "module", "dependencies": {"playwright": "1.64.0"}}, indent=2) + "\n")

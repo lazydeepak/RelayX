@@ -1,0 +1,26 @@
+/** Locate ChatGPT's editable composer inside the exact conversation form. */
+export function plannerComposerSelector(conversationId) {
+  if (!/^[A-Za-z0-9_-]+$/.test(conversationId || '')) {
+    throw new Error('Planner conversation identity is invalid');
+  }
+  return `form[data-chatgpt-composer]:has([data-above-composer-conversation-id="chatgpt:${conversationId}"]) [contenteditable="true"][role="textbox"]`;
+}
+
+export async function resolvePlannerComposer(page, conversationId) {
+  const selector = plannerComposerSelector(conversationId);
+  const composer = page.locator(selector);
+  const count = await composer.count();
+  if (count !== 1) throw new Error(`Expected one composer for Planner conversation; found ${count}`);
+  await composer.waitFor({ state: 'visible', timeout: 15000 });
+  if (!await composer.isEditable()) throw new Error('Planner composer is visible but not editable');
+  return composer;
+}
+
+/** Fill once and invoke an injected submit transport; useful for fake-path tests. */
+export async function fillPlannerComposer({ page, conversationId, text, transport }) {
+  if (typeof text !== 'string' || !text.length) throw new Error('Planner payload must be non-empty text');
+  if (typeof transport !== 'function') throw new Error('Planner submit transport is required');
+  const composer = await resolvePlannerComposer(page, conversationId);
+  await composer.fill(text);
+  return transport(composer);
+}

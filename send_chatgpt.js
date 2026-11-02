@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl } from './chatgpt_dom.js';
+import { fillPlannerComposer } from './chatgpt_composer.mjs';
 
 const [url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -24,27 +25,27 @@ try {
     text: (n.innerText || n.textContent || '').trim()
   })));
   if (before.some(x => !x.id)) throw new Error('Existing Planner user-message identities are incomplete; refusing submission');
-  const composer = page.locator('#prompt-textarea, [contenteditable="true"][data-testid*="composer"], textarea').last();
-  await composer.waitFor({ state: 'visible', timeout: 15000 });
-  await composer.fill(text);
-  if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation changed before submit');
-  const send = page.locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
-  await send.waitFor({ state: 'visible', timeout: 10000 });
-  await send.click();
-  const deadline = Date.now() + 90000;
-  let matches = [];
-  while (Date.now() < deadline) {
-    matches = await page.locator('[data-user-message-bubble], [data-message-author-role="user"]').evaluateAll(nodes => nodes.map(n => ({
-      id: n.closest('[data-chatgpt-search-message-ids]')?.getAttribute('data-chatgpt-search-message-ids')?.split(/\s+/)[0] || n.getAttribute('data-dil-message-id') || n.getAttribute('data-message-id') || n.getAttribute('data-user-message-id'),
-      text: (n.innerText || n.textContent || '').trim()
-    })));
-    matches = matches.filter(x => x.id && !before.some(b => b.id === x.id) && x.text === text);
-    if (matches.length === 1) break;
-    if (matches.length > 1) throw new Error('Planner accepted payload more than once; delivery is ambiguous');
-    await page.waitForTimeout(500);
-  }
-  if (matches.length !== 1) throw new Error('Planner submission was not confirmed by a unique post-submit message');
-  out({ confirmed: true, conversation_id: expectedId, destination_message_id: matches[0].id,
-    provenance: 'chatgpt_dom.user_message_bubble' });
+  const receipt = await fillPlannerComposer({ page, conversationId: expectedId, text, transport: async () => {
+    if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation changed before submit');
+    const send = page.locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
+    await send.waitFor({ state: 'visible', timeout: 10000 });
+    await send.click();
+    const deadline = Date.now() + 90000;
+    let matches = [];
+    while (Date.now() < deadline) {
+      matches = await page.locator('[data-user-message-bubble], [data-message-author-role="user"]').evaluateAll(nodes => nodes.map(n => ({
+        id: n.closest('[data-chatgpt-search-message-ids]')?.getAttribute('data-chatgpt-search-message-ids')?.split(/\s+/)[0] || n.getAttribute('data-dil-message-id') || n.getAttribute('data-message-id') || n.getAttribute('data-user-message-id'),
+        text: (n.innerText || n.textContent || '').trim()
+      })));
+      matches = matches.filter(x => x.id && !before.some(b => b.id === x.id) && x.text === text);
+      if (matches.length === 1) break;
+      if (matches.length > 1) throw new Error('Planner accepted payload more than once; delivery is ambiguous');
+      await page.waitForTimeout(500);
+    }
+    if (matches.length !== 1) throw new Error('Planner submission was not confirmed by a unique post-submit message');
+    return { confirmed: true, conversation_id: expectedId, destination_message_id: matches[0].id,
+      provenance: 'chatgpt_dom.user_message_bubble' };
+  }});
+  out(receipt);
 } catch (error) { out({ confirmed: false, reason: String(error?.message || error) }, 1); }
 finally { await browser?.close().catch(() => {}); }
