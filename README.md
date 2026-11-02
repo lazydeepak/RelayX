@@ -30,7 +30,9 @@ sha256: 91e1c11dabb812496ae011db9497ee3f2be74c64733d0fe2299344cd01d144f5
 
 On dashboard construction, the archive checksum is verified and the package is
 extracted into the independent runtime. No checkout is copied or symlinked and
-no credentials are read from a checkout.
+no credentials are read from a checkout. If declared Node dependencies are
+missing, they are installed with `npm install` in that independent runtime
+only; no Relay Beacon `node_modules` is reused.
 
 ## Safety and verification
 

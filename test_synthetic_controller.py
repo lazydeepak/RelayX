@@ -1,4 +1,5 @@
 import json, subprocess, tempfile, threading, unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from dashboard import App
@@ -18,7 +19,8 @@ class SyntheticControllerHarnessTests(unittest.TestCase):
             return subprocess.run(command, **kwargs)
 
         with tempfile.TemporaryDirectory() as runtime, tempfile.TemporaryDirectory() as project:
-            app = App(runtime, runner=runner)
+            with patch("dashboard.install_controller_dependencies"):
+                app = App(runtime, runner=runner)
             app.settings = {"planner_url": "https://example.test/c/synthetic-conversation", "worker_session": "ses_synthetic"}
             app.last_verification = {
                 "settings": dict(app.settings),

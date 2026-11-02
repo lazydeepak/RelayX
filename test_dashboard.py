@@ -1,6 +1,6 @@
 import json, os, tempfile, threading, time, unittest
 from pathlib import Path
-from dashboard import App, make_server, validate_settings
+from dashboard import App, install_controller_dependencies, make_server, validate_settings
 
 class Result:
     def __init__(self, out='{"status":"stopped"}', code=0): self.stdout=out; self.stderr=''; self.returncode=code
@@ -30,8 +30,19 @@ class DashboardTests(unittest.TestCase):
         a.runner=self.good_runner; self.assertTrue(a.verify()['ok'])
         self.assertEqual(a.activate()['mode'],'0600'); self.assertEqual(oct(Path(a.binding_path).stat().st_mode & 0o777),'0o600')
         with self.assertRaises(ValueError): validate_settings({'planner_url':'nope','worker_session':'x'})
+    def test_dependency_install_uses_independent_runtime(self):
+        self.tmp.cleanup()
+        import os
+        runtime=tempfile.mkdtemp(); Path(runtime, "package.json").write_text(json.dumps({"dependencies":{"playwright":"1","better-sqlite3":"1"}}))
+        class InstallResult: returncode=0; stdout=""; stderr=""
+        from unittest.mock import patch
+        with patch("dashboard.subprocess.run", return_value=InstallResult()) as run:
+            install_controller_dependencies(runtime)
+        self.assertEqual(run.call_args.kwargs["cwd"], runtime)
+        self.assertEqual(run.call_args.args[0][:2], ["npm", "install"])
+
     def test_status_is_stopped_and_no_provider_call(self):
-        a=self.app(); s=a.status(); self.assertEqual(s['status'],'stopped'); self.assertEqual(s['expected_turn'],'Unknown — held')
+        a=self.app(); s=a.status(); self.assertEqual(s['status'],'stopped'); self.assertEqual(s['expected_turn'],'Not running'); self.assertEqual(s['delivery'],'Automation not running')
         self.assertFalse(any('chatgpt' in str(x).lower() for x in self.calls))
     def test_verify_requires_all_read_only_evidence(self):
         a=self.app(); a.settings.update({'planner_url':'https://example.test/c/conv','worker_session':'ses_123'})

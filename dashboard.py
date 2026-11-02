@@ -24,6 +24,7 @@ def materialize_controller(runtime):
     root = Path(runtime)
     controller = root / "controller.py"
     if controller.exists():
+        install_controller_dependencies(root)
         return controller
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     temp = Path(tempfile.mkdtemp(prefix="extract-", dir=root.parent))
@@ -36,7 +37,19 @@ def materialize_controller(runtime):
         for item in (temp / "relay-beacon-cli").iterdir(): os.replace(item, root / item.name)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
+    install_controller_dependencies(root)
     return controller
+
+def install_controller_dependencies(runtime):
+    """Install only the archive's declared Node dependencies into this runtime."""
+    package = Path(runtime) / "package.json"
+    modules = Path(runtime) / "node_modules"
+    if not package.exists() or all((modules / name).exists() for name in ("better-sqlite3", "playwright")):
+        return
+    result = subprocess.run(["npm", "install", "--omit=dev", "--no-audit", "--no-fund"],
+                            cwd=runtime, capture_output=True, text=True, timeout=300)
+    if result.returncode:
+        raise RuntimeError("controller dependency installation failed: " + (result.stderr or result.stdout)[-1200:])
 
 def validate_settings(data):
     from urllib.parse import urlparse
@@ -63,7 +76,7 @@ class App:
                     os.chmod(self.settings_path, 0o600)
             except (OSError, ValueError): pass
     def event(self, kind, message, level="info"):
-        row={"time":time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),"kind":kind,"message":message,"level":level}
+        row={"time":time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime()),"kind":kind,"message":message,"level":level}
         with self.timeline_path.open("a", encoding="utf8") as f: f.write(json.dumps(row)+"\n")
     def timeline(self):
         if not self.timeline_path.exists(): return []
@@ -79,7 +92,9 @@ class App:
         except Exception as e: data={"status":"unknown","error":str(e)}
         state=data.get("status","unknown"); active=state in ("running","starting")
         known = state in ("stopped", "running", "starting")
-        return {"status":state if known else "unknown","controller":data,"expected_turn":"Planner" if active else "Unknown — held","extraction":"Source unknown — identity not verified","latest_preview":"No safe preview available","delivery":"Streaming / held" if active else "Held — controller not running","pending":"unverified" if not known else 0,"ambiguous":"unverified" if not known else 0,"timeline":self.timeline(),"settings":self.settings,"worker_project_dir":(self.last_verification["result"]["worker"].get("location") if self.last_verification else None),"binding_active":self.binding_path.exists()}
+        shown = state if known else "unknown"
+        stopped = state == "stopped"
+        return {"status":shown,"controller":data,"expected_turn":"Planner" if active else ("Not running" if stopped else "Unknown — held"),"extraction":"Not sampled — controller stopped" if stopped else "Source unknown — identity not verified","latest_preview":"No safe preview available","delivery":"Streaming / held" if active else ("Automation not running" if stopped else "Held — source/operation unknown"),"pending":"not applicable" if stopped else ("unverified" if not known else 0),"ambiguous":"not applicable" if stopped else ("unverified" if not known else 0),"now":time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime()),"timeline":self.timeline(),"settings":self.settings,"worker_project_dir":(self.last_verification["result"]["worker"].get("location") if self.last_verification else None),"binding_active":self.binding_path.exists()}
     def mutate(self, action):
         if not self.lock.acquire(False): raise RuntimeError("Another controller operation is already in progress")
         self.busy=True
