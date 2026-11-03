@@ -206,7 +206,7 @@ class LiveAdapters:
 
 
 class RelayRunner:
-    def __init__(self, runtime, planner_url, worker_session, adapters, interval=2.0,
+    def __init__(self, runtime, planner_url, worker_session, adapters, interval=5.0,
                  on_event=None, planner_wait_timeout=300.0, receipt_timeout=90.0):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
