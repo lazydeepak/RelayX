@@ -165,7 +165,14 @@ class LiveAdapters:
 
     def verify_delivery(self, url, require_complete=True):
         """Read-only Planner snapshot. This method never touches the composer."""
-        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "verify", url],
+        return self._planner_snapshot(url, "verify", require_complete)
+
+    def refresh_planner(self, url):
+        """Refresh the Planner page, then take a read-only receipt snapshot."""
+        return self._planner_snapshot(url, "verify-refresh", False)
+
+    def _planner_snapshot(self, url, operation, require_complete):
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), operation, url],
                              capture_output=True, text=True, timeout=75, env=os.environ.copy())
         payload = self._json(result)
         if result.returncode or payload.get("ok") is not True:
@@ -207,12 +214,14 @@ class LiveAdapters:
 
 class RelayRunner:
     def __init__(self, runtime, planner_url, worker_session, adapters, interval=5.0,
-                 on_event=None, planner_wait_timeout=300.0, receipt_timeout=90.0):
+                 on_event=None, planner_wait_timeout=300.0, receipt_timeout=600.0,
+                 receipt_poll_interval=5.0):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
         self.planner_wait_timeout = planner_wait_timeout
         self.receipt_timeout = receipt_timeout
+        self.receipt_poll_interval = receipt_poll_interval
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -497,12 +506,20 @@ class RelayRunner:
 
     def _wait_for_planner_receipt(self, operation):
         deadline = time.monotonic() + self.receipt_timeout
+        refreshed = False
         while True:
             receipt = self._planner_receipt(operation)
             if receipt: return receipt
             if time.monotonic() >= deadline:
-                raise RuntimeError("Planner submission outcome is uncertain; unique receipt not observed")
-            if self.stop_event.wait(min(self.interval, max(0, deadline - time.monotonic()))):
+                if refreshed:
+                    raise RuntimeError("Planner submission outcome is uncertain; unique receipt not observed after two verification windows and a page refresh")
+                refresh = getattr(self.adapters, "refresh_planner", None)
+                if refresh:
+                    refresh(self.planner_url)
+                refreshed = True
+                deadline = time.monotonic() + self.receipt_timeout
+                continue
+            if self.stop_event.wait(min(self.receipt_poll_interval, max(0, deadline - time.monotonic()))):
                 raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
 
     def _submit_and_confirm_worker(self, operation):

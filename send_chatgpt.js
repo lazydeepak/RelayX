@@ -9,8 +9,8 @@ const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.e
 let browser;
 
 try {
-  if (!['verify', 'submit'].includes(operation) || !url) {
-    throw new Error('Expected verify|submit and a Planner conversation URL');
+  if (!['verify', 'verify-refresh', 'submit'].includes(operation) || !url) {
+    throw new Error('Expected verify|verify-refresh|submit and a Planner conversation URL');
   }
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
@@ -28,7 +28,11 @@ try {
   }
   if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity mismatch');
 
-  if (operation === 'verify') {
+  if (operation === 'verify' || operation === 'verify-refresh') {
+    if (operation === 'verify-refresh') {
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+      if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');
+    }
     const messages = await readUserMessages(page);
     out({ ok: true, conversation_id: expectedId, messages });
   } else {

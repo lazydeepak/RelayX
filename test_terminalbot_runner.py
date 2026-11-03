@@ -365,6 +365,25 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["last_confirmed_turn"]["worker_id"], "worker-reply-1")
         runner.stop()
 
+    def test_planner_receipt_wait_refreshes_once_then_fails_after_second_window(self):
+        class RefreshFake(FakeAdapters):
+            def __init__(self):
+                super().__init__()
+                self.refreshes = 0
+            def refresh_planner(self, url):
+                self.refreshes += 1
+                return list(self.planner_messages)
+
+        adapters = RefreshFake()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, receipt_timeout=.02, receipt_poll_interval=.002)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "one response")
+        operation["destination_baseline_ids"] = []
+        with self.assertRaisesRegex(RuntimeError, "two verification windows"):
+            runner._wait_for_planner_receipt(operation)
+        self.assertEqual(adapters.refreshes, 1)
+        self.assertEqual(len(adapters.sent_planner), 0)
+
     def test_submit_timeout_is_held_only_for_current_session(self):
         adapters = FakeAdapters()
         adapters.auto_ack = False

@@ -16,7 +16,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 from terminalbot_runner import LiveAdapters, RelayRunner, _empty_state
 
@@ -32,14 +32,22 @@ DEFAULTS = {
 
 
 def validate_settings(data):
-    url = (data.get("planner_url") or "").strip()
-    session = (data.get("worker_session") or "").strip()
+    data = data or {}
+    url = str(data.get("planner_url") or "").strip()
+    session = str(data.get("worker_session") or "").strip()
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc or "/c/" not in parsed.path:
-        raise ValueError("Planner URL must be an http(s) conversation URL")
+    errors = {}
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or "/c/" not in parsed.path or not parsed.path.split("/c/", 1)[1].strip("/"):
+        errors["planner_url"] = "Planner URL must be an http(s) conversation URL"
     if not session or any(c.isspace() for c in session):
-        raise ValueError("Worker session ID is required and may not contain spaces")
+        errors["worker_session"] = "Worker session ID is required and may not contain spaces"
+    if errors: raise PairValidationError(errors)
     return {"planner_url": url, "worker_session": session}
+
+
+def normalize_planner_url(value):
+    parsed = urlparse(str(value).strip())
+    return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/").lower(), "", "", ""))
 
 
 def _prepare_runtime(runtime):
@@ -87,13 +95,42 @@ class App:
         self._proc_runner = runner or subprocess.run
         self.adapter_dir = _prepare_runtime(self.runtime) if adapters is None else self.runtime / "adapters"
         self.adapters = adapters or LiveAdapters(self.adapter_dir, runner=self._proc_runner)
-        self.settings = dict(DEFAULTS)
+        self.pairs = []
+        self.selected_pair_id = None
         try:
             saved = json.loads(self.settings_path.read_text(encoding="utf8"))
-            if isinstance(saved, dict): self.settings = validate_settings(saved)
+            if isinstance(saved, dict):
+                legacy = validate_settings(saved)
+                self.pairs = list(saved.get("pairs") or [])
+                selected = saved.get("selected_pair_id")
+                if not self.pairs:
+                    self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **legacy}]
+                    selected = self.pairs[0]["id"]
+                    self._write_profiles(self.pairs, selected)
+                self.selected_pair_id = selected if any(p.get("id") == selected for p in self.pairs) else self.pairs[0]["id"]
+                selected_pair = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
+                self.settings = validate_settings(selected_pair)
         except FileNotFoundError: pass
         except (ValueError, TypeError): self.last_error = "Saved settings are invalid; review both connection fields"
+        if not hasattr(self, "settings"):
+            self.settings = dict(DEFAULTS)
+            self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **self.settings}]
+            self.selected_pair_id = self.pairs[0]["id"]
+            self._write_profiles(self.pairs, self.selected_pair_id)
         self.relay = self._make_relay()
+
+    def _write_profiles(self, pairs, selected_id):
+        selected = next(p for p in pairs if p["id"] == selected_id)
+        payload = {"schema": 2, "pairs": pairs, "selected_pair_id": selected_id,
+                   "planner_url": selected["planner_url"], "worker_session": selected["worker_session"]}
+        fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
+        try:
+            with os.fdopen(fd, "w", encoding="utf8") as stream:
+                json.dump(payload, stream, indent=2); stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
+            os.chmod(temporary, 0o600); os.replace(temporary, self.settings_path)
+        finally:
+            try: os.unlink(temporary)
+            except FileNotFoundError: pass
 
     def _make_relay(self):
         return RelayRunner(self.runtime, self.settings["planner_url"], self.settings["worker_session"],
@@ -151,31 +188,74 @@ class App:
                     (pending["stage"] if pending else ("No pending delivery" if phase != "planner_timeout" else "Planner response timed out")),
                 # Errors and holds belong only to this process/session.
                 "error": self.last_error,
-                "timeline": relay["activity"],
+                "timeline": relay["activity"], "pairs": self.pairs, "selected_pair_id": self.selected_pair_id,
                 "settings": self.settings, "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
     def save(self, data):
-        if self.relay.status()["status"] != "stopped": raise ValueError("Stop automation before changing connections")
+        with self.lock:
+            self._ensure_unlocked()
+            settings = validate_settings(data)
+            current = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
+            candidate = {**current, **settings}
+            self._check_duplicate(candidate, current)
+            pairs = [candidate if p is current else p for p in self.pairs]
+            self._write_profiles(pairs, self.selected_pair_id)
+            self.pairs = pairs; self.settings = settings; self.relay = self._make_relay()
+            self.last_error = None
+            return dict(settings)
+
+    def _ensure_unlocked(self, check_busy=True):
+        state = self.relay.status()
+        if (check_busy and self.operation_busy) or state["status"] != "stopped" or state.get("pending") or state.get("unresolved"):
+            raise ValueError("Stop automation and resolve pending delivery before changing pair profiles")
+
+    def save_pair(self, data):
+        with self.lock:
+            return self._save_pair(data)
+
+    def _check_duplicate(self, profile, exclude=None):
+        errors = {}
+        for p in self.pairs:
+            if p is exclude: continue
+            if p["name"].strip().casefold() == profile["name"].strip().casefold(): errors["name"] = "Name is already used"
+            if normalize_planner_url(p["planner_url"]) == normalize_planner_url(profile["planner_url"]): errors["planner_url"] = "Planner URL is already used"
+            if p["worker_session"].strip() == profile["worker_session"].strip(): errors["worker_session"] = "Worker session ID is already used"
+        if errors: raise PairValidationError(errors)
+
+    def _save_pair(self, data):
+        self._ensure_unlocked()
+        name = str(data.get("name", "")).strip()
         settings = validate_settings(data)
-        fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
-        try:
-            with os.fdopen(fd, "w", encoding="utf8") as stream:
-                json.dump(settings, stream, indent=2); stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
-            os.chmod(temporary, 0o600); os.replace(temporary, self.settings_path)
-        finally:
-            try: os.unlink(temporary)
-            except FileNotFoundError: pass
-        self.settings = settings
+        pair_id = data.get("id")
+        existing = next((p for p in self.pairs if p["id"] == pair_id), None) if pair_id else None
+        if pair_id and not existing: raise ValueError("Unknown pair profile")
+        if existing and existing["id"] != self.selected_pair_id:
+            raise ValueError("Only the selected pair profile can be updated")
+        profile = {"id": existing["id"] if existing else secrets.token_urlsafe(18), "name": name, **settings}
+        if not name: raise PairValidationError({"name": "Name is required"})
+        self._check_duplicate(profile, existing)
+        pairs = [profile if p is existing else p for p in self.pairs]
+        if not existing: pairs.append(profile)
+        selected = profile["id"] if not existing or profile["id"] == self.selected_pair_id else self.selected_pair_id
+        self._write_profiles(pairs, selected)
+        self.pairs, self.selected_pair_id = pairs, selected
+        self.settings = validate_settings(next(p for p in pairs if p["id"] == selected))
         self.relay = self._make_relay()
-        self.last_error = None
-        self._record_event({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": "settings", "level": "info",
-                            "message": "Connection settings saved"})
-        return dict(settings)
+        return {"ok": True, "pair": profile}
+
+    def select_pair(self, pair_id):
+        with self.lock:
+            self._ensure_unlocked()
+            profile = next((p for p in self.pairs if p["id"] == pair_id), None)
+            if not profile: raise ValueError("Unknown pair profile")
+            self._write_profiles(self.pairs, pair_id)
+            self.selected_pair_id = pair_id; self.settings = validate_settings(profile); self.relay = self._make_relay()
+            return {"ok": True, "settings": self.settings}
+
 
     def verify(self, data=None):
         try:
-            if self.relay.status()["status"] != "stopped":
-                raise RuntimeError("Stop automation before verifying connections independently")
+            self._ensure_unlocked(check_busy=False)
             settings = validate_settings(data or self.settings)
             result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
             if result.get("ok") is not True: raise RuntimeError(result.get("error") or "Connection verification failed")
@@ -217,6 +297,10 @@ class App:
             with self.lock: self.operation_busy = False
 
 
+class PairValidationError(ValueError):
+    def __init__(self, errors): self.errors = errors; super().__init__("Pair validation failed")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "TerminalBot/2.0"
     def app(self): return self.server.app
@@ -243,10 +327,12 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0")); data = json.loads(self.rfile.read(size) or b"{}")
             path = urlparse(self.path).path
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
+            elif path == "/api/pairs/save": result = self.app().save_pair(data)
+            elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
             elif path in ("/api/start", "/api/stop", "/api/verify"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
-        except Exception as exc: return self.json(409, {"error": str(exc)})
+        except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
     def log_message(self, *args): pass
 
 

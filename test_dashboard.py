@@ -106,6 +106,94 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(validate_settings(app.settings)["worker_session"], "ses_switch")
         with self.assertRaises(ValueError): validate_settings({"planner_url": "nope", "worker_session": "x"})
 
+    def test_legacy_migration_is_stable_private_and_profile_operations_validate(self):
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({"planner_url":"https://chatgpt.com/c/legacy", "worker_session":"ses_legacy"}))
+        app = self.app()
+        profile = app.status()["pairs"][0]
+        self.assertEqual(profile["name"], "Core plus plugin architecture")
+        self.assertEqual((profile["planner_url"], profile["worker_session"]), ("https://chatgpt.com/c/legacy", "ses_legacy"))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(App(self.tmp.name, adapters=self.adapters).pairs[0]["id"], profile["id"])
+        added = app.save_pair({"name":"Second", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_second"})["pair"]
+        app.select_pair(added["id"])
+        self.assertEqual(app.settings["worker_session"], "ses_second")
+        with self.assertRaises(ValueError): app.save_pair({"name":"Third", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_third"})
+        app.save_pair({"id":added["id"], "name":"Second", "planner_url":"https://chatgpt.com/c/second-edited", "worker_session":"ses_second"})
+        self.assertEqual(app.settings["planner_url"], "https://chatgpt.com/c/second-edited")
+        app.relay.state["pending"] = {"stage":"submitting"}
+        with self.assertRaises(ValueError): app.select_pair(profile["id"])
+        with self.assertRaises(ValueError): app.save_pair({"name":"Third", "planner_url":"https://chatgpt.com/c/third", "worker_session":"ses_third"})
+        self.assertEqual(json.loads(path.read_text())["planner_url"], "https://chatgpt.com/c/second-edited")
+
+    def test_empty_runtime_seeds_stable_default_profile(self):
+        app = self.app()
+        first = app.status()["pairs"][0]
+        self.assertEqual(first["name"], "Core plus plugin architecture")
+        self.assertEqual(app.status()["selected_pair_id"], first["id"])
+        self.assertEqual(App(self.tmp.name, adapters=self.adapters).pairs[0]["id"], first["id"])
+
+    def test_pair_http_payload_field_errors_and_legacy_duplicate_check(self):
+        app = self.app(); server = make_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            def post(path, payload):
+                request = Request(base + path, data=json.dumps(payload).encode(), method="POST", headers={
+                    "Content-Type":"application/json", "Origin":base, "X-CSRF-Token":csrf})
+                try: return json.loads(urlopen(request).read())
+                except Exception as error: return json.loads(error.read())
+            payload = {"name":"Second", "planner_url":"https://chatgpt.com/c/second?x=1", "worker_session":" ses_second "}
+            created = post("/api/pairs/save", payload)
+            self.assertTrue(created["ok"])
+            self.assertEqual(created["pair"]["worker_session"], "ses_second")
+            bad = post("/api/pairs/save", {"name":"Bad", "planner_url":"bad", "worker_session":""})
+            self.assertEqual(set(bad["field_errors"]), {"planner_url", "worker_session"})
+            before = app.selected_pair_id
+            duplicate = post("/api/settings", {"planner_url":"https://CHATGPT.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/6ae4d33a-bee0-83ec-9308-7d48b781c915/?x=other#frag", "worker_session":"ses_legacy"})
+            self.assertIn("planner_url", duplicate["field_errors"])
+            self.assertEqual(app.selected_pair_id, before)
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
+
+    def test_pair_operations_fail_closed_for_busy_running_pending_and_unresolved(self):
+        app = self.app(); original = app.relay; selected = app.selected_pair_id
+        app.operation_busy = True
+        with self.assertRaises(ValueError): app.select_pair(selected)
+        app.operation_busy = False
+        app.relay.state["unresolved"] = {"stage":"held"}
+        with self.assertRaises(ValueError): app.save_pair({"name":"X", "planner_url":"https://chatgpt.com/c/x", "worker_session":"ses_x"})
+        with self.assertRaises(ValueError): app.mutate("verify")
+        self.assertIs(app.relay, original)
+        self.assertEqual(app.selected_pair_id, selected)
+
+    def test_save_pair_rejects_unknown_and_nonselected_ids_without_mutation(self):
+        app = self.app()
+        original_relay = app.relay
+        original_selected = app.selected_pair_id
+        original_pairs = json.loads(json.dumps(app.pairs))
+        original_file = Path(self.tmp.name, "settings.json").read_bytes()
+        payload = {"name":"Renamed", "planner_url":"https://chatgpt.com/c/changed", "worker_session":"ses_changed"}
+        for pair_id in ("missing-id", "not-selected"):
+            with self.subTest(pair_id=pair_id), self.assertRaises(ValueError):
+                app.save_pair({**payload, "id":pair_id})
+            self.assertIs(app.relay, original_relay)
+            self.assertEqual(app.selected_pair_id, original_selected)
+            self.assertEqual(app.pairs, original_pairs)
+            self.assertEqual(Path(self.tmp.name, "settings.json").read_bytes(), original_file)
+
+        added = app.save_pair({"name":"Second", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_second"})["pair"]
+        saved_pairs = json.loads(json.dumps(app.pairs))
+        saved_file = Path(self.tmp.name, "settings.json").read_bytes()
+        relay = app.relay
+        with self.assertRaisesRegex(ValueError, "Only the selected"):
+            app.save_pair({**payload, "id":original_selected})
+        self.assertIs(app.relay, relay)
+        self.assertEqual(app.pairs, saved_pairs)
+        self.assertEqual(Path(self.tmp.name, "settings.json").read_bytes(), saved_file)
+        self.assertEqual(app.selected_pair_id, added["id"])
+
     def test_start_verifies_the_current_connection_without_a_separate_ui_gate(self):
         app = self.app()
         app.save({"planner_url": "https://chatgpt.com/c/new", "worker_session": "ses_new"})
