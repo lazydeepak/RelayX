@@ -5,14 +5,132 @@
 </style></head><body><main>
 <header class="top"><div><div class="eyebrow">TerminalBot · independent conversation relay</div><h1>Planner ↔ Worker</h1><div class="clock" id="clock">Local time</div></div><div class="actions"><button id="start">Start Automation</button><button id="stop" disabled>Graceful Stop</button></div></header>
 <section class="layout">
-<article class="card full"><div class="label">Connections · one active pair</div><div class="form"><label>Planner URL<input id="planner_url" autocomplete="off"></label><label>Worker session ID<input id="worker_session" autocomplete="off"></label></div><div class="form-actions"><button id="save">Save Connections</button><button id="verify">Verify Connection</button></div><div class="sub" id="message">Verification is read-only. Starting explicitly enables real ChatGPT/OpenCode messaging.</div><div id="unresolved" class="warning"></div></article>
+<article class="card full"><div class="label">Connections · one active pair</div><div class="form"><label>Planner URL<input id="planner_url" autocomplete="off"></label><label>Worker session ID<input id="worker_session" autocomplete="off"></label></div><div class="form-actions"><button id="save">Save Connections</button><button id="verify">Verify Connections</button></div><div class="sub" id="message">Verify checks both destinations without starting the relay. Start continues an active turn from either side; when both are idle, Planner goes first.</div></article>
 <article class="card"><div class="label">Automation</div><div class="value state" id="status">Stopped</div><div class="sub" id="health">Automation does not start automatically.</div></article>
-<article class="card"><div class="label">Current speaker</div><div class="value" id="turn">Planner</div><div class="sub" id="turnsub">Waiting for a fresh completed assistant message.</div></article>
+ <article class="card"><div class="label">Relay phase</div><div class="value" id="turn">Planner</div><div class="sub" id="turnsub">Waiting for a fresh completed assistant message.</div></article>
 <article class="card"><div class="label">Extraction</div><div class="value" id="extraction">Idle</div><div class="sub" id="lastplanner">No message consumed yet.</div></article>
 <article class="card"><div class="label">Delivery</div><div class="value" id="delivery">No pending delivery</div><div class="sub" id="lastworker">No confirmed turn yet.</div></article>
 <article class="card wide"><div class="label">Errors</div><div class="value" id="errors">None reported</div></article>
 <article class="card timeline full"><div class="label">Recent activity</div><ol id="timeline"><li><span>—</span><b>Ready</b><span>Verify connections, then explicitly start automation.</span></li></ol></article>
-</section><footer>Loopback-only · persistent local delivery state · no historical replay · ambiguous sends are held</footer></main>
+</section><footer>Loopback-only · configuration only is saved · session state is disposable · no historical replay</footer></main>
 <script>
-let csrf='';let dirty=false;const $=id=>document.getElementById(id);async function init(){csrf=(await(await fetch('/api/csrf')).json()).csrf;await refresh();setInterval(refresh,1500)}async function refresh(){try{const d=await(await fetch('/api/status')).json(),active=d.status==='running';$('status').textContent=active?'Running':'Stopped';$('status').className='value '+(active?'ok':'state');$('health').textContent=active?'Live ChatGPT/OpenCode messaging is enabled.':'Automation does not start automatically.';$('turn').textContent=(d.expected_turn||'planner').replace(/^./,x=>x.toUpperCase());$('turnsub').textContent=active?'Waiting for the next completed message.':'Fresh baseline is captured at Start.';$('extraction').textContent=d.extraction;$('delivery').textContent=d.delivery;$('lastplanner').textContent=d.last_planner_id?'Last Planner message: '+d.last_planner_id:'No Planner message consumed yet.';$('lastworker').textContent=d.last_confirmed_turn?'Last confirmed Worker message: '+d.last_confirmed_turn.worker_id:'No confirmed turn yet.';$('errors').textContent=d.error||'None reported';$('errors').className='value '+(d.error?'error':'');$('unresolved').textContent=d.unresolved?'UNRESOLVED — held, no automatic resend: '+(d.unresolved.reason||d.unresolved.source_id):'';$('start').disabled=active;$('stop').disabled=!active;$('save').disabled=active;if(!dirty){$('planner_url').value=d.settings.planner_url||'';$('worker_session').value=d.settings.worker_session||''}$('clock').textContent=d.now||'';$('timeline').innerHTML=d.timeline.length?d.timeline.map(x=>`<li><span>${x.time}</span><b>${x.kind}</b><span>${x.message}</span></li>`).join(''):'<li><span>—</span><b>Ready</b><span>No activity yet.</span></li>'}catch(e){$('errors').textContent=String(e)}}async function post(path,data={}){const buttons=[$('start'),$('stop'),$('save'),$('verify')];buttons.forEach(b=>b.disabled=true);$('message').textContent='Working…';try{if(path==='/api/start'&&!confirm('Start Automation will send real messages between the configured ChatGPT conversation and OpenCode Worker. Continue?'))return;const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,'Origin':location.origin},body:JSON.stringify(data)}),d=await r.json();$('message').textContent=d.error||d.warning||(d.ok?'Completed.':'Request completed.');if(path==='/api/settings'&&d.ok)dirty=false;if(path==='/api/verify'&&d.ok)$('message').textContent=`Verified Planner ${d.planner_conversation_id} and Worker ${d.worker_session}`;if(d.error)$('errors').textContent=d.error;await refresh()}catch(e){$('message').textContent=String(e)}finally{buttons.forEach(b=>b.disabled=false);await refresh()}}for(const id of ['planner_url','worker_session'])$(id).addEventListener('input',()=>dirty=true);$('save').onclick=()=>post('/api/settings',{planner_url:$('planner_url').value,worker_session:$('worker_session').value});$('verify').onclick=()=>post('/api/verify');$('start').onclick=()=>post('/api/start');$('stop').onclick=()=>post('/api/stop');init();
+let csrf = '';
+let dirty = false;
+let refreshing = false;
+const $ = (id) => document.getElementById(id);
+
+function phaseLabel(data) {
+  const pending = data.pending;
+  const phase = data.phase || (pending?.direction === 'planner_to_worker' ? 'delivering_to_worker' :
+    pending?.direction === 'worker_to_planner' ? 'delivering_to_planner' :
+      data.status === 'running' && data.expected_turn === 'worker' ? 'waiting_for_worker' :
+        data.status === 'running' ? 'waiting_for_planner' : 'stopped');
+  const labels = {
+    delivering_to_worker: 'Planner → Worker · delivering',
+    waiting_for_worker: 'Worker · waiting for completion',
+    delivering_to_planner: 'Worker → Planner · delivering',
+    waiting_for_planner: 'Planner · waiting for response',
+    waiting_for_planner_completion: 'Planner · response generating',
+    processing_planner: 'Planner · processing message',
+    planner_timeout: 'Planner · response window expired',
+    unresolved: 'Delivery unresolved · held for this run',
+    stopped: 'Stopped',
+  };
+  return labels[phase] || phase;
+}
+
+function render(data) {
+  const active = data.status === 'running';
+  const turn = data.turn || {};
+  const pending = data.pending;
+  const phase = data.phase || (pending?.direction === 'planner_to_worker' ? 'delivering_to_worker' :
+    pending?.direction === 'worker_to_planner' ? 'delivering_to_planner' :
+      active && data.expected_turn === 'worker' ? 'waiting_for_worker' :
+        active ? 'waiting_for_planner' : 'stopped');
+  $('status').textContent = active ? 'Running' : 'Stopped';
+  $('status').className = 'value ' + (active ? 'ok' : 'state');
+  $('health').textContent = active ? 'Live ChatGPT/OpenCode messaging is enabled.' : 'Automation does not start automatically.';
+  $('turn').textContent = phaseLabel(data);
+  const wait = turn.planner_wait_seconds_remaining;
+  let detail = pending ? `${pending.direction} · ${pending.stage} · source ${pending.source_id}` :
+    `Expected next speaker: ${turn.expected_speaker || data.expected_turn || 'planner'}`;
+  if (wait !== null && wait !== undefined && (phase === 'waiting_for_planner' || phase === 'waiting_for_planner_completion')) {
+    detail += ` · Planner wait ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, '0')} remaining`;
+  }
+  $('turnsub').textContent = detail;
+  $('extraction').textContent = data.extraction || 'Idle';
+  $('delivery').textContent = data.delivery || 'No pending delivery';
+  $('lastplanner').textContent = data.last_planner_id ? `Last consumed Planner ID: ${data.last_planner_id}` : 'No Planner message consumed yet.';
+  $('lastworker').textContent = data.last_confirmed_delivery
+    ? `Last receipt: ${data.last_confirmed_delivery.direction} · ${data.last_confirmed_delivery.receipt?.destination_message_id || 'recorded'}`
+    : 'No confirmed delivery yet.';
+  $('errors').textContent = data.error || 'None reported';
+  $('errors').className = 'value ' + (data.error ? 'error' : '');
+  $('start').disabled = active;
+  $('stop').disabled = !active;
+  $('save').disabled = active;
+  $('verify').disabled = active;
+  if (!dirty) {
+    $('planner_url').value = data.settings.planner_url || '';
+    $('worker_session').value = data.settings.worker_session || '';
+  }
+  $('clock').textContent = data.now || '';
+  const timeline = $('timeline');
+  timeline.replaceChildren();
+  for (const item of data.timeline || []) {
+    const row = document.createElement('li');
+    for (const [tag, value] of [['span', item.time], ['b', item.kind], ['span', item.message]]) {
+      const cell = document.createElement(tag);
+      cell.textContent = value || '';
+      row.append(cell);
+    }
+    timeline.append(row);
+  }
+  if (!timeline.childElementCount) {
+    const row = document.createElement('li');
+    row.textContent = 'Ready — verify connections, then explicitly start automation.';
+    timeline.append(row);
+  }
+}
+
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const response = await fetch('/api/status', { cache: 'no-store' });
+    if (!response.ok) throw new Error(`Status request failed (${response.status})`);
+    render(await response.json());
+  } catch (error) {
+    $('errors').textContent = String(error);
+    $('errors').className = 'value error';
+  } finally { refreshing = false; }
+}
+
+async function post(path, data = {}) {
+  const buttons = [$('start'), $('stop'), $('save'), $('verify')];
+  buttons.forEach((button) => { button.disabled = true; });
+  $('message').textContent = 'Working…';
+  try {
+    const response = await fetch(path, { method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
+    }, body: JSON.stringify(data) });
+    const result = await response.json();
+    $('message').textContent = result.error || result.warning || (result.ok ? 'Completed.' : 'Request completed.');
+    if (path === '/api/settings' && result.ok) dirty = false;
+    await refresh();
+  } catch (error) { $('message').textContent = String(error); }
+  finally { buttons.forEach((button) => { button.disabled = false; }); await refresh(); }
+}
+
+for (const id of ['planner_url', 'worker_session']) $(id).addEventListener('input', () => { dirty = true; });
+$('save').onclick = () => post('/api/settings', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
+$('verify').onclick = () => post('/api/verify', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
+$('start').onclick = () => post('/api/start');
+$('stop').onclick = () => post('/api/stop');
+(async () => {
+  try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; }
+  catch (error) { $('errors').textContent = String(error); }
+  await refresh();
+  setInterval(refresh, 1000);
+})();
 </script></body></html>

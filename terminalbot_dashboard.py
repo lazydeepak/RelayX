@@ -18,12 +18,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from terminalbot_runner import LiveAdapters, RelayRunner
+from terminalbot_runner import LiveAdapters, RelayRunner, _empty_state
 
 ROOT = Path(__file__).resolve().parent
 ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
 CHECKSUM = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz.sha256"
 DEFAULT_RUNTIME = Path.home() / ".local/state/terminalbot/standalone"
+DEFAULT_PORT = 5555
 DEFAULTS = {
     "planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/6ae4d33a-bee0-83ec-9308-7d48b781c915",
     "worker_session": "ses_e68a35de3ffep9JYScN5236MsG",
@@ -78,15 +79,11 @@ class App:
     def __init__(self, runtime=None, runner=None, adapters=None):
         self.runtime = Path(runtime or DEFAULT_RUNTIME).expanduser().resolve()
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
-        for name in ("connections", "logs"):
-            (self.runtime / name).mkdir(parents=True, exist_ok=True, mode=0o700)
         self.settings_path = self.runtime / "settings.json"
-        self.events = []
         self.lock = threading.RLock()
-        self.busy = False
+        self.operation_busy = False
         self.csrf = secrets.token_urlsafe(32)
         self.last_error = None
-        self.last_verification = None
         self._proc_runner = runner or subprocess.run
         self.adapter_dir = _prepare_runtime(self.runtime) if adapters is None else self.runtime / "adapters"
         self.adapters = adapters or LiveAdapters(self.adapter_dir, runner=self._proc_runner)
@@ -104,22 +101,57 @@ class App:
 
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
-        self.events.append(dict(row))
-        self.events = self.events[-30:]
 
     def timeline(self):
-        return list(reversed(self.events))
+        return self.relay.status()["activity"]
 
     def status(self):
         relay = self.relay.status()
+        pending = relay["pending"]
+        unresolved = relay["unresolved"]
+        phase = "unresolved" if unresolved else (relay.get("phase") or "stopped")
+        if phase == "unresolved":
+            extraction = "Delivery unresolved — held"
+        elif pending and pending.get("direction") == "planner_to_worker":
+            extraction = "Planner message extracted"
+        elif pending and pending.get("direction") == "worker_to_planner":
+            extraction = "Worker response extracted"
+        elif phase == "waiting_for_worker":
+            extraction = "Waiting for Worker completion"
+        elif phase == "waiting_for_planner_completion":
+            extraction = "Planner response is still generating"
+        elif phase == "waiting_for_planner":
+            extraction = "Waiting for a new completed Planner message"
+        elif phase == "planner_timeout":
+            extraction = "Planner response window expired"
+        else:
+            extraction = "Idle"
+        deadline = relay.get("planner_wait_deadline")
+        wait_remaining = max(0, int(deadline - time.time())) if deadline else None
+        turn = {
+            "phase": phase,
+            "expected_speaker": relay["expected_speaker"],
+            "pending_direction": pending.get("direction") if pending else None,
+            "pending_source_id": pending.get("source_id") if pending else None,
+            "pending_stage": pending.get("stage") if pending else None,
+            "last_planner_id": relay["last_planner_id"],
+            "last_worker_id": relay["last_worker_id"],
+            "last_confirmed_delivery": relay["last_confirmed_delivery"],
+            "last_confirmed_turn": relay["last_confirmed_turn"],
+            "planner_wait_seconds_remaining": wait_remaining,
+        }
         return {"status": relay["status"], "expected_turn": relay["expected_speaker"],
-                "pending": relay["pending"],
-                "unresolved": relay["unresolved"] if self.last_error else None,
+                "pending": pending, "phase": phase, "turn": turn,
+                "unresolved": unresolved,
+                "last_confirmed_delivery": relay["last_confirmed_delivery"],
                 "last_confirmed_turn": relay["last_confirmed_turn"],
                 "last_planner_id": relay["last_planner_id"], "last_worker_id": relay["last_worker_id"],
-                "extraction": "Waiting for new Planner assistant message" if relay["status"] == "running" else "Idle",
-                "delivery": "No pending delivery" if not relay["pending"] else relay["pending"]["stage"],
-                "error": self.last_error, "activity": relay["activity"], "timeline": self.timeline(),
+                "extraction": extraction,
+                "delivery": (unresolved.get("stage") or "Delivery unresolved — held") if unresolved else
+                    (pending["stage"] if pending else ("No pending delivery" if phase != "planner_timeout" else "Planner response timed out")),
+                # Errors and holds belong only to this process/session.
+                "error": self.last_error,
+                "timeline": relay["activity"],
                 "settings": self.settings, "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
     def save(self, data):
@@ -135,36 +167,41 @@ class App:
             except FileNotFoundError: pass
         self.settings = settings
         self.relay = self._make_relay()
-        self.last_verification = None; self.last_error = None
+        self.last_error = None
         self._record_event({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": "settings", "level": "info",
-                            "message": "Connection settings saved; prior connection state remains isolated"})
+                            "message": "Connection settings saved"})
         return dict(settings)
 
-    def verify(self):
+    def verify(self, data=None):
         try:
-            settings = validate_settings(self.settings)
+            if self.relay.status()["status"] != "stopped":
+                raise RuntimeError("Stop automation before verifying connections independently")
+            settings = validate_settings(data or self.settings)
             result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
             if result.get("ok") is not True: raise RuntimeError(result.get("error") or "Connection verification failed")
-            self.last_verification = {"settings": dict(settings), "at": time.time(), "result": result}
             self.last_error = None
-            self._record_event({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": "verify", "level": "info",
-                                "message": "Planner conversation and Worker session identities verified"})
+            self.relay._event("verify", "Planner conversation and Worker session identities verified")
             return {"ok": True, **result}
         except Exception as exc:
-            self.last_verification = None; self.last_error = str(exc)
-            self._record_event({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "kind": "verify", "level": "error", "message": str(exc)})
+            self.last_error = str(exc)
+            self.relay._event("verify", str(exc), "error")
             return {"ok": False, "error": str(exc)}
 
-    def mutate(self, action):
+    def mutate(self, action, data=None):
         with self.lock:
-            if self.busy: raise RuntimeError("Another controller operation is already in progress")
-            self.busy = True
+            if self.operation_busy: raise RuntimeError("Another dashboard operation is already in progress")
+            self.operation_busy = True
         try:
+            if action == "verify":
+                result = self.verify(data)
+                if not result.get("ok"):
+                    raise ValueError(result.get("error") or "Connection verification failed")
+                return result
             if action == "start":
-                if not self.last_verification or self.last_verification["settings"] != self.settings:
-                    raise ValueError("Verify the current Planner and Worker connections before starting")
-                if time.time() - self.last_verification["at"] > 300:
-                    raise ValueError("Connection verification expired; verify again before starting")
+                # A new run discards prior diagnostics and turn state before
+                # verification, including a verification failure.
+                self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
+                self.last_error = None
                 self.relay.start()
                 self.last_error = None
                 return {"ok": True, "status": "running", "warning": "Live ChatGPT/OpenCode messaging is enabled"}
@@ -177,7 +214,7 @@ class App:
             self.last_error = str(exc)
             raise
         finally:
-            with self.lock: self.busy = False
+            with self.lock: self.operation_busy = False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -205,22 +242,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get("Content-Length", "0")); data = json.loads(self.rfile.read(size) or b"{}")
             path = urlparse(self.path).path
-            if path == "/api/verify": result = self.app().verify()
-            elif path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
-            elif path in ("/api/start", "/api/stop"): result = self.app().mutate(path.rsplit("/", 1)[1])
+            if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
+            elif path in ("/api/start", "/api/stop", "/api/verify"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc)})
     def log_message(self, *args): pass
 
 
-def make_server(app):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler); server.app = app; return server
+def make_server(app, port=DEFAULT_PORT):
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler); server.app = app; return server
 
 
 def main():
-    parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=str(DEFAULT_RUNTIME)); parser.add_argument("--open", action="store_true")
-    args = parser.parse_args(); app = App(args.runtime); server = make_server(app)
+    parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=str(DEFAULT_RUNTIME)); parser.add_argument("--port", type=int, default=DEFAULT_PORT); parser.add_argument("--open", action="store_true")
+    args = parser.parse_args(); app = App(args.runtime); server = make_server(app, args.port)
     url = f"http://127.0.0.1:{server.server_port}/"; print(url, flush=True)
     if args.open: webbrowser.open(url)
     try: server.serve_forever()

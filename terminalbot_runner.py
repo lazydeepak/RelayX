@@ -1,8 +1,8 @@
-"""Small, single-pair Planner <-> OpenCode relay with fail-closed delivery state."""
+"""Small, single-pair Planner <-> OpenCode relay with disposable session state."""
 from __future__ import annotations
 
-import hashlib
 import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -12,42 +12,26 @@ import time
 from pathlib import Path
 
 
-def _atomic_json(path: Path, value):
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, temporary = tempfile.mkstemp(prefix=".state-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf8") as stream:
-            json.dump(value, stream, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
-    finally:
-        try: os.unlink(temporary)
-        except FileNotFoundError: pass
-
-
-def _connection_key(url, session):
-    return hashlib.sha256((url + "\0" + session).encode()).hexdigest()
-
-
 def _empty_state(url, session):
     return {
-        "schema": 1, "planner_url": url, "worker_session": session,
+        "planner_url": url, "worker_session": session,
         "last_planner_id": None, "last_worker_id": None,
         "expected_speaker": "planner", "pending": None,
         "last_confirmed_turn": None, "unresolved": None,
+        "phase": "stopped", "planner_wait_deadline": None,
         "updated_at": time.time(), "activity": [],
     }
 
 
 class LiveAdapters:
     """Real destinations. No call is made until the operator starts the relay."""
+    WORKER_EXPORT_CACHE_SECONDS = 3.0
+
     def __init__(self, adapter_dir, opencode_bin="opencode", runner=subprocess.run):
         self.adapter_dir = Path(adapter_dir)
         self.opencode_bin = opencode_bin
         self.runner = runner
+        self._worker_cache = {}
 
     @staticmethod
     def _json(result):
@@ -94,12 +78,26 @@ class LiveAdapters:
         if payload.get("id") != session:
             raise RuntimeError("OpenCode returned a different Worker session")
         return {"ok": True, "planner_conversation_id": planner_id,
-                "worker_session": payload["id"], "worker_project": (payload.get("location") or {}).get("directory")}
+                "worker_session": payload["id"]}
 
     def planner_latest(self, url):
         return self._extract(url)
 
-    def _worker_messages(self, session):
+    def _worker_session_info(self, session):
+        result = self.runner([self.opencode_bin, "api", "session.get", "--param", "sessionID=" + session],
+                             capture_output=True, text=True, timeout=15, env=os.environ.copy())
+        if result.returncode:
+            raise RuntimeError((result.stderr or result.stdout or "Worker session lookup failed")[-1000:])
+        payload = self._json(result).get("data", {})
+        if payload.get("id") != session:
+            raise RuntimeError("OpenCode returned a different Worker session")
+        return payload
+
+    def _worker_messages(self, session, updated=None):
+        cached = self._worker_cache.get(session)
+        if (updated is not None and cached and cached[0] == updated
+                and time.monotonic() - cached[2] < self.WORKER_EXPORT_CACHE_SECONDS):
+            return cached[1]
         fd, path = tempfile.mkstemp(prefix="terminalbot-export-", suffix=".json")
         try:
             with os.fdopen(fd, "w", encoding="utf8") as output:
@@ -110,10 +108,20 @@ class LiveAdapters:
                 raise RuntimeError((result.stderr or result.stdout or "Worker export failed")[-1000:])
             data = json.loads(Path(path).read_text(encoding="utf8"))
             messages = data.get("messages", [])
+            if updated is not None:
+                self._worker_cache[session] = (updated, messages, time.monotonic())
             return messages
         finally:
             try: os.unlink(path)
             except OSError: pass
+
+    def worker_destination_messages(self, session):
+        info = self._worker_session_info(session)
+        messages = self._worker_messages(session, (info.get("time") or {}).get("updated"))
+        return [{"id": (message.get("info") or {}).get("id", message.get("id")),
+                 "text": self._worker_text(message),
+                 "role": (message.get("info") or {}).get("role", message.get("type"))}
+                for message in messages]
 
     @staticmethod
     def _worker_text(msg):
@@ -125,9 +133,16 @@ class LiveAdapters:
                               if isinstance(p, dict) and p.get("type") == "text")
         return text or ""
 
-    def worker_latest(self, session):
-        messages = self._worker_messages(session)
-        if not messages or messages[-1].get("type") != "idle": return None
+    def worker_state(self, session):
+        payload = self._worker_session_info(session)
+        messages = self._worker_messages(session, (payload.get("time") or {}).get("updated"))
+        timing = payload.get("time") or {}
+        busy = bool(timing.get("busy") and timing.get("busy", 0) > timing.get("idle", 0))
+        latest = self._completed_worker_message(messages)
+        return {"busy": busy, "latest": None if busy else latest, "latest_completed": latest}
+
+    def _completed_worker_message(self, messages):
+        if not messages: return None
         for msg in reversed(messages):
             info = msg.get("info", {}) if isinstance(msg, dict) else {}
             role = info.get("role", msg.get("type"))
@@ -140,7 +155,7 @@ class LiveAdapters:
 
     def deliver_worker(self, session, text):
         result = self.runner([self.opencode_bin, "run", "--session", session, "--format", "json", text],
-                             capture_output=True, text=True, timeout=3600, env=os.environ.copy())
+                             capture_output=True, text=True, env=os.environ.copy())
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout or "Worker delivery outcome is uncertain")[-1500:])
         # A successful OpenCode run is the delivery boundary. Do not impose an
@@ -148,39 +163,66 @@ class LiveAdapters:
         # extract the completed assistant response there and relay it unchanged.
         return {"confirmed": True, "provenance": "opencode.run.completed"}
 
-    def deliver_planner(self, url, text):
-        # The submission adapter is implemented alongside the existing verified
-        # ChatGPT DOM extractor and returns exact post-submit message evidence.
-        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), url, text],
-                             capture_output=True, text=True, timeout=180, env=os.environ.copy())
+    def verify_delivery(self, url, require_complete=True):
+        """Read-only Planner snapshot. This method never touches the composer."""
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "verify", url],
+                             capture_output=True, text=True, timeout=75, env=os.environ.copy())
         payload = self._json(result)
-        if result.returncode or payload.get("confirmed") is not True:
-            raise RuntimeError(payload.get("reason") or "Planner delivery outcome is uncertain")
+        if result.returncode or payload.get("ok") is not True:
+            raise RuntimeError(payload.get("reason") or "Planner receipt verification failed")
+        from urllib.parse import urlparse
+        expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
+        if payload.get("conversation_id") != expected_id:
+            raise RuntimeError("Planner receipt snapshot belongs to a different conversation")
+        messages = payload.get("messages")
+        if not isinstance(messages, list) or (require_complete and any(not row.get("id") for row in messages)):
+            raise RuntimeError("Planner baseline has incomplete message identities")
+        return messages
+
+    @staticmethod
+    def match_planner_receipt(messages, expected_text, conversation_id, baseline_ids):
+        if not isinstance(baseline_ids, list):
+            raise RuntimeError("A Planner receipt baseline is required")
+        baseline = set(baseline_ids)
+        normalize = lambda value: value.replace("\r\n", "\n").replace("\r", "\n").replace("`", "").strip()
+        matches = [row for row in messages if row.get("id") and row["id"] not in baseline
+                   and normalize(expected_text) == normalize(row.get("text", ""))]
+        if len(matches) > 1:
+            raise RuntimeError("Planner contains multiple post-baseline matching messages; delivery is ambiguous")
+        if not matches:
+            return None
+        return {"confirmed": True, "conversation_id": conversation_id,
+                "destination_message_id": matches[0]["id"],
+                "provenance": "chatgpt_dom.user_message_bubble"}
+
+    def submit_message(self, url, text):
+        """Perform exactly one Planner submission; receipt checks are separate."""
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text],
+                             capture_output=True, text=True, timeout=45, env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or payload.get("submitted") is not True:
+            raise RuntimeError(payload.get("reason") or "Planner submission outcome is uncertain")
         return payload
 
 
 class RelayRunner:
-    def __init__(self, runtime, planner_url, worker_session, adapters, interval=2.0, on_event=None):
+    def __init__(self, runtime, planner_url, worker_session, adapters, interval=2.0,
+                 on_event=None, planner_wait_timeout=300.0, receipt_timeout=90.0):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
-        key = _connection_key(planner_url, worker_session)
-        self.state_path = self.runtime / "connections" / (key + ".json")
+        self.planner_wait_timeout = planner_wait_timeout
+        self.receipt_timeout = receipt_timeout
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
         self.running = False
         self._lock_fd = None
-        self.state = self._load()
-
-    def _load(self):
-        # Disk state is diagnostic only. It is never used as a startup gate or
-        # replay cursor: every process and every explicit Start begins fresh.
-        return _empty_state(self.planner_url, self.worker_session)
+        self.state = _empty_state(self.planner_url, self.worker_session)
 
     def _save(self):
+        """Touch session-local memory only; no relay state is written to disk."""
         self.state["updated_at"] = time.time()
-        _atomic_json(self.state_path, self.state)
 
     def _event(self, kind, message, level="info"):
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
@@ -196,6 +238,9 @@ class RelayRunner:
     def start(self):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
+            # Clear every piece of prior session presentation/state before any
+            # new observations. Nothing from the preceding run is resumable.
+            self.state = _empty_state(self.planner_url, self.worker_session)
             lock_path = self.runtime / "automation.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -204,22 +249,46 @@ class RelayRunner:
             except BlockingIOError:
                 os.close(self._lock_fd); self._lock_fd = None
                 raise RuntimeError("Another TerminalBot automation loop already owns this runtime")
-            # Every explicit Start begins a fresh observation window. Prior pending
-            # work is not retried; current identities become baseline so historical
-            # messages are not replayed.
             try:
+                # Start is always a new, disposable communication session. Observe
+                # both destinations before admission and never consume preexisting messages.
+                self.adapters.verify(self.planner_url, self.worker_session)
                 planner = self.adapters.planner_latest(self.planner_url)
-                worker = self.adapters.worker_latest(self.worker_session)
-                self.state["last_planner_id"] = planner.get("id") if planner else None
-                self.state["last_worker_id"] = worker.get("id") if worker else None
-                self.state["expected_speaker"] = "planner"
-                self.state["pending"] = None
-                self.state["unresolved"] = None
-                self.state["last_confirmed_turn"] = None
-                self._save()
+                worker_state = self.adapters.worker_state(self.worker_session)
+                worker_busy = bool(worker_state.get("busy"))
+                planner_active = bool(planner and planner.get("role") == "assistant"
+                                      and not planner.get("completed"))
+                if worker_busy and planner_active:
+                    raise RuntimeError("Planner and Worker are both active; refusing to guess turn order")
+                self.state = _empty_state(self.planner_url, self.worker_session)
+                latest_worker = worker_state.get("latest_completed")
+                if worker_busy:
+                    # Continue an already-running Worker turn after its completion.
+                    self.state["expected_speaker"] = "worker"
+                    self.state["phase"] = "waiting_for_worker"
+                    self.state["last_planner_id"] = planner.get("id") if planner else None
+                    self.state["last_worker_id"] = latest_worker.get("id") if latest_worker else None
+                    self.state["worker_response_baseline_id"] = latest_worker.get("id") if latest_worker else None
+                elif planner_active:
+                    # The latest Planner assistant turn is still generating. Use
+                    # the preceding turn as watermark so this one is consumed once complete.
+                    latest_id = planner.get("id")
+                    turns = planner.get("all_turns") or []
+                    previous = next((turn.get("id") for turn in reversed(turns)
+                                     if turn.get("id") and turn.get("id") != latest_id), None)
+                    self.state["last_planner_id"] = previous
+                    self.state["last_worker_id"] = latest_worker.get("id") if latest_worker else None
+                    self.state["phase"] = "waiting_for_planner_completion"
+                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                else:
+                    # Idle/ambiguous non-active snapshots use Planner as default.
+                    self.state["last_planner_id"] = planner.get("id") if planner else None
+                    self.state["last_worker_id"] = latest_worker.get("id") if latest_worker else None
+                    self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                 self.stop_event.clear()
                 self.running = True
-                self._event("start", "Fresh start: current Planner and Worker messages are baselines; prior work will not be replayed")
+                self._event("start", "New session started; Planner and Worker baselines established")
                 self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
                 self.thread.start()
             except Exception:
@@ -259,56 +328,251 @@ class RelayRunner:
                         if self.state.get("pending"):
                             self.state["unresolved"] = {**self.state["pending"], "reason": str(exc)}
                             self.state["pending"] = None
+                            self.state["phase"] = "unresolved"
                         self._event("error", str(exc), "error")
+                    break
+                if self.state.get("phase") == "planner_timeout":
                     break
                 self.stop_event.wait(self.interval)
         finally:
             with self.lock:
+                if (self.stop_event.is_set() and not self.state.get("pending")
+                        and not self.state.get("unresolved") and self.state.get("phase") != "planner_timeout"):
+                    self.state["phase"] = "stopped"
+                    self._save()
                 self.running = False
                 self._release_runtime_lock()
 
     def _planner_turn(self):
         msg = self.adapters.planner_latest(self.planner_url)
-        if not msg or not msg.get("completed") or msg.get("role") != "assistant" or not msg.get("id") or not msg.get("text"):
+        if msg and msg.get("role") == "assistant" and not msg.get("completed"):
+            self._wait_for_planner("waiting_for_planner_completion")
             return
-        if msg["id"] == self.state.get("last_planner_id"): return
-        pending = {"direction": "planner_to_worker", "source_id": msg["id"], "stage": "submitting", "text": msg["text"]}
-        with self.lock:
-            self.state["pending"] = pending; self._save()
+        if not msg or msg.get("role") != "assistant" or not msg.get("id") or not msg.get("text"):
+            self._wait_for_planner("waiting_for_planner")
+            return
+        if msg["id"] == self.state.get("last_planner_id"):
+            self._wait_for_planner("waiting_for_planner")
+            return
+        operation = self._new_operation("planner_to_worker", msg["id"], msg["text"])
+        self._begin_operation(operation)
+        worker_before = self.adapters.worker_state(self.worker_session).get("latest_completed")
+        operation["worker_response_baseline_id"] = worker_before.get("id") if worker_before else self.state.get("last_worker_id")
+        operation["destination_baseline_ids"] = self._worker_destination_ids()
+        operation["stage"] = "prepared"
+        self._set_operation(operation, "delivering_to_worker")
         self._event("extract", "New completed Planner assistant message extracted")
-        receipt = self.adapters.deliver_worker(self.worker_session, msg["text"])
-        if receipt.get("confirmed") is not True: raise RuntimeError("Worker acceptance was not confirmed")
-        with self.lock:
-            self.state["last_planner_id"] = msg["id"]
-            self.state["pending"]["stage"] = "awaiting_worker"
-            self.state["pending"]["worker_receipt"] = receipt
-            self.state["expected_speaker"] = "worker"
-            self._event("delivery", "Planner → Worker delivery confirmed")
+        self._submit_and_confirm_worker(operation)
+
+    def _wait_for_planner(self, phase):
+        now = time.time()
+        deadline = self.state.get("planner_wait_deadline")
+        changed = self.state.get("phase") != phase
+        if deadline is None:
+            deadline = now + self.planner_wait_timeout
+            self.state["planner_wait_deadline"] = deadline
+            changed = True
+        if now >= deadline:
+            self.state["phase"] = "planner_timeout"
+            self._event("timeout", "No new completed Planner message within the five-minute response window", "warning")
+            return
+        self.state["phase"] = phase
+        if changed:
+            self._save()
 
     def _worker_turn(self):
-        msg = self.adapters.worker_latest(self.worker_session)
-        if not msg or not msg.get("completed") or msg.get("role") != "assistant" or not msg.get("id") or not msg.get("text"):
+        worker_state = self.adapters.worker_state(self.worker_session)
+        msg = worker_state.get("latest")
+        if worker_state.get("busy") or not msg:
+            with self.lock:
+                if self.state.get("phase") != "waiting_for_worker":
+                    self.state["phase"] = "waiting_for_worker"
+                    self._save()
             return
-        if msg["id"] == self.state.get("last_worker_id"): return
-        pending = {"direction": "worker_to_planner", "source_id": msg["id"], "stage": "submitting", "text": msg["text"]}
-        with self.lock:
-            self.state["pending"] = pending; self._save()
+        if not msg.get("completed") or msg.get("role") != "assistant" or not msg.get("id") or not msg.get("text"):
+            return
+        if msg["id"] in (self.state.get("last_worker_id"), self.state.get("worker_response_baseline_id")): return
+        operation = self._new_operation("worker_to_planner", msg["id"], msg["text"])
+        self._begin_operation(operation)
+        baseline = self.adapters.verify_delivery(self.planner_url, require_complete=True)
+        operation["destination_baseline_ids"] = self._stable_ids(baseline)
+        operation["stage"] = "prepared"
+        self._set_operation(operation, "delivering_to_planner")
         self._event("extract", "Completed Worker response extracted")
-        receipt = self.adapters.deliver_planner(self.planner_url, msg["text"])
-        if receipt.get("confirmed") is not True: raise RuntimeError("Planner acceptance was not confirmed")
+        self._submit_and_confirm_planner(operation)
+
+    @staticmethod
+    def _payload_fingerprint(text):
+        payload = text.encode("utf8")
+        return hashlib.sha256(payload).hexdigest(), len(payload)
+
+    def _new_operation(self, direction, source_id, text):
+        digest, length = self._payload_fingerprint(text)
+        identity = hashlib.sha256(f"{direction}\0{source_id}\0{digest}\0{length}".encode()).hexdigest()
+        return {"operation_id": identity, "direction": direction, "source_id": source_id,
+                "payload_sha256": digest, "payload_bytes": length, "text": text,
+                "stage": "preparing", "destination_baseline_ids": None,
+                "submission_attempted": False}
+
+    @staticmethod
+    def _stable_ids(messages):
+        return sorted({row["id"] for row in messages if isinstance(row, dict) and row.get("id")})
+
+    def _worker_destination_ids(self):
+        messages = self.adapters.worker_destination_messages(self.worker_session)
+        return self._stable_ids(messages)
+
+    def _begin_operation(self, operation):
         with self.lock:
-            self.state["last_worker_id"] = msg["id"]
-            self.state["last_confirmed_turn"] = {"planner_id": self.state.get("last_planner_id"),
-                                                  "worker_id": msg["id"], "planner_receipt": receipt}
+            self.state["pending"] = operation
+            self.state["unresolved"] = None
+            self.state["phase"] = "extracting"
+            self.state["planner_wait_deadline"] = None
+            self._save()
+
+    def _set_operation(self, operation, phase):
+        with self.lock:
+            self.state["pending"] = operation
+            self.state["phase"] = phase
+            self._save()
+
+    @staticmethod
+    def _same_payload(expected, observed):
+        normalize = lambda value: value.replace("\r\n", "\n").replace("\r", "\n").replace("`", "").strip()
+        expected = normalize(expected)
+        observed = normalize(observed)
+        if observed == expected:
+            return True
+        # `opencode run ... <prompt>` serializes its submitted prompt into the
+        # session export with one pair of enclosing double quotes. Treat that
+        # transport envelope as representation, not as part of the payload.
+        return len(observed) >= 2 and observed[0] == observed[-1] == '"' \
+            and normalize(observed[1:-1]) == expected
+
+    def _planner_receipt(self, operation):
+        messages = self.adapters.verify_delivery(self.planner_url, require_complete=False)
+        baseline_ids = operation.get("destination_baseline_ids")
+        if not isinstance(baseline_ids, list):
+            raise RuntimeError("Planner receipt baseline is missing for this session")
+        return self.adapters.match_planner_receipt(messages, operation["text"],
+            self._planner_conversation_id(), baseline_ids)
+
+    def _planner_conversation_id(self):
+        from urllib.parse import urlparse
+        return urlparse(self.planner_url).path.rstrip("/").split("/")[-1]
+
+    def _worker_receipt(self, operation):
+        messages = self.adapters.worker_destination_messages(self.worker_session)
+        baseline_ids = operation.get("destination_baseline_ids")
+        if not isinstance(baseline_ids, list):
+            raise RuntimeError("Worker receipt baseline is missing for this session")
+        baseline = set(baseline_ids)
+        matches = [row for row in messages if row.get("role") == "user" and row.get("id")
+                   and row["id"] not in baseline and self._same_payload(operation["text"], row.get("text", ""))]
+        if len(matches) > 1:
+            raise RuntimeError("Multiple post-baseline Worker receipts match; delivery is unresolved")
+        if not matches:
+            return None
+        return {"confirmed": True, "session_id": self.worker_session,
+                "destination_message_id": matches[0]["id"],
+                "provenance": "opencode.session.export.user_message",
+                "payload_sha256": operation["payload_sha256"],
+                "payload_bytes": operation["payload_bytes"]}
+
+    def _submit_and_confirm_planner(self, operation):
+        operation["stage"] = "prepared"
+        self._set_operation(operation, "verifying")
+        receipt = self._planner_receipt(operation)
+        if receipt is None:
+            if self.stop_event.is_set():
+                return
+            operation["submission_attempted"] = True
+            operation["stage"] = "submitting"
+            self._set_operation(operation, "submitting")
+            self.adapters.submit_message(self.planner_url, operation["text"])
+            operation["stage"] = "verifying"
+            self._set_operation(operation, "verifying")
+            receipt = self._wait_for_planner_receipt(operation)
+        self.confirm_delivery(operation, receipt)
+
+    def _wait_for_planner_receipt(self, operation):
+        deadline = time.monotonic() + self.receipt_timeout
+        while True:
+            receipt = self._planner_receipt(operation)
+            if receipt: return receipt
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Planner submission outcome is uncertain; unique receipt not observed")
+            if self.stop_event.wait(min(self.interval, max(0, deadline - time.monotonic()))):
+                raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
+
+    def _submit_and_confirm_worker(self, operation):
+        if self.stop_event.is_set():
+            return
+        operation["submission_attempted"] = True
+        operation["stage"] = "submitting"
+        self._set_operation(operation, "submitting")
+        self.adapters.deliver_worker(self.worker_session, operation["text"])
+        operation["stage"] = "verifying"
+        self._set_operation(operation, "verifying")
+        deadline = time.monotonic() + self.receipt_timeout
+        while True:
+            receipt = self._worker_receipt(operation)
+            if receipt:
+                self.confirm_delivery(operation, receipt)
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Worker completed without a unique destination receipt; delivery is unresolved")
+            if self.stop_event.wait(min(self.interval, max(0, deadline - time.monotonic()))):
+                raise RuntimeError("Stopped while Worker delivery receipt was unconfirmed")
+
+    def _submit_prepared_operation(self, operation):
+        if operation["direction"] == "worker_to_planner":
+            return self._submit_and_confirm_planner(operation)
+        return self._submit_and_confirm_worker(operation)
+
+    def confirm_delivery(self, operation, receipt):
+        """Commit one uniquely verified receipt and advance this session's turn."""
+        if not receipt or receipt.get("confirmed") is not True or not receipt.get("destination_message_id"):
+            raise RuntimeError("A stable destination receipt is required to commit delivery")
+        with self.lock:
+            if self.state.get("last_confirmed_operation_id") == operation["operation_id"]:
+                return
+            active = self.state.get("pending") or self.state.get("unresolved")
+            if not active or active.get("operation_id") != operation["operation_id"]:
+                raise RuntimeError("Operation identity changed before receipt commit")
+            record = {"operation_id": operation["operation_id"], "direction": operation["direction"],
+                      "source_id": operation["source_id"], "payload_sha256": operation["payload_sha256"],
+                      "payload_bytes": operation["payload_bytes"], "receipt": receipt,
+                      "confirmed_at": time.time()}
+            self.state["last_confirmed_operation_id"] = operation["operation_id"]
+            self.state["last_confirmed_delivery"] = record
+            if operation["direction"] == "planner_to_worker":
+                self.state["last_planner_id"] = operation["source_id"]
+                self.state["worker_response_baseline_id"] = operation.get("worker_response_baseline_id")
+                self.state["expected_speaker"] = "worker"
+                self.state["phase"] = "waiting_for_worker"
+                self.state["planner_wait_deadline"] = None
+            else:
+                self.state["last_worker_id"] = operation["source_id"]
+                self.state["last_confirmed_turn"] = {"planner_id": self.state.get("last_planner_id"),
+                    "worker_id": operation["source_id"], "planner_receipt": receipt,
+                    "operation_id": operation["operation_id"]}
+                self.state["expected_speaker"] = "planner"
+                self.state["phase"] = "waiting_for_planner"
+                self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
             self.state["pending"] = None
-            self.state["expected_speaker"] = "planner"
-            self._event("delivery", "Worker → Planner delivery confirmed; turn advanced")
+            self.state["unresolved"] = None
+            self._event("delivery", "Planner → Worker delivery confirmed" if operation["direction"] == "planner_to_worker"
+                        else "Worker → Planner delivery confirmed; turn advanced")
 
     def status(self):
         with self.lock:
             return {"status": "running" if self.running else "stopped",
                     "expected_speaker": self.state.get("expected_speaker"),
+                    "phase": self.state.get("phase"),
+                    "planner_wait_deadline": self.state.get("planner_wait_deadline"),
                     "pending": self.state.get("pending"), "unresolved": self.state.get("unresolved"),
+                    "last_confirmed_delivery": self.state.get("last_confirmed_delivery"),
                     "last_confirmed_turn": self.state.get("last_confirmed_turn"),
                     "last_planner_id": self.state.get("last_planner_id"),
                     "last_worker_id": self.state.get("last_worker_id"),

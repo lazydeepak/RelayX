@@ -9,25 +9,25 @@ cd /Users/lazydeepak/dev/TerminalBot
 npm run dev
 ```
 
-The dashboard binds to `127.0.0.1` on an automatically allocated port and prints its URL. It never starts automation automatically. Runtime files, extracted adapters, its pinned Playwright dependency, connection-scoped state, and logs are stored under `~/.local/state/terminalbot/standalone` (or `--runtime PATH`). Existing Relay Beacon state and release archives are left untouched.
+The dashboard binds to `127.0.0.1:5555` by default and prints its URL. Override the port with `--port`; if the selected port is busy, startup reports the bind error rather than silently choosing another port. It never starts automation automatically. Only Planner URL and Worker session ID are saved as configuration under `~/.local/state/terminalbot/standalone` (or `--runtime PATH`); adapter dependencies are runtime support, while logs and relay state are memory-only. Existing Relay Beacon data and release archives are left untouched.
 
 ## Use
 
-The dashboard exposes only a Planner conversation URL and OpenCode Worker session ID. **Verify Connection** checks the exact Planner conversation and Worker session. **Start Automation** requires current verification and an explicit browser confirmation because it enables real messaging. **Graceful Stop** waits for the in-flight adapter call; uncertain sends remain held.
+The dashboard exposes a Planner conversation URL, Worker session ID, Save, Verify, Start and Stop. Verify checks the current form values without starting automation; Start independently verifies both configured destinations before beginning. Stop stops scheduling new turns and preserves an in-flight operation if its provider call has not returned.
 
-At startup, the runner records fresh message baselines and never replays historical messages. It forwards only new completed Planner assistant turns, treats a successful `opencode run` as Worker delivery completion, waits for a completed Worker assistant response, then submits that response unchanged to the exact Planner conversation and verifies the unique post-submit user message. It does not inspect or judge the Worker response. Planner user turns, streaming turns, and duplicate identities are not forwarded.
+On Start, the runner records fresh message baselines. If exactly one side is already active, it waits for that side to complete and relays its message; if both sides are idle, Planner is the default next speaker. If both are active, Start refuses to guess turn order. Worker execution has no arbitrary timeout. Planner inactivity has a five-minute deadline for that run.
 
-State is isolated by the Planner URL + Worker session identity. Every explicit Start captures a fresh baseline from the current latest messages and clears any prior pending marker without replaying it. An ambiguous delivery is held for the current run; after Stop/restart, old messages are baseline only and the relay waits for a new Planner assistant turn. Activity history is informational and starts fresh with each dashboard process; it never gates startup. Switching connections is allowed only while stopped and never transfers pending state between Workers. This small runner intentionally provides no authority migration or automatic recovery framework.
+Each Start creates a fresh in-memory session, clears previous activity/errors/holds/turn state, and baselines the current Planner and Worker messages. Existing messages are never replayed. During that run, source IDs and destination baselines prevent duplicate delivery; Planner submission remains a separate one-shot step followed by read-only receipt verification. Stop ends the run. A timeout or uncertain delivery can be held only in that active run; restarting discards it and establishes fresh baselines. No delivery journal, persistent hold, historical reconciliation, or cross-run recovery is used. Only one runner may own the transient process lock at a time.
 
 ## Safety and development checks
 
 - The runner and dashboard are independent of Relay Beacon, either Bot checkout, Tailscale, Electron, and mobile hosts.
-- `send_chatgpt.js` uses the pinned DOM adapter and verifies exact conversation identity, dedicated browser ownership, and a unique post-submit destination message.
-- Worker acceptance is verified against a complete OpenCode session export after the pre-submit boundary.
+- `send_chatgpt.js verify` is read-only; `send_chatgpt.js submit` clicks once and does not attempt receipt reconciliation.
+- Worker delivery and completion are identified from the selected OpenCode session export; `opencode run` has no fixed timeout.
 - No real provider messaging is performed by automated tests.
 
 ```sh
 python3 -m unittest discover -v
 python3 -m py_compile dashboard.py terminalbot_dashboard.py terminalbot_runner.py test_dashboard.py test_terminalbot_runner.py
-node --check --input-type=module < send_chatgpt.js
+node --check send_chatgpt.js
 ```
