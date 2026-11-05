@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fcntl
+import difflib
 import hashlib
 import json
 import os
@@ -185,9 +186,12 @@ class LiveAdapters:
         """Refresh the Planner page, then take a read-only receipt snapshot."""
         return self._planner_snapshot(url, "verify-refresh", False)
 
-    def planner_readiness(self, url):
+    def planner_readiness(self, url, expected_text=None):
         """Read Planner generation/composer readiness without changing the page."""
-        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "readiness", url],
+        command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "readiness", url]
+        if expected_text is not None:
+            command.append(expected_text)
+        result = self.runner(command,
                              capture_output=True, text=True, timeout=30, env=os.environ.copy())
         payload = self._json(result)
         if result.returncode or payload.get("ok") is not True:
@@ -219,15 +223,43 @@ class LiveAdapters:
             raise RuntimeError("A Planner receipt baseline is required")
         baseline = set(baseline_ids)
         normalize = lambda value: value.replace("\r\n", "\n").replace("\r", "\n").replace("`", "").strip()
-        matches = [row for row in messages if row.get("id") and row["id"] not in baseline
-                   and normalize(expected_text) == normalize(row.get("text", ""))]
+        candidates = [row for row in messages if row.get("id") and row["id"] not in baseline]
+        expected = normalize(expected_text)
+        matches = [row for row in candidates if expected == normalize(row.get("text", ""))]
         if len(matches) > 1:
             raise RuntimeError("Planner contains multiple post-baseline matching messages; delivery is ambiguous")
+        match_method = "exact_normalized_text"
+        similarity = 1.0
         if not matches:
-            return None
+            # ChatGPT renders some Markdown punctuation away in the user
+            # message DOM. Permit only a near-identical *whole message* with
+            # a close length and a unique post-baseline candidate. Short
+            # messages retain exact matching to avoid weak fuzzy evidence.
+            expected_compact = " ".join(expected.split())
+            if len(expected_compact) < 512:
+                return None
+            fuzzy = []
+            for row in candidates:
+                observed = " ".join(normalize(row.get("text", "")).split())
+                if not observed:
+                    continue
+                length_ratio = min(len(expected_compact), len(observed)) / max(len(expected_compact), len(observed))
+                if length_ratio < 0.97:
+                    continue
+                score = difflib.SequenceMatcher(None, expected_compact, observed, autojunk=False).ratio()
+                if score >= 0.98:
+                    fuzzy.append((row, score))
+            if len(fuzzy) > 1:
+                raise RuntimeError("Planner contains multiple near-identical post-baseline messages; delivery is ambiguous")
+            if not fuzzy:
+                return None
+            matches = [fuzzy[0][0]]
+            similarity = fuzzy[0][1]
+            match_method = "unique_near_identical_full_text"
         return {"confirmed": True, "conversation_id": conversation_id,
                 "destination_message_id": matches[0]["id"],
-                "provenance": "chatgpt_dom.user_message_bubble"}
+                "provenance": "chatgpt_dom.user_message_bubble",
+                "match_method": match_method, "text_similarity": round(similarity, 5)}
 
     def submit_message(self, url, text):
         """Attempt one Planner submission after a final busy/composer guard."""
@@ -457,10 +489,10 @@ class RelayRunner:
         self._event("extract", "Completed Worker response extracted; queued until Planner is ready")
         self._submit_and_confirm_planner(operation)
 
-    def _planner_readiness(self):
+    def _planner_readiness(self, expected_text=None):
         check = getattr(self.adapters, "planner_readiness", None)
         if check:
-            return check(self.planner_url)
+            return check(self.planner_url, expected_text)
         # Compatibility path for injected/test adapters. Production adapters
         # inspect generation and the exact conversation composer in the DOM.
         msg = self.adapters.planner_latest(self.planner_url)
@@ -553,7 +585,7 @@ class RelayRunner:
         deadline = time.monotonic() + self.planner_ready_timeout
         last_wait_phase = None
         while not self.stop_event.is_set():
-            readiness = self._planner_readiness()
+            readiness = self._planner_readiness(operation["text"])
             if readiness.get("ready") is True:
                 # Capture the baseline only after Planner is ready, so manual
                 # Planner activity during the wait cannot look like our receipt.
@@ -602,6 +634,9 @@ class RelayRunner:
                     message = ("Planner is generating; Worker report queued and not sent"
                                if phase == "waiting_for_planner_completion"
                                else "Waiting for Planner composer readiness; Worker report not sent")
+                    reason = readiness.get("reason")
+                    if reason:
+                        message += f" ({reason})"
                     self._event("wait", message, "info")
             last_wait_phase = phase
             remaining = deadline - time.monotonic()

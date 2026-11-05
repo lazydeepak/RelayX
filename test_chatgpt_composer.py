@@ -39,5 +39,15 @@ for (const count of [0,2]) {
 console.log('missing/ambiguous guarded');'''
         self.assertIn("missing/ambiguous guarded", self.run_node(script))
 
+    def test_full_payload_comparison_ignores_dom_whitespace_layout_only(self):
+        script = r'''import assert from 'node:assert/strict';
+import {normalizePlannerText} from './chatgpt_composer.mjs';
+const report='Paragraph one.\n\n**Verification:** checks passed.\nLast line.';
+const rendered='Paragraph one.\n\n\n**Verification:**   checks passed.\nLast line.\n';
+assert.equal(normalizePlannerText(rendered),normalizePlannerText(report));
+assert.notEqual(normalizePlannerText(rendered.replace('checks passed','checks failed')),normalizePlannerText(report));
+'''
+        self.run_node(script)
+
 
 if __name__ == "__main__": unittest.main()

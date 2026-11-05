@@ -22,7 +22,7 @@ Each Start creates a fresh in-memory session, clears previous activity/errors/ho
 ## Safety and development checks
 
 - The runner and dashboard are independent of Relay Beacon, either Bot checkout, Tailscale, Electron, and mobile hosts.
-- `send_chatgpt.js verify` is read-only; `send_chatgpt.js verify-refresh` refreshes the same conversation and reads it again; `send_chatgpt.js submit` clicks once and does not attempt receipt reconciliation. Planner receipt checks poll every five seconds for up to ten minutes, refresh the page, then poll for a second ten-minute window. Submission is never repeated.
+- `send_chatgpt.js verify` is read-only; `send_chatgpt.js verify-refresh` refreshes the same conversation and reads it again; `send_chatgpt.js submit` clicks once and does not attempt receipt reconciliation. Planner receipt checks poll every five seconds for up to ten minutes, refresh the page, then poll for a second ten-minute window. They prefer an exact normalized match, with a unique near-identical full-message fallback (minimum 512 characters, 98% similarity, at least 97% length ratio) to tolerate rendered Markdown differences. Multiple candidates or material differences remain unresolved. Submission is never repeated.
 - Worker delivery and completion are identified from the selected OpenCode session export; `opencode run` has no fixed timeout.
 - No real provider messaging is performed by automated tests.
 

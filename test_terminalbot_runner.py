@@ -287,6 +287,21 @@ class RelayRunnerTests(unittest.TestCase):
             LiveAdapters.match_planner_receipt(messages[1:] + [{"id": "newer", "text": "Same payload"}],
                                                "Same `payload`", "planner", [])
 
+    def test_production_receipt_matcher_accepts_one_near_identical_long_rendered_message(self):
+        expected = "## Verification\n\n" + ("A long complete Planner report with detailed findings. " * 18)
+        rendered = "Verification\n\n" + ("A long complete Planner report with detailed findings. " * 18)
+        receipt = LiveAdapters.match_planner_receipt(
+            [{"id": "new-rendered", "text": rendered}], expected, "planner", [])
+        self.assertEqual(receipt["destination_message_id"], "new-rendered")
+        self.assertEqual(receipt["match_method"], "unique_near_identical_full_text")
+        self.assertGreaterEqual(receipt["text_similarity"], 0.98)
+
+    def test_production_receipt_matcher_keeps_materially_different_long_messages_unconfirmed(self):
+        expected = "A long complete Planner report with detailed findings. " * 18
+        different = "A different long Planner report with different findings. " * 18
+        self.assertIsNone(LiveAdapters.match_planner_receipt(
+            [{"id": "new-different", "text": different}], expected, "planner", []))
+
     def test_confirm_receipt_state_is_discarded_on_new_session(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
@@ -370,7 +385,7 @@ class RelayRunnerTests(unittest.TestCase):
             def __init__(self):
                 super().__init__()
                 self.readiness_checks = 0
-            def planner_readiness(self, url):
+            def planner_readiness(self, url, expected_text=None):
                 self.readiness_checks += 1
                 busy = self.readiness_checks < 3
                 return {"ready": not busy, "busy": busy,

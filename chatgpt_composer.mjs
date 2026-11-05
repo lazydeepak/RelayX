@@ -10,6 +10,12 @@ export function plannerComposerSelector(conversationId) {
   return `${plannerComposerFormSelector(conversationId)} [contenteditable="true"][role="textbox"]`;
 }
 
+/** Compare the complete payload while ignoring whitespace-only DOM layout differences. */
+export function normalizePlannerText(value) {
+  return String(value || '').normalize('NFC').replace(/\u00a0/g, ' ')
+    .replace(/\r\n?/g, '\n').replace(/\s+/g, ' ').trim();
+}
+
 export async function resolvePlannerComposer(page, conversationId) {
   const selector = plannerComposerSelector(conversationId);
   const composer = page.locator(selector);

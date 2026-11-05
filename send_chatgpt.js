@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { fillPlannerComposer, plannerComposerFormSelector, plannerComposerSelector } from './chatgpt_composer.mjs';
+import { fillPlannerComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -37,9 +37,10 @@ try {
     const messages = await readUserMessages(page);
     out({ ok: true, conversation_id: expectedId, messages });
   } else if (operation === 'readiness') {
-    out({ ok: true, conversation_id: expectedId, ...await plannerReadiness(page, expectedId) });
+    out({ ok: true, conversation_id: expectedId,
+      ...await plannerReadiness(page, expectedId, { allowDraft: Boolean(text), expectedText: text }) });
   } else {
-    const readiness = await plannerReadiness(page, expectedId);
+    const readiness = await plannerReadiness(page, expectedId, { allowDraft: true, expectedText: text });
     if (!readiness.ready) {
       out({ ok: false, not_ready: true, submitted: false, submission_attempted: false,
         reason: readiness.reason, ...readiness }, 1);
@@ -93,23 +94,24 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
     editable = visible && await composer.isEditable();
     if (visible) composerText = await composer.evaluate((el) => el.innerText || el.textContent || '');
   }
-  const normalize = (value) => String(value || '').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').trim();
-  const draftMatches = allowDraft ? normalize(composerText) === normalize(expectedText) : !normalize(composerText);
+  const hasDraft = Boolean(normalizePlannerText(composerText));
+  const composerMatchesExpected = allowDraft && normalizePlannerText(composerText) === normalizePlannerText(expectedText);
+  const draftMatches = !hasDraft || composerMatchesExpected;
   const busy = Boolean(snapshot.streaming || !snapshot.latest_message_is_assistant);
   const ready = !busy && count === 1 && visible && editable && draftMatches;
   let reason = '';
   if (snapshot.streaming) reason = 'Planner is generating a response';
   else if (!snapshot.latest_message_is_assistant) reason = 'Planner has a user query awaiting a response';
   else if (count !== 1 || !visible || !editable) reason = 'Planner composer is not visible and editable';
-  else if (!draftMatches) reason = allowDraft ? 'Planner composer changed before send' : 'Planner composer contains an unsent draft';
+  else if (!draftMatches) reason = 'Planner composer contains a different unsent draft';
   return { ready, busy, streaming: Boolean(snapshot.streaming), latest_message_is_assistant: Boolean(snapshot.latest_message_is_assistant),
-    composer_count: count, composer_visible: visible, composer_editable: editable, reason };
+    composer_count: count, composer_visible: visible, composer_editable: editable,
+    composer_has_draft: hasDraft, composer_matches_expected: composerMatchesExpected, reason };
 }
 
 async function clearComposerIfUnchanged(composer, text) {
   const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
-  const normalize = (value) => String(value || '').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').trim();
-  if (current !== null && normalize(current) === normalize(text)) await composer.fill('');
+  if (current !== null && normalizePlannerText(current) === normalizePlannerText(text)) await composer.fill('');
 }
 
 async function readUserMessages(page) {
