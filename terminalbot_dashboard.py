@@ -149,6 +149,9 @@ class App:
         phase = "unresolved" if unresolved else (relay.get("phase") or "stopped")
         if phase == "unresolved":
             extraction = "Delivery unresolved — held"
+        elif pending and pending.get("direction") == "worker_to_planner" and pending.get("stage") in (
+                "waiting_for_planner_ready", "planner_ready_timeout", "planner_readiness_error"):
+            extraction = "Worker report queued; Planner delivery was not attempted"
         elif pending and pending.get("direction") == "planner_to_worker":
             extraction = "Planner message extracted"
         elif pending and pending.get("direction") == "worker_to_planner":
@@ -277,6 +280,25 @@ class App:
                 if not result.get("ok"):
                     raise ValueError(result.get("error") or "Connection verification failed")
                 return result
+            if action == "refresh":
+                relay_status = self.relay.status()
+                if relay_status["status"] != "stopped":
+                    raise RuntimeError("Stop automation before refreshing Planner or clearing session state")
+                cleared = bool(relay_status.get("pending") or relay_status.get("unresolved"))
+                # This explicit operator action abandons the disposable run,
+                # including ambiguous holds; Start will establish fresh
+                # baselines and verify both destinations before execution.
+                self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
+                self.last_error = None
+                try:
+                    self.adapters.refresh_planner(self.settings["planner_url"])
+                except Exception as exc:
+                    self.last_error = str(exc)
+                    self.relay._event("refresh", f"Session state cleared; Planner refresh failed: {exc}", "error")
+                    raise
+                self.relay._event("refresh", "Planner page refreshed; pending and unresolved session state cleared")
+                return {"ok": True, "status": "stopped", "planner_refreshed": True,
+                        "session_state_cleared": True, "previous_hold_cleared": cleared}
             if action == "start":
                 # A new run discards prior diagnostics and turn state before
                 # verification, including a verification failure.
@@ -329,7 +351,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/pairs/save": result = self.app().save_pair(data)
             elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
-            elif path in ("/api/start", "/api/stop", "/api/verify"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/verify", "/api/refresh"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

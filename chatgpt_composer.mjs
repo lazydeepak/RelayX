@@ -1,9 +1,13 @@
 /** Locate ChatGPT's editable composer inside the exact conversation form. */
-export function plannerComposerSelector(conversationId) {
+export function plannerComposerFormSelector(conversationId) {
   if (!/^[A-Za-z0-9_-]+$/.test(conversationId || '')) {
     throw new Error('Planner conversation identity is invalid');
   }
-  return `form[data-chatgpt-composer]:has([data-above-composer-conversation-id="chatgpt:${conversationId}"]) [contenteditable="true"][role="textbox"]`;
+  return `form[data-chatgpt-composer]:has([data-above-composer-conversation-id="chatgpt:${conversationId}"])`;
+}
+
+export function plannerComposerSelector(conversationId) {
+  return `${plannerComposerFormSelector(conversationId)} [contenteditable="true"][role="textbox"]`;
 }
 
 export async function resolvePlannerComposer(page, conversationId) {

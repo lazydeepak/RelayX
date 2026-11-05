@@ -12,6 +12,20 @@ import time
 from pathlib import Path
 
 
+class PlannerNotReady(RuntimeError):
+    """A pre-submit check found Planner busy; no send was attempted."""
+
+
+class PlannerSubmissionError(RuntimeError):
+    def __init__(self, message, submission_attempted):
+        self.submission_attempted = bool(submission_attempted)
+        super().__init__(message)
+
+
+class PlannerReadinessTimeout(RuntimeError):
+    pass
+
+
 def _empty_state(url, session):
     return {
         "planner_url": url, "worker_session": session,
@@ -171,6 +185,19 @@ class LiveAdapters:
         """Refresh the Planner page, then take a read-only receipt snapshot."""
         return self._planner_snapshot(url, "verify-refresh", False)
 
+    def planner_readiness(self, url):
+        """Read Planner generation/composer readiness without changing the page."""
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "readiness", url],
+                             capture_output=True, text=True, timeout=30, env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or payload.get("ok") is not True:
+            raise RuntimeError(payload.get("reason") or "Planner readiness check failed")
+        from urllib.parse import urlparse
+        expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
+        if payload.get("conversation_id") != expected_id:
+            raise RuntimeError("Planner readiness check belongs to a different conversation")
+        return payload
+
     def _planner_snapshot(self, url, operation, require_complete):
         result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), operation, url],
                              capture_output=True, text=True, timeout=75, env=os.environ.copy())
@@ -203,25 +230,34 @@ class LiveAdapters:
                 "provenance": "chatgpt_dom.user_message_bubble"}
 
     def submit_message(self, url, text):
-        """Perform exactly one Planner submission; receipt checks are separate."""
-        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text],
-                             capture_output=True, text=True, timeout=45, env=os.environ.copy())
+        """Attempt one Planner submission after a final busy/composer guard."""
+        try:
+            result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text],
+                                 capture_output=True, text=True, timeout=120, env=os.environ.copy())
+        except subprocess.TimeoutExpired as exc:
+            raise PlannerSubmissionError("Planner submit process timed out; send outcome is uncertain", True) from exc
         payload = self._json(result)
+        if payload.get("not_ready"):
+            raise PlannerNotReady(payload.get("reason") or "Planner became busy before send; no send was attempted")
         if result.returncode or payload.get("submitted") is not True:
-            raise RuntimeError(payload.get("reason") or "Planner submission outcome is uncertain")
+            raise PlannerSubmissionError(payload.get("reason") or "Planner submission outcome is uncertain",
+                                         payload.get("submission_attempted", payload.get("submitted") is True))
         return payload
 
 
 class RelayRunner:
     def __init__(self, runtime, planner_url, worker_session, adapters, interval=5.0,
-                 on_event=None, planner_wait_timeout=300.0, receipt_timeout=600.0,
-                 receipt_poll_interval=5.0):
+                 on_event=None, planner_wait_timeout=600.0, receipt_timeout=600.0,
+                 receipt_poll_interval=5.0, planner_ready_timeout=600.0,
+                 planner_ready_poll_interval=5.0):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
         self.planner_wait_timeout = planner_wait_timeout
         self.receipt_timeout = receipt_timeout
         self.receipt_poll_interval = receipt_poll_interval
+        self.planner_ready_timeout = planner_ready_timeout
+        self.planner_ready_poll_interval = planner_ready_poll_interval
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -334,11 +370,24 @@ class RelayRunner:
                     else: self._worker_turn()
                 except Exception as exc:
                     with self.lock:
-                        if self.state.get("pending"):
-                            self.state["unresolved"] = {**self.state["pending"], "reason": str(exc)}
+                        operation = self.state.get("pending")
+                        if operation and operation.get("submission_attempted"):
+                            self.state["unresolved"] = {**operation, "reason": str(exc)}
                             self.state["pending"] = None
                             self.state["phase"] = "unresolved"
-                        self._event("error", str(exc), "error")
+                            self._event("error", str(exc), "error")
+                        elif operation and operation.get("direction") == "worker_to_planner":
+                            operation["stage"] = "planner_ready_timeout" if isinstance(exc, PlannerReadinessTimeout) else "planner_readiness_error"
+                            self.state["phase"] = operation["stage"]
+                            self._event("timeout" if isinstance(exc, PlannerReadinessTimeout) else "error",
+                                        f"Worker → Planner report remains queued; delivery was not attempted: {exc}",
+                                        "warning" if isinstance(exc, PlannerReadinessTimeout) else "error")
+                        else:
+                            if operation:
+                                self.state["unresolved"] = {**operation, "reason": str(exc)}
+                                self.state["pending"] = None
+                                self.state["phase"] = "unresolved"
+                            self._event("error", str(exc), "error")
                     break
                 if self.state.get("phase") == "planner_timeout":
                     break
@@ -383,7 +432,7 @@ class RelayRunner:
             changed = True
         if now >= deadline:
             self.state["phase"] = "planner_timeout"
-            self._event("timeout", "No new completed Planner message within the five-minute response window", "warning")
+            self._event("timeout", "No new completed Planner message within the configured ten-minute response window", "warning")
             return
         self.state["phase"] = phase
         if changed:
@@ -403,12 +452,24 @@ class RelayRunner:
         if msg["id"] in (self.state.get("last_worker_id"), self.state.get("worker_response_baseline_id")): return
         operation = self._new_operation("worker_to_planner", msg["id"], msg["text"])
         self._begin_operation(operation)
-        baseline = self.adapters.verify_delivery(self.planner_url, require_complete=True)
-        operation["destination_baseline_ids"] = self._stable_ids(baseline)
-        operation["stage"] = "prepared"
-        self._set_operation(operation, "delivering_to_planner")
-        self._event("extract", "Completed Worker response extracted")
+        operation["stage"] = "waiting_for_planner_ready"
+        self._set_operation(operation, "waiting_for_planner_ready")
+        self._event("extract", "Completed Worker response extracted; queued until Planner is ready")
         self._submit_and_confirm_planner(operation)
+
+    def _planner_readiness(self):
+        check = getattr(self.adapters, "planner_readiness", None)
+        if check:
+            return check(self.planner_url)
+        # Compatibility path for injected/test adapters. Production adapters
+        # inspect generation and the exact conversation composer in the DOM.
+        msg = self.adapters.planner_latest(self.planner_url)
+        if not msg:
+            return {"ready": True, "busy": False}
+        if msg.get("role") == "assistant":
+            busy = not bool(msg.get("completed"))
+            return {"ready": not busy, "busy": busy}
+        return {"ready": False, "busy": True}
 
     @staticmethod
     def _payload_fingerprint(text):
@@ -489,20 +550,65 @@ class RelayRunner:
                 "payload_bytes": operation["payload_bytes"]}
 
     def _submit_and_confirm_planner(self, operation):
-        operation["stage"] = "prepared"
-        self._set_operation(operation, "verifying")
-        receipt = self._planner_receipt(operation)
-        if receipt is None:
-            if self.stop_event.is_set():
+        deadline = time.monotonic() + self.planner_ready_timeout
+        last_wait_phase = None
+        while not self.stop_event.is_set():
+            readiness = self._planner_readiness()
+            if readiness.get("ready") is True:
+                # Capture the baseline only after Planner is ready, so manual
+                # Planner activity during the wait cannot look like our receipt.
+                baseline = self.adapters.verify_delivery(self.planner_url, require_complete=True)
+                operation["destination_baseline_ids"] = self._stable_ids(baseline)
+                operation["stage"] = "prepared"
+                self._set_operation(operation, "verifying")
+                receipt = self._planner_receipt(operation)
+                if receipt is not None:
+                    self.confirm_delivery(operation, receipt)
+                    return
+                operation["stage"] = "submitting"
+                self._set_operation(operation, "submitting")
+                try:
+                    self.adapters.submit_message(self.planner_url, operation["text"])
+                except PlannerNotReady:
+                    # The final DOM guard caught a race after the read-only
+                    # readiness poll. No click occurred, so wait and retry only
+                    # the readiness check; never repeat an attempted send.
+                    operation["submission_attempted"] = False
+                    operation["stage"] = "waiting_for_planner_ready"
+                    self._set_operation(operation, "waiting_for_planner_ready")
+                    last_wait_phase = None
+                    if self.stop_event.wait(self.planner_ready_poll_interval):
+                        return
+                    continue
+                except PlannerSubmissionError as exc:
+                    operation["submission_attempted"] = exc.submission_attempted
+                    raise
+                operation["submission_attempted"] = True
+                operation["stage"] = "verifying"
+                self._set_operation(operation, "verifying")
+                receipt = self._wait_for_planner_receipt(operation)
+                self.confirm_delivery(operation, receipt)
                 return
-            operation["submission_attempted"] = True
-            operation["stage"] = "submitting"
-            self._set_operation(operation, "submitting")
-            self.adapters.submit_message(self.planner_url, operation["text"])
-            operation["stage"] = "verifying"
-            self._set_operation(operation, "verifying")
-            receipt = self._wait_for_planner_receipt(operation)
-        self.confirm_delivery(operation, receipt)
+
+            phase = "waiting_for_planner_completion" if readiness.get("busy") else "waiting_for_planner_ready"
+            operation["submission_attempted"] = False
+            operation["stage"] = "waiting_for_planner_ready"
+            with self.lock:
+                changed = self.state.get("phase") != phase
+                self.state["pending"] = operation
+                self.state["phase"] = phase
+                self._save()
+                if changed or phase != last_wait_phase:
+                    message = ("Planner is generating; Worker report queued and not sent"
+                               if phase == "waiting_for_planner_completion"
+                               else "Waiting for Planner composer readiness; Worker report not sent")
+                    self._event("wait", message, "info")
+            last_wait_phase = phase
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise PlannerReadinessTimeout("Planner did not become ready within the ten-minute readiness window")
+            if self.stop_event.wait(min(self.planner_ready_poll_interval, remaining)):
+                return
 
     def _wait_for_planner_receipt(self, operation):
         deadline = time.monotonic() + self.receipt_timeout

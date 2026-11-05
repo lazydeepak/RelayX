@@ -365,6 +365,34 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["last_confirmed_turn"]["worker_id"], "worker-reply-1")
         runner.stop()
 
+    def test_worker_report_waits_for_planner_readiness_before_submission(self):
+        class PlannerBusyFake(FakeAdapters):
+            def __init__(self):
+                super().__init__()
+                self.readiness_checks = 0
+            def planner_readiness(self, url):
+                self.readiness_checks += 1
+                busy = self.readiness_checks < 3
+                return {"ready": not busy, "busy": busy,
+                        "reason": "Planner is generating" if busy else ""}
+
+        adapters = PlannerBusyFake()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             planner_ready_timeout=.5, planner_ready_poll_interval=.001,
+                             receipt_timeout=.1)
+        operation = runner._new_operation("worker_to_planner", "worker-ready-1", "worker report")
+        runner._begin_operation(operation)
+        operation["stage"] = "waiting_for_planner_ready"
+        runner._set_operation(operation, "waiting_for_planner_ready")
+
+        runner._submit_and_confirm_planner(operation)
+
+        self.assertEqual(adapters.readiness_checks, 3)
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(runner.state["last_confirmed_delivery"]["direction"], "worker_to_planner")
+        messages = [event["message"] for event in runner.state["activity"]]
+        self.assertTrue(any("Planner is generating" in message and "not sent" in message for message in messages))
+
     def test_planner_receipt_wait_refreshes_once_then_fails_after_second_window(self):
         class RefreshFake(FakeAdapters):
             def __init__(self):
