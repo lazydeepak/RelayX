@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import fcntl
-import difflib
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -33,6 +33,7 @@ def _empty_state(url, session):
         "last_planner_id": None, "last_worker_id": None,
         "expected_speaker": "planner", "pending": None,
         "last_confirmed_turn": None, "unresolved": None,
+        "prompt_recovery_attempted": False,
         "phase": "stopped", "planner_wait_deadline": None,
         "updated_at": time.time(), "activity": [],
     }
@@ -72,6 +73,7 @@ class LiveAdapters:
         turn = next((m for m in reversed(data.get("all_turns", [])) if m.get("id")), None)
         return {
             "id": data.get("message_identifier"), "text": data.get("extracted_text", ""),
+            "writing_blocks": data.get("writing_blocks") if isinstance(data.get("writing_blocks"), list) else [],
             "role": "assistant" if data.get("latest_message_is_assistant") else "other",
             "completed": data.get("completion_status") == "completed",
             "conversation_id": data.get("conversation_id") or expected_id,
@@ -222,44 +224,28 @@ class LiveAdapters:
         if not isinstance(baseline_ids, list):
             raise RuntimeError("A Planner receipt baseline is required")
         baseline = set(baseline_ids)
-        normalize = lambda value: value.replace("\r\n", "\n").replace("\r", "\n").replace("`", "").strip()
+        rendered_link = re.compile(r"\[([^\]]+)\]\\\(\[([^\]]+)\]\(([^)]+)\)\)")
+        def normalize(value):
+            value = value.replace("\r\n", "\n").replace("\r", "\n").replace("`", "").strip()
+            return rendered_link.sub(
+                lambda match: "[%s](%s)" % (match.group(1), match.group(2))
+                if match.group(2) == match.group(3) else match.group(0),
+                value,
+            )
         candidates = [row for row in messages if row.get("id") and row["id"] not in baseline]
+        if len(candidates) > 1:
+            raise RuntimeError("Planner contains multiple post-baseline messages; delivery is ambiguous")
+        if not candidates:
+            return None
         expected = normalize(expected_text)
-        matches = [row for row in candidates if expected == normalize(row.get("text", ""))]
-        if len(matches) > 1:
-            raise RuntimeError("Planner contains multiple post-baseline matching messages; delivery is ambiguous")
-        match_method = "exact_normalized_text"
-        similarity = 1.0
-        if not matches:
-            # ChatGPT renders some Markdown punctuation away in the user
-            # message DOM. Permit only a near-identical *whole message* with
-            # a close length and a unique post-baseline candidate. Short
-            # messages retain exact matching to avoid weak fuzzy evidence.
-            expected_compact = " ".join(expected.split())
-            if len(expected_compact) < 512:
-                return None
-            fuzzy = []
-            for row in candidates:
-                observed = " ".join(normalize(row.get("text", "")).split())
-                if not observed:
-                    continue
-                length_ratio = min(len(expected_compact), len(observed)) / max(len(expected_compact), len(observed))
-                if length_ratio < 0.97:
-                    continue
-                score = difflib.SequenceMatcher(None, expected_compact, observed, autojunk=False).ratio()
-                if score >= 0.98:
-                    fuzzy.append((row, score))
-            if len(fuzzy) > 1:
-                raise RuntimeError("Planner contains multiple near-identical post-baseline messages; delivery is ambiguous")
-            if not fuzzy:
-                return None
-            matches = [fuzzy[0][0]]
-            similarity = fuzzy[0][1]
-            match_method = "unique_near_identical_full_text"
+        observed = normalize(candidates[0].get("text", ""))
         return {"confirmed": True, "conversation_id": conversation_id,
-                "destination_message_id": matches[0]["id"],
+                "destination_message_id": candidates[0]["id"],
                 "provenance": "chatgpt_dom.user_message_bubble",
-                "match_method": match_method, "text_similarity": round(similarity, 5)}
+                "match_method": "unique_post_baseline_user_message",
+                "content_match": expected == observed,
+                "expected_payload_bytes": len(expected_text.encode("utf-8")),
+                "observed_text_bytes": len(candidates[0].get("text", "").encode("utf-8"))}
 
     def submit_message(self, url, text):
         """Attempt one Planner submission after a final busy/composer guard."""
@@ -427,7 +413,8 @@ class RelayRunner:
         finally:
             with self.lock:
                 if (self.stop_event.is_set() and not self.state.get("pending")
-                        and not self.state.get("unresolved") and self.state.get("phase") != "planner_timeout"):
+                        and not self.state.get("unresolved") and self.state.get("phase") not in
+                        ("planner_timeout", "worker_prompt_unavailable")):
                     self.state["phase"] = "stopped"
                     self._save()
                 self.running = False
@@ -444,7 +431,27 @@ class RelayRunner:
         if msg["id"] == self.state.get("last_planner_id"):
             self._wait_for_planner("waiting_for_planner")
             return
-        operation = self._new_operation("planner_to_worker", msg["id"], msg["text"])
+        blocks = msg.get("writing_blocks")
+        prompts = [block.strip() for block in blocks if isinstance(block, str) and block.strip()] \
+            if isinstance(blocks, list) else []
+        if len(prompts) != 1:
+            if self.state.get("prompt_recovery_attempted"):
+                with self.lock:
+                    self.state["phase"] = "worker_prompt_unavailable"
+                    self._event("error", "Worker prompt not available", "error")
+                    self._save()
+                self.stop_event.set()
+                return
+            self.state["prompt_recovery_attempted"] = True
+            request = "Worker prompt not found. Please generate the next Worker prompt."
+            operation = self._new_operation("terminalbot_to_planner", msg["id"], request)
+            self._begin_operation(operation)
+            operation["stage"] = "requesting_worker_prompt"
+            self._event("extract", "No writing block found; requesting a Worker prompt from Planner")
+            self._submit_and_confirm_planner(operation)
+            return
+        self.state["prompt_recovery_attempted"] = False
+        operation = self._new_operation("planner_to_worker", msg["id"], prompts[0])
         self._begin_operation(operation)
         worker_before = self.adapters.worker_state(self.worker_session).get("latest_completed")
         operation["worker_response_baseline_id"] = worker_before.get("id") if worker_before else self.state.get("last_worker_id")
@@ -545,11 +552,28 @@ class RelayRunner:
         observed = normalize(observed)
         if observed == expected:
             return True
-        # `opencode run ... <prompt>` serializes its submitted prompt into the
-        # session export with one pair of enclosing double quotes. Treat that
-        # transport envelope as representation, not as part of the payload.
-        return len(observed) >= 2 and observed[0] == observed[-1] == '"' \
-            and normalize(observed[1:-1]) == expected
+        # `opencode run ... <prompt>` serializes its submitted prompt as a JSON
+        # string in the session export. Decode that transport representation so
+        # embedded quotes (for example a quoted command path) do not cause a
+        # false-negative receipt match.
+        if len(observed) >= 2 and observed[0] == observed[-1] == '"':
+            try:
+                decoded = json.loads(observed)
+            except (TypeError, ValueError):
+                # Older OpenCode exports used raw control characters inside a
+                # JSON-style quoted envelope while still escaping embedded
+                # quotes and backslashes. Escape only those raw controls, then
+                # decode the transport string normally.
+                relaxed = "".join(
+                    "\\u%04x" % ord(char) if ord(char) < 0x20 else char
+                    for char in observed
+                )
+                try:
+                    decoded = json.loads(relaxed)
+                except (TypeError, ValueError):
+                    return normalize(observed[1:-1]) == expected
+            return isinstance(decoded, str) and normalize(decoded) == expected
+        return False
 
     def _planner_receipt(self, operation):
         messages = self.adapters.verify_delivery(self.planner_url, require_complete=False)
@@ -598,6 +622,11 @@ class RelayRunner:
                     self.confirm_delivery(operation, receipt)
                     return
                 operation["stage"] = "submitting"
+                # Once control enters the adapter submit boundary, an
+                # unclassified adapter failure must be held as an attempted
+                # delivery. The adapter may explicitly prove that no click
+                # occurred with PlannerNotReady below.
+                operation["submission_attempted"] = True
                 self._set_operation(operation, "submitting")
                 try:
                     self.adapters.submit_message(self.planner_url, operation["text"])
@@ -615,7 +644,6 @@ class RelayRunner:
                 except PlannerSubmissionError as exc:
                     operation["submission_attempted"] = exc.submission_attempted
                     raise
-                operation["submission_attempted"] = True
                 operation["stage"] = "verifying"
                 self._set_operation(operation, "verifying")
                 receipt = self._wait_for_planner_receipt(operation)
@@ -631,9 +659,14 @@ class RelayRunner:
                 self.state["phase"] = phase
                 self._save()
                 if changed or phase != last_wait_phase:
-                    message = ("Planner is generating; Worker report queued and not sent"
-                               if phase == "waiting_for_planner_completion"
-                               else "Waiting for Planner composer readiness; Worker report not sent")
+                    if operation["direction"] == "terminalbot_to_planner":
+                        message = ("Planner is generating after the prompt request"
+                                   if phase == "waiting_for_planner_completion"
+                                   else "Waiting for Planner readiness; prompt request not sent")
+                    else:
+                        message = ("Planner is generating; Worker report queued and not sent"
+                                   if phase == "waiting_for_planner_completion"
+                                   else "Waiting for Planner composer readiness; Worker report not sent")
                     reason = readiness.get("reason")
                     if reason:
                         message += f" ({reason})"
@@ -684,7 +717,7 @@ class RelayRunner:
                 raise RuntimeError("Stopped while Worker delivery receipt was unconfirmed")
 
     def _submit_prepared_operation(self, operation):
-        if operation["direction"] == "worker_to_planner":
+        if operation["direction"] in ("worker_to_planner", "terminalbot_to_planner"):
             return self._submit_and_confirm_planner(operation)
         return self._submit_and_confirm_worker(operation)
 
@@ -710,6 +743,11 @@ class RelayRunner:
                 self.state["expected_speaker"] = "worker"
                 self.state["phase"] = "waiting_for_worker"
                 self.state["planner_wait_deadline"] = None
+            elif operation["direction"] == "terminalbot_to_planner":
+                self.state["last_planner_id"] = operation["source_id"]
+                self.state["expected_speaker"] = "planner"
+                self.state["phase"] = "waiting_for_planner_completion"
+                self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
             else:
                 self.state["last_worker_id"] = operation["source_id"]
                 self.state["last_confirmed_turn"] = {"planner_id": self.state.get("last_planner_id"),
@@ -720,8 +758,10 @@ class RelayRunner:
                 self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
             self.state["pending"] = None
             self.state["unresolved"] = None
-            self._event("delivery", "Planner → Worker delivery confirmed" if operation["direction"] == "planner_to_worker"
-                        else "Worker → Planner delivery confirmed; turn advanced")
+            message = ("Planner → Worker delivery confirmed" if operation["direction"] == "planner_to_worker"
+                       else "TerminalBot → Planner prompt request confirmed" if operation["direction"] == "terminalbot_to_planner"
+                       else "Worker → Planner delivery confirmed; turn advanced")
+            self._event("delivery", message)
 
     def status(self):
         with self.lock:

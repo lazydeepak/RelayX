@@ -52,6 +52,49 @@ class RelayRunnerTests(unittest.TestCase):
         time.sleep(.08); self.assertEqual(len(adapters.sent_worker), 1)
         runner.stop()
 
+    def test_planner_prompt_only_writing_block_is_forwarded_to_worker(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        adapters.planner = {"id": "planner-prompt", "text": "analysis and commentary plus block",
+                            "writing_blocks": ["exact Worker prompt only"],
+                            "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(adapters.sent_worker, [("ses_one", "exact Worker prompt only")])
+
+    def test_missing_prompt_requests_once_then_forwards_only_recovered_prompt(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        adapters.planner = {"id": "planner-no-block", "text": "No structured prompt.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(adapters.sent_planner[0][1],
+                         "Worker prompt not found. Please generate the next Worker prompt.")
+        self.assertTrue(runner.state["prompt_recovery_attempted"])
+        self.assertEqual(adapters.sent_worker, [])
+
+        adapters.planner = {"id": "planner-with-block", "text": "Prompt plus commentary",
+                            "writing_blocks": ["recovered Worker prompt"],
+                            "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(adapters.sent_worker, [("ses_one", "recovered Worker prompt")])
+        self.assertFalse(runner.state["prompt_recovery_attempted"])
+
+    def test_second_missing_prompt_pauses_relay_without_worker_delivery(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        adapters.planner = {"id": "planner-no-block-1", "text": "No prompt one.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        adapters.planner = {"id": "planner-no-block-2", "text": "Still no prompt.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(runner.state["phase"], "worker_prompt_unavailable")
+        self.assertTrue(runner.stop_event.is_set())
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(adapters.sent_worker, [])
+        self.assertTrue(any(row["message"] == "Worker prompt not available"
+                            for row in runner.state["activity"]))
+
     def test_hello10_post_baseline_opencode_prompt_receipt_confirms_once(self):
         adapters = FakeAdapters()
         payload = ("Hi, Worker! 👋\n\nPlanner here. Testing our simplified TerminalBot relay.\n\n"
@@ -76,6 +119,13 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["expected_speaker"], "worker")
         self.assertIsNone(runner.state["pending"])
         self.assertEqual(len([row for row in runner.state["activity"] if row["kind"] == "delivery"]), 1)
+
+    def test_worker_receipt_decodes_json_transport_with_embedded_quotes(self):
+        payload = 'Use only the guarded launcher:\n\n"/private/tmp/Launch Relay Beacon QA.command"'
+        self.assertTrue(RelayRunner._same_payload(payload, json.dumps(payload, ensure_ascii=False)))
+        relaxed = json.dumps(payload, ensure_ascii=False).replace("\\n", "\n")
+        self.assertTrue(RelayRunner._same_payload(payload, relaxed))
+        self.assertFalse(RelayRunner._same_payload(payload, json.dumps(payload + " changed", ensure_ascii=False)))
 
     def test_worker_receipt_verification_observes_delayed_destination_message(self):
         adapters = FakeAdapters()
@@ -287,20 +337,32 @@ class RelayRunnerTests(unittest.TestCase):
             LiveAdapters.match_planner_receipt(messages[1:] + [{"id": "newer", "text": "Same payload"}],
                                                "Same `payload`", "planner", [])
 
-    def test_production_receipt_matcher_accepts_one_near_identical_long_rendered_message(self):
+    def test_production_receipt_matcher_accepts_one_new_message_with_rendered_text_difference(self):
         expected = "## Verification\n\n" + ("A long complete Planner report with detailed findings. " * 18)
-        rendered = "Verification\n\n" + ("A long complete Planner report with detailed findings. " * 18)
+        rendered = "Planner received this report but DOM extraction omitted its final section."
         receipt = LiveAdapters.match_planner_receipt(
             [{"id": "new-rendered", "text": rendered}], expected, "planner", [])
         self.assertEqual(receipt["destination_message_id"], "new-rendered")
-        self.assertEqual(receipt["match_method"], "unique_near_identical_full_text")
-        self.assertGreaterEqual(receipt["text_similarity"], 0.98)
+        self.assertEqual(receipt["match_method"], "unique_post_baseline_user_message")
+        self.assertFalse(receipt["content_match"])
 
-    def test_production_receipt_matcher_keeps_materially_different_long_messages_unconfirmed(self):
+    def test_production_receipt_matcher_accepts_rendered_link_and_table_layout(self):
+        expected = ("**Report**\n\n- **Run:** [42168685902](https://example.test/run)\n\n"
+                    "| Assertion | Result |\n|---|---|\n" + "| Browser custody | **NOT VERIFIED** |\n" * 18)
+        rendered = ("**Report**\n- **Run:** [42168685902]\\([https://example.test/run](https://example.test/run))\n"
+                    "| Assertion | Result ||---|---|" + "| Browser custody | **NOT VERIFIED** |" * 18)
+        receipt = LiveAdapters.match_planner_receipt(
+            [{"id": "rendered-link", "text": rendered}], expected, "planner", [])
+        self.assertEqual(receipt["destination_message_id"], "rendered-link")
+        self.assertFalse(receipt["content_match"])
+
+    def test_production_receipt_matcher_confirms_one_new_message_but_marks_content_mismatch(self):
         expected = "A long complete Planner report with detailed findings. " * 18
         different = "A different long Planner report with different findings. " * 18
-        self.assertIsNone(LiveAdapters.match_planner_receipt(
-            [{"id": "new-different", "text": different}], expected, "planner", []))
+        receipt = LiveAdapters.match_planner_receipt(
+            [{"id": "new-different", "text": different}], expected, "planner", [])
+        self.assertEqual(receipt["destination_message_id"], "new-different")
+        self.assertFalse(receipt["content_match"])
 
     def test_confirm_receipt_state_is_discarded_on_new_session(self):
         adapters = FakeAdapters()

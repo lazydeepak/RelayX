@@ -108,6 +108,7 @@ function phaseLabel(phase) {
     planner_readiness_error: 'Planner readiness check failed · report not sent',
     processing_planner: 'Planner · processing message',
     planner_timeout: 'Planner · response window expired',
+    worker_prompt_unavailable: 'Worker prompt not available · relay paused',
     unresolved: 'Delivery unresolved · held for this run',
     stopped: 'Stopped',
   };
@@ -129,20 +130,26 @@ function render(data) {
   const held = data.unresolved && typeof data.unresolved === 'object' ? data.unresolved : null;
   const queuedForPlanner = !!pending && pending.direction === 'worker_to_planner' && !pending.submission_attempted && ['waiting_for_planner_ready','waiting_for_planner_completion','planner_ready_timeout','planner_readiness_error'].includes(phase);
   const extractionSide = phase === 'extracting' && pending ? (pending.direction === 'planner_to_worker' ? 'Planner' : pending.direction === 'worker_to_planner' ? 'Worker' : null) : null;
-  const transportActive = !!pending && phase !== 'extracting' && /deliver|submit|receipt|verif/i.test(`${phase} ${pending.stage || ''}`);
-  const directionLabel = (direction) => direction === 'planner_to_worker' ? 'Planner → Worker' : direction === 'worker_to_planner' ? 'Worker → Planner' : 'Unknown';
+  const transportActive = !!pending && phase !== 'extracting' && (pending.direction === 'terminalbot_to_planner' || /deliver|submit|receipt|verif/i.test(`${phase} ${pending.stage || ''}`));
+  const directionLabel = (direction) => direction === 'planner_to_worker' ? 'Planner → Worker' : direction === 'worker_to_planner' ? 'Worker → Planner' : direction === 'terminalbot_to_planner' ? 'TerminalBot → Planner' : 'Unknown';
   const transportLabel = held ? `Unresolved · ${directionLabel(held.direction)}` : queuedForPlanner ? (phase === 'planner_ready_timeout' ? 'Queued · readiness timed out' : phase === 'planner_readiness_error' ? 'Queued · readiness check failed' : 'Queued · waiting for Planner') : transportActive ? directionLabel(pending.direction) : 'Idle';
   const plannerWorking = phase === 'waiting_for_planner_completion';
   const plannerReady = phase === 'waiting_for_worker';
   const plannerWaiting = ['waiting_for_planner','waiting_for_planner_completion','waiting_for_planner_ready'].includes(phase);
   $('planner_state').textContent = plannerWorking ? 'Working' : plannerReady ? 'Ready / Idle' : 'Unknown';
   $('planner_detail').textContent = queuedForPlanner && plannerWorking ? 'Planner is generating; the Worker report is queued and has not been sent.' : queuedForPlanner && phase === 'planner_ready_timeout' ? 'Planner readiness wait timed out; the Worker report remains queued and was not sent.' : queuedForPlanner && phase === 'planner_readiness_error' ? 'Planner readiness could not be confirmed; the Worker report remains queued and was not sent.' : queuedForPlanner ? 'Worker report is queued; waiting for the Planner composer to be ready. No send attempted.' : plannerWorking ? 'Planner response is explicitly generating.' : plannerReady ? 'Planner turn is complete; Worker is expected.' : 'Planner state is not exposed for this phase.';
-  $('worker_state').textContent = 'Unknown';
-  $('worker_detail').textContent = held?.direction === 'planner_to_worker' ? 'Planner delivery has no unique Worker receipt; delivery is unresolved.' : transportActive && pending.direction === 'planner_to_worker' ? 'Planner delivery is in progress; Worker readiness is not exposed.' : data.expected_turn === 'worker' && !transportActive ? 'Awaiting Worker report; readiness is not exposed.' : 'Worker readiness is not independently exposed.';
+  const workerObservation = data.worker_observation || {};
+  const workerState = workerObservation.state;
+  $('worker_state').textContent = workerState === 'busy' ? 'Busy' : workerState === 'idle' ? 'Idle' : 'Unknown';
+  $('worker_detail').textContent = workerState === 'busy'
+    ? `OpenCode reports Worker activity${workerObservation.latest_completed_id ? `; last completed message ${workerObservation.latest_completed_id}` : ''}.`
+    : workerState === 'idle'
+      ? `OpenCode reports Worker idle${workerObservation.latest_completed_id ? `; last completed message ${workerObservation.latest_completed_id}` : ''}.`
+      : 'Worker state could not be observed from OpenCode.';
   $('extract_state').textContent = extractionSide || 'Idle'; $('transport_state').textContent = transportLabel;
-  const outActive = transportActive && pending.direction === 'planner_to_worker', backActive = transportActive && pending.direction === 'worker_to_planner'; $('arrow_out').classList.toggle('active', outActive); $('arrow_back').classList.toggle('active', backActive); $('out_badge').textContent = outActive ? 'Active · Planner → Worker' : 'Idle'; $('back_badge').textContent = backActive ? 'Active · Worker → Planner' : 'Idle'; $('out_badge').classList.toggle('active', outActive); $('back_badge').classList.toggle('active', backActive);
+  const outActive = transportActive && pending.direction === 'planner_to_worker', backActive = transportActive && pending.direction === 'worker_to_planner'; $('arrow_out').classList.toggle('active', outActive); $('arrow_back').classList.toggle('active', backActive); $('out_badge').textContent = outActive ? 'Active · Planner → Worker' : 'Idle'; $('back_badge').textContent = backActive ? 'Active · Worker → Planner' : transportActive && pending.direction === 'terminalbot_to_planner' ? 'Requesting prompt · Planner' : 'Idle'; $('out_badge').classList.toggle('active', outActive); $('back_badge').classList.toggle('active', backActive);
   const unresolvedTarget = held?.direction === 'planner_to_worker' ? 'worker' : held?.direction === 'worker_to_planner' ? 'planner' : null;
-  const displayExpected = held ? null : transportActive ? (pending.direction === 'planner_to_worker' ? 'worker' : pending.direction === 'worker_to_planner' ? 'planner' : null) : (['waiting_for_planner','waiting_for_worker'].includes(phase) ? data.expected_turn : null);
+  const displayExpected = held ? null : transportActive ? (pending.direction === 'planner_to_worker' ? 'worker' : pending.direction === 'worker_to_planner' || pending.direction === 'terminalbot_to_planner' ? 'planner' : null) : (['waiting_for_planner','waiting_for_worker'].includes(phase) ? data.expected_turn : null);
   $('worker_node').classList.toggle('expected', displayExpected === 'worker'); $('planner_node').classList.toggle('expected', displayExpected === 'planner');
   $('worker_node').classList.toggle('unresolved-target', unresolvedTarget === 'worker'); $('planner_return').classList.toggle('unresolved-target', unresolvedTarget === 'planner');
   let returnTag = $('planner_return_tag');
@@ -226,7 +233,7 @@ function render(data) {
   const rows = (data.timeline || []).map((item, index) => {
     const text = `${item.kind || ''} ${item.message || ''}`;
     const kindText = String(item.kind || '').toLowerCase();
-    const direction = /planner.{0,12}worker/i.test(text) ? 'Planner → Worker' : /worker.{0,12}planner/i.test(text) ? 'Worker → Planner' : kindText === 'extract' && /planner.{0,24}assistant message/i.test(text) ? 'Planner → Worker' : kindText === 'extract' && /worker.{0,24}response/i.test(text) ? 'Worker → Planner' : kindText === 'error' && held ? directionLabel(held.direction) : '—';
+    const direction = /terminalbot.{0,12}planner/i.test(text) ? 'TerminalBot → Planner' : /planner.{0,12}worker/i.test(text) ? 'Planner → Worker' : /worker.{0,12}planner/i.test(text) ? 'Worker → Planner' : kindText === 'extract' && /planner.{0,24}assistant message/i.test(text) ? 'Planner → Worker' : kindText === 'extract' && /worker.{0,24}response/i.test(text) ? 'Worker → Planner' : kindText === 'error' && held ? directionLabel(held.direction) : '—';
     const negative = /\b(unconfirmed|incomplete|not confirmed|not delivered|failed|error|unresolved)\b/i.test(text);
     const confirmed = !negative && /\b(confirmed|receipt recorded|delivered successfully|completed successfully)\b/i.test(text);
     const negatedFailure = /\b(no|not|without|never)\s+(?:(?:an?|the)\s+)?(?:error|failure|unresolved|failed)\b/i.test(text);

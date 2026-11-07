@@ -41,11 +41,16 @@ console.log('missing/ambiguous guarded');'''
 
     def test_full_payload_comparison_ignores_dom_whitespace_layout_only(self):
         script = r'''import assert from 'node:assert/strict';
-import {normalizePlannerText} from './chatgpt_composer.mjs';
+import {normalizePlannerText,plannerTextMatches} from './chatgpt_composer.mjs';
 const report='Paragraph one.\n\n**Verification:** checks passed.\nLast line.';
 const rendered='Paragraph one.\n\n\n**Verification:**   checks passed.\nLast line.\n';
 assert.equal(normalizePlannerText(rendered),normalizePlannerText(report));
 assert.notEqual(normalizePlannerText(rendered.replace('checks passed','checks failed')),normalizePlannerText(report));
+const long='[Run](https://example.test/run) '+('verified result '.repeat(40));
+const laidOut='[Run](\nhttps://example.test/run) '+('verified result '.repeat(40));
+assert.equal(plannerTextMatches(long,laidOut),true);
+assert.equal(plannerTextMatches(long,laidOut.replace('verified result','different result')),false);
+assert.equal(plannerTextMatches('hello world','helloworld'),false);
 '''
         self.run_node(script)
 

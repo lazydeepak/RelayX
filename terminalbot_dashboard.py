@@ -50,6 +50,28 @@ def normalize_planner_url(value):
     return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/").lower(), "", "", ""))
 
 
+def _patch_extractor_source(text):
+    text = text.replace("conversation_url: page.url(),", "conversation_url: page.url(),\n        conversation_id: convId,\n        latest_message_is_assistant: snap?.latest_message_is_assistant === true,")
+    prompt_anchor = "        extracted_text: snap.text,"
+    prompt_field = '''        extracted_text: snap.text,
+        writing_blocks: await page.evaluate((messageId) => {
+          const roots = [...document.querySelectorAll('[data-content-search-unit-key*="assistant"], [data-message-author-role="assistant"], [data-dil-message-id], [data-message-id]')];
+          const root = roots.find((node) => {
+            const ids = (node.getAttribute('data-chatgpt-search-message-ids') || '').split(/\\s+/);
+            return ids.includes(messageId) || node.getAttribute('data-dil-message-id') === messageId
+              || node.getAttribute('data-message-id') === messageId;
+          });
+          if (!root) return [];
+          return [...root.querySelectorAll('[data-client-defined-widget="writing_block"]')].map((widget) => {
+            const surface = widget.querySelector('[data-markdown-copy-text]');
+            return surface?.getAttribute('data-markdown-copy-text') || '';
+          }).filter((value) => value.trim());
+        }, snap.message_identifier),'''
+    if prompt_anchor not in text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported success-output format")
+    return text.replace(prompt_anchor, prompt_field, 1)
+
+
 def _prepare_runtime(runtime):
     runtime = Path(runtime)
     runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -67,7 +89,7 @@ def _prepare_runtime(runtime):
             source = archive.extractfile(member)
             text = source.read().decode("utf8")
             if target.name == "extract_chatgpt.js":
-                text = text.replace("conversation_url: page.url(),", "conversation_url: page.url(),\n        conversation_id: convId,\n        latest_message_is_assistant: snap?.latest_message_is_assistant === true,")
+                text = _patch_extractor_source(text)
             target.write_text(text, encoding="utf8")
     shutil.copy2(ROOT / "send_chatgpt.js", adapter_dir / "send_chatgpt.js")
     shutil.copy2(ROOT / "chatgpt_composer.mjs", adapter_dir / "chatgpt_composer.mjs")
@@ -144,6 +166,20 @@ class App:
 
     def status(self):
         relay = self.relay.status()
+        worker_observation = {"state": "unknown", "busy": None, "latest_completed_id": None}
+        try:
+            observed_worker = self.adapters.worker_state(self.settings["worker_session"])
+            busy = bool(observed_worker.get("busy"))
+            latest = observed_worker.get("latest_completed") or observed_worker.get("latest")
+            worker_observation = {
+                "state": "busy" if busy else "idle",
+                "busy": busy,
+                "latest_completed_id": latest.get("id") if isinstance(latest, dict) else None,
+            }
+        except Exception:
+            # Status rendering must remain available when OpenCode cannot be
+            # queried; the UI can distinguish unavailable from observed idle.
+            pass
         pending = relay["pending"]
         unresolved = relay["unresolved"]
         phase = "unresolved" if unresolved else (relay.get("phase") or "stopped")
@@ -156,6 +192,10 @@ class App:
             extraction = "Planner message extracted"
         elif pending and pending.get("direction") == "worker_to_planner":
             extraction = "Worker response extracted"
+        elif pending and pending.get("direction") == "terminalbot_to_planner":
+            extraction = "Requesting a Worker prompt from Planner"
+        elif phase == "worker_prompt_unavailable":
+            extraction = "Worker prompt not available"
         elif phase == "waiting_for_worker":
             extraction = "Waiting for Worker completion"
         elif phase == "waiting_for_planner_completion":
@@ -181,6 +221,7 @@ class App:
             "planner_wait_seconds_remaining": wait_remaining,
         }
         return {"status": relay["status"], "expected_turn": relay["expected_speaker"],
+                "worker_observation": worker_observation,
                 "pending": pending, "phase": phase, "turn": turn,
                 "unresolved": unresolved,
                 "last_confirmed_delivery": relay["last_confirmed_delivery"],
@@ -188,7 +229,8 @@ class App:
                 "last_planner_id": relay["last_planner_id"], "last_worker_id": relay["last_worker_id"],
                 "extraction": extraction,
                 "delivery": (unresolved.get("stage") or "Delivery unresolved — held") if unresolved else
-                    (pending["stage"] if pending else ("No pending delivery" if phase != "planner_timeout" else "Planner response timed out")),
+                    (pending["stage"] if pending else ("Worker prompt not available" if phase == "worker_prompt_unavailable" else
+                     "No pending delivery" if phase != "planner_timeout" else "Planner response timed out")),
                 # Errors and holds belong only to this process/session.
                 "error": self.last_error,
                 "timeline": relay["activity"], "pairs": self.pairs, "selected_pair_id": self.selected_pair_id,

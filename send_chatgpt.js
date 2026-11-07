@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { fillPlannerComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector } from './chatgpt_composer.mjs';
+import { fillPlannerComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -95,7 +95,7 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
     if (visible) composerText = await composer.evaluate((el) => el.innerText || el.textContent || '');
   }
   const hasDraft = Boolean(normalizePlannerText(composerText));
-  const composerMatchesExpected = allowDraft && normalizePlannerText(composerText) === normalizePlannerText(expectedText);
+  const composerMatchesExpected = allowDraft && plannerTextMatches(composerText, expectedText);
   const draftMatches = !hasDraft || composerMatchesExpected;
   const busy = Boolean(snapshot.streaming || !snapshot.latest_message_is_assistant);
   const ready = !busy && count === 1 && visible && editable && draftMatches;
@@ -111,7 +111,7 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
 
 async function clearComposerIfUnchanged(composer, text) {
   const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
-  if (current !== null && normalizePlannerText(current) === normalizePlannerText(text)) await composer.fill('');
+  if (current !== null && plannerTextMatches(current, text)) await composer.fill('');
 }
 
 async function readUserMessages(page) {

@@ -1,5 +1,6 @@
 import json
 import tempfile
+import tarfile
 import threading
 import time
 import unittest
@@ -8,6 +9,7 @@ from urllib.request import Request, urlopen
 
 from dashboard import App, DEFAULT_PORT, make_server, validate_settings
 from terminalbot_runner import LiveAdapters
+from terminalbot_dashboard import ARCHIVE, _patch_extractor_source
 
 
 class FakeAdapters:
@@ -37,7 +39,11 @@ class FakeAdapters:
         return {"ok": True, "planner_conversation_id": url.rsplit("/", 1)[-1],
                 "worker_session": session}
 
-    def planner_latest(self, url): return dict(self.planner)
+    def planner_latest(self, url):
+        value = dict(self.planner)
+        if value.get("role") == "assistant" and "writing_blocks" not in value:
+            value["writing_blocks"] = [value.get("text", "")]
+        return value
     def worker_state(self, session):
         latest = None if self.worker_busy else dict(self.worker)
         return {"busy": self.worker_busy, "latest": latest, "latest_completed": dict(self.worker)}
@@ -96,6 +102,15 @@ class DashboardTests(unittest.TestCase):
     def tearDown(self): self.tmp.cleanup()
 
     def app(self): return App(self.tmp.name, adapters=self.adapters)
+
+    def test_runtime_extractor_exposes_structured_writing_block_text(self):
+        with tarfile.open(ARCHIVE, "r:gz") as archive:
+            member = archive.extractfile("relay-beacon-cli/extract_chatgpt.js")
+            source = member.read().decode("utf8")
+        patched = _patch_extractor_source(source)
+        self.assertIn("data-client-defined-widget=\"writing_block\"", patched)
+        self.assertIn("data-markdown-copy-text", patched)
+        self.assertIn("writing_blocks: await page.evaluate", patched)
 
     def test_settings_and_identity_validation(self):
         app = self.app()
@@ -223,6 +238,15 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(status["extraction"], "Worker response extracted")
         self.assertEqual(status["delivery"], "submitting")
 
+    def test_status_exposes_live_worker_observation_and_unavailable_state(self):
+        app = self.app()
+        self.assertEqual(app.status()["worker_observation"], {
+            "state": "idle", "busy": False, "latest_completed_id": "worker-old"})
+        self.adapters.worker_busy = True
+        self.assertEqual(app.status()["worker_observation"]["state"], "busy")
+        self.adapters.worker_state = lambda _session: (_ for _ in ()).throw(RuntimeError("offline"))
+        self.assertEqual(app.status()["worker_observation"]["state"], "unknown")
+
     def test_dashboard_restart_discards_session_error_and_hold(self):
         app = self.app()
         operation = {"direction": "worker_to_planner", "source_id": "worker-uncertain",
@@ -238,6 +262,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_dashboard_to_runner_integration_shows_real_fake_activity(self):
         app = self.app()
+        app.relay.interval = 0.01
         self.assertTrue(app.verify()["ok"])
         self.assertEqual(DEFAULT_PORT, 5555)
         server = make_server(app, port=0)

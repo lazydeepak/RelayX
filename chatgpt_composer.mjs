@@ -16,6 +16,15 @@ export function normalizePlannerText(value) {
     .replace(/\r\n?/g, '\n').replace(/\s+/g, ' ').trim();
 }
 
+/** Match a complete payload across harmless long-form DOM whitespace layout. */
+export function plannerTextMatches(left, right) {
+  const expected = normalizePlannerText(left);
+  const observed = normalizePlannerText(right);
+  if (expected === observed) return true;
+  if (Math.min(expected.length, observed.length) < 512) return false;
+  return expected.replace(/\s/g, '') === observed.replace(/\s/g, '');
+}
+
 export async function resolvePlannerComposer(page, conversationId) {
   const selector = plannerComposerSelector(conversationId);
   const composer = page.locator(selector);
