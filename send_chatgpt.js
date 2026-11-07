@@ -111,7 +111,11 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
 
 async function clearComposerIfUnchanged(composer, text) {
   const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
-  if (current !== null && plannerTextMatches(current, text)) await composer.fill('');
+  if (current !== null && plannerTextMatches(current, text)) {
+    await composer.click().catch(() => {});
+    await composer.page().keyboard.press('ControlOrMeta+a').catch(() => {});
+    await composer.page().keyboard.press('Backspace').catch(() => {});
+  }
 }
 
 async function readUserMessages(page) {

@@ -32,6 +32,8 @@ export async function resolvePlannerComposer(page, conversationId) {
   if (count !== 1) throw new Error(`Expected one composer for Planner conversation; found ${count}`);
   await composer.waitFor({ state: 'visible', timeout: 15000 });
   if (!await composer.isEditable()) throw new Error('Planner composer is visible but not editable');
+  // Brief stabilization delay for ProseMirror to settle after becoming visible.
+  await page.waitForTimeout(300);
   return composer;
 }
 
@@ -40,6 +42,11 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
   if (typeof text !== 'string' || !text.length) throw new Error('Planner payload must be non-empty text');
   if (typeof transport !== 'function') throw new Error('Planner submit transport is required');
   const composer = await resolvePlannerComposer(page, conversationId);
-  await composer.fill(text);
+  // ProseMirror contenteditable elements are unreliable with Playwright's fill().
+  // Click to focus, clear existing content, then insert text via keyboard.
+  await composer.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.insertText(text);
   return transport(composer);
 }

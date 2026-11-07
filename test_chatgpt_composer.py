@@ -19,11 +19,11 @@ import {fillPlannerComposer} from './chatgpt_composer.mjs';
 const id='6ae4d33a-bee0-83ec-9308-7d48b781c915';
 const text='Response **as-is**\nsecond line 👋';
 const calls=[];
-const composer={count:async()=>1,waitFor:async o=>calls.push(['wait',o.state]),isEditable:async()=>true,fill:async x=>{composer.payload=x;calls.push(['fill',x])}};
-const page={locator:s=>{assert.match(s,/form\[data-chatgpt-composer\]/);assert.match(s,new RegExp(id));assert.match(s,/contenteditable=.*role/);return composer}};
+const composer={count:async()=>1,waitFor:async o=>calls.push(['wait',o.state]),isEditable:async()=>true,click:async()=>calls.push(['click']),payload:null};
+const page={locator:s=>{assert.match(s,/form\[data-chatgpt-composer\]/);assert.match(s,new RegExp(id));assert.match(s,/contenteditable=.*role/);return composer},keyboard:{press:async x=>calls.push(['press',x]),insertText:async x=>{composer.payload=x;calls.push(['insertText',x])}},waitForTimeout:async ms=>calls.push(['waitTimeout',ms])};
 let submits=0;
 const receipt=await fillPlannerComposer({page,conversationId:id,text,transport:async c=>{submits++;assert.equal(c.payload,text);return {confirmed:true,destination_message_id:'fake-planner-user-1'}}});
-assert.equal(receipt.confirmed,true);assert.equal(submits,1);assert.equal(calls.filter(c=>c[0]==='fill').length,1);
+assert.equal(receipt.confirmed,true);assert.equal(submits,1);assert.equal(calls.filter(c=>c[0]==='insertText').length,1);
 console.log('fake submit passed');'''
         self.assertIn("fake submit passed", self.run_node(script))
 
