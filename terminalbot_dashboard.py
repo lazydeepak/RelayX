@@ -181,6 +181,8 @@ class App:
             # queried; the UI can distinguish unavailable from observed idle.
             pass
         pending = relay["pending"]
+        if isinstance(pending, dict) and isinstance(pending.get("text"), str) and len(pending["text"]) > 256:
+            pending = {**pending, "text": pending["text"][:256] + "…"}
         unresolved = relay["unresolved"]
         phase = "unresolved" if unresolved else (relay.get("phase") or "stopped")
         if phase == "unresolved":
@@ -366,23 +368,32 @@ class PairValidationError(ValueError):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "TerminalBot/2.0"
+    server_version = "RelayLoop/2.0"
     def app(self): return self.server.app
     def json(self, status, value):
         body = json.dumps(value).encode()
         self.send_response(status); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body))); self.send_header("Cache-Control", "no-store")
-        self.end_headers(); self.wfile.write(body)
+        self.end_headers()
+        try: self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError): pass
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/api/status": return self.json(200, self.app().status())
-        if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
-        if path == "/": path = "/index.html"
-        if path == "/index.html":
-            body = (ROOT / "index.html").read_bytes(); self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body)))
-            self.end_headers(); self.wfile.write(body); return
-        self.send_error(404)
+        try:
+            if path == "/api/status": return self.json(200, self.app().status())
+            if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
+            if path == "/": path = "/index.html"
+            if path == "/index.html":
+                body = (ROOT / "index.html").read_bytes(); self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try: self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError): pass
+                return
+            self.send_error(404)
+        except Exception as exc:
+            try: self.json(500, {"error": str(exc)})
+            except (BrokenPipeError, ConnectionResetError): pass
     def do_POST(self):
         expected = {f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"}
         if self.headers.get("Origin") not in expected: return self.json(403, {"error": "same-origin request required"})
@@ -400,13 +411,19 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
 
 
+class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
 def make_server(app, port=DEFAULT_PORT):
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler); server.app = app; return server
+    server = _ReusableThreadingHTTPServer(("127.0.0.1", port), Handler); server.app = app; return server
 
 
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=str(DEFAULT_RUNTIME)); parser.add_argument("--port", type=int, default=DEFAULT_PORT); parser.add_argument("--open", action="store_true")
-    args = parser.parse_args(); app = App(args.runtime); server = make_server(app, args.port)
+    args = parser.parse_args(); app = App(args.runtime)
+    try: server = make_server(app, args.port)
+    except OSError as exc: print(f"Failed to bind port {args.port}: {exc}", flush=True); raise SystemExit(1)
     url = f"http://127.0.0.1:{server.server_port}/"; print(url, flush=True)
     if args.open: webbrowser.open(url)
     try: server.serve_forever()

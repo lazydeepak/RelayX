@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from dashboard import App, DEFAULT_PORT, make_server, validate_settings
+from terminalbot import App, DEFAULT_PORT, make_server, validate_settings
 from terminalbot_runner import LiveAdapters
 from terminalbot_dashboard import ARCHIVE, _patch_extractor_source
 

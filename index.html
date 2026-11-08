@@ -347,9 +347,15 @@ async function post(path, data = {}) {
   buttons.forEach((button) => { button.disabled = true; });
   $('message').textContent = 'Working…';
   try {
-    const response = await fetch(path, { method: 'POST', headers: {
+    let response = await fetch(path, { method: 'POST', headers: {
       'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
     }, body: JSON.stringify(data) });
+    if (response.status === 403) {
+      try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; } catch (e) {}
+      response = await fetch(path, { method: 'POST', headers: {
+        'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
+      }, body: JSON.stringify(data) });
+    }
     const result = await response.json();
     $('message').textContent = result.error || result.warning || (result.ok ? 'Completed.' : 'Request completed.');
     if (result.field_errors) { const fields = {name:['profile_name','name_error'],planner_url:['profile_planner','planner_error'],worker_session:['profile_worker','worker_error']}; for (const [key,message] of Object.entries(result.field_errors)) { const [input,error] = fields[key] || []; if (input) { setPairError(input,error,message); focusAfterPost ||= input; } } }
@@ -357,7 +363,7 @@ async function post(path, data = {}) {
     await refresh();
     return result.ok ? result : null;
   } catch (error) { $('message').textContent = String(error); }
-  finally { await refresh(); pairBusy = false; await refresh(); if (focusAfterPost) { const input = $(focusAfterPost); if (!input.disabled) input.focus(); focusAfterPost = null; } }
+  finally { pairBusy = false; await refresh(); if (focusAfterPost) { const input = $(focusAfterPost); if (!input.disabled) input.focus(); focusAfterPost = null; } }
 }
 
 for (const id of ['planner_url', 'worker_session']) $(id).addEventListener('input', () => { dirty = true; });
@@ -401,6 +407,6 @@ for (const [inputId, errorId, key] of [['profile_name','name_error','name'],['pr
   try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; }
   catch (error) { $('errors').textContent = String(error); }
   await refresh();
-  setInterval(refresh, 1000);
+  setInterval(refresh, 2000);
 })();
 </script></body></html>
