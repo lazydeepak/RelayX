@@ -28,6 +28,6 @@ Each Start creates a fresh in-memory session, clears previous activity/errors/ho
 
 ```sh
 python3 -m unittest discover -v
-python3 -m py_compile dashboard.py terminalbot_dashboard.py terminalbot_runner.py test_dashboard.py test_terminalbot_runner.py
+python3 -m py_compile terminalbot.py terminalbot_dashboard.py terminalbot_runner.py test_dashboard.py test_terminalbot_runner.py
 node --check send_chatgpt.js
 ```
