@@ -174,7 +174,19 @@ class LiveAdapters:
         result = self.runner([self.opencode_bin, "run", "--session", session, "--format", "json", text],
                              capture_output=True, text=True, env=os.environ.copy())
         if result.returncode:
-            raise RuntimeError((result.stderr or result.stdout or "Worker delivery outcome is uncertain")[-1500:])
+            stderr = (result.stderr or "").strip()
+            stdout = (result.stdout or "").strip()
+            detail = stderr if stderr else stdout
+            # Save full output to a debug file for inspection.
+            try:
+                debug_path = Path(tempfile.gettempdir()) / "terminalbot-opencode-debug.log"
+                debug_path.write_text(f"=== STDERR ===\n{result.stderr or ''}\n\n=== STDOUT ===\n{result.stdout or ''}\n", encoding="utf8")
+            except Exception:
+                pass
+            # Truncate to last 800 chars to capture the actual error, not the
+            # echoed message content that fills most of the output.
+            detail = detail[-800:] if len(detail) > 800 else detail
+            raise RuntimeError(f"OpenCode run failed (exit {result.returncode}): {detail}")
         # A successful OpenCode run is the delivery boundary. Do not impose an
         # extra exact-text/unique-message acceptance rule on its session export;
         # extract the completed assistant response there and relay it unchanged.
