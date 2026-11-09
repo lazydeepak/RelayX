@@ -225,27 +225,41 @@ class LiveAdapters:
             raise RuntimeError("A Planner receipt baseline is required")
         baseline = set(baseline_ids)
         rendered_link = re.compile(r"\[([^\]]+)\]\\\(\[([^\]]+)\]\(([^)]+)\)\)")
+        fenced_code_open = re.compile(r"```[^`\n]*\n")
         def normalize(value):
-            value = value.replace("\r\n", "\n").replace("\r", "\n").replace("`", "").strip()
+            value = value.replace("\r\n", "\n").replace("\r", "\n")
+            # Rendered ChatGPT user bubbles omit Markdown code fences and the
+            # optional language marker attached to an opening fence.
+            value = fenced_code_open.sub("\n", value).replace("```", "").replace("`", "").strip()
             return rendered_link.sub(
                 lambda match: "[%s](%s)" % (match.group(1), match.group(2))
                 if match.group(2) == match.group(3) else match.group(0),
                 value,
             )
         candidates = [row for row in messages if row.get("id") and row["id"] not in baseline]
-        if len(candidates) > 1:
-            raise RuntimeError("Planner contains multiple post-baseline messages; delivery is ambiguous")
-        if not candidates:
-            return None
         expected = normalize(expected_text)
-        observed = normalize(candidates[0].get("text", ""))
+        matches = [row for row in candidates if normalize(row.get("text", "")) == expected]
+        match_method = "exact_normalized_text"
+        if not matches:
+            expected_without_layout = re.sub(r"\s+", "", expected)
+            matches = [
+                row for row in candidates
+                if len(expected_without_layout) >= 512
+                and re.sub(r"\s+", "", normalize(row.get("text", ""))) == expected_without_layout
+            ]
+            match_method = "unique_rendered_full_text"
+        if len(matches) > 1:
+            raise RuntimeError("Planner contains multiple post-baseline matching messages; delivery is ambiguous")
+        if not matches:
+            return None
+        observed = normalize(matches[0].get("text", ""))
         return {"confirmed": True, "conversation_id": conversation_id,
-                "destination_message_id": candidates[0]["id"],
+                "destination_message_id": matches[0]["id"],
                 "provenance": "chatgpt_dom.user_message_bubble",
-                "match_method": "unique_post_baseline_user_message",
+                "match_method": match_method,
                 "content_match": expected == observed,
                 "expected_payload_bytes": len(expected_text.encode("utf-8")),
-                "observed_text_bytes": len(candidates[0].get("text", "").encode("utf-8"))}
+                "observed_text_bytes": len(matches[0].get("text", "").encode("utf-8"))}
 
     def submit_message(self, url, text):
         """Attempt one Planner submission after a final busy/composer guard."""
@@ -557,6 +571,7 @@ class RelayRunner:
         # embedded quotes (for example a quoted command path) do not cause a
         # false-negative receipt match.
         if len(observed) >= 2 and observed[0] == observed[-1] == '"':
+            decoded = None
             try:
                 decoded = json.loads(observed)
             except (TypeError, ValueError):
@@ -571,8 +586,27 @@ class RelayRunner:
                 try:
                     decoded = json.loads(relaxed)
                 except (TypeError, ValueError):
-                    return normalize(observed[1:-1]) == expected
-            return isinstance(decoded, str) and normalize(decoded) == expected
+                    pass
+            if isinstance(decoded, str) and normalize(decoded) == expected:
+                return True
+
+            # Some OpenCode exports use a legacy quoted envelope that escapes
+            # only embedded quotes and literal backslashes. Treating that
+            # envelope as JSON can incorrectly turn a source-code sequence
+            # such as `\\n` into a real newline. Decode only the two proven
+            # envelope escapes and preserve every other backslash sequence.
+            inner = observed[1:-1]
+            legacy = []
+            index = 0
+            while index < len(inner):
+                char = inner[index]
+                if char == "\\" and index + 1 < len(inner) and inner[index + 1] in ('"', "\\"):
+                    legacy.append(inner[index + 1])
+                    index += 2
+                    continue
+                legacy.append(char)
+                index += 1
+            return normalize("".join(legacy)) == expected
         return False
 
     def _planner_receipt(self, operation):

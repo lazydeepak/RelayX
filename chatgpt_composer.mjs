@@ -25,6 +25,24 @@ export function plannerTextMatches(left, right) {
   return expected.replace(/\s/g, '') === observed.replace(/\s/g, '');
 }
 
+/** Expand presentation-only truncation in Planner user-message bubbles. */
+export async function expandCollapsedPlannerUserMessages(page) {
+  const bubbles = page.locator('[data-user-message-bubble], [data-message-author-role="user"]');
+  let expanded = 0;
+  const count = await bubbles.count();
+  for (let index = 0; index < count; index += 1) {
+    const controls = bubbles.nth(index).locator('button').filter({ hasText: /^\s*Show more\s*$/i });
+    const controlCount = await controls.count();
+    for (let controlIndex = 0; controlIndex < controlCount; controlIndex += 1) {
+      const control = controls.nth(controlIndex);
+      if (!await control.isVisible()) continue;
+      await control.click({ timeout: 5000 });
+      expanded += 1;
+    }
+  }
+  return expanded;
+}
+
 export async function resolvePlannerComposer(page, conversationId) {
   const selector = plannerComposerSelector(conversationId);
   const composer = page.locator(selector);
@@ -48,5 +66,15 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Backspace');
   await page.keyboard.insertText(text);
+  // Large payloads need time for ProseMirror to parse and render the text.
+  // Poll until the composer retains at least a prefix of the inserted text.
+  const normalize = (v) => String(v || '').normalize('NFC').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\\n').replace(/\\s+/g, ' ').trim();
+  const prefix = normalize(text).slice(0, 80);
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(250);
+    const current = normalize(await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => ''));
+    if (current.includes(prefix)) break;
+  }
   return transport(composer);
 }

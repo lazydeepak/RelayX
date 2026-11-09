@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { fillPlannerComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -34,6 +34,10 @@ try {
       await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');
     }
+    // ChatGPT truncates long user bubbles behind a presentation-only "Show
+    // more" control. Expand those bubbles before extracting receipt evidence;
+    // never accept a prefix as proof of full-payload delivery.
+    await expandCollapsedPlannerUserMessages(page);
     const messages = await readUserMessages(page);
     out({ ok: true, conversation_id: expectedId, messages });
   } else if (operation === 'readiness') {

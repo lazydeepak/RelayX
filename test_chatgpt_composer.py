@@ -19,7 +19,7 @@ import {fillPlannerComposer} from './chatgpt_composer.mjs';
 const id='6ae4d33a-bee0-83ec-9308-7d48b781c915';
 const text='Response **as-is**\nsecond line 👋';
 const calls=[];
-const composer={count:async()=>1,waitFor:async o=>calls.push(['wait',o.state]),isEditable:async()=>true,click:async()=>calls.push(['click']),payload:null};
+const composer={count:async()=>1,waitFor:async o=>calls.push(['wait',o.state]),isEditable:async()=>true,click:async()=>calls.push(['click']),payload:null,evaluate:async (fn)=>text};
 const page={locator:s=>{assert.match(s,/form\[data-chatgpt-composer\]/);assert.match(s,new RegExp(id));assert.match(s,/contenteditable=.*role/);return composer},keyboard:{press:async x=>calls.push(['press',x]),insertText:async x=>{composer.payload=x;calls.push(['insertText',x])}},waitForTimeout:async ms=>calls.push(['waitTimeout',ms])};
 let submits=0;
 const receipt=await fillPlannerComposer({page,conversationId:id,text,transport:async c=>{submits++;assert.equal(c.payload,text);return {confirmed:true,destination_message_id:'fake-planner-user-1'}}});
@@ -51,6 +51,31 @@ const laidOut='[Run](\nhttps://example.test/run) '+('verified result '.repeat(40
 assert.equal(plannerTextMatches(long,laidOut),true);
 assert.equal(plannerTextMatches(long,laidOut.replace('verified result','different result')),false);
 assert.equal(plannerTextMatches('hello world','helloworld'),false);
+'''
+        self.run_node(script)
+
+    def test_expands_only_visible_show_more_controls_in_user_bubbles(self):
+        script = r'''import assert from 'node:assert/strict';
+import {expandCollapsedPlannerUserMessages} from './chatgpt_composer.mjs';
+const clicks=[];
+const controls=[
+ {visible:true,click:async options=>clicks.push(options.timeout)},
+ {visible:false,click:async()=>{throw Error('hidden control must not be clicked')}},
+];
+const collection=(items)=>({
+ count:async()=>items.length,
+ nth:index=>items[index],
+});
+const bubbles=[
+ {locator:selector=>{assert.equal(selector,'button');return {filter:options=>{assert.match(String(options.hasText),/Show more/);return collection(controls)}}}},
+ {locator:()=>({filter:()=>collection([])})},
+];
+const page={locator:selector=>{assert.match(selector,/data-user-message-bubble/);return collection(bubbles)}};
+for (const control of controls) {
+ control.isVisible=async()=>control.visible;
+}
+assert.equal(await expandCollapsedPlannerUserMessages(page),1);
+assert.deepEqual(clicks,[5000]);
 '''
         self.run_node(script)
 

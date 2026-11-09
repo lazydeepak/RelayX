@@ -127,6 +127,13 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertTrue(RelayRunner._same_payload(payload, relaxed))
         self.assertFalse(RelayRunner._same_payload(payload, json.dumps(payload + " changed", ensure_ascii=False)))
 
+    def test_worker_receipt_decodes_legacy_quote_envelope_without_collapsing_source_escape(self):
+        payload = 'let bytes = (fallback + "\\n").data(using: .utf8)'
+        legacy = '"' + payload.replace('"', '\\"') + '"'
+        self.assertTrue(RelayRunner._same_payload(payload, legacy))
+        actual_newline = '"' + payload.replace("\\n", "\n").replace('"', '\\"') + '"'
+        self.assertFalse(RelayRunner._same_payload(payload, actual_newline))
+
     def test_worker_receipt_verification_observes_delayed_destination_message(self):
         adapters = FakeAdapters()
         adapters.delay_worker_receipt_polls = 1
@@ -337,14 +344,12 @@ class RelayRunnerTests(unittest.TestCase):
             LiveAdapters.match_planner_receipt(messages[1:] + [{"id": "newer", "text": "Same payload"}],
                                                "Same `payload`", "planner", [])
 
-    def test_production_receipt_matcher_accepts_one_new_message_with_rendered_text_difference(self):
+    def test_production_receipt_matcher_rejects_one_new_message_with_material_text_difference(self):
         expected = "## Verification\n\n" + ("A long complete Planner report with detailed findings. " * 18)
         rendered = "Planner received this report but DOM extraction omitted its final section."
         receipt = LiveAdapters.match_planner_receipt(
             [{"id": "new-rendered", "text": rendered}], expected, "planner", [])
-        self.assertEqual(receipt["destination_message_id"], "new-rendered")
-        self.assertEqual(receipt["match_method"], "unique_post_baseline_user_message")
-        self.assertFalse(receipt["content_match"])
+        self.assertIsNone(receipt)
 
     def test_production_receipt_matcher_accepts_rendered_link_and_table_layout(self):
         expected = ("**Report**\n\n- **Run:** [42168685902](https://example.test/run)\n\n"
@@ -354,15 +359,23 @@ class RelayRunnerTests(unittest.TestCase):
         receipt = LiveAdapters.match_planner_receipt(
             [{"id": "rendered-link", "text": rendered}], expected, "planner", [])
         self.assertEqual(receipt["destination_message_id"], "rendered-link")
+        self.assertEqual(receipt["match_method"], "unique_rendered_full_text")
         self.assertFalse(receipt["content_match"])
 
-    def test_production_receipt_matcher_confirms_one_new_message_but_marks_content_mismatch(self):
+    def test_production_receipt_matcher_rejects_one_new_materially_different_message(self):
         expected = "A long complete Planner report with detailed findings. " * 18
         different = "A different long Planner report with different findings. " * 18
         receipt = LiveAdapters.match_planner_receipt(
             [{"id": "new-different", "text": different}], expected, "planner", [])
-        self.assertEqual(receipt["destination_message_id"], "new-different")
-        self.assertFalse(receipt["content_match"])
+        self.assertIsNone(receipt)
+
+    def test_production_receipt_matcher_accepts_rendered_fenced_code_language(self):
+        expected = "## Source\n\n```swift\nlet value = 1\n```\n\n" + ("Verified source line.\n" * 40)
+        rendered = "## Source\n\nlet value = 1\n\n" + ("Verified source line.\n" * 40)
+        receipt = LiveAdapters.match_planner_receipt(
+            [{"id": "rendered-code", "text": rendered}], expected, "planner", [])
+        self.assertEqual(receipt["destination_message_id"], "rendered-code")
+        self.assertEqual(receipt["match_method"], "unique_rendered_full_text")
 
     def test_confirm_receipt_state_is_discarded_on_new_session(self):
         adapters = FakeAdapters()
