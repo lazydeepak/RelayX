@@ -194,7 +194,7 @@ class LiveAdapters:
         if expected_text is not None:
             command.append(expected_text)
         result = self.runner(command,
-                             capture_output=True, text=True, timeout=30, env=os.environ.copy())
+                             capture_output=True, text=True, timeout=60, env=os.environ.copy())
         payload = self._json(result)
         if result.returncode or payload.get("ok") is not True:
             raise RuntimeError(payload.get("reason") or "Planner readiness check failed")
@@ -265,7 +265,7 @@ class LiveAdapters:
         """Attempt one Planner submission after a final busy/composer guard."""
         try:
             result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text],
-                                 capture_output=True, text=True, timeout=120, env=os.environ.copy())
+                                 capture_output=True, text=True, timeout=300, env=os.environ.copy())
         except subprocess.TimeoutExpired as exc:
             raise PlannerSubmissionError("Planner submit process timed out; send outcome is uncertain", True) from exc
         payload = self._json(result)
