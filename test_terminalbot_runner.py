@@ -39,6 +39,42 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker[1], ("ses_one", "Acknowledged"))
         runner.stop()
 
+    def test_planner_timeout_requests_next_job_instead_of_waiting_forever(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        master_calls = []
+
+        def master_runner(*args, **kwargs):
+            master_calls.append(args[0])
+            return SimpleNamespace(returncode=0, stdout="RESOLVED", stderr="")
+
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.01, master_worker_session="ses_master",
+                             master_runner=master_runner)
+        runner.state["phase"] = "planner_timeout"
+        runner._trigger_planner_recovery()
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertIn("prepare the next Worker job", adapters.sent_planner[0][1])
+        self.assertEqual(master_calls, [])
+
+    def test_worker_busy_timeout_asks_master_to_inspect_without_discarding_work(self):
+        adapters = FakeAdapters(); adapters.worker_busy = True
+        master_calls = []
+
+        def master_runner(*args, **kwargs):
+            master_calls.append(args[0])
+            return SimpleNamespace(returncode=0, stdout="INSPECTED", stderr="")
+
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.01, master_worker_session="ses_master",
+                             master_runner=master_runner, worker_wait_timeout=0)
+        runner.state["expected_speaker"] = "worker"
+        runner.worker_wait_started_at = time.time() - 1
+        runner._worker_turn()
+        self.assertEqual(len(master_calls), 1)
+        self.assertIn("remained busy", master_calls[0][-1])
+        self.assertEqual(runner.state["phase"], "waiting_for_worker")
+        self.assertIsNone(runner.state["unresolved"])
+
     def test_streaming_user_historical_and_duplicate_planner_turns_not_forwarded(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         adapters.planner = {"id": "user-old", "text": "old user turn", "role": "user", "completed": True}
