@@ -293,7 +293,8 @@ class RelayRunner:
     def __init__(self, runtime, planner_url, worker_session, adapters, interval=5.0,
                  on_event=None, planner_wait_timeout=600.0, receipt_timeout=600.0,
                  receipt_poll_interval=5.0, planner_ready_timeout=600.0,
-                 planner_ready_poll_interval=5.0):
+                 planner_ready_poll_interval=5.0, *, master_worker_session=None,
+                 master_opencode_bin="opencode", master_runner=subprocess.run):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
@@ -302,6 +303,12 @@ class RelayRunner:
         self.receipt_poll_interval = receipt_poll_interval
         self.planner_ready_timeout = planner_ready_timeout
         self.planner_ready_poll_interval = planner_ready_poll_interval
+        self.master_worker_session = master_worker_session
+        self.master_opencode_bin = master_opencode_bin
+        self.master_runner = master_runner
+        self.master_approved_stop = False
+        self.master_issues = []
+        self.manual_stop_requested = False
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -330,6 +337,8 @@ class RelayRunner:
             # Clear every piece of prior session presentation/state before any
             # new observations. Nothing from the preceding run is resumable.
             self.state = _empty_state(self.planner_url, self.worker_session)
+            self.master_approved_stop = False
+            self.manual_stop_requested = False
             lock_path = self.runtime / "automation.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -350,6 +359,8 @@ class RelayRunner:
                 if worker_busy and planner_active:
                     raise RuntimeError("Planner and Worker are both active; refusing to guess turn order")
                 self.state = _empty_state(self.planner_url, self.worker_session)
+                self.master_approved_stop = False
+                self.manual_stop_requested = False
                 latest_worker = worker_state.get("latest_completed")
                 if worker_busy:
                     # Continue an already-running Worker turn after its completion.
@@ -394,6 +405,7 @@ class RelayRunner:
     def stop(self, timeout=10):
         with self.lock:
             if not self.running: return {"ok": True, "status": "stopped"}
+            self.manual_stop_requested = True
             self.stop_event.set()
             thread = self.thread
         thread.join(timeout)
@@ -406,35 +418,60 @@ class RelayRunner:
 
     def _loop(self):
         try:
-            while not self.stop_event.is_set():
-                if self.state.get("unresolved"):
+            while True:
+                if self.stop_event.is_set() and (self.manual_stop_requested or not self.master_worker_session or self.master_approved_stop):
+                    break
+                if self.state.get("unresolved") and not self.master_worker_session:
                     break
                 try:
                     if self.state["expected_speaker"] == "planner": self._planner_turn()
                     else: self._worker_turn()
                 except Exception as exc:
-                    with self.lock:
-                        operation = self.state.get("pending")
-                        if operation and operation.get("submission_attempted"):
-                            self.state["unresolved"] = {**operation, "reason": str(exc)}
-                            self.state["pending"] = None
-                            self.state["phase"] = "unresolved"
-                            self._event("error", str(exc), "error")
-                        elif operation and operation.get("direction") == "worker_to_planner":
-                            operation["stage"] = "planner_ready_timeout" if isinstance(exc, PlannerReadinessTimeout) else "planner_readiness_error"
-                            self.state["phase"] = operation["stage"]
-                            self._event("timeout" if isinstance(exc, PlannerReadinessTimeout) else "error",
-                                        f"Worker → Planner report remains queued; delivery was not attempted: {exc}",
-                                        "warning" if isinstance(exc, PlannerReadinessTimeout) else "error")
-                        else:
-                            if operation:
+                    resolved = False
+                    if self.master_worker_session:
+                        with self.lock:
+                            self._event("master", f"Delegating issue to master worker: {exc}")
+                            self.state["phase"] = "master_worker_resolving"
+                            self._save()
+                        result = self._delegate_to_master(str(exc))
+                        if not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0:
+                            resolved = True
+                            with self.lock:
+                                self.state["unresolved"] = None
+                                self.state["pending"] = None
+                                self.master_issues.append({"time": time.time(), "issue": str(exc), "resolution": "resolved"})
+                                self._event("master", "Master worker resolved issue; resuming")
+                                self._save()
+                    if not resolved:
+                        with self.lock:
+                            operation = self.state.get("pending")
+                            if operation and operation.get("submission_attempted"):
                                 self.state["unresolved"] = {**operation, "reason": str(exc)}
                                 self.state["pending"] = None
                                 self.state["phase"] = "unresolved"
-                            self._event("error", str(exc), "error")
-                    break
+                                self._event("error", str(exc), "error")
+                            elif operation and operation.get("direction") == "worker_to_planner":
+                                operation["stage"] = "planner_ready_timeout" if isinstance(exc, PlannerReadinessTimeout) else "planner_readiness_error"
+                                self.state["phase"] = operation["stage"]
+                                self._event("timeout" if isinstance(exc, PlannerReadinessTimeout) else "error",
+                                            f"Worker → Planner report remains queued; delivery was not attempted: {exc}",
+                                            "warning" if isinstance(exc, PlannerReadinessTimeout) else "error")
+                            else:
+                                if operation:
+                                    self.state["unresolved"] = {**operation, "reason": str(exc)}
+                                    self.state["pending"] = None
+                                    self.state["phase"] = "unresolved"
+                                self._event("error", str(exc), "error")
+                        if not resolved and not self.master_worker_session:
+                            break
                 if self.state.get("phase") == "planner_timeout":
-                    break
+                    if self.master_worker_session:
+                        with self.lock:
+                            self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                            self._event("wait", "Planner response window extended by master worker", "info")
+                            self._save()
+                    else:
+                        break
                 self.stop_event.wait(self.interval)
         finally:
             with self.lock:
@@ -809,6 +846,34 @@ class RelayRunner:
                        else "Worker → Planner delivery confirmed; turn advanced")
             self._event("delivery", message)
 
+    def _delegate_to_master(self, issue_text):
+        if not self.master_worker_session:
+            return None
+        payload = ("TerminalBot master-worker issue. Diagnose and repair if needed, "
+                   "then reply with RESOLVED or UNRESOLVED.\n\n" + str(issue_text))
+        try:
+            return self.master_runner(
+                [self.master_opencode_bin, "run", "--session", self.master_worker_session,
+                 "--format", "json", payload],
+                capture_output=True, text=True, timeout=600, env=os.environ.copy())
+        except Exception as exc:
+            return exc
+
+    def approve_stop(self):
+        with self.lock:
+            self.master_approved_stop = True
+            self.manual_stop_requested = True
+            self.stop_event.set()
+            self._event("master", "Master worker approved stop")
+            self._save()
+        return {"ok": True, "status": "stopping"}
+
+    def master_status(self):
+        with self.lock:
+            return {"session": self.master_worker_session,
+                    "approved_stop": self.master_approved_stop,
+                    "issues": list(self.master_issues)}
+
     def status(self):
         with self.lock:
             return {"status": "running" if self.running else "stopped",
@@ -820,4 +885,7 @@ class RelayRunner:
                     "last_confirmed_turn": self.state.get("last_confirmed_turn"),
                     "last_planner_id": self.state.get("last_planner_id"),
                     "last_worker_id": self.state.get("last_worker_id"),
-                    "activity": list(reversed(self.state.get("activity", [])))}
+                    "activity": list(reversed(self.state.get("activity", []))),
+                    "master_worker_session": self.master_worker_session,
+                    "master_approved_stop": self.master_approved_stop,
+                    "master_issues": list(self.master_issues)}

@@ -48,6 +48,11 @@
 <article class="card"><div class="label">Extraction</div><div class="value" id="extraction">Idle</div><div class="sub" id="lastplanner">No message consumed yet.</div></article>
 <article class="card"><div class="label">Delivery</div><div class="value" id="delivery">No pending delivery</div><div class="sub" id="lastworker">No confirmed turn yet.</div></article></div></details>
 <article class="card wide"><div class="label">Errors</div><div class="value" id="errors">None reported</div></article>
+<article class="card wide"><div class="label">Master Worker</div>
+<div class="form"><label>Master worker session ID<input id="master_worker_session" autocomplete="off"></label></div>
+<div class="form-actions"><button id="save_master">Save Master Worker</button><button id="approve_stop">Approve Stop</button></div>
+<div class="sub" id="master_status">Master worker not configured.</div>
+<div class="sub" id="master_issues">No master issues.</div></article>
 <article class="card timeline full"><div class="label">Recent activity</div><div class="timeline-scroll"><div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span>Outcome</span></div><ol id="timeline"><li><span>—</span><b>Ready</b><span>Verify connections, then explicitly start automation.</span></li></ol></div></article>
 </section><footer>Loopback-only · configuration only is saved · session state is disposable · no historical replay</footer></main>
 <script>
@@ -217,6 +222,16 @@ function render(data) {
     : 'No confirmed delivery yet.';
   $('errors').textContent = data.error || 'None reported';
   $('errors').className = 'value ' + (data.error ? 'error' : '');
+  if (!dirty) {
+    $('master_worker_session').value = data.master_worker_session || '';
+  }
+  $('master_status').textContent = data.master_worker_session
+    ? `Master worker: ${data.master_worker_session} · approved stop: ${data.master_approved_stop ? 'yes' : 'no'}`
+    : 'Master worker not configured.';
+  const issues = data.master_issues || [];
+  $('master_issues').textContent = issues.length
+    ? issues.map(i => `${new Date(i.time*1000).toLocaleTimeString()} · ${i.issue}`).join(' | ')
+    : 'No master issues.';
   const locked = active || !!data.pending || !!data.unresolved;
   $('start').disabled = locked || pairBusy;
   $('refresh_run').disabled = active || pairBusy;
@@ -368,6 +383,8 @@ async function post(path, data = {}) {
 
 for (const id of ['planner_url', 'worker_session']) $(id).addEventListener('input', () => { dirty = true; });
 $('save').onclick = () => post('/api/settings', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
+$('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
+$('approve_stop').onclick = () => post('/api/approve_stop', {});
 $('verify').onclick = () => post('/api/verify', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
 $('refresh_run').onclick = () => {
   if (!confirm('Refresh Planner and clear all pending or unresolved session state? If a message may already have been sent, starting again could duplicate it.')) return;

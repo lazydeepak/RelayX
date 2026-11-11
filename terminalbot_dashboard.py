@@ -114,6 +114,7 @@ class App:
         self.operation_busy = False
         self.csrf = secrets.token_urlsafe(32)
         self.last_error = None
+        self.master_worker_session = "ses_e34da61ecffe4PcKzQQtuYp64P"
         self._proc_runner = runner or subprocess.run
         self.adapter_dir = _prepare_runtime(self.runtime) if adapters is None else self.runtime / "adapters"
         self.adapters = adapters or LiveAdapters(self.adapter_dir, runner=self._proc_runner)
@@ -124,6 +125,8 @@ class App:
             if isinstance(saved, dict):
                 legacy = validate_settings(saved)
                 self.pairs = list(saved.get("pairs") or [])
+                if saved.get("master_worker_session"):
+                    self.master_worker_session = str(saved.get("master_worker_session")).strip()
                 selected = saved.get("selected_pair_id")
                 if not self.pairs:
                     self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **legacy}]
@@ -141,10 +144,13 @@ class App:
             self._write_profiles(self.pairs, self.selected_pair_id)
         self.relay = self._make_relay()
 
-    def _write_profiles(self, pairs, selected_id):
+    def _write_profiles(self, pairs, selected_id, master_worker_session=None):
         selected = next(p for p in pairs if p["id"] == selected_id)
+        if master_worker_session is None:
+            master_worker_session = getattr(self, "master_worker_session", None)
         payload = {"schema": 2, "pairs": pairs, "selected_pair_id": selected_id,
-                   "planner_url": selected["planner_url"], "worker_session": selected["worker_session"]}
+                   "planner_url": selected["planner_url"], "worker_session": selected["worker_session"],
+                   "master_worker_session": master_worker_session}
         fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as stream:
@@ -156,7 +162,8 @@ class App:
 
     def _make_relay(self):
         return RelayRunner(self.runtime, self.settings["planner_url"], self.settings["worker_session"],
-                           self.adapters, on_event=self._record_event)
+                           self.adapters, on_event=self._record_event,
+                            master_worker_session=self.master_worker_session)
 
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
@@ -229,6 +236,9 @@ class App:
                 "last_confirmed_delivery": relay["last_confirmed_delivery"],
                 "last_confirmed_turn": relay["last_confirmed_turn"],
                 "last_planner_id": relay["last_planner_id"], "last_worker_id": relay["last_worker_id"],
+                "master_worker_session": self.master_worker_session,
+                "master_approved_stop": relay.get("master_approved_stop", False),
+                "master_issues": relay.get("master_issues", []),
                 "extraction": extraction,
                 "delivery": (unresolved.get("stage") or "Delivery unresolved — held") if unresolved else
                     (pending["stage"] if pending else ("Worker prompt not available" if phase == "worker_prompt_unavailable" else
@@ -239,14 +249,26 @@ class App:
                 "settings": self.settings, "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
     def save(self, data):
+        data = data or {}
+        master_only = ("master_worker_session" in data
+                       and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
-            self._ensure_unlocked()
+            if not master_only:
+                self._ensure_unlocked()
+            if "master_worker_session" in data:
+                self.master_worker_session = str(data.get("master_worker_session") or "").strip()
+            if master_only:
+                self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session)
+                if self.relay is not None:
+                    self.relay.master_worker_session = self.master_worker_session
+                self.last_error = None
+                return {"master_worker_session": self.master_worker_session}
             settings = validate_settings(data)
             current = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
             candidate = {**current, **settings}
             self._check_duplicate(candidate, current)
             pairs = [candidate if p is current else p for p in self.pairs]
-            self._write_profiles(pairs, self.selected_pair_id)
+            self._write_profiles(pairs, self.selected_pair_id, self.master_worker_session)
             self.pairs = pairs; self.settings = settings; self.relay = self._make_relay()
             self.last_error = None
             return dict(settings)
@@ -355,6 +377,9 @@ class App:
                 result = self.relay.stop()
                 if not result["ok"]: self.last_error = result.get("warning")
                 return result
+            if action == "approve_stop":
+                result = self.relay.approve_stop()
+                return result
             raise ValueError("Unsupported operation")
         except Exception as exc:
             self.last_error = str(exc)
@@ -404,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/pairs/save": result = self.app().save_pair(data)
             elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
-            elif path in ("/api/start", "/api/stop", "/api/verify", "/api/refresh"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/verify", "/api/refresh", "/api/approve_stop"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
