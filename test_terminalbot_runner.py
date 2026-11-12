@@ -94,7 +94,8 @@ class RelayRunnerTests(unittest.TestCase):
         runner.start()
         adapters.planner = {"id": "planner-hold", "text": "Planner decision: HOLD. No new Worker job authorized.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
-        self.assertTrue(self.wait_for(lambda: runner.state["phase"] == "planner_scoped_hold"))
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+        self.assertIn("Next Workable Job Decision Request", adapters.sent_planner[0][1])
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 

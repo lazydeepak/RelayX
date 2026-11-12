@@ -37,6 +37,7 @@ def _empty_state(url, session):
         "phase": "stopped", "planner_wait_deadline": None,
         "updated_at": time.time(), "activity": [],
         "planner_holds": [],
+        "continuation_requests": [],
     }
 
 
@@ -529,6 +530,8 @@ class RelayRunner:
         job_id = job_match.group(0).upper() if job_match else None
         if "global_hold" in normalized or "global hold" in normalized:
             return {"kind": "global_hold", "job_id": job_id}
+        if "no_eligible_job" in normalized or "no eligible job" in normalized:
+            return {"kind": "no_eligible_job", "job_id": job_id}
         if "workstream_hold" in normalized or "workstream hold" in normalized:
             return {"kind": "workstream_hold", "job_id": job_id}
         if "job_hold" in normalized or "job hold" in normalized:
@@ -566,16 +569,55 @@ class RelayRunner:
             self._event("authorization", reason, "warning")
             self._save()
 
-    def _record_scoped_hold(self, decision, reason):
+    def _record_scoped_hold(self, decision, reason, response_id):
         with self.lock:
             hold = {"kind": decision["kind"], "job_id": decision.get("job_id"),
-                    "reason": reason, "time": time.time()}
+                    "reason": reason, "response_id": response_id, "time": time.time()}
             self.state.setdefault("planner_holds", []).append(hold)
             self.state["planner_holds"] = self.state["planner_holds"][-20:]
             self.state["phase"] = "planner_scoped_hold"
             self.state["planner_wait_deadline"] = None
             self._event("hold", f"{decision['kind']} recorded; waiting for Planner's next authorized decision", "warning")
             self._save()
+        request_id = hashlib.sha256(f"{response_id}\0{decision.get('kind')}\0{decision.get('job_id')}".encode()).hexdigest()
+        if request_id in self.state.get("continuation_requests", []):
+            return
+        self.state.setdefault("continuation_requests", []).append(request_id)
+        self.state["continuation_requests"] = self.state["continuation_requests"][-20:]
+        prompt = self._continuation_request(decision, reason, response_id)
+        operation = self._new_operation("terminalbot_to_planner", f"continuation-{request_id}", prompt)
+        self._begin_operation(operation)
+        operation["stage"] = "requesting_next_eligible_job"
+        self.state["continuation_active"] = True
+        self._event("recovery", "Scoped HOLD recorded; asking Planner for one next eligible job decision")
+        self._submit_and_confirm_planner(operation)
+
+    def _continuation_request(self, decision, reason, response_id):
+        holds = ", ".join(sorted({h.get("job_id") or "unknown" for h in self.state.get("planner_holds", [])}))
+        last_turn = self.state.get("last_confirmed_turn") or {}
+        last_worker = last_turn.get("worker_id") or self.state.get("last_worker_id") or "unknown"
+        return f"""# BOT — Next Workable Job Decision Request
+
+**Coordination event:** Current job held; evaluate independent continuation.
+
+## Current job
+- Job ID: {decision.get('job_id') or 'unknown'}
+- Latest Planner decision: {decision.get('kind')}
+- HOLD scope: {decision.get('kind')}
+- HOLD reason: {reason}
+- Last completed Worker operation: {last_worker}
+- Current Planner response ID: {response_id}
+
+## Current coordination state
+- Held or blocked jobs: {holds or 'none recorded'}
+- Completed jobs: {last_turn.get('operation_id') or 'unknown'}
+- Pending or uncertain dispatches: none known to this session
+- Canonical progress tracker: unavailable to TerminalBot; do not infer eligibility
+
+## Planner decision required
+Preserve the current HOLD and unresolved dependencies. Do not replay completed jobs or redispatch uncertain operations. Select exactly one independent job only if you can authorize it and provide its complete bounded Worker prompt.
+
+Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL_HOLD**. Eligibility is not authorization; TerminalBot will dispatch only an explicit AUTHORIZE_JOB response."""
 
     def _planner_turn(self):
         msg = self.adapters.planner_latest(self.planner_url)
@@ -595,17 +637,23 @@ class RelayRunner:
             self._enter_planner_hold("Planner declared GLOBAL_HOLD")
             return
         if decision and decision["kind"] in ("job_hold", "workstream_hold"):
-            self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream")
+            self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream", msg["id"])
             self.state["last_planner_id"] = msg["id"]
             return
-        if decision and decision["kind"] == "awaiting_authorization":
+        if decision and decision["kind"] in ("awaiting_authorization", "no_eligible_job"):
             self._enter_planner_authorization_wait("Planner recommended or reviewed work without authorizing dispatch")
             self.state["last_planner_id"] = msg["id"]
             return
+        continuation_response = bool(self.state.get("continuation_active"))
+        self.state["continuation_active"] = False
         blocks = msg.get("writing_blocks")
         prompts = [block.strip() for block in blocks if isinstance(block, str) and block.strip()] \
             if isinstance(blocks, list) else []
         if len(prompts) != 1:
+            if continuation_response:
+                self._enter_planner_authorization_wait("Planner returned no authorized Worker prompt")
+                self.state["last_planner_id"] = msg["id"]
+                return
             if self.state.get("prompt_recovery_attempted"):
                 with self.lock:
                     self.state["phase"] = "worker_prompt_unavailable"
@@ -992,9 +1040,9 @@ class RelayRunner:
                 self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
                 return
             if decision and decision["kind"] in ("job_hold", "workstream_hold"):
-                self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream")
+                self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream", latest.get("id"))
                 return
-            if decision and decision["kind"] == "awaiting_authorization":
+            if decision and decision["kind"] in ("awaiting_authorization", "no_eligible_job"):
                 self._enter_planner_authorization_wait("Planner has not authorized a Worker dispatch")
                 return
             latest_blocks = latest.get("writing_blocks") if latest else None
@@ -1023,9 +1071,9 @@ class RelayRunner:
                         self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
                         return
                     if decision and decision["kind"] in ("job_hold", "workstream_hold"):
-                        self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream")
+                        self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream", latest.get("id"))
                         return
-                    if decision and decision["kind"] == "awaiting_authorization":
+                    if decision and decision["kind"] in ("awaiting_authorization", "no_eligible_job"):
                         self._enter_planner_authorization_wait("Planner has not authorized a Worker dispatch")
                         return
                     if latest and latest.get("id") != self.state.get("last_planner_id"):
@@ -1153,6 +1201,7 @@ class RelayRunner:
                     "master_issues": list(self.master_issues),
                     "master_chat": list(self.master_chat),
                     "planner_holds": list(self.state.get("planner_holds", [])),
+                    "continuation_requests": list(self.state.get("continuation_requests", [])),
                     "worker_wait_seconds": (time.time() - self.worker_wait_started_at
                                              if self.worker_wait_started_at else 0),
                     "worker_wait_timeout": self.worker_wait_timeout}
