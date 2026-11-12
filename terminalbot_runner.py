@@ -200,6 +200,10 @@ class LiveAdapters:
         """Refresh the Planner page, then take a read-only receipt snapshot."""
         return self._planner_snapshot(url, "verify-refresh", False)
 
+    def reopen_planner(self, url):
+        """Close and reopen the owned Planner tab, then take a read-only snapshot."""
+        return self._planner_snapshot(url, "verify-reopen", False)
+
     def planner_readiness(self, url, expected_text=None):
         """Read Planner generation/composer readiness without changing the page."""
         command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "readiness", url]
@@ -313,6 +317,8 @@ class RelayRunner:
         self.worker_wait_timeout = worker_wait_timeout
         self.worker_wait_started_at = None
         self.worker_recovery_attempted = False
+        self.dispatched_planner_payloads = set()
+        self.planner_recovery_attempts = 0
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -345,6 +351,8 @@ class RelayRunner:
             self.manual_stop_requested = False
             self.worker_wait_started_at = None
             self.worker_recovery_attempted = False
+            self.dispatched_planner_payloads.clear()
+            self.planner_recovery_attempts = 0
             lock_path = self.runtime / "automation.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -369,6 +377,8 @@ class RelayRunner:
                 self.manual_stop_requested = False
                 self.worker_wait_started_at = None
                 self.worker_recovery_attempted = False
+                self.dispatched_planner_payloads.clear()
+                self.planner_recovery_attempts = 0
                 latest_worker = worker_state.get("latest_completed")
                 if worker_busy:
                     # Continue an already-running Worker turn after its completion.
@@ -432,11 +442,26 @@ class RelayRunner:
                 if self.state.get("unresolved") and not self.master_worker_session:
                     break
                 try:
+                    queued = self.state.get("pending")
+                    if (queued and queued.get("direction") == "worker_to_planner"
+                            and not queued.get("submission_attempted")
+                            and (self.state.get("planner_wait_deadline") is None
+                                 or time.time() >= self.state.get("planner_wait_deadline"))):
+                        self._trigger_planner_recovery()
+                        self.stop_event.wait(self.interval)
+                        continue
+                    if self.state.get("phase") == "planner_hold":
+                        self.stop_event.wait(self.interval)
+                        continue
                     if self.state["expected_speaker"] == "planner": self._planner_turn()
                     else: self._worker_turn()
                 except Exception as exc:
                     resolved = False
-                    if self.master_worker_session:
+                    operation = self.state.get("pending")
+                    queued_planner_delivery = (operation
+                                               and operation.get("direction") == "worker_to_planner"
+                                               and not operation.get("submission_attempted"))
+                    if self.master_worker_session and not queued_planner_delivery:
                         with self.lock:
                             self._event("master", f"Delegating issue to master worker: {exc}")
                             self.state["phase"] = "master_worker_resolving"
@@ -472,8 +497,15 @@ class RelayRunner:
                                 self._event("error", str(exc), "error")
                         if not resolved and not self.master_worker_session:
                             break
+                    if queued_planner_delivery:
+                        with self.lock:
+                            operation["stage"] = "waiting_for_planner_ready"
+                            self.state["phase"] = "planner_recovery_wait"
+                            self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                            self._event("recovery", "Queued Worker report preserved; retrying Planner recovery locally", "warning")
+                            self._save()
                 if self.state.get("phase") == "planner_timeout":
-                    if self.master_worker_session:
+                    if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
                         self._trigger_planner_recovery()
                     else:
                         break
@@ -488,6 +520,23 @@ class RelayRunner:
                 self.running = False
                 self._release_runtime_lock()
 
+    @staticmethod
+    def _planner_declared_hold(text):
+        normalized = re.sub(r"\s+", " ", (text or "")).casefold()
+        markers = (
+            "no new worker job", "no remaining worker job", "no further worker job",
+            "worker dispatch blocked", "planner decision: hold", "decision: hold",
+            "do not redispatch", "accepted / closed", "accepted/closed",
+        )
+        return any(marker in normalized for marker in markers)
+
+    def _enter_planner_hold(self, reason):
+        with self.lock:
+            self.state["phase"] = "planner_hold"
+            self.state["planner_wait_deadline"] = None
+            self._event("hold", reason, "warning")
+            self._save()
+
     def _planner_turn(self):
         msg = self.adapters.planner_latest(self.planner_url)
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
@@ -498,6 +547,9 @@ class RelayRunner:
             return
         if msg["id"] == self.state.get("last_planner_id"):
             self._wait_for_planner("waiting_for_planner")
+            return
+        if self._planner_declared_hold(msg.get("text")):
+            self._enter_planner_hold("Planner declared HOLD or no authorized Worker jobs")
             return
         blocks = msg.get("writing_blocks")
         prompts = [block.strip() for block in blocks if isinstance(block, str) and block.strip()] \
@@ -517,6 +569,12 @@ class RelayRunner:
             operation["stage"] = "requesting_worker_prompt"
             self._event("extract", "No writing block found; requesting a Worker prompt from Planner")
             self._submit_and_confirm_planner(operation)
+            return
+        prompt_digest = self._payload_fingerprint(prompts[0])[0]
+        if prompt_digest in self.dispatched_planner_payloads:
+            self.state["last_planner_id"] = msg["id"]
+            self._event("hold", "Duplicate Planner prompt suppressed; awaiting a new authorized job", "warning")
+            self._wait_for_planner("waiting_for_planner")
             return
         self.state["prompt_recovery_attempted"] = False
         operation = self._new_operation("planner_to_worker", msg["id"], prompts[0])
@@ -836,6 +894,8 @@ class RelayRunner:
             self.state["last_confirmed_operation_id"] = operation["operation_id"]
             self.state["last_confirmed_delivery"] = record
             if operation["direction"] == "planner_to_worker":
+                self.dispatched_planner_payloads.add(operation["payload_sha256"])
+            if operation["direction"] == "planner_to_worker":
                 self.state["last_planner_id"] = operation["source_id"]
                 self.state["worker_response_baseline_id"] = operation.get("worker_response_baseline_id")
                 self.state["expected_speaker"] = "worker"
@@ -862,25 +922,93 @@ class RelayRunner:
             self._event("delivery", message)
 
     def _trigger_planner_recovery(self):
-        """Ask Planner for the next job after a full response window."""
-        if self.stop_event.is_set() or self.state.get("pending"):
+        """Recover Planner locally before escalating to the master worker."""
+        if self.stop_event.is_set() or self.state.get("phase") == "planner_hold":
             return
-        readiness = self._planner_readiness()
-        if readiness.get("busy"):
+        queued_operation = self.state.get("pending")
+        if (queued_operation and (queued_operation.get("direction") != "worker_to_planner"
+                                  or queued_operation.get("submission_attempted"))):
+            return
+        self.planner_recovery_attempts += 1
+        try:
+            refresh = getattr(self.adapters, "refresh_planner", None)
+            if refresh:
+                refresh(self.planner_url)
+            latest = self.adapters.planner_latest(self.planner_url)
+            readiness = self._planner_readiness()
+            if latest and self._planner_declared_hold(latest.get("text")):
+                self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
+                return
+            latest_blocks = latest.get("writing_blocks") if latest else None
+            latest_prompts = [block.strip() for block in latest_blocks
+                              if isinstance(block, str) and block.strip()] if isinstance(latest_blocks, list) else []
+            if (latest and latest.get("id") == self.state.get("last_planner_id")
+                    and len(latest_prompts) == 1
+                    and self._payload_fingerprint(latest_prompts[0])[0] in self.dispatched_planner_payloads):
+                self._enter_planner_hold("Planner has no new authorized job; duplicate prompt suppressed")
+                return
+            if latest and latest.get("id") != self.state.get("last_planner_id"):
+                self._event("recovery", "Planner refresh revealed a new response; processing it")
+                if queued_operation:
+                    self._submit_and_confirm_planner(queued_operation)
+                else:
+                    self._planner_turn()
+                return
+            if not readiness.get("ready") and self.planner_recovery_attempts >= 2:
+                reopen = getattr(self.adapters, "reopen_planner", None)
+                if reopen:
+                    reopen(self.planner_url)
+                    latest = self.adapters.planner_latest(self.planner_url)
+                    readiness = self._planner_readiness()
+                    if latest and self._planner_declared_hold(latest.get("text")):
+                        self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
+                        return
+                    if latest and latest.get("id") != self.state.get("last_planner_id"):
+                        self._event("recovery", "Planner reopen revealed a new response; processing it")
+                        if queued_operation:
+                            self._submit_and_confirm_planner(queued_operation)
+                        else:
+                            self._planner_turn()
+                        return
+            if readiness.get("busy"):
+                with self.lock:
+                    self.state["phase"] = "waiting_for_planner_completion"
+                    self._event("wait", "Planner recovery found Planner still generating", "info")
+                return
+            if readiness.get("ready"):
+                if queued_operation:
+                    self._submit_and_confirm_planner(queued_operation)
+                    return
+                prompt = ("TerminalBot recovery check: the previous Worker report was delivered, "
+                          "but no new Planner response arrived within ten minutes. Please prepare "
+                          "the next Worker job in exactly one writing_block, or explicitly state "
+                          "that there are no remaining Worker jobs.")
+                operation = self._new_operation("terminalbot_to_planner",
+                                                f"planner-recovery-{int(time.time())}", prompt)
+                self._begin_operation(operation)
+                operation["stage"] = "requesting_planner_recovery"
+                self._event("recovery", "Planner response window exceeded; requesting the next job")
+                self._submit_and_confirm_planner(operation)
+                return
+            raise RuntimeError(readiness.get("reason") or "Planner remained unavailable after local recovery")
+        except Exception as exc:
+            if self.planner_recovery_attempts < 3 or not self.master_worker_session:
+                with self.lock:
+                    self.state["phase"] = "planner_recovery_wait"
+                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    self._event("recovery", f"Local Planner recovery failed; retrying locally: {exc}", "warning")
+                return
+            issue = ("Local Planner recovery failed after refresh, reopen, and readiness checks. "
+                     f"Diagnose connectivity/tab state without dispatching a Worker job: {exc}")
+            self._event("master", f"Escalating Planner recovery after local attempts: {exc}", "warning")
+            result = self._delegate_to_master(issue)
             with self.lock:
-                self.state["phase"] = "waiting_for_planner_completion"
-                self._event("wait", "Planner recovery check found Planner still generating", "info")
-            return
-        prompt = ("TerminalBot recovery check: the previous Worker report was delivered, "
-                  "but no new Planner response arrived within ten minutes. Please prepare "
-                  "the next Worker job in exactly one writing_block, or explicitly state "
-                  "that there are no remaining Worker jobs.")
-        operation = self._new_operation("terminalbot_to_planner",
-                                        f"planner-recovery-{int(time.time())}", prompt)
-        self._begin_operation(operation)
-        operation["stage"] = "requesting_planner_recovery"
-        self._event("recovery", "Planner response window exceeded; requesting the next job")
-        self._submit_and_confirm_planner(operation)
+                ok = not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0
+                self.master_issues.append({"time": time.time(), "issue": issue,
+                                           "resolution": "local-recovery-escalated" if ok else "recovery-failed"})
+                self.state["phase"] = "planner_recovery_wait"
+                self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                self._save()
 
     def _recover_stalled_worker(self, elapsed):
         issue = (f"Worker has remained busy for {int(elapsed)} seconds. "

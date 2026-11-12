@@ -10,7 +10,7 @@ let browser;
 let submissionAttempted = false;
 
 try {
-  if (!['verify', 'verify-refresh', 'readiness', 'submit'].includes(operation) || !url) {
+  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit'].includes(operation) || !url) {
     throw new Error('Expected verify|verify-refresh|readiness|submit and a Planner conversation URL');
   }
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
@@ -33,6 +33,11 @@ try {
     if (operation === 'verify-refresh') {
       await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');
+    } else if (operation === 'verify-reopen') {
+      await page.close();
+      page = await context.newPage();
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during reopen');
     }
     // ChatGPT truncates long user bubbles behind a presentation-only "Show
     // more" control. Expand those bubbles before extracting receipt evidence;

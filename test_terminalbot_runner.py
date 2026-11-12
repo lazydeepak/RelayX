@@ -50,6 +50,7 @@ class RelayRunnerTests(unittest.TestCase):
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
                              adapters, interval=.01, master_worker_session="ses_master",
                              master_runner=master_runner)
+        runner.state["last_planner_id"] = adapters.planner["id"]
         runner.state["phase"] = "planner_timeout"
         runner._trigger_planner_recovery()
         self.assertEqual(len(adapters.sent_planner), 1)
@@ -74,6 +75,28 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn("remained busy", master_calls[0][-1])
         self.assertEqual(runner.state["phase"], "waiting_for_worker")
         self.assertIsNone(runner.state["unresolved"])
+
+    def test_duplicate_planner_payload_is_suppressed_even_with_new_message_id(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        runner.start()
+        adapters.planner = {"id": "planner-1", "text": "same job", "role": "assistant", "completed": True}
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+        adapters.planner = {"id": "planner-2", "text": "same job", "role": "assistant", "completed": True}
+        time.sleep(.1)
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
+        runner.stop()
+
+    def test_planner_hold_suppresses_dispatch_and_enters_hold(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        adapters.planner = {"id": "planner-hold", "text": "Planner decision: HOLD. No new Worker job authorized.",
+                            "role": "assistant", "completed": True, "writing_blocks": []}
+        self.assertTrue(self.wait_for(lambda: runner.state["phase"] == "planner_hold"))
+        self.assertEqual(adapters.sent_worker, [])
+        runner.stop()
 
     def test_streaming_user_historical_and_duplicate_planner_turns_not_forwarded(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
