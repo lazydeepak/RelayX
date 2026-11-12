@@ -301,7 +301,7 @@ class RelayRunner:
                  receipt_poll_interval=5.0, planner_ready_timeout=600.0,
                  planner_ready_poll_interval=5.0, *, master_worker_session=None,
                  master_opencode_bin="opencode", master_runner=subprocess.run,
-                 worker_wait_timeout=1800.0):
+                 worker_wait_timeout=3600.0):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
@@ -314,14 +314,17 @@ class RelayRunner:
         self.master_opencode_bin = master_opencode_bin
         self.master_runner = master_runner
         self.master_approved_stop = False
+        self.emergency_stopped = False
         self.master_issues = []
         self.master_chat = []
         self.manual_stop_requested = False
         self.worker_wait_timeout = worker_wait_timeout
+        self.history_retention = 50
         self.worker_wait_started_at = None
         self.worker_recovery_attempted = False
         self.dispatched_planner_payloads = set()
         self.planner_recovery_attempts = 0
+        self.emergency_stopped = False
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -337,7 +340,7 @@ class RelayRunner:
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
                "kind": kind, "message": message, "level": level}
         self.state.setdefault("activity", []).append(row)
-        self.state["activity"] = self.state["activity"][-50:]
+        self.state["activity"] = self.state["activity"][-self.history_retention:]
         self._save()
         if self.on_event: self.on_event(row)
 
@@ -437,9 +440,40 @@ class RelayRunner:
             self._event("stop", "Automation stopped gracefully")
             return {"ok": True, "status": "stopped"}
 
+    def emergency_stop(self):
+        with self.lock:
+            self.manual_stop_requested = True
+            self.emergency_stopped = True
+            self.stop_event.set()
+            thread = self.thread
+            self._event("emergency_stop", "Emergency Stop requested by operator; interrupting automation", "error")
+            self._save()
+        if thread is not None:
+            try:
+                thread.join(0)
+            except RuntimeError:
+                pass
+        with self.lock:
+            self.running = False
+        return {"ok": True, "status": "emergency_stopped"}
+
+    def resume_after_emergency_stop(self):
+        with self.lock:
+            if not self.emergency_stopped:
+                return {"ok": False, "status": "not_emergency_stopped"}
+            self.emergency_stopped = False
+            self.manual_stop_requested = False
+            self.stop_event.clear()
+            self._event("resume", "Operator resumed after Emergency Stop; verifying state before continuing", "warning")
+            self._save()
+        return {"ok": True, "status": "resumed"}
+
     def _loop(self):
         try:
             while True:
+                if self.emergency_stopped:
+                    self.stop_event.wait(self.interval)
+                    continue
                 if self.stop_event.is_set() and (self.manual_stop_requested or not self.master_worker_session or self.master_approved_stop):
                     break
                 try:
@@ -1117,6 +1151,9 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
 
     def _delegate_to_master(self, issue_text):
         if not self.master_worker_session:
+            with self.lock:
+                self._event("master", "Master Worker not configured; operator intervention required", "error")
+                self._save()
             return None
         payload = ("TerminalBot master-worker issue. Diagnose and repair if needed, "
                    "then reply with RESOLVED or UNRESOLVED.\n\n" + str(issue_text))
@@ -1171,6 +1208,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                     "activity": list(reversed(self.state.get("activity", []))),
                     "master_worker_session": self.master_worker_session,
                     "master_approved_stop": self.master_approved_stop,
+                    "emergency_stopped": self.emergency_stopped,
                     "master_issues": list(self.master_issues),
                     "master_chat": list(self.master_chat),
                     "planner_holds": list(self.state.get("planner_holds", [])),
