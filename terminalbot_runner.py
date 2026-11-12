@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -301,7 +303,7 @@ class RelayRunner:
                  receipt_poll_interval=5.0, planner_ready_timeout=600.0,
                  planner_ready_poll_interval=5.0, *, master_worker_session=None,
                  master_opencode_bin="opencode", master_runner=subprocess.run,
-                 worker_wait_timeout=3600.0):
+                 worker_wait_timeout=3600.0, watermark=True):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
@@ -319,12 +321,14 @@ class RelayRunner:
         self.master_chat = []
         self.manual_stop_requested = False
         self.worker_wait_timeout = worker_wait_timeout
+        self.watermark_enabled = bool(watermark)
         self.history_retention = 50
         self.worker_wait_started_at = None
         self.worker_recovery_attempted = False
         self.dispatched_planner_payloads = set()
         self.planner_recovery_attempts = 0
         self.emergency_stopped = False
+        self.relay_id = uuid.uuid4().hex[:12]
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -773,11 +777,19 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
         payload = text.encode("utf8")
         return hashlib.sha256(payload).hexdigest(), len(payload)
 
+    def _watermark(self):
+        if not self.watermark_enabled:
+            return ""
+        return f"[Relay {self.relay_id} {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}]"
+
     def _new_operation(self, direction, source_id, text):
-        digest, length = self._payload_fingerprint(text)
+        prefix = self._watermark()
+        watermarked = f"{prefix} {text}".strip() if prefix else text
+        digest, length = self._payload_fingerprint(watermarked)
         identity = hashlib.sha256(f"{direction}\0{source_id}\0{digest}\0{length}".encode()).hexdigest()
         return {"operation_id": identity, "direction": direction, "source_id": source_id,
-                "payload_sha256": digest, "payload_bytes": length, "text": text,
+                "payload_sha256": digest, "payload_bytes": length, "text": watermarked,
+                "original_text": text,
                 "stage": "preparing", "destination_baseline_ids": None,
                 "submission_attempted": False}
 

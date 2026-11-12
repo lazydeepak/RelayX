@@ -21,7 +21,7 @@ class RelayRunnerTests(unittest.TestCase):
         return False
 
     def make(self, adapters, session="ses_one"):
-        return RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", session, adapters, interval=.01)
+        return RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", session, adapters, interval=.01, watermark=False)
 
     def test_complete_turn_fresh_baseline_and_ack_turn(self):
         adapters = FakeAdapters()
@@ -243,7 +243,7 @@ class RelayRunnerTests(unittest.TestCase):
         adapters = FakeAdapters()
         adapters.delay_worker_receipt_polls = 1
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
-                             adapters, interval=.001, receipt_timeout=.2)
+                             adapters, interval=.001, receipt_timeout=.2, watermark=False)
         operation = runner._new_operation("planner_to_worker", "planner-delayed", "delayed HELLO-10")
         operation["destination_baseline_ids"] = []
         runner._begin_operation(operation)
