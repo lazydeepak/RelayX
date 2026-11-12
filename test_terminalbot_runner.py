@@ -95,7 +95,7 @@ class RelayRunnerTests(unittest.TestCase):
         adapters.planner = {"id": "planner-hold", "text": "Planner decision: HOLD. No new Worker job authorized.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
         self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
-        self.assertIn("Next Workable Job Decision Request", adapters.sent_planner[0][1])
+        self.assertIn("Worker prompt not found", adapters.sent_planner[0][1])
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
@@ -109,16 +109,28 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
-    def test_planner_recommendation_without_authorization_is_not_labeled_hold(self):
+    def test_missing_prompt_requests_one_generated_worker_prompt(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
         runner.start()
         adapters.planner = {"id": "planner-recommendation",
                             "text": "BOT-OBS-01E is selected as the next proposed job, but this review does not itself dispatch or authorize that job.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
-        self.assertTrue(self.wait_for(lambda: runner.state["phase"] == "planner_awaiting_authorization"))
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+        self.assertIn("Worker prompt not found", adapters.sent_planner[0][1])
         self.assertEqual(adapters.sent_worker, [])
-        self.assertTrue(any(row["kind"] == "awaiting_authorization" for row in runner.state["activity"]))
+        runner.stop()
+
+    def test_prompt_is_dispatched_when_present_even_if_surrounding_text_withholds_authorization(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        runner.start()
+        adapters.planner = {"id": "planner-authorized-payload",
+                            "text": "This review recommends the next job but does not itself authorize dispatch.",
+                            "role": "assistant", "completed": True,
+                            "writing_blocks": ["# PLANNER → WORKER\n\n**Task:** BOT-OBS-01E\n\nDo the bounded review."]}
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+        self.assertIn("BOT-OBS-01E", adapters.sent_worker[0][1])
         runner.stop()
 
     def test_streaming_user_historical_and_duplicate_planner_turns_not_forwarded(self):

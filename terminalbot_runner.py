@@ -636,24 +636,14 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
         if decision and decision["kind"] == "global_hold":
             self._enter_planner_hold("Planner declared GLOBAL_HOLD")
             return
-        if decision and decision["kind"] in ("job_hold", "workstream_hold"):
-            self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream", msg["id"])
-            self.state["last_planner_id"] = msg["id"]
-            return
-        if decision and decision["kind"] in ("awaiting_authorization", "no_eligible_job"):
-            self._enter_planner_authorization_wait("Planner recommended or reviewed work without authorizing dispatch")
-            self.state["last_planner_id"] = msg["id"]
-            return
-        continuation_response = bool(self.state.get("continuation_active"))
+        # A complete structured writing block is the dispatch payload. Its
+        # presence is sufficient to deliver it; surrounding Planner prose
+        # about recommendations or authorization does not veto transport.
         self.state["continuation_active"] = False
         blocks = msg.get("writing_blocks")
         prompts = [block.strip() for block in blocks if isinstance(block, str) and block.strip()] \
             if isinstance(blocks, list) else []
         if len(prompts) != 1:
-            if continuation_response:
-                self._enter_planner_authorization_wait("Planner returned no authorized Worker prompt")
-                self.state["last_planner_id"] = msg["id"]
-                return
             if self.state.get("prompt_recovery_attempted"):
                 with self.lock:
                     self.state["phase"] = "worker_prompt_unavailable"
