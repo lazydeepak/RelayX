@@ -566,7 +566,7 @@ class RelayRunner:
         with self.lock:
             self.state["phase"] = "planner_awaiting_authorization"
             self.state["planner_wait_deadline"] = None
-            self._event("authorization", reason, "warning")
+            self._event("awaiting_authorization", reason, "warning")
             self._save()
 
     def _record_scoped_hold(self, decision, reason, response_id):

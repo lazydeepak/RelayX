@@ -118,6 +118,7 @@ class RelayRunnerTests(unittest.TestCase):
                             "role": "assistant", "completed": True, "writing_blocks": []}
         self.assertTrue(self.wait_for(lambda: runner.state["phase"] == "planner_awaiting_authorization"))
         self.assertEqual(adapters.sent_worker, [])
+        self.assertTrue(any(row["kind"] == "awaiting_authorization" for row in runner.state["activity"]))
         runner.stop()
 
     def test_streaming_user_historical_and_duplicate_planner_turns_not_forwarded(self):
