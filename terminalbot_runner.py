@@ -322,6 +322,7 @@ class RelayRunner:
         self.manual_stop_requested = False
         self.worker_wait_timeout = worker_wait_timeout
         self.watermark_enabled = bool(watermark)
+        self._worker_connection_retried = False
         self.history_retention = 50
         self.worker_wait_started_at = None
         self.worker_recovery_attempted = False
@@ -730,7 +731,26 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self._save()
 
     def _worker_turn(self):
-        worker_state = self.adapters.worker_state(self.worker_session)
+        try:
+            worker_state = self.adapters.worker_state(self.worker_session)
+        except Exception as exc:
+            # Rule 5: retry connection once before escalating.
+            if not getattr(self, "_worker_connection_retried", False):
+                self._worker_connection_retried = True
+                with self.lock:
+                    self._event("recovery", f"Worker connection failed; retrying once: {exc}", "warning")
+                    self._save()
+                time.sleep(1)
+                try:
+                    worker_state = self.adapters.worker_state(self.worker_session)
+                    self._worker_connection_retried = False
+                except Exception as exc2:
+                    with self.lock:
+                        self._event("error", f"Worker connection retry failed: {exc2}", "error")
+                    raise
+            else:
+                self._worker_connection_retried = False
+                raise
         msg = worker_state.get("latest")
         if worker_state.get("busy") or not msg:
             if worker_state.get("busy"):
