@@ -1190,18 +1190,33 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
         payload = ("TerminalBot master-worker issue. Diagnose and repair if needed, "
                    "then reply with RESOLVED or UNRESOLVED.\n\n" + str(issue_text))
         self._record_master_chat("outgoing", payload, "sent")
-        try:
-            result = self.master_runner(
-                [self.master_opencode_bin, "run", "--session", self.master_worker_session,
-                 "--format", "json", payload],
-                capture_output=True, text=True, timeout=600, env=os.environ.copy())
-            response = (result.stdout or result.stderr or "").strip()
-            outcome = "resolved" if result.returncode == 0 else "failed"
-            self._record_master_chat("incoming", response or "(no response)", outcome)
-            return result
-        except Exception as exc:
-            self._record_master_chat("incoming", str(exc), "failed")
-            return exc
+        last_exc = None
+        for attempt in (1, 2):
+            try:
+                result = self.master_runner(
+                    [self.master_opencode_bin, "run", "--session", self.master_worker_session,
+                     "--format", "json", payload],
+                    capture_output=True, text=True, timeout=600, env=os.environ.copy())
+                response = (result.stdout or result.stderr or "").strip()
+                outcome = "resolved" if result.returncode == 0 else "failed"
+                self._record_master_chat("incoming", response or "(no response)", outcome)
+                if result.returncode == 0:
+                    return result
+                # Retry once on transient failures (interrupted/timeout-ish).
+                if attempt == 1 and result.returncode in (130, -2, 1):
+                    with self.lock:
+                        self._event("master", f"Master Worker attempt {attempt} failed (exit {result.returncode}); retrying once", "warning")
+                    continue
+                return result
+            except Exception as exc:
+                last_exc = exc
+                self._record_master_chat("incoming", str(exc), "failed")
+                if attempt == 1:
+                    with self.lock:
+                        self._event("master", f"Master Worker attempt {attempt} raised; retrying once: {exc}", "warning")
+                    continue
+                return exc
+        return last_exc if last_exc is not None else result
 
     def _record_master_chat(self, direction, text, status):
         with self.lock:
