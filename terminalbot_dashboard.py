@@ -239,6 +239,7 @@ class App:
                 "master_worker_session": self.master_worker_session,
                 "master_approved_stop": relay.get("master_approved_stop", False),
                 "master_issues": relay.get("master_issues", []),
+                "master_chat": relay.get("master_chat", []),
                 "extraction": extraction,
                 "delivery": (unresolved.get("stage") or "Delivery unresolved — held") if unresolved else
                     (pending["stage"] if pending else ("Worker prompt not available" if phase == "worker_prompt_unavailable" else

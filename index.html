@@ -53,6 +53,8 @@
 <div class="form-actions"><button id="save_master">Save Master Worker</button><button id="approve_stop">Approve Stop</button></div>
 <div class="sub" id="master_status">Master worker not configured.</div>
 <div class="sub" id="master_issues">No master issues.</div></article>
+<article class="card full"><div class="label">Master Worker Chat</div>
+<div id="master_chat" class="timeline-scroll" aria-live="polite"><div class="sub">No Master Worker messages yet.</div></div></article>
 <article class="card timeline full"><div class="label">Recent activity</div><div class="timeline-scroll"><div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span>Outcome</span></div><ol id="timeline"><li><span>—</span><b>Ready</b><span>Verify connections, then explicitly start automation.</span></li></ol></div></article>
 </section><footer>Loopback-only · configuration only is saved · session state is disposable · no historical replay</footer></main>
 <script>
@@ -234,6 +236,18 @@ function render(data) {
   $('master_issues').textContent = issues.length
     ? issues.map(i => `${new Date(i.time*1000).toLocaleTimeString()} · ${i.issue}`).join(' | ')
     : 'No master issues.';
+  const chat = data.master_chat || [];
+  $('master_chat').replaceChildren(...(chat.length ? chat.slice().reverse().map(message => {
+    const row = document.createElement('div');
+    row.style.cssText = 'border-bottom:1px solid #1c2a39;padding:10px 0;white-space:pre-wrap;overflow-wrap:anywhere';
+    const heading = document.createElement('b');
+    heading.textContent = `${message.direction === 'outgoing' ? 'TerminalBot → Master Worker' : 'Master Worker → TerminalBot'} · ${new Date(message.time*1000).toLocaleTimeString()} · ${message.status}`;
+    const body = document.createElement('div');
+    body.style.marginTop = '5px';
+    body.textContent = message.text;
+    row.append(heading, body);
+    return row;
+  }) : [Object.assign(document.createElement('div'), {className:'sub', textContent:'No Master Worker messages yet.'})]));
   const locked = active || !!data.pending || !!data.unresolved;
   $('start').disabled = locked || pairBusy;
   $('refresh_run').disabled = active || pairBusy;

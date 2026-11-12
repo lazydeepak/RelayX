@@ -313,6 +313,7 @@ class RelayRunner:
         self.master_runner = master_runner
         self.master_approved_stop = False
         self.master_issues = []
+        self.master_chat = []
         self.manual_stop_requested = False
         self.worker_wait_timeout = worker_wait_timeout
         self.worker_wait_started_at = None
@@ -1034,13 +1035,26 @@ class RelayRunner:
             return None
         payload = ("TerminalBot master-worker issue. Diagnose and repair if needed, "
                    "then reply with RESOLVED or UNRESOLVED.\n\n" + str(issue_text))
+        self._record_master_chat("outgoing", payload, "sent")
         try:
-            return self.master_runner(
+            result = self.master_runner(
                 [self.master_opencode_bin, "run", "--session", self.master_worker_session,
                  "--format", "json", payload],
                 capture_output=True, text=True, timeout=600, env=os.environ.copy())
+            response = (result.stdout or result.stderr or "").strip()
+            outcome = "resolved" if result.returncode == 0 else "failed"
+            self._record_master_chat("incoming", response or "(no response)", outcome)
+            return result
         except Exception as exc:
+            self._record_master_chat("incoming", str(exc), "failed")
             return exc
+
+    def _record_master_chat(self, direction, text, status):
+        with self.lock:
+            self.master_chat.append({"time": time.time(), "direction": direction,
+                                     "text": str(text)[-20000:], "status": status})
+            self.master_chat = self.master_chat[-40:]
+            self._save()
 
     def approve_stop(self):
         with self.lock:
@@ -1055,7 +1069,8 @@ class RelayRunner:
         with self.lock:
             return {"session": self.master_worker_session,
                     "approved_stop": self.master_approved_stop,
-                    "issues": list(self.master_issues)}
+                    "issues": list(self.master_issues),
+                    "chat": list(self.master_chat)}
 
     def status(self):
         with self.lock:
@@ -1072,6 +1087,7 @@ class RelayRunner:
                     "master_worker_session": self.master_worker_session,
                     "master_approved_stop": self.master_approved_stop,
                     "master_issues": list(self.master_issues),
+                    "master_chat": list(self.master_chat),
                     "worker_wait_seconds": (time.time() - self.worker_wait_started_at
                                              if self.worker_wait_started_at else 0),
                     "worker_wait_timeout": self.worker_wait_timeout}
