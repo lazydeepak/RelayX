@@ -442,8 +442,6 @@ class RelayRunner:
             while True:
                 if self.stop_event.is_set() and (self.manual_stop_requested or not self.master_worker_session or self.master_approved_stop):
                     break
-                if self.state.get("unresolved") and not self.master_worker_session:
-                    break
                 try:
                     queued = self.state.get("pending")
                     if (queued and queued.get("direction") == "worker_to_planner"
@@ -451,9 +449,6 @@ class RelayRunner:
                             and (self.state.get("planner_wait_deadline") is None
                                  or time.time() >= self.state.get("planner_wait_deadline"))):
                         self._trigger_planner_recovery()
-                        self.stop_event.wait(self.interval)
-                        continue
-                    if self.state.get("phase") == "planner_hold":
                         self.stop_event.wait(self.interval)
                         continue
                     if self.state["expected_speaker"] == "planner": self._planner_turn()
@@ -498,8 +493,6 @@ class RelayRunner:
                                     self.state["pending"] = None
                                     self.state["phase"] = "unresolved"
                                 self._event("error", str(exc), "error")
-                        if not resolved and not self.master_worker_session:
-                            break
                     if queued_planner_delivery:
                         with self.lock:
                             operation["stage"] = "waiting_for_planner_ready"
@@ -510,8 +503,6 @@ class RelayRunner:
                 if self.state.get("phase") == "planner_timeout":
                     if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
                         self._trigger_planner_recovery()
-                    else:
-                        break
                 self.stop_event.wait(self.interval)
         finally:
             with self.lock:
@@ -632,10 +623,6 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                 return
             self._wait_for_planner("waiting_for_planner")
             return
-        decision = self._planner_decision(msg.get("text"))
-        if decision and decision["kind"] == "global_hold":
-            self._enter_planner_hold("Planner declared GLOBAL_HOLD")
-            return
         # A complete structured writing block is the dispatch payload. Its
         # presence is sufficient to deliver it; surrounding Planner prose
         # about recommendations or authorization does not veto transport.
@@ -645,11 +632,23 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             if isinstance(blocks, list) else []
         if len(prompts) != 1:
             if self.state.get("prompt_recovery_attempted"):
+                issue = ("Planner reply did not contain a Worker prompt after one prompt request. "
+                         "Planner reply verbatim follows:\n---\n" + msg.get("text", "") +
+                         "\n---\nDecide how to proceed. Do not invent or redispatch a job.")
                 with self.lock:
-                    self.state["phase"] = "worker_prompt_unavailable"
-                    self._event("error", "Worker prompt not available", "error")
+                    self.state["phase"] = "master_worker_resolving"
+                    self._event("master", "Planner still has no Worker prompt; escalating the exact reply", "warning")
+                result = self._delegate_to_master(issue)
+                with self.lock:
+                    ok = not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0
+                    self.state["last_planner_id"] = msg["id"]
+                    self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    self.master_issues.append({"time": time.time(), "issue": issue,
+                                               "resolution": "escalated" if ok else "escalation-failed"})
+                    self._event("master", "Master Worker escalation completed; awaiting Planner" if ok
+                                else "Master Worker escalation failed; awaiting Planner", "info" if ok else "error")
                     self._save()
-                self.stop_event.set()
                 return
             self.state["prompt_recovery_attempted"] = True
             request = "Worker prompt not found. Please generate the next Worker prompt."
@@ -1012,7 +1011,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
 
     def _trigger_planner_recovery(self):
         """Recover Planner locally before escalating to the master worker."""
-        if self.stop_event.is_set() or self.state.get("phase") in ("planner_hold", "planner_awaiting_authorization", "planner_scoped_hold"):
+        if self.stop_event.is_set():
             return
         queued_operation = self.state.get("pending")
         if (queued_operation and (queued_operation.get("direction") != "worker_to_planner"
@@ -1025,23 +1024,17 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                 refresh(self.planner_url)
             latest = self.adapters.planner_latest(self.planner_url)
             readiness = self._planner_readiness()
-            decision = self._planner_decision(latest.get("text") if latest else "")
-            if decision and decision["kind"] == "global_hold":
-                self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
-                return
-            if decision and decision["kind"] in ("job_hold", "workstream_hold"):
-                self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream", latest.get("id"))
-                return
-            if decision and decision["kind"] in ("awaiting_authorization", "no_eligible_job"):
-                self._enter_planner_authorization_wait("Planner has not authorized a Worker dispatch")
-                return
             latest_blocks = latest.get("writing_blocks") if latest else None
             latest_prompts = [block.strip() for block in latest_blocks
                               if isinstance(block, str) and block.strip()] if isinstance(latest_blocks, list) else []
             if (latest and latest.get("id") == self.state.get("last_planner_id")
                     and len(latest_prompts) == 1
                     and self._payload_fingerprint(latest_prompts[0])[0] in self.dispatched_planner_payloads):
-                self._enter_planner_hold("Planner has no new authorized job; duplicate prompt suppressed")
+                with self.lock:
+                    self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    self._event("duplicate", "Duplicate Planner prompt suppressed; awaiting a new Planner response", "warning")
+                    self._save()
                 return
             if latest and latest.get("id") != self.state.get("last_planner_id"):
                 self._event("recovery", "Planner refresh revealed a new response; processing it")
@@ -1056,16 +1049,6 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                     reopen(self.planner_url)
                     latest = self.adapters.planner_latest(self.planner_url)
                     readiness = self._planner_readiness()
-                    decision = self._planner_decision(latest.get("text") if latest else "")
-                    if decision and decision["kind"] == "global_hold":
-                        self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
-                        return
-                    if decision and decision["kind"] in ("job_hold", "workstream_hold"):
-                        self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream", latest.get("id"))
-                        return
-                    if decision and decision["kind"] in ("awaiting_authorization", "no_eligible_job"):
-                        self._enter_planner_authorization_wait("Planner has not authorized a Worker dispatch")
-                        return
                     if latest and latest.get("id") != self.state.get("last_planner_id"):
                         self._event("recovery", "Planner reopen revealed a new response; processing it")
                         if queued_operation:

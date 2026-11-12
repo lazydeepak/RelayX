@@ -99,13 +99,14 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
-    def test_global_hold_enters_global_hold_state(self):
+    def test_global_hold_prose_does_not_stop_missing_prompt_recovery(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
         runner.start()
         adapters.planner = {"id": "planner-global-hold", "text": "GLOBAL_HOLD: no work may proceed.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
-        self.assertTrue(self.wait_for(lambda: runner.state["phase"] == "planner_hold"))
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+        self.assertNotEqual(runner.state["phase"], "planner_hold")
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
@@ -173,20 +174,30 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [("ses_one", "recovered Worker prompt")])
         self.assertFalse(runner.state["prompt_recovery_attempted"])
 
-    def test_second_missing_prompt_pauses_relay_without_worker_delivery(self):
+    def test_second_missing_prompt_escalates_exact_reply_to_master(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
-        runner = self.make(adapters)
+        master_calls = []
+
+        def master_runner(*args, **kwargs):
+            master_calls.append(args[0])
+            return SimpleNamespace(returncode=0, stdout="WAIT", stderr="")
+
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             interval=.01, master_worker_session="ses_master", master_runner=master_runner)
         adapters.planner = {"id": "planner-no-block-1", "text": "No prompt one.",
                             "writing_blocks": [], "role": "assistant", "completed": True}
         runner._planner_turn()
         adapters.planner = {"id": "planner-no-block-2", "text": "Still no prompt.",
                             "writing_blocks": [], "role": "assistant", "completed": True}
         runner._planner_turn()
-        self.assertEqual(runner.state["phase"], "worker_prompt_unavailable")
-        self.assertTrue(runner.stop_event.is_set())
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
+        self.assertFalse(runner.stop_event.is_set())
         self.assertEqual(len(adapters.sent_planner), 1)
         self.assertEqual(adapters.sent_worker, [])
-        self.assertTrue(any(row["message"] == "Worker prompt not available"
+        self.assertEqual(len(master_calls), 1)
+        self.assertIn("Still no prompt.", master_calls[0][-1])
+        self.assertIn("Planner reply verbatim follows", master_calls[0][-1])
+        self.assertTrue(any("escalating the exact reply" in row["message"]
                             for row in runner.state["activity"]))
 
     def test_hello10_post_baseline_opencode_prompt_receipt_confirms_once(self):
@@ -368,24 +379,17 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         self.assertEqual(adapters.sent_planner, [])
 
-    def test_planner_wait_times_out_after_configured_window(self):
+    def test_planner_wait_timeout_reports_and_requests_recovery_without_stopping(self):
         adapters = FakeAdapters()
         adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
                              adapters, interval=.005, planner_wait_timeout=.05)
         runner.start()
-        self.assertTrue(self.wait_for(lambda: runner.status()["phase"] == "planner_timeout"
-                                      and not runner.running, timeout=1))
-        self.assertFalse(runner.running)
-        self.assertIsNone(runner.state["pending"])
+        self.assertTrue(self.wait_for(lambda: any(row["kind"] == "timeout"
+                                                  for row in runner.state["activity"]), timeout=1))
+        self.assertTrue(runner.running)
         self.assertIsNone(runner.state["unresolved"])
-        self.assertTrue(any(row["kind"] == "timeout" for row in runner.state["activity"]))
-        adapters.planner = {"id": "planner-after-timeout", "text": "resume", "role": "assistant", "completed": True}
-        resumed = self.make(adapters)
-        resumed.start()
-        time.sleep(.05)
-        self.assertEqual(adapters.sent_worker, [])
-        resumed.stop()
+        runner.stop()
 
     def test_worker_delivery_has_no_arbitrary_execution_timeout(self):
         calls = []
