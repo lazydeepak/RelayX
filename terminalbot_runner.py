@@ -522,20 +522,39 @@ class RelayRunner:
                 self._release_runtime_lock()
 
     @staticmethod
-    def _planner_declared_hold(text):
+    def _planner_decision(text):
         normalized = re.sub(r"\s+", " ", (text or "")).casefold()
-        markers = (
-            "no new worker job", "no remaining worker job", "no further worker job",
-            "worker dispatch blocked", "planner decision: hold", "decision: hold",
-            "do not redispatch", "accepted / closed", "accepted/closed",
+        explicit_hold = ("planner decision: hold" in normalized
+                         or "decision: hold" in normalized
+                         or "explicit hold" in normalized)
+        no_authorization = (
+            "no new worker job authorized" in normalized
+            or "no remaining worker job authorized" in normalized
+            or "does not itself dispatch or authorize" in normalized
+            or "not authorized" in normalized
+            or "worker dispatch blocked" in normalized
+            or "do not redispatch" in normalized
+            or "accepted / closed" in normalized
+            or "accepted/closed" in normalized
         )
-        return any(marker in normalized for marker in markers)
+        if explicit_hold:
+            return "hold"
+        if no_authorization:
+            return "awaiting_authorization"
+        return None
 
     def _enter_planner_hold(self, reason):
         with self.lock:
             self.state["phase"] = "planner_hold"
             self.state["planner_wait_deadline"] = None
             self._event("hold", reason, "warning")
+            self._save()
+
+    def _enter_planner_authorization_wait(self, reason):
+        with self.lock:
+            self.state["phase"] = "planner_awaiting_authorization"
+            self.state["planner_wait_deadline"] = None
+            self._event("authorization", reason, "warning")
             self._save()
 
     def _planner_turn(self):
@@ -547,10 +566,17 @@ class RelayRunner:
             self._wait_for_planner("waiting_for_planner")
             return
         if msg["id"] == self.state.get("last_planner_id"):
+            if self.state.get("phase") == "planner_awaiting_authorization":
+                return
             self._wait_for_planner("waiting_for_planner")
             return
-        if self._planner_declared_hold(msg.get("text")):
+        decision = self._planner_decision(msg.get("text"))
+        if decision == "hold":
             self._enter_planner_hold("Planner declared HOLD or no authorized Worker jobs")
+            return
+        if decision == "awaiting_authorization":
+            self._enter_planner_authorization_wait("Planner recommended or reviewed work without authorizing dispatch")
+            self.state["last_planner_id"] = msg["id"]
             return
         blocks = msg.get("writing_blocks")
         prompts = [block.strip() for block in blocks if isinstance(block, str) and block.strip()] \
@@ -924,7 +950,7 @@ class RelayRunner:
 
     def _trigger_planner_recovery(self):
         """Recover Planner locally before escalating to the master worker."""
-        if self.stop_event.is_set() or self.state.get("phase") == "planner_hold":
+        if self.stop_event.is_set() or self.state.get("phase") in ("planner_hold", "planner_awaiting_authorization"):
             return
         queued_operation = self.state.get("pending")
         if (queued_operation and (queued_operation.get("direction") != "worker_to_planner"
@@ -937,8 +963,12 @@ class RelayRunner:
                 refresh(self.planner_url)
             latest = self.adapters.planner_latest(self.planner_url)
             readiness = self._planner_readiness()
-            if latest and self._planner_declared_hold(latest.get("text")):
+            decision = self._planner_decision(latest.get("text") if latest else "")
+            if decision == "hold":
                 self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
+                return
+            if decision == "awaiting_authorization":
+                self._enter_planner_authorization_wait("Planner has not authorized a Worker dispatch")
                 return
             latest_blocks = latest.get("writing_blocks") if latest else None
             latest_prompts = [block.strip() for block in latest_blocks
@@ -961,8 +991,12 @@ class RelayRunner:
                     reopen(self.planner_url)
                     latest = self.adapters.planner_latest(self.planner_url)
                     readiness = self._planner_readiness()
-                    if latest and self._planner_declared_hold(latest.get("text")):
+                    decision = self._planner_decision(latest.get("text") if latest else "")
+                    if decision == "hold":
                         self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
+                        return
+                    if decision == "awaiting_authorization":
+                        self._enter_planner_authorization_wait("Planner has not authorized a Worker dispatch")
                         return
                     if latest and latest.get("id") != self.state.get("last_planner_id"):
                         self._event("recovery", "Planner reopen revealed a new response; processing it")

@@ -98,6 +98,17 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
+    def test_planner_recommendation_without_authorization_is_not_labeled_hold(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        adapters.planner = {"id": "planner-recommendation",
+                            "text": "BOT-OBS-01E is selected as the next proposed job, but this review does not itself dispatch or authorize that job.",
+                            "role": "assistant", "completed": True, "writing_blocks": []}
+        self.assertTrue(self.wait_for(lambda: runner.state["phase"] == "planner_awaiting_authorization"))
+        self.assertEqual(adapters.sent_worker, [])
+        runner.stop()
+
     def test_streaming_user_historical_and_duplicate_planner_turns_not_forwarded(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         adapters.planner = {"id": "user-old", "text": "old user turn", "role": "user", "completed": True}
