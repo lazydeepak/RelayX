@@ -88,11 +88,21 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["phase"], "waiting_for_planner")
         runner.stop()
 
-    def test_planner_hold_suppresses_dispatch_and_enters_hold(self):
+    def test_scoped_planner_hold_suppresses_dispatch_without_global_stop(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
         runner.start()
         adapters.planner = {"id": "planner-hold", "text": "Planner decision: HOLD. No new Worker job authorized.",
+                            "role": "assistant", "completed": True, "writing_blocks": []}
+        self.assertTrue(self.wait_for(lambda: runner.state["phase"] == "planner_scoped_hold"))
+        self.assertEqual(adapters.sent_worker, [])
+        runner.stop()
+
+    def test_global_hold_enters_global_hold_state(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        adapters.planner = {"id": "planner-global-hold", "text": "GLOBAL_HOLD: no work may proceed.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
         self.assertTrue(self.wait_for(lambda: runner.state["phase"] == "planner_hold"))
         self.assertEqual(adapters.sent_worker, [])

@@ -36,6 +36,7 @@ def _empty_state(url, session):
         "prompt_recovery_attempted": False,
         "phase": "stopped", "planner_wait_deadline": None,
         "updated_at": time.time(), "activity": [],
+        "planner_holds": [],
     }
 
 
@@ -524,6 +525,14 @@ class RelayRunner:
     @staticmethod
     def _planner_decision(text):
         normalized = re.sub(r"\s+", " ", (text or "")).casefold()
+        job_match = re.search(r"\b(?:ui|bot|ocs|mob|rel)-[a-z0-9]+(?:-[a-z0-9]+)+\b", normalized, re.I)
+        job_id = job_match.group(0).upper() if job_match else None
+        if "global_hold" in normalized or "global hold" in normalized:
+            return {"kind": "global_hold", "job_id": job_id}
+        if "workstream_hold" in normalized or "workstream hold" in normalized:
+            return {"kind": "workstream_hold", "job_id": job_id}
+        if "job_hold" in normalized or "job hold" in normalized:
+            return {"kind": "job_hold", "job_id": job_id}
         explicit_hold = ("planner decision: hold" in normalized
                          or "decision: hold" in normalized
                          or "explicit hold" in normalized)
@@ -538,10 +547,10 @@ class RelayRunner:
             or "accepted/closed" in normalized
         )
         if explicit_hold:
-            return "hold"
+            return {"kind": "job_hold", "job_id": job_id}
         if no_authorization:
-            return "awaiting_authorization"
-        return None
+            return {"kind": "awaiting_authorization", "job_id": job_id}
+        return {"kind": "authorize_job", "job_id": job_id} if "status: authorized" in normalized else None
 
     def _enter_planner_hold(self, reason):
         with self.lock:
@@ -557,6 +566,17 @@ class RelayRunner:
             self._event("authorization", reason, "warning")
             self._save()
 
+    def _record_scoped_hold(self, decision, reason):
+        with self.lock:
+            hold = {"kind": decision["kind"], "job_id": decision.get("job_id"),
+                    "reason": reason, "time": time.time()}
+            self.state.setdefault("planner_holds", []).append(hold)
+            self.state["planner_holds"] = self.state["planner_holds"][-20:]
+            self.state["phase"] = "planner_scoped_hold"
+            self.state["planner_wait_deadline"] = None
+            self._event("hold", f"{decision['kind']} recorded; waiting for Planner's next authorized decision", "warning")
+            self._save()
+
     def _planner_turn(self):
         msg = self.adapters.planner_latest(self.planner_url)
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
@@ -566,15 +586,19 @@ class RelayRunner:
             self._wait_for_planner("waiting_for_planner")
             return
         if msg["id"] == self.state.get("last_planner_id"):
-            if self.state.get("phase") == "planner_awaiting_authorization":
+            if self.state.get("phase") in ("planner_awaiting_authorization", "planner_scoped_hold"):
                 return
             self._wait_for_planner("waiting_for_planner")
             return
         decision = self._planner_decision(msg.get("text"))
-        if decision == "hold":
-            self._enter_planner_hold("Planner declared HOLD or no authorized Worker jobs")
+        if decision and decision["kind"] == "global_hold":
+            self._enter_planner_hold("Planner declared GLOBAL_HOLD")
             return
-        if decision == "awaiting_authorization":
+        if decision and decision["kind"] in ("job_hold", "workstream_hold"):
+            self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream")
+            self.state["last_planner_id"] = msg["id"]
+            return
+        if decision and decision["kind"] == "awaiting_authorization":
             self._enter_planner_authorization_wait("Planner recommended or reviewed work without authorizing dispatch")
             self.state["last_planner_id"] = msg["id"]
             return
@@ -950,7 +974,7 @@ class RelayRunner:
 
     def _trigger_planner_recovery(self):
         """Recover Planner locally before escalating to the master worker."""
-        if self.stop_event.is_set() or self.state.get("phase") in ("planner_hold", "planner_awaiting_authorization"):
+        if self.stop_event.is_set() or self.state.get("phase") in ("planner_hold", "planner_awaiting_authorization", "planner_scoped_hold"):
             return
         queued_operation = self.state.get("pending")
         if (queued_operation and (queued_operation.get("direction") != "worker_to_planner"
@@ -964,10 +988,13 @@ class RelayRunner:
             latest = self.adapters.planner_latest(self.planner_url)
             readiness = self._planner_readiness()
             decision = self._planner_decision(latest.get("text") if latest else "")
-            if decision == "hold":
+            if decision and decision["kind"] == "global_hold":
                 self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
                 return
-            if decision == "awaiting_authorization":
+            if decision and decision["kind"] in ("job_hold", "workstream_hold"):
+                self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream")
+                return
+            if decision and decision["kind"] == "awaiting_authorization":
                 self._enter_planner_authorization_wait("Planner has not authorized a Worker dispatch")
                 return
             latest_blocks = latest.get("writing_blocks") if latest else None
@@ -992,10 +1019,13 @@ class RelayRunner:
                     latest = self.adapters.planner_latest(self.planner_url)
                     readiness = self._planner_readiness()
                     decision = self._planner_decision(latest.get("text") if latest else "")
-                    if decision == "hold":
+                    if decision and decision["kind"] == "global_hold":
                         self._enter_planner_hold("Planner explicitly declared HOLD or no authorized Worker jobs")
                         return
-                    if decision == "awaiting_authorization":
+                    if decision and decision["kind"] in ("job_hold", "workstream_hold"):
+                        self._record_scoped_hold(decision, "Planner blocked a scoped job/workstream")
+                        return
+                    if decision and decision["kind"] == "awaiting_authorization":
                         self._enter_planner_authorization_wait("Planner has not authorized a Worker dispatch")
                         return
                     if latest and latest.get("id") != self.state.get("last_planner_id"):
@@ -1122,6 +1152,7 @@ class RelayRunner:
                     "master_approved_stop": self.master_approved_stop,
                     "master_issues": list(self.master_issues),
                     "master_chat": list(self.master_chat),
+                    "planner_holds": list(self.state.get("planner_holds", [])),
                     "worker_wait_seconds": (time.time() - self.worker_wait_started_at
                                              if self.worker_wait_started_at else 0),
                     "worker_wait_timeout": self.worker_wait_timeout}
