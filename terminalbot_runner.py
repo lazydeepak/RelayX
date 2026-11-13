@@ -327,6 +327,7 @@ class RelayRunner:
         self.worker_wait_started_at = None
         self.worker_recovery_attempted = False
         self.dispatched_planner_payloads = set()
+        self._load_dispatched_hashes()
         self.planner_recovery_attempts = 0
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
@@ -340,6 +341,31 @@ class RelayRunner:
     def _save(self):
         """Touch session-local memory only; no relay state is written to disk."""
         self.state["updated_at"] = time.time()
+
+    def _dispatched_hashes_path(self):
+        return self.runtime / "dispatched_hashes.json"
+
+    def _load_dispatched_hashes(self):
+        path = self._dispatched_hashes_path()
+        try:
+            if path.exists():
+                data = json.loads(path.read_text(encoding="utf8"))
+                if isinstance(data, list):
+                    self.dispatched_planner_payloads = set(str(x) for x in data)
+        except (OSError, ValueError, json.JSONDecodeError):
+            self.dispatched_planner_payloads = set()
+
+    def _save_dispatched_hashes(self):
+        path = self._dispatched_hashes_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path.write_text(json.dumps(sorted(self.dispatched_planner_payloads)), encoding="utf8")
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+        except OSError:
+            pass
 
     def _event(self, kind, message, level="info"):
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
@@ -362,7 +388,9 @@ class RelayRunner:
             self.manual_stop_requested = False
             self.worker_wait_started_at = None
             self.worker_recovery_attempted = False
-            self.dispatched_planner_payloads.clear()
+            # Preserve dispatched payload hashes across restarts so a stale
+            # Planner prompt cannot be replayed even after stop+start.
+            self._load_dispatched_hashes()
             self.planner_recovery_attempts = 0
             lock_path = self.runtime / "automation.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -388,7 +416,9 @@ class RelayRunner:
                 self.manual_stop_requested = False
                 self.worker_wait_started_at = None
                 self.worker_recovery_attempted = False
-                self.dispatched_planner_payloads.clear()
+                # Preserve dispatched payload hashes across restarts so a stale
+                # Planner prompt cannot be replayed even after stop+start.
+                self._load_dispatched_hashes()
                 self.planner_recovery_attempts = 0
                 latest_worker = worker_state.get("latest_completed")
                 if worker_busy:
@@ -1062,6 +1092,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self.state["last_confirmed_delivery"] = record
             if operation["direction"] == "planner_to_worker":
                 self.dispatched_planner_payloads.add(operation["payload_sha256"])
+                self._save_dispatched_hashes()
             if operation["direction"] == "planner_to_worker":
                 self.state["last_planner_id"] = operation["source_id"]
                 self.state["worker_response_baseline_id"] = operation.get("worker_response_baseline_id")
