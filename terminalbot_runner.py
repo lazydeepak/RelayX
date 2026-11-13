@@ -345,6 +345,43 @@ class RelayRunner:
     def _dispatched_hashes_path(self):
         return self.runtime / "dispatched_hashes.json"
 
+    def _unresolved_state_path(self):
+        return self.runtime / "unresolved_state.json"
+
+    def _persist_unresolved_state(self):
+        unresolved = self.state.get("unresolved")
+        if not unresolved:
+            return
+        path = self._unresolved_state_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path.write_text(json.dumps(unresolved, default=str), encoding="utf8")
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+        except OSError:
+            pass
+
+    def _clear_persisted_unresolved_state(self):
+        path = self._unresolved_state_path()
+        try:
+            if path.exists():
+                path.unlink()
+        except OSError:
+            pass
+
+    def _load_persisted_unresolved_state(self):
+        path = self._unresolved_state_path()
+        try:
+            if path.exists():
+                data = json.loads(path.read_text(encoding="utf8"))
+                if isinstance(data, dict) and data.get("operation_id"):
+                    return data
+        except (OSError, ValueError, json.JSONDecodeError):
+            pass
+        return None
+
     def _load_dispatched_hashes(self):
         path = self._dispatched_hashes_path()
         try:
@@ -383,6 +420,9 @@ class RelayRunner:
             if self.running: raise RuntimeError("Automation is already running")
             # Clear every piece of prior session presentation/state before any
             # new observations. Nothing from the preceding run is resumable.
+            # But first, check for persisted unresolved state from a prior run
+            # and surface it so the operator knows an uncertain delivery existed.
+            persisted_unresolved = self._load_persisted_unresolved_state()
             self.state = _empty_state(self.planner_url, self.worker_session)
             self.master_approved_stop = False
             self.manual_stop_requested = False
@@ -392,6 +432,12 @@ class RelayRunner:
             # Planner prompt cannot be replayed even after stop+start.
             self._load_dispatched_hashes()
             self.planner_recovery_attempts = 0
+            if persisted_unresolved:
+                self._event("warning", "Prior run had an unresolved delivery (operation "
+                            f"{persisted_unresolved.get('operation_id', '?')[:12]}...). "
+                            "It was discarded on fresh start; dispatched-payload replay guard "
+                            "remains active.", "warning")
+                self._clear_persisted_unresolved_state()
             lock_path = self.runtime / "automation.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -544,6 +590,7 @@ class RelayRunner:
                                 self.master_issues.append({"time": time.time(), "issue": str(exc), "resolution": "resolved"})
                                 self._event("master", "Master worker resolved issue; resuming")
                                 self._save()
+                                self._clear_persisted_unresolved_state()
                     if not resolved:
                         with self.lock:
                             operation = self.state.get("pending")
@@ -554,6 +601,7 @@ class RelayRunner:
                                 self.manual_stop_requested = True
                                 self.stop_event.set()
                                 self._event("error", str(exc), "error")
+                                self._persist_unresolved_state()
                             elif operation and operation.get("direction") == "worker_to_planner":
                                 operation["stage"] = "planner_ready_timeout" if isinstance(exc, PlannerReadinessTimeout) else "planner_readiness_error"
                                 self.state["phase"] = operation["stage"]
@@ -582,6 +630,7 @@ class RelayRunner:
                                 self.state["phase"] = "unresolved"
                             self._event("stop", "Manual stop held automation; unresolved delivery was preserved", "warning")
                             self._save()
+                            self._persist_unresolved_state()
                 if self.state.get("phase") == "planner_timeout":
                     if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
                         self._trigger_planner_recovery()

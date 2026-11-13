@@ -357,6 +357,7 @@ class App:
                 # including ambiguous holds; Start will establish fresh
                 # baselines and verify both destinations before execution.
                 self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
+                self.relay._clear_persisted_unresolved_state()
                 self.last_error = None
                 try:
                     self.adapters.refresh_planner(self.settings["planner_url"])
@@ -371,6 +372,7 @@ class App:
                 # A new run discards prior diagnostics and turn state before
                 # verification, including a verification failure.
                 self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
+                self.relay._clear_persisted_unresolved_state()
                 self.last_error = None
                 self.relay.start()
                 self.last_error = None
