@@ -352,12 +352,13 @@ class App:
                 relay_status = self.relay.status()
                 if relay_status["status"] != "stopped":
                     raise RuntimeError("Stop automation before refreshing Planner or clearing session state")
+                if self.relay._unsafe_operation() or relay_status.get("pending") or relay_status.get("unresolved"):
+                    raise RuntimeError("Uncertain delivery must be reconciled before Refresh; evidence was retained")
                 cleared = bool(relay_status.get("pending") or relay_status.get("unresolved"))
                 # This explicit operator action abandons the disposable run,
                 # including ambiguous holds; Start will establish fresh
                 # baselines and verify both destinations before execution.
                 self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
-                self.relay._clear_persisted_unresolved_state()
                 self.last_error = None
                 try:
                     self.adapters.refresh_planner(self.settings["planner_url"])
@@ -369,11 +370,6 @@ class App:
                 return {"ok": True, "status": "stopped", "planner_refreshed": True,
                         "session_state_cleared": True, "previous_hold_cleared": cleared}
             if action == "start":
-                # A new run discards prior diagnostics and turn state before
-                # verification, including a verification failure.
-                self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
-                self.relay._clear_persisted_unresolved_state()
-                self.last_error = None
                 self.relay.start()
                 self.last_error = None
                 return {"ok": True, "status": "running", "warning": "Live ChatGPT/OpenCode messaging is enabled"}
@@ -381,6 +377,8 @@ class App:
                 result = self.relay.stop()
                 if not result["ok"]: self.last_error = result.get("warning")
                 return result
+            if action == "pause":
+                return self.relay.graceful_pause()
             if action == "emergency_stop":
                 result = self.relay.emergency_stop()
                 return result
@@ -452,7 +450,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/pairs/save": result = self.app().save_pair(data)
             elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
-            elif path in ("/api/start", "/api/stop", "/api/verify", "/api/refresh", "/api/approve_stop", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh", "/api/approve_stop", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

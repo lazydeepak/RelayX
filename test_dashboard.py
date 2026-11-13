@@ -238,6 +238,20 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(status["extraction"], "Worker response extracted")
         self.assertEqual(status["delivery"], "submitting")
 
+    def test_dashboard_start_and_refresh_cannot_discard_uncertain_journal(self):
+        app = self.app()
+        operation = app.relay._new_operation("planner_to_worker", "planner-ui32", "UI-32")
+        operation["destination_baseline_ids"] = []
+        operation["submission_attempted"] = True
+        app.relay._record_attempt(operation)
+        journal = app.relay._pair_journal_path()
+        original = journal.read_bytes()
+        for action in ("start", "refresh"):
+            with self.subTest(action=action), self.assertRaisesRegex(RuntimeError, "reconcil"):
+                app.mutate(action)
+            self.assertEqual(journal.read_bytes(), original)
+            self.assertEqual(self.adapters.sent_worker, [])
+
     def test_status_exposes_live_worker_observation_and_unavailable_state(self):
         app = self.app()
         self.assertEqual(app.status()["worker_observation"], {

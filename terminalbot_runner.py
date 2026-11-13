@@ -316,7 +316,10 @@ class RelayRunner:
         self.master_opencode_bin = master_opencode_bin
         self.master_runner = master_runner
         self.master_approved_stop = False
+        self.master_stop_authorized = False
         self.emergency_stopped = False
+        self.pause_requested = False
+        self.escalated_issues = set()
         self.master_issues = []
         self.master_chat = []
         self.manual_stop_requested = False
@@ -327,7 +330,7 @@ class RelayRunner:
         self.worker_wait_started_at = None
         self.worker_recovery_attempted = False
         self.dispatched_planner_payloads = set()
-        self._load_dispatched_hashes()
+        self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
         self.planner_recovery_attempts = 0
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
@@ -338,71 +341,102 @@ class RelayRunner:
         self._lock_fd = None
         self.state = _empty_state(self.planner_url, self.worker_session)
 
-    def _save(self):
-        """Touch session-local memory only; no relay state is written to disk."""
-        self.state["updated_at"] = time.time()
+    def _pair_journal_path(self):
+        identity = hashlib.sha256(f"{self.planner_url}\0{self.worker_session}".encode()).hexdigest()
+        return self.runtime / f"pair-{identity}.json"
 
-    def _dispatched_hashes_path(self):
-        return self.runtime / "dispatched_hashes.json"
+    def _read_pair_journal(self):
+        path = self._pair_journal_path()
+        if not path.exists():
+            return {"planner_url": self.planner_url, "worker_session": self.worker_session,
+                    "dispatched_raw_hashes": [], "uncertain": None}
+        data = json.loads(path.read_text(encoding="utf8"))
+        if (data.get("planner_url"), data.get("worker_session")) != (self.planner_url, self.worker_session):
+            raise RuntimeError("Pair journal binding mismatch; operator reconciliation required")
+        return data
+
+    def _write_pair_journal(self, data):
+        self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(prefix=".pair-journal-", dir=self.runtime)
+        try:
+            with os.fdopen(fd, "w", encoding="utf8") as stream:
+                json.dump(data, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, self._pair_journal_path())
+        finally:
+            if os.path.exists(temporary): os.unlink(temporary)
+
+    def _record_attempt(self, operation):
+        journal = self._read_pair_journal()
+        existing = journal.get("uncertain")
+        if existing and existing.get("operation_id") != operation["operation_id"]:
+            raise RuntimeError("Another delivery remains uncertain; refusing to submit")
+        journal["uncertain"] = dict(operation)
+        self._write_pair_journal(journal)
+
+    def _record_confirmed(self, operation, receipt):
+        journal = self._read_pair_journal()
+        if operation["direction"] == "planner_to_worker":
+            raw_digest = operation.get("raw_payload_sha256") or self._payload_fingerprint(operation["text"])[0]
+            hashes = set(journal.get("dispatched_raw_hashes") or [])
+            hashes.add(raw_digest)
+            journal["dispatched_raw_hashes"] = sorted(hashes)
+            self.dispatched_planner_payloads = hashes
+            journal["awaiting_worker"] = {"source_id": operation["source_id"],
+                                          "worker_response_baseline_id": operation.get("worker_response_baseline_id"),
+                                          "worker_receipt": receipt}
+        elif operation["direction"] == "worker_to_planner":
+            journal["awaiting_worker"] = None
+        if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
+            journal["uncertain"] = None
+        confirmation = {"operation": dict(operation), "receipt": receipt, "confirmed_at": time.time()}
+        journal.setdefault("confirmed_deliveries", []).append(confirmation)
+        journal["last_confirmed"] = confirmation
+        self._write_pair_journal(journal)
+
+    def _unsafe_operation(self):
+        # Legacy records have no reliable pair binding. Fence rather than discard them.
+        legacy = self._unresolved_state_path()
+        if legacy.exists():
+            return {"reason": "Legacy unresolved delivery requires operator reconciliation", "legacy": str(legacy)}
+        legacy_hashes = self.runtime / "dispatched_hashes.json"
+        if legacy_hashes.exists():
+            return {"reason": "Legacy replay hashes lack pair binding and raw-prompt hashes; reconcile first",
+                    "legacy": str(legacy_hashes)}
+        journal = self._read_pair_journal()
+        if journal.get("uncertain"):
+            return journal["uncertain"]
+        if journal.get("awaiting_worker") and not (self.running and self.state.get("expected_speaker") == "worker"):
+            return {"reason": "Confirmed Worker delivery still awaits report/reconciliation",
+                    "inflight": True, **journal["awaiting_worker"]}
+        return None
+
+    def _reconcile_uncertain(self, operation):
+        """Read-only receipt check. Never infer absence or resend from a missing receipt."""
+        if not operation.get("operation_id") or not isinstance(operation.get("destination_baseline_ids"), list):
+            return False
+        if operation.get("direction") == "planner_to_worker":
+            receipt = self._worker_receipt(operation)
+        elif operation.get("direction") in ("worker_to_planner", "terminalbot_to_planner"):
+            receipt = self._planner_receipt(operation)
+        else:
+            return False
+        if receipt:
+            self._record_confirmed(operation, receipt)
+            self.state["unresolved"] = None
+            self.state["phase"] = "reconciled"
+            self._event("recovery", "Previous delivery receipt verified; review sessions before another Start")
+            return True
+        return False
+
+    def _save(self):
+        """Update presentation state; delivery safety is kept in the pair journal."""
+        self.state["updated_at"] = time.time()
 
     def _unresolved_state_path(self):
         return self.runtime / "unresolved_state.json"
-
-    def _persist_unresolved_state(self):
-        unresolved = self.state.get("unresolved")
-        if not unresolved:
-            return
-        path = self._unresolved_state_path()
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            path.write_text(json.dumps(unresolved, default=str), encoding="utf8")
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
-        except OSError:
-            pass
-
-    def _clear_persisted_unresolved_state(self):
-        path = self._unresolved_state_path()
-        try:
-            if path.exists():
-                path.unlink()
-        except OSError:
-            pass
-
-    def _load_persisted_unresolved_state(self):
-        path = self._unresolved_state_path()
-        try:
-            if path.exists():
-                data = json.loads(path.read_text(encoding="utf8"))
-                if isinstance(data, dict) and data.get("operation_id"):
-                    return data
-        except (OSError, ValueError, json.JSONDecodeError):
-            pass
-        return None
-
-    def _load_dispatched_hashes(self):
-        path = self._dispatched_hashes_path()
-        try:
-            if path.exists():
-                data = json.loads(path.read_text(encoding="utf8"))
-                if isinstance(data, list):
-                    self.dispatched_planner_payloads = set(str(x) for x in data)
-        except (OSError, ValueError, json.JSONDecodeError):
-            self.dispatched_planner_payloads = set()
-
-    def _save_dispatched_hashes(self):
-        path = self._dispatched_hashes_path()
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            path.write_text(json.dumps(sorted(self.dispatched_planner_payloads)), encoding="utf8")
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
-        except OSError:
-            pass
 
     def _event(self, kind, message, level="info"):
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
@@ -418,26 +452,38 @@ class RelayRunner:
     def start(self):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
-            # Clear every piece of prior session presentation/state before any
-            # new observations. Nothing from the preceding run is resumable.
-            # But first, check for persisted unresolved state from a prior run
-            # and surface it so the operator knows an uncertain delivery existed.
-            persisted_unresolved = self._load_persisted_unresolved_state()
+            if self._read_pair_journal().get("emergency_stopped"):
+                raise RuntimeError("Emergency Stop requires operator Resume before Start")
+            if self.state.get("unresolved") and not self._unsafe_operation():
+                raise RuntimeError("In-memory unresolved delivery requires reconciliation before Start")
+            if self.state.get("pending"):
+                raise RuntimeError("Prior operation is still pending; reconcile before Start")
+            uncertain = self._unsafe_operation()
+            if uncertain:
+                self.state["unresolved"] = uncertain
+                self.state["phase"] = "unresolved"
+                if not uncertain.get("legacy") and not uncertain.get("inflight"):
+                    try:
+                        if self._reconcile_uncertain(uncertain):
+                            raise RuntimeError("Previous delivery verified; no dispatch occurred. Review sessions before starting again")
+                    except RuntimeError as exc:
+                        if "Previous delivery verified" in str(exc): raise
+                        self._event("error", f"Receipt check failed: {exc}", "error")
+                    except Exception as exc:
+                        self._event("error", f"Receipt check failed: {exc}", "error")
+                self._event("error", "Uncertain delivery requires reconciliation; Start did not dispatch", "error")
+                raise RuntimeError("Uncertain delivery requires reconciliation before Start")
             self.state = _empty_state(self.planner_url, self.worker_session)
             self.master_approved_stop = False
+            self.master_stop_authorized = False
             self.manual_stop_requested = False
+            self.pause_requested = False
             self.worker_wait_started_at = None
             self.worker_recovery_attempted = False
             # Preserve dispatched payload hashes across restarts so a stale
             # Planner prompt cannot be replayed even after stop+start.
-            self._load_dispatched_hashes()
+            self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
             self.planner_recovery_attempts = 0
-            if persisted_unresolved:
-                self._event("warning", "Prior run had an unresolved delivery (operation "
-                            f"{persisted_unresolved.get('operation_id', '?')[:12]}...). "
-                            "It was discarded on fresh start; dispatched-payload replay guard "
-                            "remains active.", "warning")
-                self._clear_persisted_unresolved_state()
             lock_path = self.runtime / "automation.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -459,12 +505,14 @@ class RelayRunner:
                     raise RuntimeError("Planner and Worker are both active; refusing to guess turn order")
                 self.state = _empty_state(self.planner_url, self.worker_session)
                 self.master_approved_stop = False
+                self.master_stop_authorized = False
                 self.manual_stop_requested = False
+                self.pause_requested = False
                 self.worker_wait_started_at = None
                 self.worker_recovery_attempted = False
                 # Preserve dispatched payload hashes across restarts so a stale
                 # Planner prompt cannot be replayed even after stop+start.
-                self._load_dispatched_hashes()
+                self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
                 self.planner_recovery_attempts = 0
                 latest_worker = worker_state.get("latest_completed")
                 if worker_busy:
@@ -508,6 +556,7 @@ class RelayRunner:
                 self._lock_fd = None
 
     def stop(self, timeout=10):
+        """Operator immediate stop. Unconfirmed deliveries remain fenced."""
         with self.lock:
             if not self.running: return {"ok": True, "status": "stopped"}
             self.manual_stop_requested = True
@@ -518,14 +567,25 @@ class RelayRunner:
             if thread.is_alive():
                 return {"ok": False, "status": "stopping", "warning": "Current adapter call has not returned; state is retained"}
             self.running = False
-            self._event("stop", "Automation stopped gracefully")
+            self._event("stop", "Operator stopped automation")
             return {"ok": True, "status": "stopped"}
+
+    def graceful_pause(self):
+        """Drain the current Worker turn and its return delivery before pausing."""
+        with self.lock:
+            if not self.running: return {"ok": True, "status": "stopped"}
+            self.pause_requested = True
+            self._event("pause", "Graceful Pause requested; finishing current turn before next dispatch")
+        return {"ok": True, "status": "pausing"}
 
     def emergency_stop(self):
         with self.lock:
             self.manual_stop_requested = True
             self.emergency_stopped = True
             self.stop_event.set()
+            journal = self._read_pair_journal()
+            journal["emergency_stopped"] = True
+            self._write_pair_journal(journal)
             thread = self.thread
             self._event("emergency_stop", "Emergency Stop requested by operator; interrupting automation", "error")
             self._save()
@@ -534,31 +594,44 @@ class RelayRunner:
                 thread.join(0)
             except RuntimeError:
                 pass
-        with self.lock:
-            self.running = False
-        return {"ok": True, "status": "emergency_stopped"}
+        return {"ok": True, "status": "emergency_stopped" if not thread or not thread.is_alive() else "stopping"}
 
     def resume_after_emergency_stop(self):
         with self.lock:
-            if not self.emergency_stopped:
+            journal = self._read_pair_journal()
+            if not journal.get("emergency_stopped"):
                 return {"ok": False, "status": "not_emergency_stopped"}
+            if self.running or self._unsafe_operation():
+                return {"ok": False, "status": "reconciliation_required"}
+            self.adapters.verify(self.planner_url, self.worker_session)
+            self.adapters.planner_latest(self.planner_url)
+            self.adapters.worker_state(self.worker_session)
+            journal["emergency_stopped"] = False
+            self._write_pair_journal(journal)
             self.emergency_stopped = False
-            self.manual_stop_requested = False
-            self.stop_event.clear()
-            self._event("resume", "Operator resumed after Emergency Stop; verifying state before continuing", "warning")
+            self._event("resume", "Emergency Stop released after destination identity checks; Start remains explicit", "warning")
             self._save()
-        return {"ok": True, "status": "resumed"}
+        return {"ok": True, "status": "stopped"}
 
     def _loop(self):
         try:
             while True:
-                if self.emergency_stopped:
-                    self.stop_event.wait(self.interval)
-                    continue
                 if self.stop_event.is_set() and (self.manual_stop_requested or not self.master_worker_session or self.master_approved_stop):
                     break
+                if self.pause_requested and self.state.get("expected_speaker") == "planner" and not self.state.get("pending"):
+                    break
                 try:
+                    unsafe = self._unsafe_operation()
                     queued = self.state.get("pending")
+                    queued_safe = (unsafe and queued and not queued.get("submission_attempted")
+                                   and unsafe.get("operation_id") == queued.get("operation_id")
+                                   and queued.get("direction") == "worker_to_planner")
+                    if self.state.get("unresolved") or (unsafe and not queued_safe):
+                        if self.state.get("phase") != "unresolved":
+                            self.state["phase"] = "unresolved"
+                            self._event("error", "Delivery fenced pending destination reconciliation", "error")
+                        time.sleep(self.interval)
+                        continue
                     if (queued and queued.get("direction") == "worker_to_planner"
                             and not queued.get("submission_attempted")
                             and (self.state.get("planner_wait_deadline") is None
@@ -581,16 +654,20 @@ class RelayRunner:
                             self.state["phase"] = "master_worker_resolving"
                             self._save()
                         result = self._delegate_to_master(str(exc))
-                        if (not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0
-                                and not (operation and operation.get("submission_attempted"))):
-                            resolved = True
+                        if self._master_decision(result) == "RESOLVED" and not operation:
+                            try:
+                                self.adapters.verify(self.planner_url, self.worker_session)
+                            except Exception as verify_error:
+                                self._event("master", f"Master response did not restore verified connections: {verify_error}", "error")
+                            else:
+                                resolved = True
+                        if resolved:
                             with self.lock:
                                 self.state["unresolved"] = None
                                 self.state["pending"] = None
                                 self.master_issues.append({"time": time.time(), "issue": str(exc), "resolution": "resolved"})
                                 self._event("master", "Master worker resolved issue; resuming")
                                 self._save()
-                                self._clear_persisted_unresolved_state()
                     if not resolved:
                         with self.lock:
                             operation = self.state.get("pending")
@@ -598,10 +675,7 @@ class RelayRunner:
                                 self.state["unresolved"] = {**operation, "reason": str(exc)}
                                 self.state["pending"] = None
                                 self.state["phase"] = "unresolved"
-                                self.manual_stop_requested = True
-                                self.stop_event.set()
                                 self._event("error", str(exc), "error")
-                                self._persist_unresolved_state()
                             elif operation and operation.get("direction") == "worker_to_planner":
                                 operation["stage"] = "planner_ready_timeout" if isinstance(exc, PlannerReadinessTimeout) else "planner_readiness_error"
                                 self.state["phase"] = operation["stage"]
@@ -614,7 +688,7 @@ class RelayRunner:
                                     self.state["pending"] = None
                                     self.state["phase"] = "unresolved"
                                 self._event("error", str(exc), "error")
-                    if queued_planner_delivery:
+                    if queued_planner_delivery and not self.state.get("unresolved"):
                         with self.lock:
                             operation["stage"] = "waiting_for_planner_ready"
                             self.state["phase"] = "planner_recovery_wait"
@@ -630,17 +704,16 @@ class RelayRunner:
                                 self.state["phase"] = "unresolved"
                             self._event("stop", "Manual stop held automation; unresolved delivery was preserved", "warning")
                             self._save()
-                            self._persist_unresolved_state()
                 if self.state.get("phase") == "planner_timeout":
                     if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
                         self._trigger_planner_recovery()
                 self.stop_event.wait(self.interval)
         finally:
             with self.lock:
-                if (self.stop_event.is_set() and not self.state.get("pending")
+                if ((self.stop_event.is_set() or self.pause_requested) and not self.state.get("pending")
                         and not self.state.get("unresolved") and self.state.get("phase") not in
                         ("planner_timeout", "worker_prompt_unavailable")):
-                    self.state["phase"] = "stopped"
+                    self.state["phase"] = "paused" if self.pause_requested else "stopped"
                     self._save()
                 self.running = False
                 self._release_runtime_lock()
@@ -771,7 +844,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                     self._event("master", "Planner still has no Worker prompt; escalating the exact reply", "warning")
                 result = self._delegate_to_master(issue)
                 with self.lock:
-                    ok = not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0
+                    ok = self._master_decision(result) == "RESOLVED"
                     self.state["last_planner_id"] = msg["id"]
                     self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
@@ -797,6 +870,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             return
         self.state["prompt_recovery_attempted"] = False
         operation = self._new_operation("planner_to_worker", msg["id"], prompts[0])
+        operation["raw_payload_sha256"] = prompt_digest
         self._begin_operation(operation)
         worker_before = self.adapters.worker_state(self.worker_session).get("latest_completed")
         operation["worker_response_baseline_id"] = worker_before.get("id") if worker_before else self.state.get("last_worker_id")
@@ -915,6 +989,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
 
     def _begin_operation(self, operation):
         with self.lock:
+            self._record_attempt(operation)
             self.state["pending"] = operation
             self.state["unresolved"] = None
             self.state["phase"] = "extracting"
@@ -923,6 +998,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
 
     def _set_operation(self, operation, phase):
         with self.lock:
+            self._record_attempt(operation)
             self.state["pending"] = operation
             self.state["phase"] = phase
             self._save()
@@ -1030,6 +1106,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                 # occurred with PlannerNotReady below.
                 operation["submission_attempted"] = True
                 self._set_operation(operation, "submitting")
+                self._record_attempt(operation)
                 try:
                     self.adapters.submit_message(self.planner_url, operation["text"])
                 except PlannerNotReady:
@@ -1039,6 +1116,10 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                     operation["submission_attempted"] = False
                     operation["stage"] = "waiting_for_planner_ready"
                     self._set_operation(operation, "waiting_for_planner_ready")
+                    journal = self._read_pair_journal()
+                    if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
+                        journal["uncertain"] = None
+                        self._write_pair_journal(journal)
                     last_wait_phase = None
                     if self.stop_event.wait(self.planner_ready_poll_interval):
                         return
@@ -1104,6 +1185,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
         operation["submission_attempted"] = True
         operation["stage"] = "submitting"
         self._set_operation(operation, "submitting")
+        self._record_attempt(operation)
         self.adapters.deliver_worker(self.worker_session, operation["text"])
         operation["stage"] = "verifying"
         self._set_operation(operation, "verifying")
@@ -1133,6 +1215,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             active = self.state.get("pending") or self.state.get("unresolved")
             if not active or active.get("operation_id") != operation["operation_id"]:
                 raise RuntimeError("Operation identity changed before receipt commit")
+            self._record_confirmed(operation, receipt)
             record = {"operation_id": operation["operation_id"], "direction": operation["direction"],
                       "source_id": operation["source_id"], "payload_sha256": operation["payload_sha256"],
                       "payload_bytes": operation["payload_bytes"], "receipt": receipt,
@@ -1140,8 +1223,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self.state["last_confirmed_operation_id"] = operation["operation_id"]
             self.state["last_confirmed_delivery"] = record
             if operation["direction"] == "planner_to_worker":
-                self.dispatched_planner_payloads.add(operation["payload_sha256"])
-                self._save_dispatched_hashes()
+                self.dispatched_planner_payloads.add(operation.get("raw_payload_sha256") or operation["payload_sha256"])
             if operation["direction"] == "planner_to_worker":
                 self.state["last_planner_id"] = operation["source_id"]
                 self.state["worker_response_baseline_id"] = operation.get("worker_response_baseline_id")
@@ -1248,7 +1330,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self._event("master", f"Escalating Planner recovery after local attempts: {exc}", "warning")
             result = self._delegate_to_master(issue)
             with self.lock:
-                ok = not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0
+                ok = self._master_decision(result) == "RESOLVED"
                 self.master_issues.append({"time": time.time(), "issue": issue,
                                            "resolution": "local-recovery-escalated" if ok else "recovery-failed"})
                 self.state["phase"] = "planner_recovery_wait"
@@ -1265,7 +1347,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self._save()
         result = self._delegate_to_master(issue)
         with self.lock:
-            ok = not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0
+            ok = self._master_decision(result) == "RESOLVED"
             self.master_issues.append({"time": time.time(), "issue": issue,
                                        "resolution": "worker-inspection-complete" if ok else "worker-inspection-failed"})
             self._event("master", "Master worker completed Worker stall inspection" if ok
@@ -1280,36 +1362,34 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                 self._event("master", "Master Worker not configured; operator intervention required", "error")
                 self._save()
             return None
+        journal = self._read_pair_journal()
+        issue_id = hashlib.sha256((str(issue_text) + "\0" + str((self.state.get("pending") or self.state.get("unresolved") or {}).get("operation_id"))).encode()).hexdigest()
+        issues = set(journal.get("master_issue_ids") or [])
+        if issue_id in issues:
+            return None  # An earlier invocation may have reached Master; do not blindly replay it.
+        issues.add(issue_id)
+        journal["master_issue_ids"] = sorted(issues)
+        self._write_pair_journal(journal)
         payload = ("TerminalBot master-worker issue. Diagnose and repair if needed, "
                    "then reply with RESOLVED or UNRESOLVED.\n\n" + str(issue_text))
         self._record_master_chat("outgoing", payload, "sent")
-        last_exc = None
-        for attempt in (1, 2):
-            try:
-                result = self.master_runner(
-                    [self.master_opencode_bin, "run", "--session", self.master_worker_session,
-                     "--format", "json", payload],
-                    capture_output=True, text=True, timeout=600, env=os.environ.copy())
-                response = (result.stdout or result.stderr or "").strip()
-                outcome = "resolved" if result.returncode == 0 else "failed"
-                self._record_master_chat("incoming", response or "(no response)", outcome)
-                if result.returncode == 0:
-                    return result
-                # Retry once on transient failures (interrupted/timeout-ish).
-                if attempt == 1 and result.returncode in (130, -2, 1):
-                    with self.lock:
-                        self._event("master", f"Master Worker attempt {attempt} failed (exit {result.returncode}); retrying once", "warning")
-                    continue
-                return result
-            except Exception as exc:
-                last_exc = exc
-                self._record_master_chat("incoming", str(exc), "failed")
-                if attempt == 1:
-                    with self.lock:
-                        self._event("master", f"Master Worker attempt {attempt} raised; retrying once: {exc}", "warning")
-                    continue
-                return exc
-        return last_exc if last_exc is not None else result
+        try:
+            result = self.master_runner(
+                [self.master_opencode_bin, "run", "--session", self.master_worker_session,
+                 "--format", "json", payload],
+                capture_output=True, text=True, timeout=600, env=os.environ.copy())
+            decision = self._master_decision(result)
+            if decision == "STOP_AUTOMATION":
+                self.master_stop_authorized = True
+            self._record_master_chat("incoming", (result.stdout or result.stderr or "").strip() or "(no response)",
+                                     decision or "unverified")
+            if not decision:
+                self._event("master", "Master Worker response unverified; operator intervention required", "error")
+            return result
+        except Exception as exc:
+            self._record_master_chat("incoming", str(exc), "failed")
+            self._event("master", "Master Worker unavailable; operator intervention required", "error")
+            return exc
 
     def _record_master_chat(self, direction, text, status):
         with self.lock:
@@ -1318,8 +1398,28 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self.master_chat = self.master_chat[-40:]
             self._save()
 
+    def _master_decision(self, result):
+        """Only a bound, explicit final answer is a Master decision."""
+        if isinstance(result, Exception) or result is None or getattr(result, "returncode", 1) != 0:
+            return None
+        answers = []
+        for line in (result.stdout or "").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                return None
+            if event.get("sessionID") != self.master_worker_session:
+                return None
+            part = event.get("part") or {}
+            if event.get("type") == "text" and part.get("type") == "text":
+                answers.append(part.get("text", ""))
+        answer = "".join(answers).strip().upper()
+        return answer if answer in ("RESOLVED", "UNRESOLVED", "STOP_AUTOMATION") else None
+
     def approve_stop(self):
         with self.lock:
+            if not self.master_stop_authorized:
+                raise RuntimeError("No verified Master Worker STOP_AUTOMATION decision; operator may use Stop directly")
             self.master_approved_stop = True
             self.manual_stop_requested = True
             self.stop_event.set()
@@ -1336,11 +1436,18 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
 
     def status(self):
         with self.lock:
+            try:
+                unresolved = self.state.get("unresolved") or (None if self.running and self.state.get("pending")
+                                                              else self._unsafe_operation())
+                emergency_stopped = self.emergency_stopped or bool(self._read_pair_journal().get("emergency_stopped"))
+            except (OSError, ValueError, TypeError) as exc:
+                unresolved = {"reason": f"Pair journal unreadable; operator reconciliation required: {exc}"}
+                emergency_stopped = self.emergency_stopped
             return {"status": "running" if self.running else "stopped",
                     "expected_speaker": self.state.get("expected_speaker"),
-                    "phase": self.state.get("phase"),
+                    "phase": "unresolved" if unresolved else self.state.get("phase"),
                     "planner_wait_deadline": self.state.get("planner_wait_deadline"),
-                    "pending": self.state.get("pending"), "unresolved": self.state.get("unresolved"),
+                    "pending": self.state.get("pending"), "unresolved": unresolved,
                     "last_confirmed_delivery": self.state.get("last_confirmed_delivery"),
                     "last_confirmed_turn": self.state.get("last_confirmed_turn"),
                     "last_planner_id": self.state.get("last_planner_id"),
@@ -1348,7 +1455,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                     "activity": list(reversed(self.state.get("activity", []))),
                     "master_worker_session": self.master_worker_session,
                     "master_approved_stop": self.master_approved_stop,
-                    "emergency_stopped": self.emergency_stopped,
+                    "emergency_stopped": emergency_stopped,
                     "master_issues": list(self.master_issues),
                     "master_chat": list(self.master_chat),
                     "planner_holds": list(self.state.get("planner_holds", [])),

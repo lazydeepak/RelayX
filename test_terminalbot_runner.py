@@ -1,4 +1,5 @@
 import json
+import hashlib
 import tempfile
 import threading
 import time
@@ -94,6 +95,7 @@ class RelayRunnerTests(unittest.TestCase):
         runner.start()
         adapters.planner = {"id": "planner-1", "text": "same job", "role": "assistant", "completed": True}
         self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+        self.assertTrue(self.wait_for(lambda: runner.state["last_confirmed_turn"] is not None))
         runner.stop()
         # Restart with fresh runner (simulating process restart)
         restarted = self.make(adapters)
@@ -103,6 +105,105 @@ class RelayRunnerTests(unittest.TestCase):
         # Should NOT be re-dispatched because hash persisted
         self.assertEqual(len(adapters.sent_worker), 1)
         restarted.stop()
+
+    def test_production_watermark_raw_digest_survives_restart_and_is_pair_scoped(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters, interval=.01)
+        runner.start()
+        adapters.planner = {"id": "first", "text": "same job", "role": "assistant", "completed": True}
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+        self.assertTrue(self.wait_for(lambda: runner.state["last_confirmed_turn"] is not None))
+        runner.stop()
+        raw = hashlib.sha256(b"same job").hexdigest()
+        self.assertIn(raw, runner._read_pair_journal()["dispatched_raw_hashes"])
+        restarted = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters, interval=.01)
+        restarted.start()
+        adapters.planner = {"id": "second", "text": "same job", "role": "assistant", "completed": True}
+        time.sleep(.08)
+        self.assertEqual(len(adapters.sent_worker), 1)
+        restarted.stop()
+        other = RelayRunner(self.tmp.name, "https://chatgpt.com/c/other", "ses_two", adapters)
+        self.assertNotIn(raw, other.dispatched_planner_payloads)
+
+    def test_unknown_worker_delivery_fenced_and_not_replayed_on_start(self):
+        adapters = FakeAdapters(); adapters.ambiguous_worker = True
+        runner = self.make(adapters); runner.start()
+        adapters.planner = {"id": "uncertain", "text": "UI-32", "role": "assistant", "completed": True}
+        self.assertTrue(self.wait_for(lambda: runner.state["unresolved"] is not None))
+        self.assertTrue(runner.running)
+        self.assertFalse(runner.stop_event.is_set())
+        runner.stop()
+        recovered = self.make(adapters)
+        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
+            recovered.start()
+        self.assertEqual(len(adapters.sent_worker), 1)
+
+    def test_confirmed_worker_delivery_without_return_remains_fenced_after_restart(self):
+        adapters = FakeAdapters(); adapters.worker_busy = True
+        runner = self.make(adapters)
+        runner.start()
+        runner.stop()
+        operation = runner._new_operation("planner_to_worker", "planner-ui32", "UI-32")
+        operation["raw_payload_sha256"] = runner._payload_fingerprint("UI-32")[0]
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner.confirm_delivery(operation, {"confirmed": True, "destination_message_id": "worker-user-ui32"})
+        recovered = self.make(adapters)
+        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
+            recovered.start()
+        self.assertEqual(adapters.sent_worker, [])
+        self.assertTrue(recovered.status()["unresolved"]["inflight"])
+
+    def test_master_response_must_identify_session_and_explicit_decision_and_is_not_retried(self):
+        calls = []
+        def master(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"type":"text", "sessionID":"ses_other",
+                "part":{"type":"text", "text":"RESOLVED"}}), stderr="")
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", FakeAdapters(),
+                             master_worker_session="ses_master", master_runner=master)
+        first = runner._delegate_to_master("uncertain delivery")
+        self.assertIsNone(runner._master_decision(first))
+        self.assertIsNone(runner._delegate_to_master("uncertain delivery"))
+        self.assertEqual(len(calls), 1)
+        valid = SimpleNamespace(returncode=0, stdout=json.dumps({"type":"text", "sessionID":"ses_master",
+            "part":{"type":"text", "text":"RESOLVED"}}), stderr="")
+        self.assertEqual(runner._master_decision(valid), "RESOLVED")
+        with self.assertRaisesRegex(RuntimeError, "No verified Master"):
+            runner.approve_stop()
+        stop_response = SimpleNamespace(returncode=0, stdout=json.dumps({"type":"text", "sessionID":"ses_master",
+            "part":{"type":"text", "text":"STOP_AUTOMATION"}}), stderr="")
+        runner.master_runner = lambda *a, **k: stop_response
+        runner._delegate_to_master("new stop decision")  # Explicit, bound response.
+        self.assertFalse(runner.stop_event.is_set())
+        self.assertTrue(runner.approve_stop()["ok"])
+
+    def test_graceful_pause_drains_worker_report_before_next_dispatch(self):
+        adapters = FakeAdapters(); adapters.worker_busy = True
+        runner = self.make(adapters)
+        runner.start()
+        self.assertEqual(runner.graceful_pause()["status"], "pausing")
+        self.assertTrue(runner.running)
+        adapters.worker = {"id":"worker-new", "text":"report", "role":"assistant", "completed":True}
+        adapters.worker_busy = False
+        self.assertTrue(self.wait_for(lambda: not runner.running))
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(runner.state["phase"], "paused")
+        self.assertEqual(adapters.sent_worker, [])
+
+    def test_emergency_stop_is_durable_until_operator_resume(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        runner.emergency_stop()
+        self.assertTrue(self.wait_for(lambda: not runner.running))
+        recovered = self.make(adapters)
+        self.assertTrue(recovered.status()["emergency_stopped"])
+        with self.assertRaisesRegex(RuntimeError, "Emergency Stop"):
+            recovered.start()
+        self.assertEqual(recovered.resume_after_emergency_stop()["status"], "stopped")
+        recovered.start()
+        recovered.stop()
 
     def test_scoped_planner_hold_suppresses_dispatch_without_global_stop(self):
         adapters = FakeAdapters()
@@ -269,7 +370,7 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["expected_speaker"], "worker")
         self.assertIsNone(runner.state["unresolved"])
 
-    def test_restart_clears_in_memory_hold_and_baselines_current_messages(self):
+    def test_restart_preserves_uncertain_delivery_fence(self):
         adapters = FakeAdapters(); adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}
         runner = self.make(adapters); runner.start(); runner.stop()
         restarted = self.make(adapters); restarted.start()
@@ -284,9 +385,9 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["last_planner_id"], "user-old")
         runner.stop()
         recovered = self.make(adapters)
-        recovered.start()
-        self.assertIsNone(recovered.state["unresolved"])
-        recovered.stop()
+        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
+            recovered.start()
+        self.assertIsNotNone(recovered.state["unresolved"])
         self.assertEqual(len(adapters.sent_worker), 1)
 
     def test_controller_state_is_never_written_to_disk(self):
@@ -297,16 +398,17 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIsNone(restarted.state["unresolved"])
         self.assertEqual(list(__import__("pathlib").Path(self.tmp.name).glob("**/*.json")), [])
 
-    def test_new_session_drops_old_in_memory_uncertainty(self):
+    def test_new_session_does_not_discard_in_memory_uncertainty(self):
         adapters = FakeAdapters()
         first = self.make(adapters)
         first.state["unresolved"] = {"direction": "worker_to_planner", "source_id": "legacy-source",
             "stage": "submitting", "text": "uncertain payload", "reason": "old receipt failure"}
         first.state["phase"] = "unresolved"
         first._save()
+        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
+            first.start()
         restarted = self.make(adapters)
-        restarted.start()
-        self.assertIsNone(restarted.state["unresolved"])
+        restarted.start()  # Synthetic in-memory-only record cannot survive a process restart.
         restarted.stop()
         self.assertEqual(adapters.sent_planner, [])
 
@@ -329,7 +431,7 @@ class RelayRunnerTests(unittest.TestCase):
             two.start()
         first_adapters.ambiguous_worker = True
         first_adapters.planner = {"id": "planner-risk", "text": "hold me", "role": "assistant", "completed": True}
-        self.assertTrue(self.wait_for(lambda: one.status()["unresolved"] is not None))
+        self.assertTrue(self.wait_for(lambda: one.state["unresolved"] is not None))
         one.stop()
         self.assertEqual(one.state["unresolved"]["source_id"], "planner-risk")
         two.start()
@@ -616,7 +718,7 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.refreshes, 1)
         self.assertEqual(len(adapters.sent_planner), 0)
 
-    def test_submit_timeout_is_held_only_for_current_session(self):
+    def test_late_planner_receipt_is_reconciled_without_resending(self):
         adapters = FakeAdapters()
         adapters.auto_ack = False
         adapters.fail_after_submit = True
@@ -632,15 +734,17 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertTrue(operation["submission_attempted"])
         submits = len(adapters.sent_planner)
         runner.stop()
-        # A fresh Start establishes a new baseline and drops the prior hold.
+        # Read-only reconciliation confirms the late receipt; no second submit.
         adapters.planner_messages.append({"id": "late-receipt", "text": operation["text"]})
         recovered = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
                                 interval=.005, receipt_timeout=.05)
-        recovered.start()
+        with self.assertRaisesRegex(RuntimeError, "Previous delivery verified"):
+            recovered.start()
         self.assertEqual(len(adapters.sent_planner), submits)
-        self.assertIsNone(recovered.state["unresolved"])
-        self.assertIsNone(recovered.state["last_confirmed_turn"])
+        self.assertIsNone(recovered._unsafe_operation())
+        recovered.start()
         recovered.stop()
+        self.assertEqual(len(adapters.sent_planner), submits)
 
 
 if __name__ == "__main__": unittest.main()
