@@ -160,7 +160,8 @@ class LiveAdapters:
         timing = payload.get("time") or {}
         busy = bool(timing.get("busy") and timing.get("busy", 0) > timing.get("idle", 0))
         latest = self._completed_worker_message(messages)
-        return {"busy": busy, "latest": None if busy else latest, "latest_completed": latest}
+        return {"busy": busy, "latest": None if busy else latest, "latest_completed": latest,
+                "progress_marker": timing.get("updated")}
 
     def _completed_worker_message(self, messages):
         if not messages: return None
@@ -300,7 +301,7 @@ class LiveAdapters:
 class RelayRunner:
     def __init__(self, runtime, planner_url, worker_session, adapters, interval=5.0,
                  on_event=None, planner_wait_timeout=600.0, receipt_timeout=600.0,
-                 receipt_poll_interval=5.0, planner_ready_timeout=600.0,
+                 receipt_poll_interval=120.0, planner_ready_timeout=600.0,
                  planner_ready_poll_interval=5.0, *, master_worker_session=None,
                  master_opencode_bin="opencode", master_runner=subprocess.run,
                  worker_wait_timeout=3600.0, watermark=True):
@@ -326,12 +327,16 @@ class RelayRunner:
         self.worker_wait_timeout = worker_wait_timeout
         self.watermark_enabled = bool(watermark)
         self._worker_connection_retried = False
+        self.worker_connection_retry_at = None
+        self.worker_connection_stage = 0
         self.history_retention = 50
         self.worker_wait_started_at = None
+        self.worker_progress_marker = None
         self.worker_recovery_attempted = False
         self.dispatched_planner_payloads = set()
         self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
         self.planner_recovery_attempts = 0
+        self.planner_recovery_requests = set()
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
         self.lock = threading.RLock()
@@ -479,11 +484,15 @@ class RelayRunner:
             self.manual_stop_requested = False
             self.pause_requested = False
             self.worker_wait_started_at = None
+            self.worker_progress_marker = None
             self.worker_recovery_attempted = False
+            self.worker_connection_retry_at = None
+            self.worker_connection_stage = 0
             # Preserve dispatched payload hashes across restarts so a stale
             # Planner prompt cannot be replayed even after stop+start.
             self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
             self.planner_recovery_attempts = 0
+            self.planner_recovery_requests = set()
             lock_path = self.runtime / "automation.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
@@ -509,11 +518,15 @@ class RelayRunner:
                 self.manual_stop_requested = False
                 self.pause_requested = False
                 self.worker_wait_started_at = None
+                self.worker_progress_marker = None
                 self.worker_recovery_attempted = False
+                self.worker_connection_retry_at = None
+                self.worker_connection_stage = 0
                 # Preserve dispatched payload hashes across restarts so a stale
                 # Planner prompt cannot be replayed even after stop+start.
                 self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
                 self.planner_recovery_attempts = 0
+                self.planner_recovery_requests = set()
                 latest_worker = worker_state.get("latest_completed")
                 if worker_busy:
                     # Continue an already-running Worker turn after its completion.
@@ -897,37 +910,61 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self._save()
 
     def _worker_turn(self):
+        if self.worker_connection_retry_at and time.time() < self.worker_connection_retry_at:
+            return
         try:
             worker_state = self.adapters.worker_state(self.worker_session)
         except Exception as exc:
-            # Rule 5: retry connection once before escalating.
-            if not getattr(self, "_worker_connection_retried", False):
-                self._worker_connection_retried = True
-                with self.lock:
-                    self._event("recovery", f"Worker connection failed; retrying once: {exc}", "warning")
-                    self._save()
-                time.sleep(1)
+            if self.worker_connection_stage == 0:
+                self._event("recovery", f"Worker connection failed; retrying once: {exc}", "warning")
                 try:
                     worker_state = self.adapters.worker_state(self.worker_session)
-                    self._worker_connection_retried = False
                 except Exception as exc2:
-                    with self.lock:
-                        self._event("error", f"Worker connection retry failed: {exc2}", "error")
-                    raise
+                    self.worker_connection_stage = 1
+                    self.worker_connection_retry_at = time.time() + 600
+                    self.state["phase"] = "worker_recovery_wait"
+                    self._event("recovery", f"Worker still unavailable; retrying connection in ten minutes: {exc2}", "warning")
+                    return
             else:
-                self._worker_connection_retried = False
-                raise
+                self.worker_connection_retry_at = time.time() + 600
+                self.state["phase"] = "worker_unavailable"
+                if self.worker_connection_stage == 1:
+                    self.worker_connection_stage = 2
+                    issue = (f"Bound Worker session {self.worker_session} still unavailable after immediate and ten-minute retries: {exc}. "
+                             "Respond before attempting repair. Do not switch models or terminate shared OpenCode processes without operator approval.")
+                    result = self._delegate_to_master(issue)
+                    decision = self._master_decision(result)
+                    self._event("master", "Master Worker responded to disconnection" if decision
+                                else "Master Worker unavailable; operator intervention required", "warning" if decision else "error")
+                else:
+                    self._event("recovery", f"Worker session still unavailable; affected pair remains fenced: {exc}", "warning")
+                return
+        if self.worker_connection_stage:
+            self.adapters.verify(self.planner_url, self.worker_session)
+            self.adapters.planner_latest(self.planner_url)
+            self._event("recovery", "Original Worker and Planner identities verified after connection recovery")
+        self.worker_connection_stage = 0
+        self.worker_connection_retry_at = None
         msg = worker_state.get("latest")
         if worker_state.get("busy") or not msg:
             if worker_state.get("busy"):
-                if self.worker_wait_started_at is None:
+                marker = worker_state.get("progress_marker")
+                if marker is not None and marker != self.worker_progress_marker:
+                    self.worker_progress_marker = marker
+                    self.worker_wait_started_at = time.time()
+                    self.worker_recovery_attempted = False
+                elif self.worker_wait_started_at is None:
                     self.worker_wait_started_at = time.time()
                 elif (time.time() - self.worker_wait_started_at >= self.worker_wait_timeout
-                      and not self.worker_recovery_attempted and self.master_worker_session):
+                      and not self.worker_recovery_attempted):
                     self.worker_recovery_attempted = True
-                    self._recover_stalled_worker(time.time() - self.worker_wait_started_at)
+                    if self.master_worker_session:
+                        self._recover_stalled_worker(time.time() - self.worker_wait_started_at)
+                    else:
+                        self._event("master", "Worker progress unverifiable for one hour; Master Worker not configured; operator intervention required", "error")
             else:
                 self.worker_wait_started_at = None
+                self.worker_progress_marker = None
                 self.worker_recovery_attempted = False
             with self.lock:
                 if self.state.get("phase") != "waiting_for_worker":
@@ -1197,7 +1234,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError("Worker completed without a unique destination receipt; delivery is unresolved")
-            if self.stop_event.wait(min(self.interval, max(0, deadline - time.monotonic()))):
+            if self.stop_event.wait(min(self.receipt_poll_interval, max(0, deadline - time.monotonic()))):
                 raise RuntimeError("Stopped while Worker delivery receipt was unconfirmed")
 
     def _submit_prepared_operation(self, operation):
@@ -1262,7 +1299,15 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
         try:
             refresh = getattr(self.adapters, "refresh_planner", None)
             if refresh:
-                refresh(self.planner_url)
+                try:
+                    refresh(self.planner_url)
+                except Exception:
+                    if self.planner_recovery_attempts < 2:
+                        raise
+                    reopen = getattr(self.adapters, "reopen_planner", None)
+                    if not reopen:
+                        raise
+                    reopen(self.planner_url)
             latest = self.adapters.planner_latest(self.planner_url)
             readiness = self._planner_readiness()
             latest_blocks = latest.get("writing_blocks") if latest else None
@@ -1306,12 +1351,19 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                 if queued_operation:
                     self._submit_and_confirm_planner(queued_operation)
                     return
+                request_key = (self.state.get("last_planner_id"), self.state.get("last_confirmed_operation_id"))
+                if request_key in self.planner_recovery_requests:
+                    self.state["phase"] = "planner_recovery_wait"
+                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    self._event("recovery", "Planner recovery request already sent for this turn; awaiting new evidence", "warning")
+                    return
                 prompt = ("TerminalBot recovery check: the previous Worker report was delivered, "
                           "but no new Planner response arrived within ten minutes. Please prepare "
                           "the next Worker job in exactly one writing_block, or explicitly state "
                           "that there are no remaining Worker jobs.")
                 operation = self._new_operation("terminalbot_to_planner",
                                                 f"planner-recovery-{int(time.time())}", prompt)
+                self.planner_recovery_requests.add(request_key)
                 self._begin_operation(operation)
                 operation["stage"] = "requesting_planner_recovery"
                 self._event("recovery", "Planner response window exceeded; requesting the next job")
@@ -1324,6 +1376,8 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                     self.state["phase"] = "planner_recovery_wait"
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                     self._event("recovery", f"Local Planner recovery failed; retrying locally: {exc}", "warning")
+                    if not self.master_worker_session and self.planner_recovery_attempts >= 3:
+                        self._event("master", "Master Worker unavailable; operator intervention required", "error")
                 return
             issue = ("Local Planner recovery failed after refresh, reopen, and readiness checks. "
                      f"Diagnose connectivity/tab state without dispatching a Worker job: {exc}")
@@ -1338,12 +1392,12 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                 self._save()
 
     def _recover_stalled_worker(self, elapsed):
-        issue = (f"Worker has remained busy for {int(elapsed)} seconds. "
+        issue = (f"Worker progress has been unverifiable for {int(elapsed)} seconds. "
                  "Inspect the active Worker session, determine whether it is progressing "
                  "or stalled, and take safe recovery action. Do not discard work.")
         with self.lock:
             self.state["phase"] = "master_worker_resolving"
-            self._event("recovery", "Worker exceeded 30-minute busy threshold; asking master worker to inspect", "warning")
+            self._event("recovery", "Worker progress unverifiable for one hour; asking Master Worker to inspect", "warning")
             self._save()
         result = self._delegate_to_master(issue)
         with self.lock:
@@ -1370,8 +1424,12 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
         issues.add(issue_id)
         journal["master_issue_ids"] = sorted(issues)
         self._write_pair_journal(journal)
-        payload = ("TerminalBot master-worker issue. Diagnose and repair if needed, "
-                   "then reply with RESOLVED or UNRESOLVED.\n\n" + str(issue_text))
+        payload = ("TerminalBot master-worker issue. Diagnose only within operator-approved authority. "
+                   "Do not change engine source code, replace sessions, switch Worker models without an "
+                   "operator-approved model list, or terminate shared OpenCode processes while another "
+                   "pair may be active. Respond before undertaking Worker disconnection repair. "
+                   "Reply with RESOLVED or UNRESOLVED (or STOP_AUTOMATION only if explicitly warranted).\n\n"
+                   + str(issue_text))
         self._record_master_chat("outgoing", payload, "sent")
         try:
             result = self.master_runner(

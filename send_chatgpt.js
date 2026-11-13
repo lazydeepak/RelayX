@@ -29,7 +29,7 @@ try {
   }
   if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity mismatch');
 
-  if (operation === 'verify' || operation === 'verify-refresh') {
+  if (operation === 'verify' || operation === 'verify-refresh' || operation === 'verify-reopen') {
     if (operation === 'verify-refresh') {
       await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');

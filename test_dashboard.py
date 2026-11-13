@@ -112,6 +112,12 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("data-markdown-copy-text", patched)
         self.assertIn("writing_blocks: await page.evaluate", patched)
 
+    def test_planner_reopen_command_reaches_reopen_branch(self):
+        from terminalbot_dashboard import ROOT
+        source = (ROOT / "send_chatgpt.js").read_text()
+        self.assertIn("operation === 'verify-reopen') {", source)
+        self.assertIn("page.close()", source)
+
     def test_settings_and_identity_validation(self):
         app = self.app()
         self.assertEqual(app.settings["worker_session"], "ses_e68a35de3ffep9JYScN5236MsG")
@@ -251,6 +257,14 @@ class DashboardTests(unittest.TestCase):
                 app.mutate(action)
             self.assertEqual(journal.read_bytes(), original)
             self.assertEqual(self.adapters.sent_worker, [])
+
+    def test_emergency_stop_all_targets_only_active_pair_in_single_pair_engine(self):
+        app = self.app()
+        app.relay.start()
+        result = app.mutate("emergency_stop_all")
+        self.assertTrue(result["ok"])
+        self.assertTrue(app.relay.status()["emergency_stopped"])
+        self.assertEqual(self.adapters.sent_worker, [])
 
     def test_status_exposes_live_worker_observation_and_unavailable_state(self):
         app = self.app()

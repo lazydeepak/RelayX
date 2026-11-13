@@ -382,24 +382,15 @@ class App:
             if action == "emergency_stop":
                 result = self.relay.emergency_stop()
                 return result
-            if action == "resume":
-                result = self.relay.resume_after_emergency_stop()
-                return result
-            if action == "emergency_stop":
-                result = self.relay.emergency_stop()
-                return result
+            if action == "emergency_stop_all":
+                # This engine runs at most one pair; other profiles are inert.
+                return self.relay.emergency_stop()
             if action == "resume":
                 result = self.relay.resume_after_emergency_stop()
                 if not result["ok"]: self.last_error = result.get("status")
                 return result
             if action == "approve_stop":
                 result = self.relay.approve_stop()
-                return result
-            if action == "emergency_stop":
-                result = self.relay.emergency_stop()
-                return result
-            if action == "resume":
-                result = self.relay.resume_after_emergency_stop()
                 return result
             raise ValueError("Unsupported operation")
         except Exception as exc:
@@ -450,7 +441,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/pairs/save": result = self.app().save_pair(data)
             elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh", "/api/approve_stop", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh", "/api/approve_stop", "/api/emergency_stop", "/api/emergency_stop_all", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

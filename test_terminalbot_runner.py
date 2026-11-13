@@ -73,7 +73,7 @@ class RelayRunnerTests(unittest.TestCase):
         runner.worker_wait_started_at = time.time() - 1
         runner._worker_turn()
         self.assertEqual(len(master_calls), 1)
-        self.assertIn("remained busy", master_calls[0][-1])
+        self.assertIn("progress has been unverifiable", master_calls[0][-1])
         self.assertEqual(runner.state["phase"], "waiting_for_worker")
         self.assertIsNone(runner.state["unresolved"])
 
@@ -190,6 +190,71 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(len(adapters.sent_planner), 1)
         self.assertEqual(runner.state["phase"], "paused")
         self.assertEqual(adapters.sent_worker, [])
+
+    def test_worker_disconnection_waits_ten_minutes_before_master_escalation(self):
+        adapters = FakeAdapters()
+        calls = []
+        adapters.worker_state = lambda session: (_ for _ in ()).throw(RuntimeError("offline"))
+        def master(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=1, stdout="", stderr="offline")
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             master_worker_session="ses_master", master_runner=master)
+        runner._worker_turn()
+        self.assertEqual(runner.worker_connection_stage, 1)
+        self.assertGreater(runner.worker_connection_retry_at - time.time(), 590)
+        runner._worker_turn()
+        self.assertEqual(calls, [])
+        runner.worker_connection_retry_at = time.time() - 1
+        runner._worker_turn()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(runner.state["phase"], "worker_unavailable")
+
+    def test_verifiable_worker_progress_resets_one_hour_investigation_timer(self):
+        adapters = FakeAdapters()
+        markers = iter((1, 2, 2))
+        adapters.worker_state = lambda session: {"busy": True, "latest": None,
+                                                  "progress_marker": next(markers)}
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             worker_wait_timeout=3600)
+        runner.state["expected_speaker"] = "worker"
+        runner._worker_turn()
+        runner.worker_wait_started_at -= 3601
+        runner._worker_turn()
+        self.assertGreater(runner.worker_wait_started_at, time.time() - 10)
+        runner._worker_turn()
+        self.assertFalse(runner.worker_recovery_attempted)
+
+    def test_unverifiable_progress_without_master_notifies_operator_once(self):
+        adapters = FakeAdapters(); adapters.worker_busy = True
+        runner = self.make(adapters)
+        runner.worker_wait_timeout = 1
+        runner._worker_turn()
+        runner.worker_wait_started_at -= 2
+        runner._worker_turn()
+        self.assertTrue(any("operator intervention required" in event["message"]
+                            for event in runner.state["activity"]))
+        count = len(runner.state["activity"])
+        runner._worker_turn()
+        self.assertEqual(len(runner.state["activity"]), count)
+
+    def test_default_unconfirmed_delivery_poll_interval_is_two_minutes(self):
+        runner = self.make(FakeAdapters())
+        self.assertEqual(runner.receipt_poll_interval, 120)
+
+    def test_failed_planner_refresh_reopens_exact_bound_session_on_next_attempt(self):
+        adapters = FakeAdapters()
+        attempts = []
+        adapters.refresh_planner = lambda url: (_ for _ in ()).throw(RuntimeError("refresh failed"))
+        def reopen(url):
+            attempts.append(url)
+            return []
+        adapters.reopen_planner = reopen
+        runner = self.make(adapters)
+        runner._trigger_planner_recovery()
+        self.assertEqual(attempts, [])
+        runner._trigger_planner_recovery()
+        self.assertEqual(attempts, [runner.planner_url])
 
     def test_emergency_stop_is_durable_until_operator_resume(self):
         adapters = FakeAdapters()
