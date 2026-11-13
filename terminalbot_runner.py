@@ -36,6 +36,7 @@ def _empty_state(url, session):
         "expected_speaker": "planner", "pending": None,
         "last_confirmed_turn": None, "unresolved": None,
         "prompt_recovery_attempted": False,
+        "planner_terminal_hold": False,
         "phase": "stopped", "planner_wait_deadline": None,
         "updated_at": time.time(), "activity": [],
         "planner_holds": [],
@@ -828,6 +829,13 @@ Preserve the current HOLD and unresolved dependencies. Do not replay completed j
 Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL_HOLD**. Eligibility is not authorization; TerminalBot will dispatch only an explicit AUTHORIZE_JOB response."""
 
     def _planner_turn(self):
+        if self.state.get("planner_terminal_hold"):
+            if self.state.get("phase") != "planner_hold":
+                self.state["phase"] = "planner_hold"
+                self._event("master", "Planner terminal hold is active; automatic continuation and recovery polling stopped", "warning")
+                self._save()
+            self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+            return
         msg = self.adapters.planner_latest(self.planner_url)
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
             self._wait_for_planner("waiting_for_planner_completion")
@@ -857,14 +865,25 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                     self._event("master", "Planner still has no Worker prompt; escalating the exact reply", "warning")
                 result = self._delegate_to_master(issue)
                 with self.lock:
-                    ok = self._master_decision(result) == "RESOLVED"
+                    decision = self._master_decision(result)
+                    ok = decision == "RESOLVED"
                     self.state["last_planner_id"] = msg["id"]
-                    self.state["phase"] = "waiting_for_planner"
+                    if decision == "UNRESOLVED":
+                        # An explicit Master decision to keep the workflow unresolved
+                        # stops repeated recovery polling for this held workflow.
+                        self.state["planner_terminal_hold"] = True
+                        self.state["prompt_recovery_attempted"] = True
+                        self.state["phase"] = "planner_hold"
+                    else:
+                        if decision == "RESOLVED":
+                            self.state["planner_terminal_hold"] = False
+                            self.state["prompt_recovery_attempted"] = False
+                        self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                     self.master_issues.append({"time": time.time(), "issue": issue,
                                                "resolution": "escalated" if ok else "escalation-failed"})
                     self._event("master", "Master Worker escalation completed; awaiting Planner" if ok
-                                else "Master Worker escalation failed; awaiting Planner", "info" if ok else "error")
+                                else "Master Worker escalation failed; workflow held", "info" if ok else "error")
                     self._save()
                 return
             self.state["prompt_recovery_attempted"] = True
