@@ -368,6 +368,20 @@ class App:
             return {"ok": True, "settings": self.settings}
 
 
+    def _archive_uncertain_evidence(self):
+        archive_dir = self.runtime / "evidence-archive"
+        archive_dir.mkdir(exist_ok=True, mode=0o700)
+        timestamp = time.strftime("%Y%m%d-%H%M%S")
+        moved = []
+        names = ["dispatched_hashes.json", "unresolved_state.json", self.relay._pair_journal_path().name]
+        for name in names:
+            src = self.runtime / name
+            if src.exists():
+                dst = archive_dir / f"{timestamp}-{name}"
+                shutil.move(str(src), str(dst))
+                moved.append(name)
+        return moved
+
     def verify(self, data=None):
         try:
             self._ensure_unlocked(check_busy=False)
@@ -395,15 +409,16 @@ class App:
             if action == "refresh":
                 relay_status = self.relay.status()
                 if relay_status["status"] != "stopped":
-                    raise RuntimeError("Stop automation before refreshing Planner or clearing session state")
-                if self.relay._unsafe_operation() or relay_status.get("pending") or relay_status.get("unresolved"):
-                    raise RuntimeError("Uncertain delivery must be reconciled before Refresh; evidence was retained")
-                cleared = bool(relay_status.get("pending") or relay_status.get("unresolved"))
-                # This explicit operator action abandons the disposable run,
-                # including ambiguous holds; Start will establish fresh
-                # baselines and verify both destinations before execution.
+                    raise RuntimeError("Stop automation before resetting to a fresh start state")
+                unsafe = self.relay._unsafe_operation() or relay_status.get("pending") or relay_status.get("unresolved")
+                discard = bool((data or {}).get("discard_uncertain"))
+                if unsafe and not discard:
+                    raise RuntimeError("Uncertain delivery must be reconciled before Reset; evidence was retained")
+                archived = self._archive_uncertain_evidence() if unsafe else []
+                cleared = bool(unsafe)
                 self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
                 self.relay.master_issues = []
+                self.relay.dispatched_planner_payloads = set()
                 self.last_error = None
                 try:
                     self.adapters.refresh_planner(self.settings["planner_url"])
@@ -411,9 +426,10 @@ class App:
                     self.last_error = str(exc)
                     self.relay._event("refresh", f"Session state cleared; Planner refresh failed: {exc}", "error")
                     raise
-                self.relay._event("refresh", "Planner page refreshed; pending and unresolved session state cleared")
+                self.relay._event("refresh", "Planner page reset; pending and unresolved session state cleared")
                 return {"ok": True, "status": "stopped", "planner_refreshed": True,
-                        "session_state_cleared": True, "previous_hold_cleared": cleared}
+                        "session_state_cleared": True, "previous_hold_cleared": cleared,
+                        "evidence_archived": archived}
             if action == "start":
                 self.relay.start()
                 self.last_error = None

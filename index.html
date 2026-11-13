@@ -420,9 +420,14 @@ $('save_master').onclick = () => post('/api/settings', { master_worker_session: 
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', {});
 $('verify').onclick = () => post('/api/verify', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
-$('refresh_run').onclick = () => {
+$('refresh_run').onclick = async () => {
   if (!confirm('Reset to a fresh start state? Uncertain delivery remains fenced and must be reconciled first.')) return;
-  post('/api/refresh');
+  const result = await post('/api/refresh');
+  if (result === null && /reconcil/i.test($('message').textContent)) {
+    if (prompt('Reset is blocked by uncertain delivery. Type RESET to archive the uncertain evidence and start fresh:') === 'RESET') {
+      await post('/api/refresh', {discard_uncertain: true});
+    }
+  }
 };
 $('start').onclick = () => post('/api/start');
 $('stop').onclick = () => post('/api/pause');
