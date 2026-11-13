@@ -120,6 +120,8 @@ class App:
         self.adapters = adapters or LiveAdapters(self.adapter_dir, runner=self._proc_runner)
         self.pairs = []
         self.selected_pair_id = None
+        self.model_allowlist = []
+        self.history_retention_days = None
         try:
             saved = json.loads(self.settings_path.read_text(encoding="utf8"))
             if isinstance(saved, dict):
@@ -127,11 +129,16 @@ class App:
                 self.pairs = list(saved.get("pairs") or [])
                 if saved.get("master_worker_session"):
                     self.master_worker_session = str(saved.get("master_worker_session")).strip()
+                self.model_allowlist = [str(item).strip() for item in (saved.get("model_allowlist") or []) if str(item).strip()]
+                retention = saved.get("history_retention_days")
+                self.history_retention_days = int(retention) if retention not in (None, "") else None
                 selected = saved.get("selected_pair_id")
                 if not self.pairs:
-                    self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **legacy}]
+                    self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **legacy, "auto_resume": False}]
                     selected = self.pairs[0]["id"]
-                    self._write_profiles(self.pairs, selected)
+                    self._write_profiles(self.pairs, selected, self.master_worker_session, self.model_allowlist, self.history_retention_days)
+                for pair in self.pairs:
+                    pair.setdefault("auto_resume", False)
                 self.selected_pair_id = selected if any(p.get("id") == selected for p in self.pairs) else self.pairs[0]["id"]
                 selected_pair = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
                 self.settings = validate_settings(selected_pair)
@@ -139,18 +146,24 @@ class App:
         except (ValueError, TypeError): self.last_error = "Saved settings are invalid; review both connection fields"
         if not hasattr(self, "settings"):
             self.settings = dict(DEFAULTS)
-            self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **self.settings}]
+            self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **self.settings, "auto_resume": False}]
             self.selected_pair_id = self.pairs[0]["id"]
-            self._write_profiles(self.pairs, self.selected_pair_id)
+            self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
         self.relay = self._make_relay()
 
-    def _write_profiles(self, pairs, selected_id, master_worker_session=None):
+    def _write_profiles(self, pairs, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None):
         selected = next(p for p in pairs if p["id"] == selected_id)
         if master_worker_session is None:
             master_worker_session = getattr(self, "master_worker_session", None)
+        if model_allowlist is None:
+            model_allowlist = getattr(self, "model_allowlist", [])
+        if history_retention_days is None:
+            history_retention_days = getattr(self, "history_retention_days", None)
         payload = {"schema": 2, "pairs": pairs, "selected_pair_id": selected_id,
                    "planner_url": selected["planner_url"], "worker_session": selected["worker_session"],
-                   "master_worker_session": master_worker_session}
+                   "master_worker_session": master_worker_session,
+                   "model_allowlist": model_allowlist,
+                   "history_retention_days": history_retention_days}
         fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as stream:
@@ -248,29 +261,58 @@ class App:
                 # Errors and holds belong only to this process/session.
                 "error": self.last_error,
                 "timeline": relay["activity"], "pairs": self.pairs, "selected_pair_id": self.selected_pair_id,
-                "settings": self.settings, "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
+                "settings": self.settings, "model_allowlist": self.model_allowlist,
+                "history_retention_days": self.history_retention_days,
+                "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
     def save(self, data):
         data = data or {}
         master_only = ("master_worker_session" in data
+                       and "planner_url" not in data and "worker_session" not in data
+                       and "model_allowlist" not in data and "history_retention_days" not in data
+                       and "auto_resume" not in data)
+        global_only = (("model_allowlist" in data or "history_retention_days" in data or "auto_resume" in data)
                        and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
-            if not master_only:
+            if not (master_only or global_only):
                 self._ensure_unlocked()
             if "master_worker_session" in data:
                 self.master_worker_session = str(data.get("master_worker_session") or "").strip()
+            if "model_allowlist" in data:
+                value = data.get("model_allowlist")
+                if isinstance(value, str):
+                    self.model_allowlist = [line.strip() for line in value.splitlines() if line.strip()]
+                elif isinstance(value, list):
+                    self.model_allowlist = [str(item).strip() for item in value if str(item).strip()]
+            if "history_retention_days" in data:
+                value = data.get("history_retention_days")
+                if value in (None, ""):
+                    self.history_retention_days = None
+                else:
+                    self.history_retention_days = int(value)
+            if "auto_resume" in data:
+                current = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
+                current["auto_resume"] = bool(data.get("auto_resume"))
             if master_only:
-                self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session)
+                self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session,
+                                     self.model_allowlist, self.history_retention_days)
                 if self.relay is not None:
                     self.relay.master_worker_session = self.master_worker_session
                 self.last_error = None
                 return {"master_worker_session": self.master_worker_session}
+            if global_only:
+                self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session,
+                                     self.model_allowlist, self.history_retention_days)
+                self.last_error = None
+                return {"model_allowlist": self.model_allowlist,
+                        "history_retention_days": self.history_retention_days}
             settings = validate_settings(data)
             current = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
             candidate = {**current, **settings}
             self._check_duplicate(candidate, current)
             pairs = [candidate if p is current else p for p in self.pairs]
-            self._write_profiles(pairs, self.selected_pair_id, self.master_worker_session)
+            self._write_profiles(pairs, self.selected_pair_id, self.master_worker_session,
+                                 self.model_allowlist, self.history_retention_days)
             self.pairs = pairs; self.settings = settings; self.relay = self._make_relay()
             self.last_error = None
             return dict(settings)
@@ -302,13 +344,15 @@ class App:
         if pair_id and not existing: raise ValueError("Unknown pair profile")
         if existing and existing["id"] != self.selected_pair_id:
             raise ValueError("Only the selected pair profile can be updated")
-        profile = {"id": existing["id"] if existing else secrets.token_urlsafe(18), "name": name, **settings}
+        auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
+        profile = {"id": existing["id"] if existing else secrets.token_urlsafe(18), "name": name, **settings,
+                   "auto_resume": auto_resume}
         if not name: raise PairValidationError({"name": "Name is required"})
         self._check_duplicate(profile, existing)
         pairs = [profile if p is existing else p for p in self.pairs]
         if not existing: pairs.append(profile)
         selected = profile["id"] if not existing or profile["id"] == self.selected_pair_id else self.selected_pair_id
-        self._write_profiles(pairs, selected)
+        self._write_profiles(pairs, selected, self.master_worker_session, self.model_allowlist, self.history_retention_days)
         self.pairs, self.selected_pair_id = pairs, selected
         self.settings = validate_settings(next(p for p in pairs if p["id"] == selected))
         self.relay = self._make_relay()
@@ -319,7 +363,7 @@ class App:
             self._ensure_unlocked()
             profile = next((p for p in self.pairs if p["id"] == pair_id), None)
             if not profile: raise ValueError("Unknown pair profile")
-            self._write_profiles(self.pairs, pair_id)
+            self._write_profiles(self.pairs, pair_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
             self.selected_pair_id = pair_id; self.settings = validate_settings(profile); self.relay = self._make_relay()
             return {"ok": True, "settings": self.settings}
 
