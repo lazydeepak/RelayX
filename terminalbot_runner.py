@@ -1141,81 +1141,89 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
 
     def _submit_and_confirm_planner(self, operation):
         deadline = time.monotonic() + self.planner_ready_timeout
+        with self.lock:
+            self.state["planner_wait_deadline"] = time.time() + self.planner_ready_timeout
+            self._save()
         last_wait_phase = None
-        while not self.stop_event.is_set():
-            readiness = self._planner_readiness(operation["text"])
-            if readiness.get("ready") is True:
-                # Capture the baseline only after Planner is ready, so manual
-                # Planner activity during the wait cannot look like our receipt.
-                baseline = self.adapters.verify_delivery(self.planner_url, require_complete=True)
-                operation["destination_baseline_ids"] = self._stable_ids(baseline)
-                operation["stage"] = "prepared"
-                self._set_operation(operation, "verifying")
-                receipt = self._planner_receipt(operation)
-                if receipt is not None:
+        try:
+            while not self.stop_event.is_set():
+                readiness = self._planner_readiness(operation["text"])
+                if readiness.get("ready") is True:
+                    # Capture the baseline only after Planner is ready, so manual
+                    # Planner activity during the wait cannot look like our receipt.
+                    baseline = self.adapters.verify_delivery(self.planner_url, require_complete=True)
+                    operation["destination_baseline_ids"] = self._stable_ids(baseline)
+                    operation["stage"] = "prepared"
+                    self._set_operation(operation, "verifying")
+                    receipt = self._planner_receipt(operation)
+                    if receipt is not None:
+                        self.confirm_delivery(operation, receipt)
+                        return
+                    operation["stage"] = "submitting"
+                    # Once control enters the adapter submit boundary, an
+                    # unclassified adapter failure must be held as an attempted
+                    # delivery. The adapter may explicitly prove that no click
+                    # occurred with PlannerNotReady below.
+                    operation["submission_attempted"] = True
+                    self._set_operation(operation, "submitting")
+                    self._record_attempt(operation)
+                    try:
+                        self.adapters.submit_message(self.planner_url, operation["text"])
+                    except PlannerNotReady:
+                        # The final DOM guard caught a race after the read-only
+                        # readiness poll. No click occurred, so wait and retry only
+                        # the readiness check; never repeat an attempted send.
+                        operation["submission_attempted"] = False
+                        operation["stage"] = "waiting_for_planner_ready"
+                        self._set_operation(operation, "waiting_for_planner_ready")
+                        journal = self._read_pair_journal()
+                        if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
+                            journal["uncertain"] = None
+                            self._write_pair_journal(journal)
+                        last_wait_phase = None
+                        if self.stop_event.wait(self.planner_ready_poll_interval):
+                            return
+                        continue
+                    except PlannerSubmissionError as exc:
+                        operation["submission_attempted"] = exc.submission_attempted
+                        raise
+                    operation["stage"] = "verifying"
+                    self._set_operation(operation, "verifying")
+                    receipt = self._wait_for_planner_receipt(operation)
                     self.confirm_delivery(operation, receipt)
                     return
-                operation["stage"] = "submitting"
-                # Once control enters the adapter submit boundary, an
-                # unclassified adapter failure must be held as an attempted
-                # delivery. The adapter may explicitly prove that no click
-                # occurred with PlannerNotReady below.
-                operation["submission_attempted"] = True
-                self._set_operation(operation, "submitting")
-                self._record_attempt(operation)
-                try:
-                    self.adapters.submit_message(self.planner_url, operation["text"])
-                except PlannerNotReady:
-                    # The final DOM guard caught a race after the read-only
-                    # readiness poll. No click occurred, so wait and retry only
-                    # the readiness check; never repeat an attempted send.
-                    operation["submission_attempted"] = False
-                    operation["stage"] = "waiting_for_planner_ready"
-                    self._set_operation(operation, "waiting_for_planner_ready")
-                    journal = self._read_pair_journal()
-                    if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
-                        journal["uncertain"] = None
-                        self._write_pair_journal(journal)
-                    last_wait_phase = None
-                    if self.stop_event.wait(self.planner_ready_poll_interval):
-                        return
-                    continue
-                except PlannerSubmissionError as exc:
-                    operation["submission_attempted"] = exc.submission_attempted
-                    raise
-                operation["stage"] = "verifying"
-                self._set_operation(operation, "verifying")
-                receipt = self._wait_for_planner_receipt(operation)
-                self.confirm_delivery(operation, receipt)
-                return
 
-            phase = "waiting_for_planner_completion" if readiness.get("busy") else "waiting_for_planner_ready"
-            operation["submission_attempted"] = False
-            operation["stage"] = "waiting_for_planner_ready"
+                phase = "waiting_for_planner_completion" if readiness.get("busy") else "waiting_for_planner_ready"
+                operation["submission_attempted"] = False
+                operation["stage"] = "waiting_for_planner_ready"
+                with self.lock:
+                    changed = self.state.get("phase") != phase
+                    self.state["pending"] = operation
+                    self.state["phase"] = phase
+                    self._save()
+                    if changed or phase != last_wait_phase:
+                        if operation["direction"] == "terminalbot_to_planner":
+                            message = ("Planner is generating after the prompt request"
+                                       if phase == "waiting_for_planner_completion"
+                                       else "Waiting for Planner readiness; prompt request not sent")
+                        else:
+                            message = ("Planner is generating; Worker report queued and not sent"
+                                       if phase == "waiting_for_planner_completion"
+                                       else "Waiting for Planner composer readiness; Worker report not sent")
+                        reason = readiness.get("reason")
+                        if reason:
+                            message += f" ({reason})"
+                        self._event("wait", message, "info")
+                last_wait_phase = phase
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise PlannerReadinessTimeout("Planner did not become ready within the ten-minute readiness window")
+                if self.stop_event.wait(min(self.planner_ready_poll_interval, remaining)):
+                    return
+        finally:
             with self.lock:
-                changed = self.state.get("phase") != phase
-                self.state["pending"] = operation
-                self.state["phase"] = phase
+                self.state["planner_wait_deadline"] = None
                 self._save()
-                if changed or phase != last_wait_phase:
-                    if operation["direction"] == "terminalbot_to_planner":
-                        message = ("Planner is generating after the prompt request"
-                                   if phase == "waiting_for_planner_completion"
-                                   else "Waiting for Planner readiness; prompt request not sent")
-                    else:
-                        message = ("Planner is generating; Worker report queued and not sent"
-                                   if phase == "waiting_for_planner_completion"
-                                   else "Waiting for Planner composer readiness; Worker report not sent")
-                    reason = readiness.get("reason")
-                    if reason:
-                        message += f" ({reason})"
-                    self._event("wait", message, "info")
-            last_wait_phase = phase
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise PlannerReadinessTimeout("Planner did not become ready within the ten-minute readiness window")
-            if self.stop_event.wait(min(self.planner_ready_poll_interval, remaining)):
-                return
 
     def _wait_for_planner_receipt(self, operation):
         deadline = time.monotonic() + self.receipt_timeout
