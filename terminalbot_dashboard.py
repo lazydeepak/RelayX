@@ -403,6 +403,7 @@ class App:
                 # including ambiguous holds; Start will establish fresh
                 # baselines and verify both destinations before execution.
                 self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
+                self.relay.master_issues = []
                 self.last_error = None
                 try:
                     self.adapters.refresh_planner(self.settings["planner_url"])
