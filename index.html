@@ -373,7 +373,10 @@ async function refresh() {
     if (!response.ok) throw new Error(`Status request failed (${response.status})`);
     render(await response.json());
   } catch (error) {
-    $('errors').textContent = String(error);
+    const detail = error instanceof TypeError
+      ? `Dashboard connection failed before an HTTP response (${location.origin}/api/status). The server may be stopped or unreachable. Browser detail: ${error.message}`
+      : `Dashboard status request failed: ${error.message || error}`;
+    $('errors').textContent = detail;
     $('errors').className = 'value error';
   } finally { refreshing = false; }
 }
@@ -394,12 +397,17 @@ async function post(path, data = {}) {
       }, body: JSON.stringify(data) });
     }
     const result = await response.json();
+    if (!response.ok && !result.error) result.error = `Request ${path} failed with HTTP ${response.status}`;
     $('message').textContent = result.error || result.warning || (result.ok ? 'Completed.' : 'Request completed.');
     if (result.field_errors) { const fields = {name:['profile_name','name_error'],planner_url:['profile_planner','planner_error'],worker_session:['profile_worker','worker_error']}; for (const [key,message] of Object.entries(result.field_errors)) { const [input,error] = fields[key] || []; if (input) { setPairError(input,error,message); focusAfterPost ||= input; } } }
     if (path === '/api/settings' && result.ok) dirty = false;
     await refresh();
     return result.ok ? result : null;
-  } catch (error) { $('message').textContent = String(error); }
+  } catch (error) {
+    $('message').textContent = error instanceof TypeError
+      ? `Request ${path} failed before an HTTP response (${location.origin}${path}). The server may be stopped or unreachable. Browser detail: ${error.message}`
+      : `Request ${path} failed: ${error.message || error}`;
+  }
   finally { pairBusy = false; await refresh(); if (focusAfterPost) { const input = $(focusAfterPost); if (!input.disabled) input.focus(); focusAfterPost = null; } }
 }
 

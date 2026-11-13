@@ -498,13 +498,15 @@ class RelayRunner:
                     queued_planner_delivery = (operation
                                                and operation.get("direction") == "worker_to_planner"
                                                and not operation.get("submission_attempted"))
-                    if self.master_worker_session and not queued_planner_delivery:
+                    manual_stop_during_operation = self.stop_event.is_set() and self.manual_stop_requested
+                    if self.master_worker_session and not queued_planner_delivery and not manual_stop_during_operation:
                         with self.lock:
                             self._event("master", f"Delegating issue to master worker: {exc}")
                             self.state["phase"] = "master_worker_resolving"
                             self._save()
                         result = self._delegate_to_master(str(exc))
-                        if not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0:
+                        if (not isinstance(result, Exception) and getattr(result, "returncode", 1) == 0
+                                and not (operation and operation.get("submission_attempted"))):
                             resolved = True
                             with self.lock:
                                 self.state["unresolved"] = None
@@ -519,6 +521,8 @@ class RelayRunner:
                                 self.state["unresolved"] = {**operation, "reason": str(exc)}
                                 self.state["pending"] = None
                                 self.state["phase"] = "unresolved"
+                                self.manual_stop_requested = True
+                                self.stop_event.set()
                                 self._event("error", str(exc), "error")
                             elif operation and operation.get("direction") == "worker_to_planner":
                                 operation["stage"] = "planner_ready_timeout" if isinstance(exc, PlannerReadinessTimeout) else "planner_readiness_error"
@@ -538,6 +542,15 @@ class RelayRunner:
                             self.state["phase"] = "planner_recovery_wait"
                             self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                             self._event("recovery", "Queued Worker report preserved; retrying Planner recovery locally", "warning")
+                            self._save()
+                    elif manual_stop_during_operation:
+                        with self.lock:
+                            operation = self.state.get("pending")
+                            if operation:
+                                self.state["unresolved"] = {**operation, "reason": str(exc)}
+                                self.state["pending"] = None
+                                self.state["phase"] = "unresolved"
+                            self._event("stop", "Manual stop held automation; unresolved delivery was preserved", "warning")
                             self._save()
                 if self.state.get("phase") == "planner_timeout":
                     if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
