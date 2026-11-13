@@ -88,6 +88,22 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["phase"], "waiting_for_planner")
         runner.stop()
 
+    def test_dispatched_hashes_persist_across_restart(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        runner.start()
+        adapters.planner = {"id": "planner-1", "text": "same job", "role": "assistant", "completed": True}
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+        runner.stop()
+        # Restart with fresh runner (simulating process restart)
+        restarted = self.make(adapters)
+        restarted.start()
+        adapters.planner = {"id": "planner-2", "text": "same job", "role": "assistant", "completed": True}
+        time.sleep(.1)
+        # Should NOT be re-dispatched because hash persisted
+        self.assertEqual(len(adapters.sent_worker), 1)
+        restarted.stop()
+
     def test_scoped_planner_hold_suppresses_dispatch_without_global_stop(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
