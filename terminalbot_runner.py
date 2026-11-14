@@ -36,11 +36,9 @@ def _empty_state(url, session):
         "expected_speaker": "planner", "pending": None,
         "last_confirmed_turn": None, "unresolved": None,
         "prompt_recovery_attempted": False,
-        "planner_terminal_hold": False,
+        "prompt_recovery_exhausted": False,
         "phase": "stopped", "planner_wait_deadline": None,
         "updated_at": time.time(), "activity": [],
-        "planner_holds": [],
-        "continuation_requests": [],
     }
 
 
@@ -732,129 +730,7 @@ class RelayRunner:
                 self.running = False
                 self._release_runtime_lock()
 
-    @staticmethod
-    def _planner_decision(text):
-        normalized = re.sub(r"\s+", " ", (text or "")).casefold()
-        job_match = re.search(r"\b(?:ui|bot|ocs|mob|rel)-[a-z0-9]+(?:-[a-z0-9]+)+\b", normalized, re.I)
-        job_id = job_match.group(0).upper() if job_match else None
-        if "global_hold" in normalized or "global hold" in normalized:
-            return {"kind": "global_hold", "job_id": job_id}
-        if "no_eligible_job" in normalized or "no eligible job" in normalized:
-            return {"kind": "no_eligible_job", "job_id": job_id}
-        if "workstream_hold" in normalized or "workstream hold" in normalized:
-            return {"kind": "workstream_hold", "job_id": job_id}
-        if "job_hold" in normalized or "job hold" in normalized:
-            return {"kind": "job_hold", "job_id": job_id}
-        explicit_hold = ("planner decision: hold" in normalized
-                         or "decision: hold" in normalized
-                         or "explicit hold" in normalized)
-        no_authorization = (
-            "no new worker job authorized" in normalized
-            or "no remaining worker job authorized" in normalized
-            or "does not itself dispatch or authorize" in normalized
-            or "not authorized" in normalized
-            or "worker dispatch blocked" in normalized
-            or "do not redispatch" in normalized
-            or "accepted / closed" in normalized
-            or "accepted/closed" in normalized
-        )
-        if explicit_hold:
-            return {"kind": "job_hold", "job_id": job_id}
-        if no_authorization:
-            return {"kind": "awaiting_authorization", "job_id": job_id}
-        return {"kind": "authorize_job", "job_id": job_id} if "status: authorized" in normalized else None
-
-    def _enter_planner_hold(self, reason):
-        with self.lock:
-            self.state["phase"] = "planner_hold"
-            self.state["planner_wait_deadline"] = None
-            self._event("hold", reason, "warning")
-            self._save()
-
-    def _enter_planner_authorization_wait(self, reason):
-        with self.lock:
-            self.state["phase"] = "planner_awaiting_authorization"
-            self.state["planner_wait_deadline"] = None
-            self._event("awaiting_authorization", reason, "warning")
-            self._save()
-
-    def _record_scoped_hold(self, decision, reason, response_id):
-        with self.lock:
-            hold = {"kind": decision["kind"], "job_id": decision.get("job_id"),
-                    "reason": reason, "response_id": response_id, "time": time.time()}
-            self.state.setdefault("planner_holds", []).append(hold)
-            self.state["planner_holds"] = self.state["planner_holds"][-20:]
-            self.state["phase"] = "planner_scoped_hold"
-            self.state["planner_wait_deadline"] = None
-            self._event("hold", f"{decision['kind']} recorded; waiting for Planner's next authorized decision", "warning")
-            self._save()
-        request_id = hashlib.sha256(f"{response_id}\0{decision.get('kind')}\0{decision.get('job_id')}".encode()).hexdigest()
-        if request_id in self.state.get("continuation_requests", []):
-            return
-        self.state.setdefault("continuation_requests", []).append(request_id)
-        self.state["continuation_requests"] = self.state["continuation_requests"][-20:]
-        prompt = self._continuation_request(decision, reason, response_id)
-        operation = self._new_operation("terminalbot_to_planner", f"continuation-{request_id}", prompt)
-        self._begin_operation(operation)
-        operation["stage"] = "requesting_next_eligible_job"
-        self.state["continuation_active"] = True
-        self._event("recovery", "Scoped HOLD recorded; asking Planner for one next eligible job decision")
-        self._submit_and_confirm_planner(operation)
-
-    def _continuation_request(self, decision, reason, response_id):
-        holds = ", ".join(sorted({h.get("job_id") or "unknown" for h in self.state.get("planner_holds", [])}))
-        last_turn = self.state.get("last_confirmed_turn") or {}
-        last_worker = last_turn.get("worker_id") or self.state.get("last_worker_id") or "unknown"
-        return f"""# BOT — Next Workable Job Decision Request
-
-**Coordination event:** Current job held; evaluate independent continuation.
-
-## Current job
-- Job ID: {decision.get('job_id') or 'unknown'}
-- Latest Planner decision: {decision.get('kind')}
-- HOLD scope: {decision.get('kind')}
-- HOLD reason: {reason}
-- Last completed Worker operation: {last_worker}
-- Current Planner response ID: {response_id}
-
-## Current coordination state
-- Held or blocked jobs: {holds or 'none recorded'}
-- Completed jobs: {last_turn.get('operation_id') or 'unknown'}
-- Pending or uncertain dispatches: none known to this session
-- Canonical progress tracker: unavailable to TerminalBot; do not infer eligibility
-
-## Planner decision required
-Preserve the current HOLD and unresolved dependencies. Do not replay completed jobs or redispatch uncertain operations. Select exactly one independent job only if you can authorize it and provide its complete bounded Worker prompt.
-
-Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL_HOLD**. Eligibility is not authorization; TerminalBot will dispatch only an explicit AUTHORIZE_JOB response."""
-
     def _planner_turn(self):
-        if self.state.get("planner_terminal_hold"):
-            try:
-                msg = self.adapters.planner_latest(self.planner_url)
-            except Exception:
-                msg = None
-            blocks = []
-            if msg and msg.get("role") == "assistant" and msg.get("completed"):
-                candidate = msg.get("writing_blocks") or []
-                blocks = [block.strip() for block in candidate if isinstance(block, str) and block.strip()] if isinstance(candidate, list) else []
-            if blocks and len(blocks) == 1:
-                # A valid Worker prompt has appeared while held; the hold was
-                # meant to suppress automatic prompt requests, not to prevent a
-                # newly delivered Planner prompt from being relayed.
-                self.state["planner_terminal_hold"] = False
-                self.state["prompt_recovery_attempted"] = False
-                if msg.get("id") == self.state.get("last_planner_id"):
-                    self.state["last_planner_id"] = None
-                self._event("recovery", "Planner produced a valid Worker prompt while held; resuming relay", "info")
-                self._save()
-            else:
-                if self.state.get("phase") != "planner_hold":
-                    self.state["phase"] = "planner_hold"
-                    self._event("master", "Planner terminal hold is active; automatic continuation and recovery polling stopped", "warning")
-                    self._save()
-                self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
-                return
         msg = self.adapters.planner_latest(self.planner_url)
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
             self._wait_for_planner("waiting_for_planner_completion")
@@ -863,18 +739,19 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self._wait_for_planner("waiting_for_planner")
             return
         if msg["id"] == self.state.get("last_planner_id"):
-            if self.state.get("phase") in ("planner_awaiting_authorization", "planner_scoped_hold"):
-                return
             self._wait_for_planner("waiting_for_planner")
             return
         # A complete structured writing block is the dispatch payload. Its
         # presence is sufficient to deliver it; surrounding Planner prose
         # about recommendations or authorization does not veto transport.
-        self.state["continuation_active"] = False
         blocks = msg.get("writing_blocks")
         prompts = [block.strip() for block in blocks if isinstance(block, str) and block.strip()] \
             if isinstance(blocks, list) else []
         if len(prompts) != 1:
+            if self.state.get("prompt_recovery_exhausted"):
+                self.state["last_planner_id"] = msg["id"]
+                self._wait_for_planner("waiting_for_planner")
+                return
             if self.state.get("prompt_recovery_attempted"):
                 issue = ("Planner reply did not contain a Worker prompt after one prompt request. "
                          "Planner reply verbatim follows:\n---\n" + msg.get("text", "") +
@@ -885,24 +762,14 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                 result = self._delegate_to_master(issue)
                 with self.lock:
                     decision = self._master_decision(result)
-                    ok = decision == "RESOLVED"
                     self.state["last_planner_id"] = msg["id"]
-                    if decision == "UNRESOLVED":
-                        # An explicit Master decision to keep the workflow unresolved
-                        # stops repeated recovery polling for this held workflow.
-                        self.state["planner_terminal_hold"] = True
-                        self.state["prompt_recovery_attempted"] = True
-                        self.state["phase"] = "planner_hold"
-                    else:
-                        if decision == "RESOLVED":
-                            self.state["planner_terminal_hold"] = False
-                            self.state["prompt_recovery_attempted"] = False
-                        self.state["phase"] = "waiting_for_planner"
-                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    self.state["prompt_recovery_exhausted"] = True
+                    self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_wait_deadline"] = None
                     self.master_issues.append({"time": time.time(), "issue": issue,
-                                               "resolution": "escalated" if ok else "escalation-failed"})
-                    self._event("master", "Master Worker escalation completed; awaiting Planner" if ok
-                                else "Master Worker escalation failed; workflow held", "info" if ok else "error")
+                                               "resolution": decision.lower() if decision else "unverified"})
+                    self._event("master", f"Master Worker decision: {decision or 'unverified'}; no automatic prompt retries; awaiting a new Planner response",
+                                "info" if decision in ("RESOLVED", "UNRESOLVED") else "warning")
                     self._save()
                 return
             self.state["prompt_recovery_attempted"] = True
@@ -920,6 +787,7 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
             self._wait_for_planner("waiting_for_planner")
             return
         self.state["prompt_recovery_attempted"] = False
+        self.state["prompt_recovery_exhausted"] = False
         operation = self._new_operation("planner_to_worker", msg["id"], prompts[0])
         operation["raw_payload_sha256"] = prompt_digest
         self._begin_operation(operation)
@@ -932,6 +800,13 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
         self._submit_and_confirm_worker(operation)
 
     def _wait_for_planner(self, phase):
+        if self.state.get("prompt_recovery_exhausted"):
+            changed = self.state.get("phase") != phase or self.state.get("planner_wait_deadline") is not None
+            self.state["phase"] = phase
+            self.state["planner_wait_deadline"] = None
+            if changed:
+                self._save()
+            return
         now = time.time()
         deadline = self.state.get("planner_wait_deadline")
         changed = self.state.get("phase") != phase
@@ -1562,8 +1437,6 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
                     "emergency_stopped": emergency_stopped,
                     "master_issues": list(self.master_issues),
                     "master_chat": list(self.master_chat),
-                    "planner_holds": list(self.state.get("planner_holds", [])),
-                    "continuation_requests": list(self.state.get("continuation_requests", [])),
                     "worker_wait_seconds": (time.time() - self.worker_wait_started_at
                                              if self.worker_wait_started_at else 0),
                     "worker_wait_timeout": self.worker_wait_timeout}

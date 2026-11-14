@@ -382,6 +382,45 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertTrue(any("escalating the exact reply" in row["message"]
                             for row in runner.state["activity"]))
 
+    def test_unresolved_escalation_waits_without_prompt_retry_and_accepts_new_block(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        master_calls = []
+
+        def master_runner(*args, **kwargs):
+            master_calls.append(args[0])
+            output = "\n".join(json.dumps({
+                "type": "text", "sessionID": "ses_master",
+                "part": {"type": "text", "text": "UNRESOLVED"},
+            }) for _ in range(1))
+            return SimpleNamespace(returncode=0, stdout=output, stderr="")
+
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             interval=.01, master_worker_session="ses_master", master_runner=master_runner)
+        adapters.planner = {"id": "planner-no-block-1", "text": "No prompt one.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        adapters.planner = {"id": "planner-no-block-2", "text": "Still no prompt.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(runner.state["prompt_recovery_exhausted"], True)
+        self.assertIsNone(runner.state["planner_wait_deadline"])
+
+        # Further prose is observed, but does not trigger another prompt or
+        # Master escalation. A later structured Planner prompt remains eligible.
+        adapters.planner = {"id": "planner-more-prose", "text": "Still awaiting owner decision.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(len(master_calls), 1)
+
+        adapters.planner = {"id": "planner-new-block", "text": "New task.",
+                            "writing_blocks": ["fresh Worker prompt"],
+                            "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertTrue(adapters.sent_worker[0][1].endswith("fresh Worker prompt"))
+        self.assertFalse(runner.state["prompt_recovery_exhausted"])
+
     def test_hello10_post_baseline_opencode_prompt_receipt_confirms_once(self):
         adapters = FakeAdapters()
         payload = ("Hi, Worker! 👋\n\nPlanner here. Testing our simplified TerminalBot relay.\n\n"
