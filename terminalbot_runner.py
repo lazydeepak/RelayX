@@ -344,6 +344,9 @@ class RelayRunner:
         self.running = False
         self._lock_fd = None
         self.state = _empty_state(self.planner_url, self.worker_session)
+        recovery = self._read_pair_journal().get("prompt_recovery") or {}
+        self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
+        self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
 
     def _pair_journal_path(self):
         identity = hashlib.sha256(f"{self.planner_url}\0{self.worker_session}".encode()).hexdigest()
@@ -398,6 +401,17 @@ class RelayRunner:
         confirmation = {"operation": dict(operation), "receipt": receipt, "confirmed_at": time.time()}
         journal.setdefault("confirmed_deliveries", []).append(confirmation)
         journal["last_confirmed"] = confirmation
+        self._write_pair_journal(journal)
+
+    def _record_prompt_recovery(self, attempted, exhausted, source_id=None):
+        """Persist the one-request recovery boundary across process restarts."""
+        journal = self._read_pair_journal()
+        journal["prompt_recovery"] = {
+            "attempted": bool(attempted),
+            "exhausted": bool(exhausted),
+            "source_id": source_id,
+            "updated_at": time.time(),
+        }
         self._write_pair_journal(journal)
 
     def _unsafe_operation(self):
@@ -489,7 +503,11 @@ class RelayRunner:
             self.worker_connection_stage = 0
             # Preserve dispatched payload hashes across restarts so a stale
             # Planner prompt cannot be replayed even after stop+start.
-            self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
+            journal = self._read_pair_journal()
+            self.dispatched_planner_payloads = set(journal.get("dispatched_raw_hashes") or [])
+            recovery = journal.get("prompt_recovery") or {}
+            self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
+            self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
             self.planner_recovery_attempts = 0
             self.planner_recovery_requests = set()
             lock_path = self.runtime / "automation.lock"
@@ -523,7 +541,11 @@ class RelayRunner:
                 self.worker_connection_stage = 0
                 # Preserve dispatched payload hashes across restarts so a stale
                 # Planner prompt cannot be replayed even after stop+start.
-                self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
+                journal = self._read_pair_journal()
+                self.dispatched_planner_payloads = set(journal.get("dispatched_raw_hashes") or [])
+                recovery = journal.get("prompt_recovery") or {}
+                self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
+                self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
                 self.planner_recovery_attempts = 0
                 self.planner_recovery_requests = set()
                 latest_worker = worker_state.get("latest_completed")
@@ -764,6 +786,7 @@ class RelayRunner:
                     decision = self._master_decision(result)
                     self.state["last_planner_id"] = msg["id"]
                     self.state["prompt_recovery_exhausted"] = True
+                    self._record_prompt_recovery(True, True, msg["id"])
                     self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = None
                     self.master_issues.append({"time": time.time(), "issue": issue,
@@ -773,6 +796,7 @@ class RelayRunner:
                     self._save()
                 return
             self.state["prompt_recovery_attempted"] = True
+            self._record_prompt_recovery(True, False, msg["id"])
             request = "Worker prompt not found. Please generate the next Worker prompt."
             operation = self._new_operation("terminalbot_to_planner", msg["id"], request)
             self._begin_operation(operation)
@@ -1183,6 +1207,9 @@ class RelayRunner:
             if operation["direction"] == "planner_to_worker":
                 self.dispatched_planner_payloads.add(operation.get("raw_payload_sha256") or operation["payload_sha256"])
             if operation["direction"] == "planner_to_worker":
+                self._record_prompt_recovery(False, False)
+                self.state["prompt_recovery_attempted"] = False
+                self.state["prompt_recovery_exhausted"] = False
                 self.state["last_planner_id"] = operation["source_id"]
                 self.state["worker_response_baseline_id"] = operation.get("worker_response_baseline_id")
                 self.state["expected_speaker"] = "worker"

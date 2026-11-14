@@ -413,13 +413,23 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(len(adapters.sent_planner), 1)
         self.assertEqual(len(master_calls), 1)
 
+        recovered = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                                interval=.01, master_worker_session="ses_master", master_runner=master_runner)
+        self.assertTrue(recovered.state["prompt_recovery_exhausted"])
+        adapters.planner = {"id": "planner-after-restart-prose",
+                            "text": "Still waiting for an owner decision.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        recovered._planner_turn()
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(len(master_calls), 1)
+
         adapters.planner = {"id": "planner-new-block", "text": "New task.",
                             "writing_blocks": ["fresh Worker prompt"],
                             "role": "assistant", "completed": True}
-        runner._planner_turn()
+        recovered._planner_turn()
         self.assertEqual(len(adapters.sent_worker), 1)
         self.assertTrue(adapters.sent_worker[0][1].endswith("fresh Worker prompt"))
-        self.assertFalse(runner.state["prompt_recovery_exhausted"])
+        self.assertFalse(recovered.state["prompt_recovery_exhausted"])
 
     def test_hello10_post_baseline_opencode_prompt_receipt_confirms_once(self):
         adapters = FakeAdapters()
