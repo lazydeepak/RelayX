@@ -662,7 +662,7 @@ class RelayRunner:
                     manual_stop_during_operation = self.stop_event.is_set() and self.manual_stop_requested
                     if self.master_worker_session and not queued_planner_delivery and not manual_stop_during_operation:
                         with self.lock:
-                            self._event("master", f"Delegating issue to master worker: {exc}")
+                            self._event("master", f"Escalating issue to Recovery Agent: {exc}")
                             self.state["phase"] = "master_worker_resolving"
                             self._save()
                         result = self._delegate_to_master(str(exc))
@@ -678,7 +678,7 @@ class RelayRunner:
                                 self.state["unresolved"] = None
                                 self.state["pending"] = None
                                 self.master_issues.append({"time": time.time(), "issue": str(exc), "resolution": "resolved"})
-                                self._event("master", "Master worker resolved issue; resuming")
+                                self._event("master", "Recovery Agent reported issue resolved; resuming")
                                 self._save()
                     if not resolved:
                         with self.lock:
@@ -768,7 +768,7 @@ class RelayRunner:
                     self.state["planner_wait_deadline"] = None
                     self.master_issues.append({"time": time.time(), "issue": issue,
                                                "resolution": decision.lower() if decision else "unverified"})
-                    self._event("master", f"Master Worker decision: {decision or 'unverified'}; no automatic prompt retries; awaiting a new Planner response",
+                    self._event("master", f"Recovery Agent decision: {decision or 'unverified'}; no automatic prompt retries; awaiting a new Planner response",
                                 "info" if decision in ("RESOLVED", "UNRESOLVED") else "warning")
                     self._save()
                 return
@@ -847,8 +847,8 @@ class RelayRunner:
                              "Respond before attempting repair. Do not switch models or terminate shared OpenCode processes without operator approval.")
                     result = self._delegate_to_master(issue)
                     decision = self._master_decision(result)
-                    self._event("master", "Master Worker responded to disconnection" if decision
-                                else "Master Worker unavailable; operator intervention required", "warning" if decision else "error")
+                    self._event("master", "Recovery Agent responded to disconnection" if decision
+                                else "Recovery Agent unavailable; operator intervention required", "warning" if decision else "error")
                 else:
                     self._event("recovery", f"Worker session still unavailable; affected pair remains fenced: {exc}", "warning")
                 return
@@ -874,7 +874,7 @@ class RelayRunner:
                     if self.master_worker_session:
                         self._recover_stalled_worker(time.time() - self.worker_wait_started_at)
                     else:
-                        self._event("master", "Worker progress unverifiable for one hour; Master Worker not configured; operator intervention required", "error")
+                        self._event("master", "Worker progress unverifiable for one hour; Recovery Agent not configured; operator intervention required", "error")
             else:
                 self.worker_wait_started_at = None
                 self.worker_progress_marker = None
@@ -1209,7 +1209,7 @@ class RelayRunner:
             self._event("delivery", message)
 
     def _trigger_planner_recovery(self):
-        """Recover Planner locally before escalating to the master worker."""
+        """Recover Planner locally before escalating to the Recovery Agent."""
         if self.stop_event.is_set():
             return
         queued_operation = self.state.get("pending")
@@ -1298,7 +1298,7 @@ class RelayRunner:
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                     self._event("recovery", f"Local Planner recovery failed; retrying locally: {exc}", "warning")
                     if not self.master_worker_session and self.planner_recovery_attempts >= 3:
-                        self._event("master", "Master Worker unavailable; operator intervention required", "error")
+                        self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
                 return
             issue = ("Local Planner recovery failed after refresh, reopen, and readiness checks. "
                      f"Diagnose connectivity/tab state without dispatching a Worker job: {exc}")
@@ -1318,15 +1318,15 @@ class RelayRunner:
                  "or stalled, and take safe recovery action. Do not discard work.")
         with self.lock:
             self.state["phase"] = "master_worker_resolving"
-            self._event("recovery", "Worker progress unverifiable for one hour; asking Master Worker to inspect", "warning")
+            self._event("recovery", "Worker progress unverifiable for one hour; asking Recovery Agent to inspect", "warning")
             self._save()
         result = self._delegate_to_master(issue)
         with self.lock:
             ok = self._master_decision(result) == "RESOLVED"
             self.master_issues.append({"time": time.time(), "issue": issue,
                                        "resolution": "worker-inspection-complete" if ok else "worker-inspection-failed"})
-            self._event("master", "Master worker completed Worker stall inspection" if ok
-                        else "Master worker could not complete Worker stall inspection",
+            self._event("master", "Recovery Agent completed Worker stall inspection" if ok
+                        else "Recovery Agent could not complete Worker stall inspection",
                         "info" if ok else "error")
             self.state["phase"] = "waiting_for_worker"
             self._save()
@@ -1334,7 +1334,7 @@ class RelayRunner:
     def _delegate_to_master(self, issue_text):
         if not self.master_worker_session:
             with self.lock:
-                self._event("master", "Master Worker not configured; operator intervention required", "error")
+                self._event("master", "Recovery Agent not configured; operator intervention required", "error")
                 self._save()
             return None
         journal = self._read_pair_journal()
@@ -1345,7 +1345,7 @@ class RelayRunner:
         issues.add(issue_id)
         journal["master_issue_ids"] = sorted(issues)
         self._write_pair_journal(journal)
-        payload = ("TerminalBot master-worker issue. Diagnose only within operator-approved authority. "
+        payload = ("TerminalBot Recovery Agent issue. Diagnose only within operator-approved authority. "
                    "Do not change engine source code, replace sessions, switch Worker models without an "
                    "operator-approved model list, or terminate shared OpenCode processes while another "
                    "pair may be active. Respond before undertaking Worker disconnection repair. "
@@ -1363,11 +1363,11 @@ class RelayRunner:
             self._record_master_chat("incoming", (result.stdout or result.stderr or "").strip() or "(no response)",
                                      decision or "unverified")
             if not decision:
-                self._event("master", "Master Worker response unverified; operator intervention required", "error")
+                self._event("master", "Recovery Agent response unverified; operator intervention required", "error")
             return result
         except Exception as exc:
             self._record_master_chat("incoming", str(exc), "failed")
-            self._event("master", "Master Worker unavailable; operator intervention required", "error")
+            self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
             return exc
 
     def _record_master_chat(self, direction, text, status):
@@ -1378,7 +1378,7 @@ class RelayRunner:
             self._save()
 
     def _master_decision(self, result):
-        """Only a bound, explicit final answer is a Master decision."""
+        """Only a bound, explicit final answer is a Recovery Agent decision."""
         if isinstance(result, Exception) or result is None or getattr(result, "returncode", 1) != 0:
             return None
         answers = []
@@ -1398,11 +1398,11 @@ class RelayRunner:
     def approve_stop(self):
         with self.lock:
             if not self.master_stop_authorized:
-                raise RuntimeError("No verified Master Worker STOP_AUTOMATION decision; operator may use Stop directly")
+                raise RuntimeError("No verified Recovery Agent STOP_AUTOMATION decision; operator may use Stop directly")
             self.master_approved_stop = True
             self.manual_stop_requested = True
             self.stop_event.set()
-            self._event("master", "Master worker approved stop")
+            self._event("master", "Recovery Agent approved stop")
             self._save()
         return {"ok": True, "status": "stopping"}
 

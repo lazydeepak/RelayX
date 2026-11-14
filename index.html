@@ -48,15 +48,15 @@
 <article class="card"><div class="label">Extraction</div><div class="value" id="extraction">Idle</div><div class="sub" id="lastplanner">No message consumed yet.</div></article>
 <article class="card"><div class="label">Delivery</div><div class="value" id="delivery">No pending delivery</div><div class="sub" id="lastworker">No confirmed turn yet.</div></article></div></details>
 <article class="card wide"><div class="label">Compliance settings</div><div class="form"><label>History retention (days; blank = not configured)<input id="history_retention_days" type="number" min="0" inputmode="numeric"></label><label>Master model allowlist (one model per line)<textarea id="model_allowlist" rows="4" spellcheck="false" style="width:100%;margin-top:6px;padding:11px;background:#09121c;border:1px solid var(--line);color:var(--text);font:12px ui-monospace,monospace;resize:vertical"></textarea></label></div><div class="form-actions"><button id="save_compliance" type="button">Save Compliance Settings</button></div><div class="sub" id="compliance_status" role="status" aria-live="polite">Compliance settings are saved immediately and applied at the next safe boundary.</div></article><article class="card wide"><div class="label">Errors</div><div class="value" id="errors" role="alert" aria-live="assertive">None reported</div></article>
-<article class="card wide"><div class="label">Master Worker</div>
-<div class="form"><label>Master worker session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div>
-<div class="form-actions"><button id="save_master">Save Master Worker</button><button id="approve_stop">Stop after verified Master decision</button></div>
-<div class="sub" id="master_status">Master worker not configured.</div>
-<div class="sub" id="master_issues">No master issues.</div></article>
-<article class="card full"><div class="label">Master Worker Chat</div>
-<div id="master_chat" class="timeline-scroll" aria-live="polite" role="log" aria-label="Master Worker chat" tabindex="0"><div class="sub">No Master Worker messages yet.</div></div></article>
+<article class="card wide"><div class="label">Recovery Agent · current Master Worker session</div>
+<div class="form"><label>Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div>
+<div class="form-actions"><button id="save_master">Save Recovery Agent</button><button id="approve_stop">Stop after verified Recovery Agent decision</button></div>
+<div class="sub" id="master_status">Recovery Agent not configured.</div>
+<div class="sub" id="master_issues">No Recovery Agent issues.</div></article>
+<article class="card full"><div class="label">Recovery Agent Chat</div>
+<div id="master_chat" class="timeline-scroll" aria-live="polite" role="log" aria-label="Recovery Agent chat" tabindex="0"><div class="sub">No Recovery Agent messages yet.</div></div></article>
 <article class="card timeline full"><div class="label">Recent activity</div><div class="timeline-scroll" role="region" aria-label="Recent relay activity" tabindex="0"><div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span>Outcome</span></div><ol id="timeline"><li><span>—</span><b>Ready</b><span>Verify connections, then explicitly start automation.</span></li></ol></div></article>
-<section class="card full" aria-labelledby="help-title"><details><summary id="help-title">How to use this dashboard</summary><div class="sub" style="margin-top:8px">1. Verify connections first. 2. Start only when no pending or unresolved delivery exists. 3. Graceful Pause drains the current Worker turn. 4. Emergency Stop blocks further relay actions but cannot cancel a provider call already running. 5. Resolve any fenced delivery with Verify before resuming. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Master Worker; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Compliance settings are saved immediately and applied at the next safe boundary. Keyboard: Tab moves between fields; Enter submits focused button; P pauses gracefully; E emergency-stops the pair. Operator controls take precedence.</div></details></section><footer>Loopback-only · configuration only is saved · session state is disposable · no historical replay</footer></main>
+ <section class="card full" aria-labelledby="help-title"><details><summary id="help-title">How to use this dashboard</summary><div class="sub" style="margin-top:8px">1. Verify connections first. 2. Start only when no pending or unresolved delivery exists. 3. Graceful Pause drains the current Worker turn. 4. Emergency Stop blocks further relay actions but cannot cancel a provider call already running. 5. Resolve any fenced delivery with Verify before resuming. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Compliance settings are saved immediately and applied at the next safe boundary. Keyboard: Tab moves between fields; Enter submits focused button; P pauses gracefully; E emergency-stops the pair. Operator controls take precedence.</div></details></section><footer>Loopback-only · configuration only is saved · session state is disposable · no historical replay</footer></main>
 <script>
 let csrf = '';
 let dirty = false;
@@ -233,8 +233,8 @@ function render(data) {
     $('master_worker_session').value = data.master_worker_session || '';
   }
   $('master_status').textContent = data.master_worker_session
-    ? `Master worker: ${data.master_worker_session} · approved stop: ${data.master_approved_stop ? 'yes' : 'no'}`
-    : 'Master worker not configured.';
+    ? `Recovery Agent (existing session): ${data.master_worker_session} · approved stop: ${data.master_approved_stop ? 'yes' : 'no'}`
+    : 'Recovery Agent not configured.';
   const issues = data.master_issues || [];
   $('master_issues').textContent = issues.length
     ? issues.map(i => `${new Date(i.time*1000).toLocaleTimeString()} · ${i.issue}`).join(' | ')
@@ -244,13 +244,13 @@ function render(data) {
     const row = document.createElement('div');
     row.style.cssText = 'border-bottom:1px solid #1c2a39;padding:10px 0;white-space:pre-wrap;overflow-wrap:anywhere';
     const heading = document.createElement('b');
-    heading.textContent = `${message.direction === 'outgoing' ? 'TerminalBot → Master Worker' : 'Master Worker → TerminalBot'} · ${new Date(message.time*1000).toLocaleTimeString()} · ${message.status}`;
+    heading.textContent = `${message.direction === 'outgoing' ? 'TerminalBot → Recovery Agent' : 'Recovery Agent → TerminalBot'} · ${new Date(message.time*1000).toLocaleTimeString()} · ${message.status}`;
     const body = document.createElement('div');
     body.style.marginTop = '5px';
     body.textContent = message.text;
     row.append(heading, body);
     return row;
-  }) : [Object.assign(document.createElement('div'), {className:'sub', textContent:'No Master Worker messages yet.'})]));
+  }) : [Object.assign(document.createElement('div'), {className:'sub', textContent:'No Recovery Agent messages yet.'})]));
   const locked = active || !!data.pending || !!data.unresolved;
   $('start').disabled = locked || pairBusy;
   $('refresh_run').disabled = active || pairBusy;

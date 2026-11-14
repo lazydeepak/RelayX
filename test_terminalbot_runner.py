@@ -169,7 +169,7 @@ class RelayRunnerTests(unittest.TestCase):
         valid = SimpleNamespace(returncode=0, stdout=json.dumps({"type":"text", "sessionID":"ses_master",
             "part":{"type":"text", "text":"RESOLVED"}}), stderr="")
         self.assertEqual(runner._master_decision(valid), "RESOLVED")
-        with self.assertRaisesRegex(RuntimeError, "No verified Master"):
+        with self.assertRaisesRegex(RuntimeError, "No verified Recovery Agent"):
             runner.approve_stop()
         stop_response = SimpleNamespace(returncode=0, stdout=json.dumps({"type":"text", "sessionID":"ses_master",
             "part":{"type":"text", "text":"STOP_AUTOMATION"}}), stderr="")
