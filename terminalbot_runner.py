@@ -830,12 +830,31 @@ Return exactly one decision: **AUTHORIZE_JOB**, **NO_ELIGIBLE_JOB**, or **GLOBAL
 
     def _planner_turn(self):
         if self.state.get("planner_terminal_hold"):
-            if self.state.get("phase") != "planner_hold":
-                self.state["phase"] = "planner_hold"
-                self._event("master", "Planner terminal hold is active; automatic continuation and recovery polling stopped", "warning")
+            try:
+                msg = self.adapters.planner_latest(self.planner_url)
+            except Exception:
+                msg = None
+            blocks = []
+            if msg and msg.get("role") == "assistant" and msg.get("completed"):
+                candidate = msg.get("writing_blocks") or []
+                blocks = [block.strip() for block in candidate if isinstance(block, str) and block.strip()] if isinstance(candidate, list) else []
+            if blocks and len(blocks) == 1:
+                # A valid Worker prompt has appeared while held; the hold was
+                # meant to suppress automatic prompt requests, not to prevent a
+                # newly delivered Planner prompt from being relayed.
+                self.state["planner_terminal_hold"] = False
+                self.state["prompt_recovery_attempted"] = False
+                if msg.get("id") == self.state.get("last_planner_id"):
+                    self.state["last_planner_id"] = None
+                self._event("recovery", "Planner produced a valid Worker prompt while held; resuming relay", "info")
                 self._save()
-            self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
-            return
+            else:
+                if self.state.get("phase") != "planner_hold":
+                    self.state["phase"] = "planner_hold"
+                    self._event("master", "Planner terminal hold is active; automatic continuation and recovery polling stopped", "warning")
+                    self._save()
+                self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                return
         msg = self.adapters.planner_latest(self.planner_url)
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
             self._wait_for_planner("waiting_for_planner_completion")
