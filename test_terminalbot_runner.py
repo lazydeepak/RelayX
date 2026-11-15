@@ -161,8 +161,11 @@ class RelayRunnerTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout=json.dumps({"type":"text", "sessionID":"ses_other",
                 "part":{"type":"text", "text":"RESOLVED"}}), stderr="")
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", FakeAdapters(),
-                             master_worker_session="ses_master", master_runner=master)
+                             master_worker_session="ses_master", master_runner=master,
+                             approved_worker_models=["provider/approved-model"])
         first = runner._delegate_to_master("uncertain delivery")
+        self.assertIn("provider/approved-model", calls[0][-1])
+        self.assertIn("No model change is permitted", calls[0][-1])
         self.assertIsNone(runner._master_decision(first))
         self.assertIsNone(runner._delegate_to_master("uncertain delivery"))
         self.assertEqual(len(calls), 1)
@@ -256,19 +259,43 @@ class RelayRunnerTests(unittest.TestCase):
         runner._trigger_planner_recovery()
         self.assertEqual(attempts, [runner.planner_url])
 
-    def test_emergency_stop_is_durable_until_operator_resume(self):
+    def test_stop_is_not_a_persistent_start_lock(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
         runner.start()
-        runner.emergency_stop()
+        runner.stop()
         self.assertTrue(self.wait_for(lambda: not runner.running))
         recovered = self.make(adapters)
-        self.assertTrue(recovered.status()["emergency_stopped"])
-        with self.assertRaisesRegex(RuntimeError, "Emergency Stop"):
-            recovered.start()
-        self.assertEqual(recovered.resume_after_emergency_stop()["status"], "stopped")
+        self.assertFalse(recovered.status()["emergency_stopped"])
+        self.assertEqual(recovered.status()["operator_intent"], "stopped")
         recovered.start()
         recovered.stop()
+
+    def test_resume_requires_paused_state_and_rechecks_exact_pair_identity(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.state["phase"] = "paused"
+        runner.state["expected_speaker"] = "planner"
+        runner.state["last_planner_id"] = adapters.planner["id"]
+        runner.state["last_worker_id"] = adapters.worker["id"]
+        result = runner.resume()
+        self.assertTrue(result["ok"])
+        self.assertEqual(adapters.verified[-1], (runner.planner_url, runner.worker_session))
+        self.assertEqual(runner.status()["operator_intent"], "running")
+        runner.stop()
+
+    def test_resume_both_busy_keeps_pair_paused_without_guessing(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-live", "text": "", "role": "assistant",
+                            "completed": False, "conversation_id": "planner"}
+        adapters.worker_busy = True
+        runner = self.make(adapters)
+        runner.state["phase"] = "paused"
+        result = runner.resume()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "awaiting_starting_side_selection")
+        self.assertEqual(runner.state["phase"], "paused")
+        self.assertFalse(runner.running)
 
     def test_scoped_planner_hold_suppresses_dispatch_without_global_stop(self):
         adapters = FakeAdapters()

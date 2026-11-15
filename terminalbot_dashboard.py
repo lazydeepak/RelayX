@@ -176,7 +176,8 @@ class App:
     def _make_relay(self):
         return RelayRunner(self.runtime, self.settings["planner_url"], self.settings["worker_session"],
                            self.adapters, on_event=self._record_event,
-                            master_worker_session=self.master_worker_session)
+                           master_worker_session=self.master_worker_session,
+                           approved_worker_models=self.model_allowlist)
 
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
@@ -252,6 +253,8 @@ class App:
                 "master_worker_session": self.master_worker_session,
                 "master_approved_stop": relay.get("master_approved_stop", False),
                 "emergency_stopped": relay.get("emergency_stopped", False),
+                "operator_intent": relay.get("operator_intent", "unknown"),
+                "last_stop_all": relay.get("last_stop_all"),
                 "master_issues": relay.get("master_issues", []),
                 "master_chat": relay.get("master_chat", []),
                 "extraction": extraction,
@@ -436,19 +439,31 @@ class App:
                 return {"ok": True, "status": "running", "warning": "Live ChatGPT/OpenCode messaging is enabled"}
             if action == "stop":
                 result = self.relay.stop()
+                self._disable_selected_auto_resume()
                 if not result["ok"]: self.last_error = result.get("warning")
                 return result
             if action == "pause":
                 return self.relay.graceful_pause()
             if action == "emergency_stop":
-                result = self.relay.emergency_stop()
+                result = self.relay.stop()
+                self._disable_selected_auto_resume()
                 return result
             if action == "emergency_stop_all":
-                # This engine runs at most one pair; other profiles are inert.
-                return self.relay.emergency_stop()
+                # One-time Stop All maps to the only active pair in this engine.
+                # This adapter has no ownership-scoped Worker termination API.
+                result = self.relay.stop()
+                self._disable_all_auto_resume()
+                termination = self.relay.record_stop_all([pair["id"] for pair in self.pairs])
+                result["termination"] = termination["termination_status"]
+                self.relay._event(
+                    "stop_all",
+                    "Stop All stopped relay transport; Bot-owned Worker termination is unsupported and remains unverified",
+                    "warning",
+                )
+                return result
             if action == "resume":
-                result = self.relay.resume_after_emergency_stop()
-                if not result["ok"]: self.last_error = result.get("status")
+                result = self.relay.resume()
+                if not result["ok"]: self.last_error = result.get("error") or result.get("status")
                 return result
             if action == "approve_stop":
                 result = self.relay.approve_stop()
@@ -459,6 +474,20 @@ class App:
             raise
         finally:
             with self.lock: self.operation_busy = False
+
+    def _disable_selected_auto_resume(self):
+        selected = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
+        if selected.get("auto_resume"):
+            pairs = [{**p, "auto_resume": False} if p["id"] == self.selected_pair_id else p
+                     for p in self.pairs]
+            self._write_profiles(pairs, self.selected_pair_id)
+            self.pairs = pairs
+
+    def _disable_all_auto_resume(self):
+        if any(pair.get("auto_resume") for pair in self.pairs):
+            pairs = [{**pair, "auto_resume": False} for pair in self.pairs]
+            self._write_profiles(pairs, self.selected_pair_id)
+            self.pairs = pairs
 
 
 class PairValidationError(ValueError):

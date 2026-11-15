@@ -258,13 +258,31 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(journal.read_bytes(), original)
             self.assertEqual(self.adapters.sent_worker, [])
 
-    def test_emergency_stop_all_targets_only_active_pair_in_single_pair_engine(self):
+    def test_stop_all_is_one_time_stop_for_single_pair_and_disables_auto_resume(self):
         app = self.app()
+        app.pairs[0]["auto_resume"] = True
         app.relay.start()
         result = app.mutate("emergency_stop_all")
         self.assertTrue(result["ok"])
-        self.assertTrue(app.relay.status()["emergency_stopped"])
+        self.assertEqual(result["termination"], "unverified")
+        self.assertFalse(app.relay.status()["emergency_stopped"])
+        self.assertEqual(app.relay.status()["operator_intent"], "stopped")
+        self.assertFalse(app.pairs[0]["auto_resume"])
+        self.assertFalse(app.relay.status()["last_stop_all"]["termination_requested"])
+        self.assertEqual(app.relay._read_pair_journal()["last_stop_all"]["affected_pair_ids"],
+                         [pair["id"] for pair in app.pairs])
         self.assertEqual(self.adapters.sent_worker, [])
+
+    def test_stop_disables_selected_pair_auto_resume_without_clearing_delivery_fence(self):
+        app = self.app()
+        app.pairs[0]["auto_resume"] = True
+        operation = app.relay._new_operation("planner_to_worker", "planner-stop", "task")
+        operation.update({"destination_baseline_ids": [], "submission_attempted": True})
+        app.relay._record_attempt(operation)
+        result = app.mutate("stop")
+        self.assertTrue(result["ok"])
+        self.assertFalse(app.pairs[0]["auto_resume"])
+        self.assertEqual(app.relay._unsafe_operation()["operation_id"], operation["operation_id"])
 
     def test_status_exposes_live_worker_observation_and_unavailable_state(self):
         app = self.app()

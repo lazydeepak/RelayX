@@ -303,7 +303,7 @@ class RelayRunner:
                  receipt_poll_interval=120.0, planner_ready_timeout=600.0,
                  planner_ready_poll_interval=5.0, *, master_worker_session=None,
                  master_opencode_bin="opencode", master_runner=subprocess.run,
-                 worker_wait_timeout=3600.0, watermark=True):
+                 worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
@@ -313,6 +313,8 @@ class RelayRunner:
         self.planner_ready_timeout = planner_ready_timeout
         self.planner_ready_poll_interval = planner_ready_poll_interval
         self.master_worker_session = master_worker_session
+        self.approved_worker_models = tuple(
+            str(model).strip() for model in (approved_worker_models or ()) if str(model).strip())
         self.master_opencode_bin = master_opencode_bin
         self.master_runner = master_runner
         self.master_approved_stop = False
@@ -414,6 +416,35 @@ class RelayRunner:
         }
         self._write_pair_journal(journal)
 
+    def _record_operator_intent(self, intent):
+        journal = self._read_pair_journal()
+        journal["operator_intent"] = {"value": intent, "updated_at": time.time()}
+        self._write_pair_journal(journal)
+
+    def record_stop_all(self, affected_pair_ids):
+        """Durably record Stop All without claiming unsupported Worker termination."""
+        observed_busy = None
+        observation_error = None
+        try:
+            observed_busy = bool(self.adapters.worker_state(self.worker_session).get("busy"))
+        except Exception as exc:
+            observation_error = str(exc)
+        record = {
+            "affected_pair_ids": list(affected_pair_ids),
+            "requested_at": time.time(),
+            "termination_requested": False,
+            "termination_verified": False,
+            "termination_status": "unverified",
+            "worker_busy_observed": observed_busy,
+            "reason": "No ownership-scoped Worker termination capability is available",
+        }
+        if observation_error:
+            record["observation_error"] = observation_error
+        journal = self._read_pair_journal()
+        journal["last_stop_all"] = record
+        self._write_pair_journal(journal)
+        return record
+
     def _unsafe_operation(self):
         # Legacy records have no reliable pair binding. Fence rather than discard them.
         legacy = self._unresolved_state_path()
@@ -470,8 +501,6 @@ class RelayRunner:
     def start(self):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
-            if self._read_pair_journal().get("emergency_stopped"):
-                raise RuntimeError("Emergency Stop requires operator Resume before Start")
             if self.state.get("unresolved") and not self._unsafe_operation():
                 raise RuntimeError("In-memory unresolved delivery requires reconciliation before Start")
             if self.state.get("pending"):
@@ -573,6 +602,10 @@ class RelayRunner:
                     self.state["last_worker_id"] = latest_worker.get("id") if latest_worker else None
                     self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                journal = self._read_pair_journal()
+                journal["emergency_stopped"] = False
+                journal["operator_intent"] = {"value": "running", "updated_at": time.time()}
+                self._write_pair_journal(journal)
                 self.stop_event.clear()
                 self.running = True
                 self._event("start", "New session started; Planner and Worker baselines established")
@@ -590,9 +623,16 @@ class RelayRunner:
                 self._lock_fd = None
 
     def stop(self, timeout=10):
-        """Operator immediate stop. Unconfirmed deliveries remain fenced."""
+        """Stop relay transport without terminating the shared OpenCode service."""
         with self.lock:
-            if not self.running: return {"ok": True, "status": "stopped"}
+            intent_error = None
+            try:
+                self._record_operator_intent("stopped")
+            except Exception as exc:
+                intent_error = str(exc)
+            if not self.running:
+                return {"ok": intent_error is None, "status": "stopped", **(
+                    {"warning": f"Stop intent could not be persisted: {intent_error}"} if intent_error else {})}
             self.manual_stop_requested = True
             self.stop_event.set()
             thread = self.thread
@@ -601,16 +641,93 @@ class RelayRunner:
             if thread.is_alive():
                 return {"ok": False, "status": "stopping", "warning": "Current adapter call has not returned; state is retained"}
             self.running = False
-            self._event("stop", "Operator stopped automation")
-            return {"ok": True, "status": "stopped"}
+            self._event("stop", "Operator stopped relay transport; Worker execution was not forcibly terminated")
+            return {"ok": intent_error is None, "status": "stopped", **(
+                {"warning": f"Relay stopped, but Stop intent could not be persisted: {intent_error}"} if intent_error else {})}
 
     def graceful_pause(self):
         """Drain the current Worker turn and its return delivery before pausing."""
         with self.lock:
             if not self.running: return {"ok": True, "status": "stopped"}
             self.pause_requested = True
+            try:
+                self._record_operator_intent("paused")
+            except Exception as exc:
+                self.stop_event.set()
+                self.manual_stop_requested = True
+                self._event("pause", f"Pause requested but intent could not be persisted; stopping relay conservatively: {exc}", "error")
+                return {"ok": False, "status": "stopping", "warning": "Pause intent could not be persisted; relay is stopping"}
             self._event("pause", "Graceful Pause requested; finishing current turn before next dispatch")
         return {"ok": True, "status": "pausing"}
+
+    def resume(self):
+        """Resume after binding both destinations and capturing a fresh safe boundary."""
+        with self.lock:
+            if self.running:
+                return {"ok": False, "status": "already_running"}
+            if self.state.get("phase") != "paused":
+                return {"ok": False, "status": "not_paused"}
+            if self.state.get("pending") or self.state.get("unresolved") or self._unsafe_operation():
+                return {"ok": False, "status": "reconciliation_required"}
+            lock_path = self.runtime / "automation.lock"
+            lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(self._lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(self._lock_fd)
+                self._lock_fd = None
+                return {"ok": False, "status": "another_runner_owns_runtime"}
+            original_state = dict(self.state)
+            try:
+                identity = self.adapters.verify(self.planner_url, self.worker_session)
+                if (identity.get("worker_session") != self.worker_session
+                        or not identity.get("planner_conversation_id")):
+                    raise RuntimeError("Resume destination identity did not match the configured pair")
+                planner = self.adapters.planner_latest(self.planner_url)
+                if (planner and planner.get("conversation_id")
+                        and planner["conversation_id"] != identity["planner_conversation_id"]):
+                    raise RuntimeError("Resume capture observed a different Planner conversation")
+                worker = self.adapters.worker_state(self.worker_session)
+                planner_busy = bool(planner and planner.get("role") == "assistant" and not planner.get("completed"))
+                worker_busy = bool(worker.get("busy"))
+                if planner_busy and worker_busy:
+                    self._event("resume", "Both sessions are active; starting-side selection and bounded capture are unsupported, so the pair remains paused", "warning")
+                    self._release_runtime_lock()
+                    return {"ok": False, "status": "awaiting_starting_side_selection",
+                            "error": "Both sessions are active. This engine cannot safely buffer both sides; pair remains paused."}
+                if planner_busy:
+                    turns = planner.get("all_turns") or []
+                    latest_id = planner.get("id")
+                    previous = next((turn.get("id") for turn in reversed(turns)
+                                     if turn.get("id") and turn.get("id") != latest_id), None)
+                    self.state["last_planner_id"] = previous
+                    self.state["expected_speaker"] = "planner"
+                    self.state["phase"] = "waiting_for_planner_completion"
+                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                elif worker_busy:
+                    self.state["expected_speaker"] = "worker"
+                    self.state["phase"] = "waiting_for_worker"
+                    self.state["planner_wait_deadline"] = None
+                else:
+                    self.state["phase"] = ("waiting_for_worker" if self.state.get("expected_speaker") == "worker"
+                                           else "waiting_for_planner")
+                    if self.state["expected_speaker"] == "planner":
+                        self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                self.stop_event.clear()
+                self.manual_stop_requested = False
+                self.pause_requested = False
+                self._record_operator_intent("running")
+                self.running = True
+                self._event("resume", "Operator resumed after session identity and activity checks")
+                self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
+                self.thread.start()
+                return {"ok": True, "status": "running"}
+            except Exception:
+                if not self.running:
+                    self.state = original_state
+                self._release_runtime_lock()
+                raise
 
     def emergency_stop(self):
         with self.lock:
@@ -1413,10 +1530,13 @@ class RelayRunner:
         issues.add(issue_id)
         journal["master_issue_ids"] = sorted(issues)
         self._write_pair_journal(journal)
+        approved_models = ", ".join(self.approved_worker_models) or "(none)"
         payload = ("TerminalBot Recovery Agent issue. Diagnose only within operator-approved authority. "
                    "Do not change engine source code, replace sessions, switch Worker models without an "
                    "operator-approved model list, or terminate shared OpenCode processes while another "
                    "pair may be active. Respond before undertaking Worker disconnection repair. "
+                   f"Approved Worker model list: {approved_models}. No model change is permitted unless "
+                   "the exact target model appears in that list. "
                    "Reply with RESOLVED or UNRESOLVED (or STOP_AUTOMATION only if explicitly warranted).\n\n"
                    + str(issue_text))
         self._record_master_chat("outgoing", payload, "sent")
@@ -1486,11 +1606,18 @@ class RelayRunner:
             try:
                 unresolved = self.state.get("unresolved") or (None if self.running and self.state.get("pending")
                                                               else self._unsafe_operation())
-                emergency_stopped = self.emergency_stopped or bool(self._read_pair_journal().get("emergency_stopped"))
+                journal = self._read_pair_journal()
+                emergency_stopped = self.emergency_stopped or bool(journal.get("emergency_stopped"))
+                last_stop_all = journal.get("last_stop_all")
+                operator_intent = (journal.get("operator_intent") or {}).get(
+                    "value", "running" if self.running else "stopped")
             except (OSError, ValueError, TypeError) as exc:
                 unresolved = {"reason": f"Pair journal unreadable; operator reconciliation required: {exc}"}
                 emergency_stopped = self.emergency_stopped
+                last_stop_all = None
+                operator_intent = "unknown"
             return {"status": "running" if self.running else "stopped",
+                    "operator_intent": operator_intent,
                     "expected_speaker": self.state.get("expected_speaker"),
                     "phase": "unresolved" if unresolved else self.state.get("phase"),
                     "planner_wait_deadline": self.state.get("planner_wait_deadline"),
@@ -1503,6 +1630,7 @@ class RelayRunner:
                     "master_worker_session": self.master_worker_session,
                     "master_approved_stop": self.master_approved_stop,
                     "emergency_stopped": emergency_stopped,
+                    "last_stop_all": last_stop_all,
                     "master_issues": list(self.master_issues),
                     "master_chat": list(self.master_chat),
                     "worker_wait_seconds": (time.time() - self.worker_wait_started_at
