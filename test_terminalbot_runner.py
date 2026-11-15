@@ -338,6 +338,41 @@ class RelayRunnerTests(unittest.TestCase):
         runner._planner_turn()
         self.assertEqual(adapters.sent_worker, [("ses_one", "exact Worker prompt only")])
 
+    def test_explicit_next_worker_prompt_section_is_forwarded_without_dom_block(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        adapters.planner = {
+            "id": "planner-labelled-prompt",
+            "text": (
+                "The review is complete.\n\n"
+                "### **Next Worker prompt**\n\n"
+                "**Relay Beacon — Pair Start Preflight Regression Fix**\n\n"
+                "Fix the owning-start admission regression and add tests.\n\n"
+                "### **Updated queue**\n\nDo not advance beyond this assignment."
+            ),
+            "writing_blocks": [], "role": "assistant", "completed": True,
+        }
+        runner._planner_turn()
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertIn("Pair Start Preflight Regression Fix", adapters.sent_worker[0][1])
+        self.assertIn("Fix the owning-start admission regression", adapters.sent_worker[0][1])
+        self.assertNotIn("Updated queue", adapters.sent_worker[0][1])
+
+    def test_prompt_detection_rechecks_same_completed_turn_for_delayed_widget(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        snapshots = [
+            {"id": "planner-delayed-widget", "text": "A prompt is being rendered.",
+             "writing_blocks": [], "role": "assistant", "completed": True},
+            {"id": "planner-delayed-widget", "text": "A prompt is being rendered.",
+             "writing_blocks": ["late rendered Worker prompt"],
+             "role": "assistant", "completed": True},
+        ]
+        adapters.planner_latest = lambda _url: snapshots.pop(0)
+        runner = self.make(adapters)
+        runner._planner_turn()
+        self.assertEqual(adapters.sent_worker, [("ses_one", "late rendered Worker prompt")])
+        self.assertEqual(adapters.sent_planner, [])
+
     def test_missing_prompt_requests_once_then_forwards_only_recovered_prompt(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         runner = self.make(adapters)

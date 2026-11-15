@@ -763,12 +763,26 @@ class RelayRunner:
         if msg["id"] == self.state.get("last_planner_id"):
             self._wait_for_planner("waiting_for_planner")
             return
+        prompts = self._planner_prompt_blocks(msg)
+        if not prompts:
+            # The completion signal and rendered writing-block widget can race.
+            # Re-read only the same completed turn; never treat a newer or
+            # still-generating turn as evidence that this one lacked a prompt.
+            for delay in (0.1, 0.25):
+                time.sleep(delay)
+                refreshed = self.adapters.planner_latest(self.planner_url)
+                if (not refreshed or refreshed.get("id") != msg["id"]
+                        or refreshed.get("role") != "assistant"
+                        or not refreshed.get("completed")):
+                    return
+                msg = refreshed
+                prompts = self._planner_prompt_blocks(msg)
+                if prompts:
+                    break
         # A complete structured writing block is the dispatch payload. Its
-        # presence is sufficient to deliver it; surrounding Planner prose
-        # about recommendations or authorization does not veto transport.
-        blocks = msg.get("writing_blocks")
-        prompts = [block.strip() for block in blocks if isinstance(block, str) and block.strip()] \
-            if isinstance(blocks, list) else []
+        # presence is sufficient to deliver it. If the DOM extractor missed
+        # the widget, a separately labelled "Next Worker prompt" section is
+        # also an explicit payload boundary; arbitrary prose is never promoted.
         if len(prompts) != 1:
             if self.state.get("prompt_recovery_exhausted"):
                 self.state["last_planner_id"] = msg["id"]
@@ -822,6 +836,33 @@ class RelayRunner:
         self._set_operation(operation, "delivering_to_worker")
         self._event("extract", "New completed Planner assistant message extracted")
         self._submit_and_confirm_worker(operation)
+
+    @staticmethod
+    def _planner_prompt_blocks(msg):
+        blocks = msg.get("writing_blocks")
+        prompts = [block.strip() for block in blocks
+                   if isinstance(block, str) and block.strip()] if isinstance(blocks, list) else []
+        if prompts:
+            return prompts
+        # Conservative text fallback: accept only a standalone, explicit
+        # Worker-prompt heading and capture its section, not surrounding prose.
+        text = msg.get("text") or ""
+        heading = re.compile(
+            r"(?im)^\s{0,3}(?:(#{1,6})\s*)?(?:\*\*)?"
+            r"(?:the\s+)?next\s+worker\s+prompt(?:\*\*)?\s*:?[ \t]*$")
+        match = heading.search(text)
+        if not match:
+            return []
+        level = len(match.group(1) or "")
+        body_start = match.end()
+        body_end = len(text)
+        if level:
+            next_heading = re.compile(r"(?m)^\s{0,3}(#{1," + str(level) + r"})\s+\S")
+            end_match = next_heading.search(text, body_start)
+            if end_match:
+                body_end = end_match.start()
+        body = text[body_start:body_end].strip()
+        return [body] if body else []
 
     def _wait_for_planner(self, phase):
         if self.state.get("prompt_recovery_exhausted"):
