@@ -251,11 +251,15 @@ class LiveAdapters:
             # Rendered ChatGPT user bubbles omit Markdown code fences and the
             # optional language marker attached to an opening fence.
             value = fenced_code_open.sub("\n", value).replace("```", "").replace("`", "").strip()
-            return rendered_link.sub(
+            value = rendered_link.sub(
                 lambda match: "[%s](%s)" % (match.group(1), match.group(2))
                 if match.group(2) == match.group(3) else match.group(0),
                 value,
             )
+            value = (value.replace("\\[", "[").replace("\\]", "]")
+                      .replace("\\(", "(").replace("\\)", ")")
+                      .replace("\\*", "*").replace("\\_", "_").replace("\\#", "#"))
+            return value
         candidates = [row for row in messages if row.get("id") and row["id"] not in baseline]
         expected = normalize(expected_text)
         matches = [row for row in candidates if normalize(row.get("text", "")) == expected]
