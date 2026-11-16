@@ -272,6 +272,21 @@ class LiveAdapters:
                 and re.sub(r"\s+", "", normalize(row.get("text", ""))) == expected_without_layout
             ]
             match_method = "unique_rendered_full_text"
+        # ChatGPT's DOM rendering can introduce transformations that defeat
+        # both exact and whitespace-stripped comparison.  Fall back to a
+        # watermark-substring check: the first non-empty line of the payload
+        # (a unique relay watermark) must appear verbatim in the rendered
+        # message, and the message must be substantial (at least half the
+        # expected length).
+        if not matches:
+            watermark = expected_text.strip().splitlines()[0] if expected_text.strip() else ""
+            if len(watermark) >= 20:
+                matches = [
+                    row for row in candidates
+                    if watermark in (row.get("text") or "")
+                    and len(row.get("text") or "") >= len(expected_text) // 2
+                ]
+                match_method = "watermark_substring"
         if len(matches) > 1:
             raise RuntimeError("Planner contains multiple post-baseline matching messages; delivery is ambiguous")
         if not matches:
