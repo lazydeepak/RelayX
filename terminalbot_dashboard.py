@@ -72,6 +72,18 @@ def _patch_extractor_source(text):
     return text.replace(prompt_anchor, prompt_field, 1)
 
 
+def _patch_cdp_port_source(text):
+    """Point the pinned extractor at TerminalBot's dedicated CDP port (9223).
+
+    TerminalBot always uses its own dedicated automation browser; Agent's
+    automation Chrome occupies 9222, so the two must never share a port.
+    """
+    patched = text.replace("9222", "9223")
+    if patched == text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported CDP port format")
+    return patched
+
+
 def _prepare_runtime(runtime):
     runtime = Path(runtime)
     runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -90,6 +102,7 @@ def _prepare_runtime(runtime):
             text = source.read().decode("utf8")
             if target.name == "extract_chatgpt.js":
                 text = _patch_extractor_source(text)
+                text = _patch_cdp_port_source(text)
             target.write_text(text, encoding="utf8")
     shutil.copy2(ROOT / "send_chatgpt.js", adapter_dir / "send_chatgpt.js")
     shutil.copy2(ROOT / "chatgpt_composer.mjs", adapter_dir / "chatgpt_composer.mjs")

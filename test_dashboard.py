@@ -112,6 +112,23 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("data-markdown-copy-text", patched)
         self.assertIn("writing_blocks: await page.evaluate", patched)
 
+    def test_terminalbot_targets_its_own_cdp_port_9223(self):
+        from terminalbot_dashboard import ROOT, _patch_cdp_port_source
+        with tarfile.open(ARCHIVE, "r:gz") as archive:
+            member = archive.extractfile("relay-beacon-cli/extract_chatgpt.js")
+            source = member.read().decode("utf8")
+        patched = _patch_cdp_port_source(source)
+        self.assertNotIn("9222", patched)
+        self.assertIn("127.0.0.1:9223", patched)
+        self.assertIn("--remote-debugging-port=9223", patched)
+        self.assertIn("9223", (ROOT / "send_chatgpt.js").read_text())
+        self.assertNotIn("9222", (ROOT / "send_chatgpt.js").read_text())
+
+    def test_patch_cdp_port_source_rejects_unrecognized_extractor(self):
+        from terminalbot_dashboard import _patch_cdp_port_source
+        with self.assertRaises(RuntimeError):
+            _patch_cdp_port_source("no port markers present")
+
     def test_planner_reopen_command_reaches_reopen_branch(self):
         from terminalbot_dashboard import ROOT
         source = (ROOT / "send_chatgpt.js").read_text()

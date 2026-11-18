@@ -17,10 +17,12 @@ try {
   const expectedId = conversationIdFromUrl(url);
   if (!expectedId) throw new Error('Planner URL must identify a conversation');
   const profile = path.resolve(process.env.BOT_CHROME_PROFILE || path.join(os.homedir(), '.agent-relay/chrome-profile'));
-  browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+  // TerminalBot uses its own dedicated automation browser on CDP port 9223.
+  const cdpPort = 9223;
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
   const cdp = await browser.newBrowserCDPSession();
   const commandLine = await cdp.send('Browser.getBrowserCommandLine');
-  if (!browserOwnershipMatches(commandLine.arguments, profile, 9222)) throw new Error('CDP browser ownership could not be verified');
+  if (!browserOwnershipMatches(commandLine.arguments, profile, cdpPort)) throw new Error('CDP browser ownership could not be verified');
   const context = browser.contexts()[0];
   let page = context.pages().find((item) => conversationIdFromUrl(item.url()) === expectedId);
   if (!page) {
