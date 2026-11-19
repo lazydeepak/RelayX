@@ -438,6 +438,14 @@ class App:
                 if not result.get("ok"):
                     raise ValueError(result.get("error") or "Connection verification failed")
                 return result
+            if action == "refresh_planner":
+                self.adapters.refresh_planner(self.settings["planner_url"])
+                self.relay._event("verify", "Planner tab refreshed by operator")
+                return {"ok": True, "planner_refreshed": True}
+            if action == "open_planner":
+                result = self.adapters.open_planner(self.settings["planner_url"])
+                self.relay._event("open", "Planner tab opened by operator")
+                return {"ok": True, **result}
             if action == "refresh":
                 relay_status = self.relay.status()
                 if relay_status["status"] != "stopped":
@@ -560,7 +568,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/pairs/save": result = self.app().save_pair(data)
             elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh", "/api/approve_stop", "/api/emergency_stop", "/api/emergency_stop_all", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/emergency_stop", "/api/emergency_stop_all", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

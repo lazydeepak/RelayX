@@ -10,8 +10,8 @@ let browser;
 let submissionAttempted = false;
 
 try {
-  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit'].includes(operation) || !url) {
-    throw new Error('Expected verify|verify-refresh|readiness|submit and a Planner conversation URL');
+  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open'].includes(operation) || !url) {
+    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open and a Planner conversation URL');
   }
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
@@ -25,9 +25,11 @@ try {
   if (!browserOwnershipMatches(commandLine.arguments, profile, cdpPort)) throw new Error('CDP browser ownership could not be verified');
   const context = browser.contexts()[0];
   let page = context.pages().find((item) => conversationIdFromUrl(item.url()) === expectedId);
+  let openedTab = false;
   if (!page) {
     page = await context.newPage();
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    openedTab = true;
   }
   if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity mismatch');
 
@@ -47,6 +49,11 @@ try {
     await expandCollapsedPlannerUserMessages(page);
     const messages = await readUserMessages(page);
     out({ ok: true, conversation_id: expectedId, messages });
+  } else if (operation === 'open') {
+    // Operator shortcut: make sure the owned tab exists, is the front-most tab
+    // of the dedicated automation browser, and points at the Planner URL.
+    await page.bringToFront();
+    out({ ok: true, conversation_id: expectedId, opened: openedTab, url: page.url() });
   } else if (operation === 'readiness') {
     out({ ok: true, conversation_id: expectedId,
       ...await plannerReadiness(page, expectedId, { allowDraft: Boolean(text), expectedText: text }) });

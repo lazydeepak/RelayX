@@ -205,6 +205,20 @@ class LiveAdapters:
         """Refresh the Planner page, then take a read-only receipt snapshot."""
         return self._planner_snapshot(url, "verify-refresh", False)
 
+    def open_planner(self, url):
+        """Open (claim or create) the owned Planner tab in the dedicated browser
+        and bring it to the front. Read-only apart from bringToFront/goto."""
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "open", url],
+                             capture_output=True, text=True, timeout=60, env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or payload.get("ok") is not True:
+            raise RuntimeError(payload.get("reason") or payload.get("error") or "Planner tab could not be opened")
+        from urllib.parse import urlparse
+        expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
+        if payload.get("conversation_id") != expected_id:
+            raise RuntimeError("Opened Planner tab belongs to a different conversation")
+        return payload
+
     def reopen_planner(self, url):
         """Close and reopen the owned Planner tab, then take a read-only snapshot."""
         return self._planner_snapshot(url, "verify-reopen", False)
