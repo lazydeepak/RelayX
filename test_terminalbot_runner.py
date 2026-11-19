@@ -55,7 +55,7 @@ class RelayRunnerTests(unittest.TestCase):
         runner.state["phase"] = "planner_timeout"
         runner._trigger_planner_recovery()
         self.assertEqual(len(adapters.sent_planner), 1)
-        self.assertIn("prepare the next Worker job", adapters.sent_planner[0][1])
+        self.assertIn("You can resend the prompt if the report is not received", adapters.sent_planner[0][1])
         self.assertEqual(master_calls, [])
 
     def test_worker_busy_timeout_asks_master_to_inspect_without_discarding_work(self):
@@ -180,6 +180,56 @@ class RelayRunnerTests(unittest.TestCase):
         runner._delegate_to_master("new stop decision")  # Explicit, bound response.
         self.assertFalse(runner.stop_event.is_set())
         self.assertTrue(runner.approve_stop()["ok"])
+
+    def test_recovery_call_is_visible_to_operator_when_no_recovery_agent_is_configured(self):
+        runner = self.make(FakeAdapters())
+        self.assertIsNone(runner._delegate_to_master("Worker session unavailable", source="worker-unavailable"))
+        requests = runner.status()["recovery_requests"]
+        self.assertEqual(len(requests), 1)
+        request = requests[0]
+        self.assertEqual(request["status"], "open")
+        self.assertEqual(request["assignee"], "operator")
+        self.assertEqual(request["agent_status"], "not-configured")
+        self.assertIn("Worker session unavailable", request["issue"])
+        reloaded = self.make(FakeAdapters())
+        self.assertEqual(len(reloaded.status()["recovery_requests"]), 1)
+        reloaded.dismiss_recovery(request["id"])
+        closed = reloaded.status()["recovery_requests"][0]
+        self.assertEqual(closed["status"], "closed")
+        self.assertEqual(closed["decision"], "OPERATOR_HANDLED")
+        self.assertEqual(closed["actor"], "operator")
+        with self.assertRaises(ValueError):
+            reloaded.dismiss_recovery("missing-request")
+
+    def test_unresolved_recovery_agent_decision_leaves_call_open_for_operator(self):
+        def master(command, **kwargs):
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"type": "text", "sessionID": "ses_master",
+                "part": {"type": "text", "text": "UNRESOLVED"}}), stderr="")
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", FakeAdapters(),
+                             master_worker_session="ses_master", master_runner=master)
+        runner._delegate_to_master("Planner unavailable", source="planner-recovery")
+        request = runner.status()["recovery_requests"][0]
+        self.assertEqual(request["status"], "open")
+        self.assertEqual(request["assignee"], "operator")
+        self.assertEqual(request["decision"], "UNRESOLVED")
+        runner.master_runner = lambda *a, **k: SimpleNamespace(
+            returncode=0, stdout=json.dumps({"type": "text", "sessionID": "ses_master",
+                                             "part": {"type": "text", "text": "RESOLVED"}}), stderr="")
+        runner._delegate_to_master("Planner unavailable again", source="planner-recovery")
+        closed = [r for r in runner.status()["recovery_requests"] if r["status"] == "closed"]
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(closed[0]["decision"], "RESOLVED")
+
+    def test_self_healed_worker_stall_closes_the_operator_call(self):
+        runner = self.make(FakeAdapters())
+        runner._record_recovery_request("Worker stall", source="worker-stall", dedup_key="worker-stall:ses_one")
+        request_id = runner.status()["recovery_requests"][0]["id"]
+        self.assertEqual(runner.status()["recovery_requests"][0]["status"], "open")
+        self.assertEqual(runner._close_recovery_source("worker-stall"), [request_id])
+        closed = runner.status()["recovery_requests"][0]
+        self.assertEqual(closed["status"], "closed")
+        self.assertEqual(closed["decision"], "SELF_HEALED")
+        self.assertEqual(closed["actor"], "engine")
 
     def test_graceful_pause_drains_worker_report_before_next_dispatch(self):
         adapters = FakeAdapters(); adapters.worker_busy = True
@@ -711,17 +761,108 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         self.assertEqual(adapters.sent_planner, [])
 
-    def test_planner_wait_timeout_reports_and_requests_recovery_without_stopping(self):
+    def test_idle_start_waits_indefinitely_without_nagging_planner(self):
         adapters = FakeAdapters()
         adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
                              adapters, interval=.005, planner_wait_timeout=.05)
         runner.start()
-        self.assertTrue(self.wait_for(lambda: any(row["kind"] == "timeout"
-                                                  for row in runner.state["activity"]), timeout=1))
-        self.assertTrue(runner.running)
+        time.sleep(.2)   # many planner_wait_timeout windows would elapse
+        timeouts = [row for row in runner.state["activity"] if row["kind"] == "timeout"]
+        self.assertEqual(timeouts, [])
+        self.assertEqual(adapters.sent_planner, [])   # no unsolicited nudge
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
         self.assertIsNone(runner.state["unresolved"])
         runner.stop()
+
+    def test_start_kickoff_asks_planner_once_and_preserves_watermark(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = RelayRunner(self.tmp.name,
+                             "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/conv",
+                             "ses_one", adapters, interval=.01, watermark=False)
+        runner.start(kickoff=True)
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+        sent = adapters.sent_planner[0][1]
+        self.assertIn("Let's start working for bot", sent)
+        self.assertIn("prompt please", sent)
+        self.assertTrue(self.wait_for(lambda: runner.state["pending"] is None, timeout=5))
+        self.assertEqual(runner.state["last_planner_id"], "planner-old")
+        self.assertEqual(adapters.sent_worker, [])
+        runner.stop()
+
+    def test_engine_start_default_sends_no_kickoff(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        time.sleep(.1)
+        self.assertEqual(adapters.sent_planner, [])
+        runner.stop()
+
+    def test_start_heals_via_preflight_and_logs_actions(self):
+        adapters = FakeAdapters()
+        calls = []
+
+        def preflight(url, session):
+            calls.append((url, session))
+            return ["Dedicated browser (127.0.0.1:9223) was not running; launched via launchd",
+                    "Planner tab open; conversation identity and authentication verified"]
+
+        adapters.preflight = preflight
+        runner = self.make(adapters)
+        runner.start(heal=True)
+        try:
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(runner.running)
+            kinds = [row["kind"] for row in runner.state["activity"]]
+            self.assertIn("preflight", kinds)
+        finally:
+            runner.stop()
+
+    def test_preflight_failure_aborts_start_cleanly(self):
+        adapters = FakeAdapters()
+
+        def preflight(url, session):
+            raise RuntimeError("Dedicated browser could not be launched via launchd: boot failed")
+
+        adapters.preflight = preflight
+        runner = self.make(adapters)
+        with self.assertRaisesRegex(RuntimeError, "could not be launched"):
+            runner.start(heal=True, kickoff=True)
+        self.assertFalse(runner.running)
+        self.assertIsNone(runner._lock_fd)
+        self.assertIsNone(runner.thread)
+        self.assertEqual(adapters.sent_worker, [])
+        self.assertEqual(adapters.sent_planner, [])
+
+    def test_default_start_does_not_heal(self):
+        adapters = FakeAdapters()
+        adapters.preflight = lambda *_a: (_ for _ in ()).throw(
+            AssertionError("preflight must not run without heal=True"))
+        runner = self.make(adapters)
+        runner.start()   # engine default: auto-resume path stays silent
+        self.assertTrue(runner.running)
+        runner.stop()
+
+    def test_delivery_fence_wins_over_heal(self):
+        adapters = FakeAdapters(); adapters.ambiguous_worker = True
+        adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}
+        runner = self.make(adapters); runner.start()
+        adapters.planner = {"id": "planner-uncertain", "text": "hello",
+                            "role": "assistant", "completed": True}
+        self.assertTrue(self.wait_for(lambda: runner.status()["unresolved"] is not None))
+        runner.stop()
+        called = []
+        adapters.preflight = lambda *_a: called.append(_a) or []
+        restarted = self.make(adapters)
+        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
+            restarted.start(heal=True)
+        self.assertEqual(called, [])
+
+    def test_project_name_from_url(self):
+        self.assertEqual(RelayRunner._project_name_from_url(
+            "https://chatgpt.com/g/g-p-0123456789abcdef-my-project/c/conv"), "my project")
+        self.assertEqual(RelayRunner._project_name_from_url("https://chatgpt.com/c/conv"),
+                         "this project")
 
     def test_worker_delivery_has_no_arbitrary_execution_timeout(self):
         calls = []
@@ -924,6 +1065,68 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIsNone(adapter.verify_delivery("https://chatgpt.com/c/planner", require_complete=False)[0]["id"])
         with self.assertRaisesRegex(RuntimeError, "incomplete message identities"):
             adapter.verify_delivery("https://chatgpt.com/c/planner", require_complete=True)
+
+    def test_preflight_launches_browser_then_verifies_planner_and_worker(self):
+        commands = []
+
+        def fake_process(command, **kwargs):
+            commands.append(command)
+            joined = " ".join(str(part) for part in command)
+            if "session.get" in joined:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"data": {"id": "ses_x"}}), stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter.cdp_port_reachable = lambda: False
+        adapter.launch_dedicated_browser = lambda *_a, **_k: commands.append(["<launch-dedicated-browser>"])
+        opened = []
+        adapter.open_planner = lambda url: opened.append(url) or {"opened": True}
+        actions = adapter.preflight("https://chatgpt.com/c/planner", "ses_x")
+        self.assertEqual(opened, ["https://chatgpt.com/c/planner"])
+        self.assertIn(["<launch-dedicated-browser>"], commands)
+        self.assertTrue(any("Dedicated browser" in a for a in actions))
+        self.assertTrue(any("Planner tab" in a for a in actions))
+
+    def test_launch_dedicated_browser_uses_launchd(self):
+        commands = []
+
+        def fake_process(command, **kwargs):
+            commands.append(command)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter.cdp_port_reachable = lambda: True
+        adapter.launch_dedicated_browser(wait_timeout=1.0)
+        self.assertEqual(commands[0][0], "launchctl")
+
+    def test_launch_dedicated_browser_raises_when_port_never_comes_up(self):
+        adapter = LiveAdapters(self.tmp.name,
+                               runner=lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="", stderr=""))
+        adapter.cdp_port_reachable = lambda: False
+        with self.assertRaisesRegex(RuntimeError, "never came up"):
+            adapter.launch_dedicated_browser(wait_timeout=0.05)
+
+    def test_preflight_launches_opencode_app_when_worker_unreachable(self):
+        session_calls = {"count": 0}
+        commands = []
+
+        def fake_process(command, **kwargs):
+            commands.append(command)
+            joined = " ".join(str(part) for part in command)
+            if "session.get" in joined:
+                session_calls["count"] += 1
+                if session_calls["count"] == 1:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="connection refused")
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"data": {"id": "ses_x"}}), stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter.cdp_port_reachable = lambda: True
+        adapter.open_planner = lambda url: {"opened": True}
+        actions = adapter.preflight("https://chatgpt.com/c/planner", "ses_x")
+        joined = [" ".join(str(part) for part in command) for command in commands]
+        self.assertTrue(any(command.startswith("open -a OpenCode") for command in joined))
+        self.assertTrue(any("OpenCode.app" in action for action in actions))
 
     def test_production_planner_adapter_preserves_completion_and_conversation_identity(self):
         outputs = [

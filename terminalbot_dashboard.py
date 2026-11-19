@@ -318,6 +318,7 @@ class App:
                 "last_stop_all": relay.get("last_stop_all"),
                 "master_issues": relay.get("master_issues", []),
                 "master_chat": relay.get("master_chat", []),
+                "recovery_requests": relay.get("recovery_requests", []),
                 "extraction": extraction,
                 "delivery": (unresolved.get("stage") or "Delivery unresolved — held") if unresolved else
                     (pending["stage"] if pending else ("Worker prompt not available" if phase == "worker_prompt_unavailable" else
@@ -436,20 +437,6 @@ class App:
             return {"ok": True, "settings": self.settings}
 
 
-    def _archive_uncertain_evidence(self):
-        archive_dir = self.runtime / "evidence-archive"
-        archive_dir.mkdir(exist_ok=True, mode=0o700)
-        timestamp = time.strftime("%Y%m%d-%H%M%S")
-        moved = []
-        names = ["dispatched_hashes.json", "unresolved_state.json", self.relay._pair_journal_path().name]
-        for name in names:
-            src = self.runtime / name
-            if src.exists():
-                dst = archive_dir / f"{timestamp}-{name}"
-                shutil.move(str(src), str(dst))
-                moved.append(name)
-        return moved
-
     def verify(self, data=None):
         try:
             self._ensure_unlocked(check_busy=False)
@@ -485,32 +472,8 @@ class App:
                 message = ("Planner tab opened in TerminalBot's browser and brought to the front" if result.get("opened")
                            else "Planner tab was already open in TerminalBot's browser; brought to the front")
                 return {"ok": True, **result, "message": message}
-            if action == "refresh":
-                relay_status = self.relay.status()
-                if relay_status["status"] != "stopped":
-                    raise RuntimeError("Stop automation before resetting to a fresh start state")
-                unsafe = self.relay._unsafe_operation() or relay_status.get("pending") or relay_status.get("unresolved")
-                discard = bool((data or {}).get("discard_uncertain"))
-                if unsafe and not discard:
-                    raise RuntimeError("Uncertain delivery must be reconciled before Reset; evidence was retained")
-                archived = self._archive_uncertain_evidence() if unsafe else []
-                cleared = bool(unsafe)
-                self.relay.state = _empty_state(self.settings["planner_url"], self.settings["worker_session"])
-                self.relay.master_issues = []
-                self.relay.dispatched_planner_payloads = set()
-                self.last_error = None
-                try:
-                    self.adapters.refresh_planner(self.settings["planner_url"])
-                except Exception as exc:
-                    self.last_error = str(exc)
-                    self.relay._event("refresh", f"Session state cleared; Planner refresh failed: {exc}", "error")
-                    raise
-                self.relay._event("refresh", "Planner page reset; pending and unresolved session state cleared")
-                return {"ok": True, "status": "stopped", "planner_refreshed": True,
-                        "session_state_cleared": True, "previous_hold_cleared": cleared,
-                        "evidence_archived": archived}
             if action == "start":
-                self.relay.start()
+                self.relay.start(kickoff=True, heal=True)
                 self.last_error = None
                 return {"ok": True, "status": "running", "warning": "Live ChatGPT/OpenCode messaging is enabled"}
             if action == "stop":
@@ -546,6 +509,10 @@ class App:
             if action == "approve_stop":
                 result = self.relay.approve_stop()
                 return result
+            if action == "recovery_dismiss":
+                data = data or {}
+                result = self.relay.dismiss_recovery(data.get("id"), data.get("note"))
+                return {**result, "message": "Recovery request marked handled; delivery state was not changed"}
             raise ValueError("Unsupported operation")
         except Exception as exc:
             self.last_error = str(exc)
@@ -609,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/pairs/save": result = self.app().save_pair(data)
             elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/emergency_stop", "/api/emergency_stop_all", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/emergency_stop_all", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

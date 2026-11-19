@@ -350,7 +350,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(status["extraction"], "Worker response extracted")
         self.assertEqual(status["delivery"], "submitting")
 
-    def test_dashboard_start_and_refresh_cannot_discard_uncertain_journal(self):
+    def test_dashboard_start_cannot_discard_uncertain_journal_and_reset_is_gone(self):
         app = self.app()
         operation = app.relay._new_operation("planner_to_worker", "planner-ui32", "UI-32")
         operation["destination_baseline_ids"] = []
@@ -358,11 +358,34 @@ class DashboardTests(unittest.TestCase):
         app.relay._record_attempt(operation)
         journal = app.relay._pair_journal_path()
         original = journal.read_bytes()
-        for action in ("start", "refresh"):
-            with self.subTest(action=action), self.assertRaisesRegex(RuntimeError, "reconcil"):
-                app.mutate(action)
-            self.assertEqual(journal.read_bytes(), original)
-            self.assertEqual(self.adapters.sent_worker, [])
+        with self.assertRaisesRegex(RuntimeError, "reconcil"):
+            app.mutate("start")
+        self.assertEqual(journal.read_bytes(), original)
+        self.assertEqual(self.adapters.sent_worker, [])
+        # Reset was removed: TerminalBot only waits, it has no hold to clear.
+        with self.assertRaisesRegex(ValueError, "Unsupported operation"):
+            app.mutate("refresh")
+
+    def test_recovery_call_is_rendered_in_status_and_operator_can_mark_it_handled(self):
+        app = self.app()
+        app.save({"master_worker_session": ""})
+        self.assertIsNone(app.relay._delegate_to_master("Worker session unavailable", source="worker-unavailable"))
+        status = app.status()
+        self.assertEqual(len(status["recovery_requests"]), 1)
+        request = status["recovery_requests"][0]
+        self.assertEqual(request["status"], "open")
+        self.assertEqual(request["assignee"], "operator")
+        self.assertEqual(request["agent_status"], "not-configured")
+        result = app.mutate("recovery_dismiss", {"id": request["id"]})
+        self.assertTrue(result["ok"])
+        closed = app.status()["recovery_requests"][0]
+        self.assertEqual(closed["status"], "closed")
+        self.assertEqual(closed["decision"], "OPERATOR_HANDLED")
+        # Acknowledgement only: the relay is still stopped and nothing was dispatched.
+        self.assertEqual(app.status()["status"], "stopped")
+        self.assertEqual(self.adapters.sent_worker, [])
+        with self.assertRaisesRegex(ValueError, "Unknown recovery request"):
+            app.mutate("recovery_dismiss", {"id": "missing"})
 
     def test_stop_all_is_one_time_stop_for_single_pair_and_disables_auto_resume(self):
         app = self.app()
@@ -443,7 +466,9 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(json.loads(urlopen(request).read())["ok"])
             self.adapters.planner = {"id": "planner-1", "text": "hello", "role": "assistant", "completed": True}
             deadline = time.time() + 3
-            while time.time() < deadline and not self.adapters.sent_planner: time.sleep(.01)
+            while time.time() < deadline and not any(
+                    x["kind"] == "delivery" and "Planner → Worker" in x["message"]
+                    for x in app.relay.state["activity"]): time.sleep(.01)
             state = json.loads(urlopen(base + "/api/status").read())
             self.assertEqual(state["status"], "running")
             self.assertTrue(any(x["kind"] == "delivery" and "Planner → Worker" in x["message"] for x in state["timeline"]))

@@ -39,12 +39,14 @@
 .expected-tag{display:block;margin-top:4px;color:var(--amber);font-size:9px;letter-spacing:.08em;text-transform:uppercase}.expected-tag[hidden]{display:none}
 @media(max-width:740px){.layout{grid-template-columns:repeat(2,minmax(0,1fr))}.live,.legacy,.full,.wide{grid-column:1/-1}.live-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pair-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.timeline li{grid-template-columns:repeat(2,minmax(0,1fr))}.timeline-head{display:none}.timeline-cell-label{position:static!important;display:block;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip:auto;white-space:normal;color:var(--muted);font-size:10px;text-transform:uppercase;border:0}}
 @media(max-width:480px){main{padding:16px 12px}.layout{grid-template-columns:minmax(0,1fr)}.top{align-items:stretch;flex-direction:column;gap:14px}.actions{width:100%;gap:8px}.actions button{flex:1;padding:10px 8px}.live-grid,.pair-grid,.form{grid-template-columns:minmax(0,1fr)}.track{grid-template-columns:minmax(0,1fr);justify-items:stretch;gap:6px;padding:10px}.node{text-align:center;padding:8px 6px;font-size:12px}.track-segment{flex-direction:row;justify-content:center;align-items:center;gap:8px}.track-segment .arrow{transform:rotate(90deg)}.track-badge{max-width:100%;overflow-wrap:anywhere;white-space:pre-line}.timeline li{grid-template-columns:minmax(0,1fr)}.timeline-head{display:none}.form-actions{flex-wrap:wrap}.pair-note{margin-left:0}}
+.recovery-list{display:grid;gap:10px}.recovery-item{border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:8px;padding:10px 12px;background:#0b1622}.recovery-item.closed{border-left-color:#2a3a4c;opacity:.72}.recovery-item-head{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;font-size:12px;color:var(--muted)}.recovery-issue{white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0;font-size:13px}.recovery-item .form-actions{margin-top:6px}
 .track-badge.unresolved{color:var(--red);font-weight:700}.track-note.unresolved{border-left-color:var(--red);color:#ffd5d5}.node.unresolved-target{border-color:var(--red);color:var(--red)}.track-badge.queued{color:var(--amber);font-weight:700}.track-note.queued{border-left-color:var(--amber)}.node.queued-target{border-color:var(--amber);color:var(--amber)}.card,button,input,select,.pair-id-value{border-radius:8px}button{transition:border-color .15s,color .15s,background .15s}button:focus-visible,input:focus-visible,select:focus-visible{box-shadow:0 0 0 3px #67d8e533}main{max-width:1180px}body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}.timeline-scroll:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
 </style></head><body><main>
-<header class="top"><div><div class="eyebrow">TerminalBot · independent conversation relay</div><h1>Planner ↔ Worker</h1><div class="clock" id="clock">Local time</div></div><div class="actions"><button id="refresh_run" type="button" title="Reset is separate from Stop; uncertain delivery remains fenced">Reset</button><button id="start">Start</button><button id="stop" disabled>Pause</button><button id="resume" disabled>Resume</button><button id="emergency_stop" type="button">Stop</button><button id="emergency_stop_all" type="button" title="One-time Stop All; this single-pair engine targets the selected pair">Stop All</button></div></header>
+<header class="top"><div><div class="eyebrow">TerminalBot · independent conversation relay</div><h1>Planner ↔ Worker</h1><div class="clock" id="clock">Local time</div></div><div class="actions"><button id="start">Start</button><button id="stop" disabled>Pause</button><button id="resume" disabled>Resume</button><button id="emergency_stop" type="button">Stop</button><button id="emergency_stop_all" type="button" title="One-time Stop All; this single-pair engine targets the selected pair">Stop All</button></div></header>
 <section class="layout">
 <article class="card full"><div class="label">Connections · one active pair</div><section class="pair-preview" aria-label="Pair profiles"><div class="pair-head"><div class="pair-title">Pair profiles</div></div><div class="sub">Saved locally · selected pair is used by Verify and Start.</div><div class="pair-grid"><label>Select pair<select id="profile_select" aria-label="Select pair"></select></label><label>Pair name<input id="profile_name" autocomplete="off" spellcheck="false"><span class="pair-errors" id="name_error" aria-live="polite"></span></label><label>Pair ID<span class="pair-id-value" role="textbox" aria-readonly="true" aria-label="Pair ID"><span class="pair-id-placeholder" id="profile_id">Waiting for status…</span><span class="readonly-tag" aria-hidden="true">READ-ONLY</span></span></label><label>Planner URL<input id="profile_planner" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"><span class="pair-errors" id="planner_error" aria-live="polite"></span></label><label>Worker session ID<input id="profile_worker" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="pair-errors" id="worker_error" aria-live="polite"></span></label><div class="toggle-field"><span class="toggle-label" id="auto_resume_label">Auto-resume after restart</span><button class="toggle" id="auto_resume_toggle" type="button" role="switch" aria-checked="false" aria-labelledby="auto_resume_label" aria-describedby="auto_resume_hint"><span class="toggle-knob" aria-hidden="true"></span><span class="toggle-state" aria-hidden="true">Off</span></button><span class="toggle-hint" id="auto_resume_hint">Applies to the selected pair only · resumes it on the next restart (clean journal) · Stop/Pause resets it</span></div></div><div class="pair-actions"><button class="future" id="add_pair" type="button">Add Pair</button><button class="future" id="save_pair" type="button">Save Pair</button><button id="cancel_pair" type="button" hidden>Cancel draft</button><button id="discard_pair" type="button" hidden>Discard edits</button><span class="pair-note" id="pair_note">Saved locally · selected pair is used by Verify and Start.</span></div></section><div class="runtime-heading">Current runtime connection · used by Save Connections, Verify, and automation</div><div class="form"><label>Planner URL<input id="planner_url" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"></label><label>Worker session ID<input id="worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div><div class="form-actions"><button id="save">Save Connections</button><button id="verify">Verify Connections</button></div><div class="sub" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Start continues an active turn from either side; when both are idle, Planner goes first.</div></article>
 <section class="card live" aria-labelledby="live-title"><div class="live-head"><h2 id="live-title">Live Run</h2><span class="label">Observed status</span></div><div class="track" role="group" aria-label="Planner to Worker to Planner handoff track"><span class="node" id="planner_node">Planner<span class="expected-tag" id="planner_expected" hidden>Expected</span></span><div class="track-segment"><span class="arrow" id="arrow_out" aria-hidden="true">→</span><span class="track-badge" id="out_badge">Idle</span></div><span class="node" id="worker_node">Worker<span class="expected-tag" id="worker_expected" hidden>Expected</span></span><div class="track-segment"><span class="arrow" id="arrow_back" aria-hidden="true">→</span><span class="track-badge" id="back_badge">Idle</span></div><span class="node" id="planner_return">Planner</span></div><div class="track-note" id="handoff_note" role="status">Transport idle; no confirmed handoff observed.</div><div class="live-grid"><article class="live-state"><div class="label">Planner</div><div class="value" id="planner_state">Unknown</div><div class="sub" id="planner_detail">Planner state is not exposed.</div><div class="estimate" id="planner_estimate">UI-observed estimate: —</div><div class="estimate" id="planner_context">Context usage: not reported by provider</div><div class="planner-links"><button id="refresh_planner_tab" type="button">Refresh planner tab</button><button id="open_planner_tab" type="button">Open planner tab</button></div><div class="planner-action-result" id="planner_action_result" role="status" aria-live="polite"></div></article><article class="live-state"><div class="label">Worker</div><div class="value" id="worker_state">Unknown</div><div class="sub" id="worker_detail">Worker readiness is not exposed.</div><div class="estimate" id="worker_estimate">UI-observed estimate: —</div><div class="estimate" id="worker_context">Context usage: not reported by provider</div></article><article class="live-state"><div class="label">Extraction</div><div class="value" id="extract_state">Idle</div><div class="estimate" id="extract_estimate">UI-observed estimate: —</div></article><article class="live-state"><div class="label">Transport</div><div class="value" id="transport_state">Idle</div><div class="estimate" id="transport_estimate">UI-observed estimate: —</div></article></div><div class="sub" id="planner_countdown"></div></section>
+<section class="card full" aria-labelledby="recovery_title"><div class="live-head"><h2 id="recovery_title">Needs attention</h2><span class="label" id="recovery_count">No open calls</span></div><div class="sub">Situations the engine escalated. The Recovery Agent and you receive the same call; you can act on it here or mark it handled.</div><div id="recovery_list" class="recovery-list" role="log" aria-live="polite"><div class="sub">No recovery calls.</div></div><div class="planner-links"><button id="recovery_open_planner" type="button">Open planner tab</button><button id="recovery_refresh_planner" type="button">Refresh planner tab</button><button id="recovery_verify" type="button">Verify connections</button></div><div class="planner-action-result" id="recovery_result" role="status" aria-live="polite"></div></section>
 <details class="legacy"><summary>Legacy status cards</summary><div class="layout"><article class="card"><div class="label">Automation</div><div class="value state" id="status">Stopped</div><div class="sub" id="health">Automation does not start automatically.</div><div class="sub" id="runtime">Elapsed: —</div></article>
  <article class="card"><div class="label">Relay phase</div><div class="value" id="turn">Planner</div><div class="sub" id="turnsub">Waiting for a fresh completed assistant message.</div></article>
 <article class="card"><div class="label">Extraction</div><div class="value" id="extraction">Idle</div><div class="sub" id="lastplanner">No message consumed yet.</div></article>
@@ -118,9 +120,7 @@ function phaseLabel(phase) {
     planner_readiness_error: 'Planner readiness check failed · report not sent',
     processing_planner: 'Planner · processing message',
     planner_timeout: 'Planner · response window expired',
-    planner_hold: 'Planner · HOLD / no authorized jobs',
     planner_awaiting_authorization: 'Planner · awaiting authorization',
-    planner_scoped_hold: 'Planner · scoped hold; awaiting next decision',
     planner_recovery_wait: 'Planner · local recovery waiting',
     worker_prompt_unavailable: 'Worker prompt not available · relay paused',
     unresolved: 'Delivery unresolved · durable fence; reconciliation required',
@@ -128,6 +128,51 @@ function phaseLabel(phase) {
     stopped: 'Stopped',
   };
   return labels[phase] || phase;
+}
+
+function recoveryAge(seconds) {
+  const value = Math.max(0, Number(seconds) || 0);
+  if (value < 90) return `${Math.round(value)}s ago`;
+  if (value < 5400) return `${Math.round(value / 60)}m ago`;
+  return `${Math.round(value / 3600)}h ago`;
+}
+
+function renderRecovery(data) {
+  const requests = data.recovery_requests || [];
+  const open = requests.filter((request) => request.status === 'open');
+  $('recovery_count').textContent = open.length ? `${open.length} open` : 'No open calls';
+  $('recovery_list').replaceChildren(...(requests.length ? requests.map((request) => {
+    const item = document.createElement('article');
+    item.className = 'recovery-item' + (request.status === 'open' ? '' : ' closed');
+    const head = document.createElement('div');
+    head.className = 'recovery-item-head';
+    const who = request.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged';
+    head.textContent = `${request.status === 'open' ? 'Open' : 'Closed'} · ${who} · ${request.phase || 'unknown phase'} · ${recoveryAge(Date.now() / 1000 - (request.time || 0))}`;
+    const issue = document.createElement('div');
+    issue.className = 'recovery-issue';
+    issue.textContent = request.issue || '';
+    const meta = document.createElement('div');
+    meta.className = 'sub';
+    const agent = request.recovery_agent
+      ? `Recovery Agent ${request.recovery_agent}`
+      : 'Recovery Agent not configured — handle manually';
+    const decision = request.decision ? ` · decision: ${request.decision}` : '';
+    const operation = request.operation_id ? ` · operation ${request.operation_id}` : '';
+    const note = request.note ? ` · ${request.note}` : '';
+    meta.textContent = `${agent} · agent status: ${request.agent_status || 'unknown'}${decision}${operation}${note}`;
+    item.append(head, issue, meta);
+    if (request.status === 'open') {
+      const actions = document.createElement('div');
+      actions.className = 'form-actions';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Mark handled';
+      button.onclick = () => post('/api/recovery_dismiss', {id: request.id}, 'recovery_result');
+      actions.append(button);
+      item.append(actions);
+    }
+    return item;
+  }) : [Object.assign(document.createElement('div'), {className: 'sub', textContent: 'No recovery calls.'})]));
 }
 
 function render(data) {
@@ -254,11 +299,14 @@ function render(data) {
     row.append(heading, body);
     return row;
   }) : [Object.assign(document.createElement('div'), {className:'sub', textContent:'No Recovery Agent messages yet.'})]));
+  renderRecovery(data);
   const locked = active || !!data.pending || !!data.unresolved;
   $('start').disabled = active || pairBusy;
-  $('refresh_run').disabled = active || pairBusy;
   $('refresh_planner_tab').disabled = pairBusy;
   $('open_planner_tab').disabled = pairBusy;
+  $('recovery_open_planner').disabled = pairBusy;
+  $('recovery_refresh_planner').disabled = pairBusy;
+  $('recovery_verify').disabled = pairBusy;
   $('stop').disabled = !active || pairBusy;
   $('emergency_stop').disabled = pairBusy;
   $('emergency_stop_all').disabled = pairBusy;
@@ -404,7 +452,7 @@ function showResult(text, resultTarget, isError) {
 }
 
 async function post(path, data = {}, resultTarget = null) {
-  const buttons = [$('refresh_run'), $('start'), $('stop'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab')];
+  const buttons = [$('start'), $('stop'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_open_planner'), $('recovery_refresh_planner'), $('recovery_verify')];
   pairBusy = true; renderProfiles();
   buttons.forEach((button) => { button.disabled = true; });
   $('message').textContent = 'Working…';
@@ -448,17 +496,11 @@ $('save_master').onclick = () => post('/api/settings', { master_worker_session: 
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', {});
 $('verify').onclick = () => post('/api/verify', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
-$('refresh_run').onclick = async () => {
-  if (!confirm('Reset to a fresh start state? Uncertain delivery remains fenced and must be reconciled first.')) return;
-  const result = await post('/api/refresh');
-  if (result === null && /reconcil/i.test($('message').textContent)) {
-    if (prompt('Reset is blocked by uncertain delivery. Type RESET to archive the uncertain evidence and start fresh:') === 'RESET') {
-      await post('/api/refresh', {discard_uncertain: true});
-    }
-  }
-};
 $('refresh_planner_tab').onclick = () => post('/api/refresh_planner', {}, 'planner_action_result');
 $('open_planner_tab').onclick = () => post('/api/open_planner', {}, 'planner_action_result');
+$('recovery_open_planner').onclick = () => post('/api/open_planner', {}, 'recovery_result');
+$('recovery_refresh_planner').onclick = () => post('/api/refresh_planner', {}, 'recovery_result');
+$('recovery_verify').onclick = () => post('/api/verify', {planner_url: $('planner_url').value, worker_session: $('worker_session').value}, 'recovery_result');
 $('start').onclick = () => post('/api/start');
 $('stop').onclick = () => post('/api/pause');
 $('emergency_stop').onclick = () => post('/api/stop');

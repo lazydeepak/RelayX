@@ -257,6 +257,77 @@ class LiveAdapters:
         # extract the completed assistant response there and relay it unchanged.
         return {"confirmed": True, "provenance": "opencode.run.completed"}
 
+    def cdp_port_reachable(self, port=9223, timeout=1.0):
+        """Cheap TCP probe of TerminalBot's dedicated automation browser."""
+        import socket
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+                return True
+        except OSError:
+            return False
+
+    def launch_dedicated_browser(self, wait_timeout=10.0):
+        """Ensure TerminalBot's dedicated Chrome (9223, ~/.terminalbot profile)
+        is running via its LaunchAgent; raises if it cannot be started."""
+        uid = os.getuid()
+        service = f"gui/{uid}/com.terminalbot.chrome"
+        detail = ""
+        first = self.runner(["launchctl", "kickstart", "-k", service],
+                            capture_output=True, text=True, timeout=30)
+        if first.returncode == 0:
+            ok = True
+        else:
+            plist = str(Path.home() / "Library" / "LaunchAgents" / "com.terminalbot.chrome.plist")
+            boot = self.runner(["launchctl", "bootstrap", f"gui/{uid}", plist],
+                               capture_output=True, text=True, timeout=30)
+            if boot.returncode == 0:
+                second = self.runner(["launchctl", "kickstart", "-k", service],
+                                     capture_output=True, text=True, timeout=30)
+                ok = second.returncode == 0
+                detail = (second.stderr or second.stdout or "").strip()
+            else:
+                ok = False
+                detail = (boot.stderr or boot.stdout or first.stderr or first.stdout or "").strip()
+        if not ok:
+            raise RuntimeError(f"Dedicated browser could not be launched via launchd{': ' + detail[-800:] if detail else ''}")
+        deadline = time.time() + wait_timeout
+        while time.time() < deadline:
+            if self.cdp_port_reachable():
+                return True
+            time.sleep(0.25)
+        raise RuntimeError("Dedicated browser launched via launchd but 127.0.0.1:9223 never came up")
+
+    def preflight(self, planner_url, worker_session):
+        """Heal what is safely openable before Start; check-only for what is
+        identity-bound. Returns a list of human-readable actions taken."""
+        actions = []
+        if not self.cdp_port_reachable():
+            self.launch_dedicated_browser()
+            actions.append("Dedicated browser (127.0.0.1:9223) was not running; launched via launchd")
+        self.open_planner(planner_url)  # claims/creates the tab and verifies conversation identity
+        actions.append("Planner tab open; conversation identity and authentication verified")
+        try:
+            self._worker_session_info(worker_session)
+        except Exception:
+            result = self.runner(["open", "-a", "OpenCode"],
+                                 capture_output=True, text=True, timeout=30)
+            deadline = time.time() + 12
+            recovered = False
+            while time.time() < deadline:
+                try:
+                    self._worker_session_info(worker_session)
+                    recovered = True
+                    break
+                except Exception:
+                    time.sleep(0.5)
+            if not recovered:
+                detail = (result.stderr or result.stdout or "").strip()
+                raise RuntimeError(
+                    "Bound OpenCode session did not respond even after launching OpenCode.app"
+                    + (f": {detail[-300:]}" if detail else ""))
+            actions.append("OpenCode was not reachable; OpenCode.app launched and the bound Worker session responded")
+        return actions
+
     def verify_delivery(self, url, require_complete=True):
         """Read-only Planner snapshot. This method never touches the composer."""
         return self._planner_snapshot(url, "verify", require_complete)
@@ -418,6 +489,7 @@ class RelayRunner:
         self.escalated_issues = set()
         self.master_issues = []
         self.master_chat = []
+        self.recovery_requests = []
         self.manual_stop_requested = False
         self.worker_wait_timeout = worker_wait_timeout
         self.watermark_enabled = bool(watermark)
@@ -434,6 +506,7 @@ class RelayRunner:
         self.planner_recovery_requests = set()
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
+        self._kickoff_pending = False
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -444,6 +517,7 @@ class RelayRunner:
         self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
         self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
         self.state["prompt_recovery_source_id"] = recovery.get("source_id")
+        self.recovery_requests = self._load_recovery_requests()
 
     def _pair_journal_path(self):
         identity = hashlib.sha256(f"{self.planner_url}\0{self.worker_session}".encode()).hexdigest()
@@ -473,48 +547,52 @@ class RelayRunner:
             if os.path.exists(temporary): os.unlink(temporary)
 
     def _record_attempt(self, operation):
-        journal = self._read_pair_journal()
-        existing = journal.get("uncertain")
-        if existing and existing.get("operation_id") != operation["operation_id"]:
-            raise RuntimeError("Another delivery remains uncertain; refusing to submit")
-        journal["uncertain"] = dict(operation)
-        self._write_pair_journal(journal)
+        with self.lock:
+            journal = self._read_pair_journal()
+            existing = journal.get("uncertain")
+            if existing and existing.get("operation_id") != operation["operation_id"]:
+                raise RuntimeError("Another delivery remains uncertain; refusing to submit")
+            journal["uncertain"] = dict(operation)
+            self._write_pair_journal(journal)
 
     def _record_confirmed(self, operation, receipt):
-        journal = self._read_pair_journal()
-        if operation["direction"] == "planner_to_worker":
-            raw_digest = operation.get("raw_payload_sha256") or self._payload_fingerprint(operation["text"])[0]
-            hashes = set(journal.get("dispatched_raw_hashes") or [])
-            hashes.add(raw_digest)
-            journal["dispatched_raw_hashes"] = sorted(hashes)
-            self.dispatched_planner_payloads = hashes
-            journal["awaiting_worker"] = {"source_id": operation["source_id"],
-                                          "worker_response_baseline_id": operation.get("worker_response_baseline_id"),
-                                          "worker_receipt": receipt}
-        elif operation["direction"] == "worker_to_planner":
-            journal["awaiting_worker"] = None
-        if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
-            journal["uncertain"] = None
-        confirmation = {"operation": dict(operation), "receipt": receipt, "confirmed_at": time.time()}
-        journal.setdefault("confirmed_deliveries", []).append(confirmation)
-        journal["last_confirmed"] = confirmation
-        self._write_pair_journal(journal)
+        with self.lock:
+            journal = self._read_pair_journal()
+            if operation["direction"] == "planner_to_worker":
+                raw_digest = operation.get("raw_payload_sha256") or self._payload_fingerprint(operation["text"])[0]
+                hashes = set(journal.get("dispatched_raw_hashes") or [])
+                hashes.add(raw_digest)
+                journal["dispatched_raw_hashes"] = sorted(hashes)
+                self.dispatched_planner_payloads = hashes
+                journal["awaiting_worker"] = {"source_id": operation["source_id"],
+                                              "worker_response_baseline_id": operation.get("worker_response_baseline_id"),
+                                              "worker_receipt": receipt}
+            elif operation["direction"] == "worker_to_planner":
+                journal["awaiting_worker"] = None
+            if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
+                journal["uncertain"] = None
+            confirmation = {"operation": dict(operation), "receipt": receipt, "confirmed_at": time.time()}
+            journal.setdefault("confirmed_deliveries", []).append(confirmation)
+            journal["last_confirmed"] = confirmation
+            self._write_pair_journal(journal)
 
     def _record_prompt_recovery(self, attempted, exhausted, source_id=None):
         """Persist the one-request recovery boundary across process restarts."""
-        journal = self._read_pair_journal()
-        journal["prompt_recovery"] = {
-            "attempted": bool(attempted),
-            "exhausted": bool(exhausted),
-            "source_id": source_id,
-            "updated_at": time.time(),
-        }
-        self._write_pair_journal(journal)
+        with self.lock:
+            journal = self._read_pair_journal()
+            journal["prompt_recovery"] = {
+                "attempted": bool(attempted),
+                "exhausted": bool(exhausted),
+                "source_id": source_id,
+                "updated_at": time.time(),
+            }
+            self._write_pair_journal(journal)
 
     def _record_operator_intent(self, intent):
-        journal = self._read_pair_journal()
-        journal["operator_intent"] = {"value": intent, "updated_at": time.time()}
-        self._write_pair_journal(journal)
+        with self.lock:
+            journal = self._read_pair_journal()
+            journal["operator_intent"] = {"value": intent, "updated_at": time.time()}
+            self._write_pair_journal(journal)
 
     def record_stop_all(self, affected_pair_ids):
         """Durably record Stop All without claiming unsupported Worker termination."""
@@ -535,9 +613,10 @@ class RelayRunner:
         }
         if observation_error:
             record["observation_error"] = observation_error
-        journal = self._read_pair_journal()
-        journal["last_stop_all"] = record
-        self._write_pair_journal(journal)
+        with self.lock:
+            journal = self._read_pair_journal()
+            journal["last_stop_all"] = record
+            self._write_pair_journal(journal)
         return record
 
     def _unsafe_operation(self):
@@ -593,7 +672,7 @@ class RelayRunner:
     def verify(self):
         return self.adapters.verify(self.planner_url, self.worker_session)
 
-    def start(self):
+    def start(self, kickoff=False, heal=False):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
             if self.state.get("unresolved") and not self._unsafe_operation():
@@ -644,6 +723,14 @@ class RelayRunner:
                 os.close(self._lock_fd); self._lock_fd = None
                 raise RuntimeError("Another TerminalBot automation loop already owns this runtime")
             try:
+                if heal:
+                    # Pre-flight: heal what is safely openable (dedicated
+                    # browser, Planner tab, OpenCode app) so Start works from a
+                    # cold machine. Check-only for anything identity-bound.
+                    preflight = getattr(self.adapters, "preflight", None)
+                    if callable(preflight):
+                        for action in (preflight(self.planner_url, self.worker_session) or []):
+                            self._event("preflight", action)
                 # Start is always a new, disposable communication session. Observe
                 # both destinations before admission and never consume preexisting messages.
                 self.adapters.verify(self.planner_url, self.worker_session)
@@ -654,6 +741,7 @@ class RelayRunner:
                                       and not planner.get("completed"))
                 if worker_busy and planner_active:
                     raise RuntimeError("Planner and Worker are both active; refusing to guess turn order")
+                preflight_rows = list(self.state.get("activity", [])) if heal else []
                 self.state = _empty_state(self.planner_url, self.worker_session)
                 self.master_approved_stop = False
                 self.master_stop_authorized = False
@@ -674,6 +762,9 @@ class RelayRunner:
                 self.state["prompt_recovery_source_id"] = recovery.get("source_id")
                 self.planner_recovery_attempts = 0
                 self.planner_recovery_requests = set()
+                self._kickoff_pending = False
+                if preflight_rows:
+                    self.state.setdefault("activity", []).extend(preflight_rows)
                 latest_worker = worker_state.get("latest_completed")
                 if worker_busy:
                     # Continue an already-running Worker turn after its completion.
@@ -694,11 +785,14 @@ class RelayRunner:
                     self.state["phase"] = "waiting_for_planner_completion"
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                 else:
-                    # Idle/ambiguous non-active snapshots use Planner as default.
+                    # Idle/ambiguous non-active snapshots: park without a timer
+                    # (no expectation exists yet) and kick off a fresh automation
+                    # session with one explicit prompt to the Planner.
                     self.state["last_planner_id"] = planner.get("id") if planner else None
                     self.state["last_worker_id"] = latest_worker.get("id") if latest_worker else None
                     self.state["phase"] = "waiting_for_planner"
-                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    self.state["planner_wait_deadline"] = None
+                    self._kickoff_pending = bool(kickoff)
                 journal = self._read_pair_journal()
                 journal["emergency_stopped"] = False
                 journal["operator_intent"] = {"value": "running", "updated_at": time.time()}
@@ -708,7 +802,8 @@ class RelayRunner:
                 self._event("start", "New session started; Planner and Worker baselines established")
                 self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
                 self.thread.start()
-            except Exception:
+            except Exception as exc:
+                self._event("error", f"Automation did not start: {exc}", "error")
                 self._release_runtime_lock()
                 raise
 
@@ -887,6 +982,9 @@ class RelayRunner:
                         self._trigger_planner_recovery()
                         self.stop_event.wait(self.interval)
                         continue
+                    if self._kickoff_pending:
+                        self._kickoff_pending = False
+                        self._send_startup_kickoff()
                     if self.state["expected_speaker"] == "planner": self._planner_turn()
                     else: self._worker_turn()
                 except Exception as exc:
@@ -901,7 +999,7 @@ class RelayRunner:
                             self._event("master", f"Escalating issue to Recovery Agent: {exc}")
                             self.state["phase"] = "master_worker_resolving"
                             self._save()
-                        result = self._delegate_to_master(str(exc))
+                        result = self._delegate_to_master(str(exc), source="issue-escalation")
                         if self._master_decision(result) == "RESOLVED" and not operation:
                             try:
                                 self.adapters.verify(self.planner_url, self.worker_session)
@@ -1018,7 +1116,8 @@ class RelayRunner:
                 with self.lock:
                     self.state["phase"] = "master_worker_resolving"
                     self._event("master", "Planner still has no Worker prompt; escalating the exact reply", "warning")
-                result = self._delegate_to_master(issue)
+                result = self._delegate_to_master(issue, source="planner-prompt",
+                                                  dedup_key=f"planner-prompt:{msg['id']}")
                 with self.lock:
                     decision = self._master_decision(result)
                     self.state["last_planner_id"] = msg["id"]
@@ -1041,12 +1140,13 @@ class RelayRunner:
             self._begin_operation(operation)
             operation["stage"] = "requesting_worker_prompt"
             self._event("extract", "No writing block found; requesting a Worker prompt from Planner")
+            operation["bind_source_to_planner_watermark"] = True
             self._submit_and_confirm_planner(operation)
             return
         prompt_digest = self._payload_fingerprint(prompts[0])[0]
         if prompt_digest in self.dispatched_planner_payloads:
             self.state["last_planner_id"] = msg["id"]
-            self._event("hold", "Duplicate Planner prompt suppressed; awaiting a new authorized job", "warning")
+            self._event("duplicate", "Duplicate Planner prompt suppressed; awaiting a new authorized job", "warning")
             self._wait_for_planner("waiting_for_planner")
             return
         self.state["prompt_recovery_attempted"] = False
@@ -1102,9 +1202,13 @@ class RelayRunner:
         deadline = self.state.get("planner_wait_deadline")
         changed = self.state.get("phase") != phase
         if deadline is None:
-            deadline = now + self.planner_wait_timeout
-            self.state["planner_wait_deadline"] = deadline
-            changed = True
+            # No outstanding expectation (fresh Start, or after a previous
+            # nudge already fired): waiting indefinitely. Planner cannot know
+            # anyone is waiting, so a response timer would only nag it.
+            self.state["phase"] = phase
+            if changed:
+                self._save()
+            return
         if now >= deadline:
             self.state["phase"] = "planner_timeout"
             self._event("timeout", "No new completed Planner message within the configured ten-minute response window", "warning")
@@ -1136,7 +1240,8 @@ class RelayRunner:
                     self.worker_connection_stage = 2
                     issue = (f"Bound Worker session {self.worker_session} still unavailable after immediate and ten-minute retries: {exc}. "
                              "Respond before attempting repair. Do not switch models or terminate shared OpenCode processes without operator approval.")
-                    result = self._delegate_to_master(issue)
+                    result = self._delegate_to_master(issue, source="worker-unavailable",
+                                                      dedup_key=f"worker-unavailable:{self.worker_session}")
                     decision = self._master_decision(result)
                     self._event("master", "Recovery Agent responded to disconnection" if decision
                                 else "Recovery Agent unavailable; operator intervention required", "warning" if decision else "error")
@@ -1147,6 +1252,7 @@ class RelayRunner:
             self.adapters.verify(self.planner_url, self.worker_session)
             self.adapters.planner_latest(self.planner_url)
             self._event("recovery", "Original Worker and Planner identities verified after connection recovery")
+            self._close_recovery_source("worker-unavailable")
         self.worker_connection_stage = 0
         self.worker_connection_retry_at = None
         msg = worker_state.get("latest")
@@ -1165,11 +1271,15 @@ class RelayRunner:
                     if self.master_worker_session:
                         self._recover_stalled_worker(time.time() - self.worker_wait_started_at)
                     else:
+                        self._record_recovery_request(
+                            "Worker progress has been unverifiable for one hour; inspect the Worker session for progress or a stall. Do not discard work.",
+                            source="worker-stall", dedup_key=f"worker-stall:{self.worker_session}")
                         self._event("master", "Worker progress unverifiable for one hour; Recovery Agent not configured; operator intervention required", "error")
             else:
                 self.worker_wait_started_at = None
                 self.worker_progress_marker = None
                 self.worker_recovery_attempted = False
+                self._close_recovery_source("worker-stall")
             with self.lock:
                 if self.state.get("phase") != "waiting_for_worker":
                     self.state["phase"] = "waiting_for_worker"
@@ -1483,7 +1593,11 @@ class RelayRunner:
                 self.state["phase"] = "waiting_for_worker"
                 self.state["planner_wait_deadline"] = None
             elif operation["direction"] == "terminalbot_to_planner":
-                self.state["last_planner_id"] = operation["source_id"]
+                # Only a source that IS a Planner message may advance the
+                # Planner watermark. Synthetic sources (kickoff, recovery
+                # nudges) would clobber it and re-dispatch historical turns.
+                if operation.get("bind_source_to_planner_watermark"):
+                    self.state["last_planner_id"] = operation["source_id"]
                 self.state["expected_speaker"] = "planner"
                 self.state["phase"] = "waiting_for_planner_completion"
                 self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
@@ -1501,6 +1615,33 @@ class RelayRunner:
                        else "TerminalBot → Planner prompt request confirmed" if operation["direction"] == "terminalbot_to_planner"
                        else "Worker → Planner delivery confirmed; turn advanced")
             self._event("delivery", message)
+
+    @staticmethod
+    def _project_name_from_url(url):
+        from urllib.parse import urlparse
+        match = re.search(r"/g-p-[0-9a-fA-F]{10,}-([^/?#]+)", urlparse(url or "").path)
+        return match.group(1).replace("-", " ") if match else "this project"
+
+    def _startup_kickoff_text(self):
+        project = self._project_name_from_url(self.planner_url)
+        return f"""Let's start working for {project}, I will work as relay between you/planner and worker. Follow rules for being in relay automation with worker.
+1. Don't fall into loops with worker.
+2. Answer with prompt only for worker report.
+3. Manage job queues and priorities.
+4. Decide git handling and time to commit and push.
+5. Working folder and permissions assign to worker as per your contract with owner.
+6. Don't try to invent unnecessary features or subsystems that does not solve the real problems.
+7. Keep aligned to goal and milestones.
+
+Based on priorities and queue, prompt please."""
+
+    def _send_startup_kickoff(self):
+        text = self._startup_kickoff_text()
+        operation = self._new_operation("terminalbot_to_planner", f"kickoff-{int(time.time())}", text)
+        operation["stage"] = "requesting_kickoff"
+        self._event("extract", "Fresh start; requesting the next Worker prompt from Planner")
+        self._begin_operation(operation)
+        self._submit_and_confirm_planner(operation)
 
     def _trigger_planner_recovery(self):
         """Recover Planner locally before escalating to the Recovery Agent."""
@@ -1572,10 +1713,7 @@ class RelayRunner:
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                     self._event("recovery", "Planner recovery request already sent for this turn; awaiting new evidence", "warning")
                     return
-                prompt = ("TerminalBot recovery check: the previous Worker report was delivered, "
-                          "but no new Planner response arrived within ten minutes. Please prepare "
-                          "the next Worker job in exactly one writing_block, or explicitly state "
-                          "that there are no remaining Worker jobs.")
+                prompt = "Prompt, please. You can resend the prompt if the report is not received by you."
                 operation = self._new_operation("terminalbot_to_planner",
                                                 f"planner-recovery-{int(time.time())}", prompt)
                 self.planner_recovery_requests.add(request_key)
@@ -1592,12 +1730,16 @@ class RelayRunner:
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                     self._event("recovery", f"Local Planner recovery failed; retrying locally: {exc}", "warning")
                     if not self.master_worker_session and self.planner_recovery_attempts >= 3:
+                        self._record_recovery_request(
+                            "Local Planner recovery failed after refresh, reopen, and readiness checks and no Recovery Agent is configured: " + str(exc),
+                            source="planner-recovery", dedup_key=f"planner-recovery:{self.state.get('last_planner_id')}")
                         self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
                 return
             issue = ("Local Planner recovery failed after refresh, reopen, and readiness checks. "
                      f"Diagnose connectivity/tab state without dispatching a Worker job: {exc}")
             self._event("master", f"Escalating Planner recovery after local attempts: {exc}", "warning")
-            result = self._delegate_to_master(issue)
+            result = self._delegate_to_master(issue, source="planner-recovery",
+                                              dedup_key=f"planner-recovery:{self.state.get('last_planner_id')}")
             with self.lock:
                 ok = self._master_decision(result) == "RESOLVED"
                 self.master_issues.append({"time": time.time(), "issue": issue,
@@ -1614,7 +1756,8 @@ class RelayRunner:
             self.state["phase"] = "master_worker_resolving"
             self._event("recovery", "Worker progress unverifiable for one hour; asking Recovery Agent to inspect", "warning")
             self._save()
-        result = self._delegate_to_master(issue)
+        result = self._delegate_to_master(issue, source="worker-stall",
+                                          dedup_key=f"worker-stall:{self.worker_session}")
         with self.lock:
             ok = self._master_decision(result) == "RESOLVED"
             self.master_issues.append({"time": time.time(), "issue": issue,
@@ -1625,9 +1768,105 @@ class RelayRunner:
             self.state["phase"] = "waiting_for_worker"
             self._save()
 
-    def _delegate_to_master(self, issue_text):
+    RECOVERY_REQUESTS_LIMIT = 20
+
+    def _load_recovery_requests(self):
+        try:
+            journal = self._read_pair_journal()
+        except Exception:
+            return []
+        return list(journal.get("recovery_requests") or [])[-self.RECOVERY_REQUESTS_LIMIT:]
+
+    def _store_recovery_requests(self, requests):
+        with self.lock:
+            journal = self._read_pair_journal()
+            journal["recovery_requests"] = list(requests)[-self.RECOVERY_REQUESTS_LIMIT:]
+            self._write_pair_journal(journal)
+            self.recovery_requests = list(journal["recovery_requests"])
+
+    def _record_recovery_request(self, issue_text, source="issue-escalation", dedup_key=None):
+        """Persist a situation the Recovery Agent and the operator can both act on."""
+        key = str(dedup_key if dedup_key is not None else issue_text)
+        issue_id = hashlib.sha256(key.encode()).hexdigest()
+        try:
+            journal = self._read_pair_journal()
+        except Exception:
+            return None
+        requests = list(journal.get("recovery_requests") or [])
+        for request in requests:
+            if request.get("id") == issue_id and request.get("status") == "open":
+                self.recovery_requests = requests[-self.RECOVERY_REQUESTS_LIMIT:]
+                return request
+        operation = self.state.get("pending") or self.state.get("unresolved") or {}
+        request = {
+            "id": issue_id,
+            "time": time.time(),
+            "updated_at": time.time(),
+            "issue": str(issue_text),
+            "source": source,
+            "phase": self.state.get("phase"),
+            "operation_id": operation.get("operation_id") if isinstance(operation, dict) else None,
+            "planner_url": self.planner_url,
+            "worker_session": self.worker_session,
+            "recovery_agent": self.master_worker_session or None,
+            "agent_status": "pending" if self.master_worker_session else "not-configured",
+            "status": "open",
+            "assignee": "recovery_agent" if self.master_worker_session else "operator",
+            "decision": None,
+            "actor": None,
+            "note": None,
+        }
+        requests = [r for r in requests if r.get("id") != issue_id] + [request]
+        self._store_recovery_requests(requests)
+        return request
+
+    def _update_recovery_request(self, issue_id, **fields):
+        with self.lock:
+            requests = [dict(r) for r in self.recovery_requests]
+            found = None
+            for request in requests:
+                if request.get("id") == issue_id:
+                    request.update(fields)
+                    request["updated_at"] = time.time()
+                    found = request
+                    break
+            if found is None:
+                return None
+            self._store_recovery_requests(requests)
+            return found
+
+    def _close_recovery_source(self, source, decision="SELF_HEALED",
+                               note="The engine observed the situation no longer applies"):
+        """Close self-healed requests only; delivery state and fences are untouched."""
+        with self.lock:
+            open_ids = {r.get("id") for r in self.recovery_requests
+                        if r.get("status") == "open" and r.get("source") == source}
+            if not open_ids:
+                return []
+            now = time.time()
+            requests = [(dict(request, status="closed", decision=decision, actor="engine",
+                              note=note, closed_at=now)
+                         if request.get("id") in open_ids else request)
+                        for request in self.recovery_requests]
+            self._store_recovery_requests(requests)
+            return sorted(open_ids)
+
+    def dismiss_recovery(self, issue_id, note=None):
+        """Operator acknowledgement only: no delivery state, fence, or verification changes."""
+        with self.lock:
+            request = self._update_recovery_request(
+                str(issue_id), status="closed", decision="OPERATOR_HANDLED", actor="operator",
+                note=(str(note).strip() if note else "Marked handled by operator"))
+            if request is None:
+                raise ValueError("Unknown recovery request")
+            self._event("recovery_request", "Recovery request marked handled by operator")
+            self._save()
+            return {"ok": True, "id": issue_id, "request": request}
+
+    def _delegate_to_master(self, issue_text, source="issue-escalation", dedup_key=None):
         if not self.master_worker_session:
             with self.lock:
+                self._record_recovery_request(issue_text, source=source, dedup_key=dedup_key)
                 self._event("master", "Recovery Agent not configured; operator intervention required", "error")
                 self._save()
             return None
@@ -1639,6 +1878,11 @@ class RelayRunner:
         issues.add(issue_id)
         journal["master_issue_ids"] = sorted(issues)
         self._write_pair_journal(journal)
+        request = self._record_recovery_request(issue_text, source=source,
+                                                dedup_key=dedup_key if dedup_key is not None else str(issue_text))
+        request_id = request["id"] if request is not None else issue_id
+        if request is not None:
+            self._update_recovery_request(request_id, agent_status="called", assignee="recovery_agent")
         approved_models = ", ".join(self.approved_worker_models) or "(none)"
         payload = ("TerminalBot Recovery Agent issue. Diagnose only within operator-approved authority. "
                    "Do not change engine source code, replace sessions, switch Worker models without an "
@@ -1659,11 +1903,20 @@ class RelayRunner:
                 self.master_stop_authorized = True
             self._record_master_chat("incoming", (result.stdout or result.stderr or "").strip() or "(no response)",
                                      decision or "unverified")
+            closed = decision in ("RESOLVED", "STOP_AUTOMATION")
+            self._update_recovery_request(
+                request_id,
+                agent_status=(decision.lower() if decision else "unverified"),
+                assignee=(None if closed else "operator"),
+                status=("closed" if closed else "open"),
+                decision=decision, actor="recovery_agent" if decision else None)
             if not decision:
                 self._event("master", "Recovery Agent response unverified; operator intervention required", "error")
             return result
         except Exception as exc:
             self._record_master_chat("incoming", str(exc), "failed")
+            self._update_recovery_request(request_id, agent_status="failed", assignee="operator",
+                                          status="open", note=str(exc))
             self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
             return exc
 
@@ -1708,7 +1961,8 @@ class RelayRunner:
             return {"session": self.master_worker_session,
                     "approved_stop": self.master_approved_stop,
                     "issues": list(self.master_issues),
-                    "chat": list(self.master_chat)}
+                    "chat": list(self.master_chat),
+                    "recovery_requests": list(reversed(self.recovery_requests))}
 
     def status(self):
         with self.lock:
@@ -1742,6 +1996,7 @@ class RelayRunner:
                     "last_stop_all": last_stop_all,
                     "master_issues": list(self.master_issues),
                     "master_chat": list(self.master_chat),
+                    "recovery_requests": list(reversed(self.recovery_requests)),
                     "worker_wait_seconds": (time.time() - self.worker_wait_started_at
                                              if self.worker_wait_started_at else 0),
                     "worker_wait_timeout": self.worker_wait_timeout}
