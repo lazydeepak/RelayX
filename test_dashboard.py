@@ -284,6 +284,47 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.adapters.verified[-1], ("https://chatgpt.com/c/form", "ses_form"))
         self.assertEqual(app.relay.status()["status"], "stopped")
 
+    def test_auto_resume_restarts_automation_with_opt_in_and_clean_boundary(self):
+        app = self.app()
+        app.pairs[0]["auto_resume"] = True
+        app._write_profiles(app.pairs, app.selected_pair_id, app.master_worker_session,
+                            app.model_allowlist, app.history_retention_days)
+        restarted = App(self.tmp.name, adapters=FakeAdapters())
+        try:
+            self.assertEqual(restarted.relay.status()["status"], "running")
+            kinds = [row["kind"] for row in restarted.relay.state.get("activity", [])]
+            self.assertIn("auto_resume", kinds)
+        finally:
+            restarted.relay.stop()
+
+    def test_auto_resume_stays_paused_when_journal_is_unreconciled(self):
+        app = self.app()
+        journal = app.relay._read_pair_journal()
+        journal["uncertain"] = {"direction": "planner_to_worker", "stage": "submitting", "operation_id": "op-test"}
+        app.relay._pair_journal_path().write_text(json.dumps(journal))
+        app.pairs[0]["auto_resume"] = True
+        app._write_profiles(app.pairs, app.selected_pair_id, app.master_worker_session,
+                            app.model_allowlist, app.history_retention_days)
+        restarted = App(self.tmp.name, adapters=FakeAdapters())
+        self.assertEqual(restarted.relay.status()["status"], "stopped")
+        kinds = [row["kind"] for row in restarted.relay.state.get("activity", [])]
+        self.assertIn("auto_resume", kinds)
+        warnings = [row["message"] for row in restarted.relay.state.get("activity", [])
+                    if row["kind"] == "auto_resume"]
+        self.assertTrue(any("staying paused" in message for message in warnings))
+
+    def test_auto_resume_stays_paused_during_emergency_stop_hold(self):
+        app = self.app()
+        journal = app.relay._read_pair_journal()
+        journal["emergency_stopped"] = True
+        app.relay._pair_journal_path().write_text(json.dumps(journal))
+        app.pairs[0]["auto_resume"] = True
+        app._write_profiles(app.pairs, app.selected_pair_id, app.master_worker_session,
+                            app.model_allowlist, app.history_retention_days)
+        restarted = App(self.tmp.name, adapters=FakeAdapters())
+        self.assertEqual(restarted.relay.status()["status"], "stopped")
+        self.assertTrue(any(row["kind"] == "auto_resume" for row in restarted.relay.state.get("activity", [])))
+
     def test_status_exposes_exact_pending_turn_and_phase(self):
         app = self.app()
         app.relay.state.update({

@@ -179,6 +179,38 @@ class App:
             self.selected_pair_id = self.pairs[0]["id"]
             self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
         self.relay = self._make_relay()
+        self._maybe_auto_resume()
+
+    def _maybe_auto_resume(self):
+        """Resume automation after a dashboard restart, but only with the
+        operator's per-pair opt-in AND a verified clean boundary.
+
+        Any doubt leaves the relay paused and records a warning; nothing is
+        re-sent or retried. Stop/Pause remain the operator's escape hatch and
+        continue to reset the opt-in, per the documented policy."""
+        pair = next((p for p in self.pairs if p.get("id") == self.selected_pair_id), None)
+        if not pair or not pair.get("auto_resume"):
+            return
+        relay = self.relay
+        try:
+            journal = relay._read_pair_journal()
+        except Exception as exc:
+            relay._event("auto_resume", f"Auto-resume skipped; staying paused: pair journal unreadable ({exc})", "warning")
+            return
+        if bool(journal.get("emergency_stopped")) or relay.emergency_stopped:
+            relay._event("auto_resume", "Auto-resume skipped; staying paused: an Emergency Stop hold is in place", "warning")
+            return
+        if relay._unsafe_operation() or relay.state.get("pending") or relay.state.get("unresolved"):
+            relay._event("auto_resume",
+                         "Auto-resume skipped; staying paused: an operation or delivery is unreconciled",
+                         "warning")
+            return
+        try:
+            relay.start()
+        except Exception as exc:
+            relay._event("auto_resume", f"Auto-resume could not start automation; staying paused: {exc}", "error")
+            return
+        relay._event("auto_resume", "Auto-resume: automation restarted on dashboard startup (boundary verified clean)")
 
     def _write_profiles(self, pairs, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None):
         selected = next(p for p in pairs if p["id"] == selected_id)
