@@ -369,7 +369,8 @@ class App:
                                      self.model_allowlist, self.history_retention_days)
                 self.last_error = None
                 return {"model_allowlist": self.model_allowlist,
-                        "history_retention_days": self.history_retention_days}
+                        "history_retention_days": self.history_retention_days,
+                        "auto_resume": next((p for p in self.pairs if p["id"] == self.selected_pair_id), {}).get("auto_resume", False)}
             settings = validate_settings(data)
             current = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
             candidate = {**current, **settings}

@@ -284,6 +284,17 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.adapters.verified[-1], ("https://chatgpt.com/c/form", "ses_form"))
         self.assertEqual(app.relay.status()["status"], "stopped")
 
+    def test_auto_resume_save_is_immediate_and_persistent(self):
+        app = self.app()
+        result = app.save({"auto_resume": True})
+        self.assertTrue(result["auto_resume"])
+        self.assertTrue(app.pairs[0]["auto_resume"])
+        settings = json.loads(Path(self.tmp.name, "settings.json").read_text(encoding="utf8"))
+        self.assertTrue(settings["pairs"][0]["auto_resume"])
+        result = app.save({"auto_resume": False})
+        self.assertFalse(result["auto_resume"])
+        self.assertFalse(app.pairs[0]["auto_resume"])
+
     def test_auto_resume_restarts_automation_with_opt_in_and_clean_boundary(self):
         app = self.app()
         app.pairs[0]["auto_resume"] = True
