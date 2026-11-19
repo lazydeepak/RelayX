@@ -437,15 +437,18 @@ class App:
                 result = self.verify(data)
                 if not result.get("ok"):
                     raise ValueError(result.get("error") or "Connection verification failed")
-                return result
+                return {"message": "Planner conversation and Worker session identities verified", **result}
             if action == "refresh_planner":
                 self.adapters.refresh_planner(self.settings["planner_url"])
                 self.relay._event("verify", "Planner tab refreshed by operator")
-                return {"ok": True, "planner_refreshed": True}
+                return {"ok": True, "planner_refreshed": True,
+                        "message": "Planner tab reloaded; conversation identity re-verified"}
             if action == "open_planner":
                 result = self.adapters.open_planner(self.settings["planner_url"])
                 self.relay._event("open", "Planner tab opened by operator")
-                return {"ok": True, **result}
+                message = ("Planner tab opened in TerminalBot's browser and brought to the front" if result.get("opened")
+                           else "Planner tab was already open in TerminalBot's browser; brought to the front")
+                return {"ok": True, **result, "message": message}
             if action == "refresh":
                 relay_status = self.relay.status()
                 if relay_status["status"] != "stopped":

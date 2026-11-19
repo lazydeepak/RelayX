@@ -39,6 +39,14 @@ class FakeAdapters:
         return {"ok": True, "planner_conversation_id": url.rsplit("/", 1)[-1],
                 "worker_session": session}
 
+    def refresh_planner(self, url):
+        self.refreshed_planner = (url,)
+        return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1]}
+
+    def open_planner(self, url):
+        self.opened_planner = (url,)
+        return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1], "opened": True, "url": url}
+
     def planner_latest(self, url):
         value = dict(self.planner)
         if value.get("role") == "assistant" and "writing_blocks" not in value:
@@ -255,6 +263,19 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(any(row["kind"] == "start" for row in app.timeline()))
         app.mutate("stop")
+
+    def test_planner_tab_actions_report_action_result_message(self):
+        app = self.app()
+        refreshed = app.mutate("refresh_planner")
+        self.assertTrue(refreshed["ok"])
+        self.assertIn("Planner tab reloaded", refreshed["message"])
+        self.assertIn("re-verified", refreshed["message"])
+        opened = app.mutate("open_planner")
+        self.assertTrue(opened["ok"])
+        self.assertIn("Planner tab", opened["message"])
+        self.assertIn("brought to the front", opened["message"])
+        verified = app.mutate("verify", {"planner_url": "https://chatgpt.com/c/form", "worker_session": "ses_form"})
+        self.assertIn("verified", verified["message"])
 
     def test_standalone_verify_button_checks_form_connections_without_starting(self):
         app = self.app()
