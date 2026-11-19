@@ -519,7 +519,9 @@ class App:
                 if not result["ok"]: self.last_error = result.get("warning")
                 return result
             if action == "pause":
-                return self.relay.graceful_pause()
+                result = self.relay.graceful_pause()
+                self._disable_selected_auto_resume()
+                return result
             if action == "emergency_stop":
                 result = self.relay.stop()
                 self._disable_selected_auto_resume()

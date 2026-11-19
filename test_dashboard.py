@@ -390,6 +390,15 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.pairs[0]["auto_resume"])
         self.assertEqual(app.relay._unsafe_operation()["operation_id"], operation["operation_id"])
 
+    def test_pause_disables_selected_auto_resume(self):
+        app = self.app()
+        app.pairs[0]["auto_resume"] = True
+        result = app.mutate("pause")
+        self.assertTrue(result["ok"])
+        self.assertFalse(app.pairs[0]["auto_resume"])
+        settings = json.loads(Path(self.tmp.name, "settings.json").read_text(encoding="utf8"))
+        self.assertFalse(settings["pairs"][0]["auto_resume"])
+
     def test_status_exposes_live_worker_observation_and_unavailable_state(self):
         app = self.app()
         self.assertEqual(app.status()["worker_observation"], {
