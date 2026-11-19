@@ -47,7 +47,7 @@
     <div class="hero-main">
       <div class="hero-head">
         <div class="live-title-row"><span class="panel-label">Status</span><h2 id="live-title">Live run</h2></div>
-        <div class="countdown" id="planner_countdown"></div>
+        <div style="display:flex;align-items:center;gap:14px"><span class="countdown" id="runtime" style="color:var(--faint)">—</span><span class="countdown" id="planner_countdown"></span></div>
       </div>
 
       <div class="headline">Autonomous handoff between <span class="thin">a Planner conversation</span> and <span class="thin">a Worker session.</span></div>
@@ -79,15 +79,24 @@
         <div class="rail-estimate" id="worker_estimate">UI-observed estimate: —</div>
         <div class="rail-estimate live-context" id="worker_context">Context usage: not reported by provider</div>
       </article>
+      <span id="extract_state" hidden></span>
       <article class="live-state" id="rail_extraction">
         <div class="rail-label">Extraction</div>
-        <div class="value" id="extract_state">Idle</div>
+        <div class="value" id="extraction">Idle</div>
+        <div class="rail-detail" id="lastplanner">No message consumed yet.</div>
         <div class="rail-estimate" id="extract_estimate">UI-observed estimate: —</div>
+      </article>
+      <article class="live-state tone-live" id="rail_phase">
+        <div class="rail-label">Relay phase</div>
+        <div class="value" id="turn">Planner</div>
+        <div class="rail-detail" id="turnsub">Waiting for a fresh completed assistant message.</div>
       </article>
       <article class="live-state" id="rail_transport">
         <div class="rail-label">Transport</div>
         <div class="value" id="transport_state">Idle</div>
-        <div class="rail-estimate" id="transport_estimate">UI-observed estimate: —</div>
+        <div class="rail-detail" id="delivery">No pending delivery</div>
+        <div class="rail-estimate" id="lastworker">No confirmed turn yet.</div>
+        <div class="rail-estimate live-context" id="transport_estimate">UI-observed estimate: —</div>
       </article>
     </div>
   </section>
@@ -114,23 +123,11 @@
     </section>
   </div>
 
+  <span id="status" hidden></span><span id="health" hidden></span>
   <div class="errors-strip" id="errors_strip" data-clear="true">
     <span class="label">Errors</span>
     <div class="value" id="errors" role="alert" aria-live="assertive">None reported</div>
   </div>
-
-  <!-- Legacy status -->
-  <details class="panel accordion">
-    <summary><span><span class="summary-title">Legacy status</span><br><span class="summary-sub">Raw automation and turn state — kept for diagnosis.</span></span><span class="chev">›</span></summary>
-    <div class="accordion-body">
-      <div class="config-grid">
-        <div class="subpanel"><div class="subpanel-title">Automation</div><div class="value" id="status" style="margin-top:6px">Stopped</div><div class="sub" id="health">Automation does not start automatically.</div><div class="sub" id="runtime">Elapsed: —</div></div>
-        <div class="subpanel"><div class="subpanel-title">Relay phase</div><div class="value" id="turn" style="margin-top:6px">Planner</div><div class="sub" id="turnsub">Waiting for a fresh completed assistant message.</div></div>
-        <div class="subpanel"><div class="subpanel-title">Extraction</div><div class="value" id="extraction" style="margin-top:6px">Idle</div><div class="sub" id="lastplanner">No message consumed yet.</div></div>
-        <div class="subpanel"><div class="subpanel-title">Delivery</div><div class="value" id="delivery" style="margin-top:6px">No pending delivery</div><div class="sub" id="lastworker">No confirmed turn yet.</div></div>
-      </div>
-    </div>
-  </details>
 
   <!-- Configuration -->
   <details class="panel accordion">

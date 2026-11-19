@@ -347,7 +347,7 @@ main {
 }
 
 /* State rail */
-.staterail { position: relative; display: grid; grid-template-rows: repeat(4, 1fr); gap: 10px; }
+.staterail { position: relative; display: grid; grid-auto-rows: minmax(72px, 1fr); gap: 10px; }
 .live-state {
   border: 1px solid var(--hairline);
   border-radius: 12px;
