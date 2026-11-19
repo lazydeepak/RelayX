@@ -738,7 +738,7 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(calls[0][-1], "Worker response payload")
         self.assertNotIn("timeout", options[0])
 
-    def test_worker_busy_uses_session_metadata_and_caches_unchanged_export(self):
+    def test_worker_busy_uses_session_metadata_and_paged_assistant_window(self):
         calls = []
         updated = 10
         busy = 7
@@ -748,6 +748,11 @@ class RelayRunnerTests(unittest.TestCase):
         def fake_process(command, **kwargs):
             calls.append(command[1:3])
             if command[1] == "api":
+                path = next((str(a) for a in command if str(a).startswith("/api/session/")), "")
+                if path.startswith("/api/session/ses_x/message"):
+                    return SimpleNamespace(returncode=0, stdout=json.dumps({"data": [
+                        {"id": "m1", "type": "assistant", "time": {"completed": 7},
+                         "content": [{"type": "text", "text": "done"}]}]}), stderr="")
                 return SimpleNamespace(returncode=0, stdout=json.dumps({"data": {"id": "ses_x", "time": {
                     "updated": updated, "busy": busy, "idle": idle}}}), stderr="")
             kwargs["stdout"].write(json.dumps(exported))
@@ -757,10 +762,29 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(state["busy"])
         self.assertEqual(state["latest"]["id"], "m1")
         adapter.worker_state("ses_x")
-        self.assertEqual(calls.count(["session", "export"]), 1)
+        self.assertNotIn(["session", "export"], calls)
         busy = 12
         self.assertTrue(adapter.worker_state("ses_x")["busy"])
-        self.assertEqual(calls.count(["session", "export"]), 1)
+        self.assertNotIn(["session", "export"], calls)
+
+    def test_worker_state_falls_back_to_full_export_when_paged_read_fails(self):
+        calls = []
+        exported = {"messages": [{"type": "assistant", "info": {"id": "m1", "role": "assistant",
+                    "time": {"completed": 7}}, "parts": [{"type": "text", "text": "done"}]}]}
+        def fake_process(command, **kwargs):
+            calls.append(command[1:3])
+            if command[1] == "api":
+                path = next((str(a) for a in command if str(a).startswith("/api/session/")), "")
+                if path.startswith("/api/session/ses_x/message"):
+                    return SimpleNamespace(returncode=1, stdout="", stderr="boom")
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"data": {"id": "ses_x", "time": {
+                    "updated": 10, "busy": 7, "idle": 8}}}), stderr="")
+            kwargs["stdout"].write(json.dumps(exported))
+            return SimpleNamespace(returncode=0, stderr="")
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        state = adapter.worker_state("ses_x")
+        self.assertEqual(state["latest"]["id"], "m1")
+        self.assertIn(["session", "export"], calls)
 
     def test_production_receipt_matcher_excludes_history_and_accepts_markdown_rendering(self):
         messages = [

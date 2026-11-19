@@ -154,10 +154,27 @@ class LiveAdapters:
                               if isinstance(p, dict) and p.get("type") == "text")
         return text or ""
 
+    def _worker_assistant_messages(self, session, limit=8):
+        """Paged read of the newest assistant messages. Orders oldest-first
+        like `_worker_messages`, so downstream helpers work unchanged."""
+        result = self.runner([self.opencode_bin, "api", "GET",
+                              f"/api/session/{session}/message?limit={limit}&order=desc&type=assistant"],
+                             capture_output=True, text=True, timeout=15, env=os.environ.copy())
+        if result.returncode:
+            raise RuntimeError((result.stderr or result.stdout or "Worker message lookup failed")[-1000:])
+        data = self._json(result).get("data")
+        messages = data if isinstance(data, list) else []
+        return list(reversed(messages))
+
     def worker_state(self, session):
         payload = self._worker_session_info(session)
-        messages = self._worker_messages(session, (payload.get("time") or {}).get("updated"))
         timing = payload.get("time") or {}
+        updated = timing.get("updated")
+        try:
+            messages = self._worker_assistant_messages(session, 8)
+        except Exception:
+            # Fast path failed; fall back to the full export so receipts never degrade.
+            messages = self._worker_messages(session, updated)
         busy = bool(timing.get("busy") and timing.get("busy", 0) > timing.get("idle", 0))
         latest = self._completed_worker_message(messages)
         return {"busy": busy, "latest": None if busy else latest, "latest_completed": latest,
