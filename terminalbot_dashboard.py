@@ -368,9 +368,12 @@ class App:
                 self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days)
                 self.last_error = None
+                message = ("Auto-resume for the next restart is now " +
+                           ("ON" if bool(data.get("auto_resume")) else "OFF")) if "auto_resume" in data else "Settings saved"
                 return {"model_allowlist": self.model_allowlist,
                         "history_retention_days": self.history_retention_days,
-                        "auto_resume": next((p for p in self.pairs if p["id"] == self.selected_pair_id), {}).get("auto_resume", False)}
+                        "auto_resume": next((p for p in self.pairs if p["id"] == self.selected_pair_id), {}).get("auto_resume", False),
+                        "message": message}
             settings = validate_settings(data)
             current = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
             candidate = {**current, **settings}
