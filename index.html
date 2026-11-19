@@ -1,66 +1,197 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Loopback-only dashboard for the single-pair TerminalBot Planner to Worker relay."><meta name="theme-color" content="#09111b"><title>TerminalBot</title>
-<style>
-:root{color-scheme:dark;--bg:#09111b;--panel:#111d2a;--line:#293d50;--text:#e5eef6;--muted:#9cafbf;--cyan:#67d8e5;--red:#ff8174;--green:#83d89e;--amber:#f0bb58}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1120px;margin:auto;padding:28px 24px}.top{display:flex;justify-content:space-between;align-items:end;border-bottom:1px solid var(--line);padding-bottom:18px;position:sticky;top:0;background:var(--bg);z-index:10;padding-top:12px}.eyebrow,.label{color:var(--muted);font-size:11px;letter-spacing:.12em;text-transform:uppercase}.eyebrow{color:var(--cyan)}h1{font-size:28px;margin:8px 0}.clock,.sub{color:var(--muted);font-size:12px}.actions,.form-actions{display:flex;gap:10px}button{background:#172737;border:1px solid var(--line);color:var(--text);padding:11px 16px;font-weight:650;cursor:pointer}button:hover:not(:disabled){border-color:var(--cyan);color:var(--cyan)}button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}input:focus{outline:1px solid var(--cyan)}#start{background:#133b3b;border-color:#236263}#stop{background:#392322;border-color:#67403d}.layout{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:18px}.card{background:var(--panel);border:1px solid var(--line);padding:18px;min-width:0}.full{grid-column:span 3}.wide{grid-column:span 2}.value{font-size:21px;margin-top:12px;overflow-wrap:anywhere}.state{color:var(--amber)}.ok{color:var(--green)}.error{color:var(--red)}.form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.form label{color:var(--muted);font-size:12px}.form input{display:block;width:100%;margin-top:6px;padding:11px;background:#09121c;border:1px solid var(--line);color:var(--text);font:12px ui-monospace,monospace}.form input:focus{outline:1px solid var(--cyan)}.warning{color:var(--amber);margin-top:10px}.timeline-scroll{max-height:360px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;margin-top:12px}.timeline ol{list-style:none;margin:0;padding:0}footer{color:var(--muted);font-size:11px;padding:18px 0}@media(max-width:740px){main{padding:18px 14px}.top{align-items:start;gap:12px;flex-direction:column}.layout{grid-template-columns:1fr}.full,.wide{grid-column:span 1}.form{grid-template-columns:1fr}.timeline li{grid-template-columns:1fr;gap:4px}}
-</style>
-<style>
-.pair-preview{border:1px solid #35566a;background:linear-gradient(115deg,#122635,#10202c 68%,#14232c);padding:13px 14px;margin:12px 0 16px;position:relative}
-.pair-preview:before{content:"";position:absolute;left:-1px;top:-1px;bottom:-1px;width:3px;background:var(--cyan)}
-.pair-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
-.pair-title{font-size:13px;font-weight:700;letter-spacing:.02em}
-.preview-tag{font-size:10px;color:#9ceaf0;border:1px solid #386b73;padding:4px 7px;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
-.pair-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
-.pair-grid label{color:var(--muted);font-size:11px}
-.pair-grid input,.pair-grid select{display:block;width:100%;height:38px;min-height:38px;margin-top:5px;padding:8px 10px;background:#09141e;border:1px solid #304656;color:var(--text);font:12px ui-monospace,monospace}
-.pair-grid input[readonly]{color:#a9bac6;background:#0d1923}
-.pair-grid .pair-id-value{display:flex;align-items:center;width:100%;height:38px;min-height:38px;margin-top:5px;padding:0 10px;background:#0d1923;border:1px solid #304656;color:#a9bac6;font:12px ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.pair-grid .pair-id-value{justify-content:space-between;gap:8px;background:#0a131b;border-color:#263744;color:#8799a6;cursor:default}
-.pair-id-placeholder{overflow-x:auto;overflow-y:hidden;text-overflow:clip;white-space:nowrap;min-width:0;flex:1;scrollbar-width:thin}
-.pair-grid input[aria-invalid="true"]{border-color:var(--red);box-shadow:0 0 0 1px #ff817455}
-.readonly-tag{flex:none;padding:3px 5px;border:1px solid #40505c;border-radius:2px;color:#aebbc4;font:9px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:.07em}
-.pair-grid input:not([readonly]){border-color:#4b8292;background:#091923;color:#f0f8fb}
-.pair-actions{display:flex;align-items:center;gap:8px;margin-top:10px}
-.pair-actions button{padding:7px 11px;font-size:11px}
-.pair-actions .future{border-color:#527688;color:#e1edf2;background:#263d4b;opacity:1}
-.pair-actions .future:disabled{opacity:1;color:#d4e3e9;border-color:#527688;background:#263d4b}
-.pair-note{font-size:11px;color:#a9c4cf;margin-left:auto}
-.runtime-heading{margin:14px 0 4px;padding-top:12px;border-top:1px solid var(--line);color:var(--amber);font-size:11px;letter-spacing:.1em;text-transform:uppercase}.pair-errors{display:block;min-height:14px;margin-top:4px;color:var(--red);font-size:11px}.pair-grid label{min-width:0}
-@media(max-width:640px){main{padding:18px 14px}.top{align-items:start;gap:14px;flex-direction:column}.actions{width:100%}.actions button{flex:1}.layout{grid-template-columns:1fr 1fr}.full{grid-column:span 2}.wide{grid-column:span 2}.pair-grid{grid-template-columns:1fr}.pair-head{align-items:flex-start}.pair-note{margin-left:0}.pair-actions{flex-wrap:wrap}}
-</style><style>
-.live{grid-column:span 3;border-top:2px solid var(--cyan);background:linear-gradient(135deg,#112331,#101b27 58%,#13202b);padding:20px}.live-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.live h2{font-size:19px;margin:0}.track{align-items:center;padding:18px 8px;margin:14px 0;background:#0a141e;border:1px solid var(--line)}.node{padding:9px 14px;border:1px solid #3b5263;background:#132331;font-weight:700}.node.expected{border-color:var(--amber);color:var(--amber)}.arrow{color:#526574;font-size:18px}.arrow.active{color:var(--cyan);text-shadow:0 0 12px #67d8e588}.track-note{font-size:11px;color:var(--muted);text-align:center}.live-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.live-state{border:1px solid var(--line);background:#0d1924;padding:13px;min-width:0}.live-state .value{font-size:18px;margin:8px 0}.estimate{color:var(--muted);font-size:11px;margin-top:8px}.legacy{grid-column:span 3}.legacy summary{cursor:pointer;color:var(--muted);padding:12px 0}.legacy .layout{margin-top:0}.live-state{overflow-wrap:anywhere}.planner-action-result{margin-top:8px;font-size:11px;min-height:14px;color:var(--muted);overflow-wrap:anywhere}.planner-action-result.ok{color:var(--green)}.planner-action-result.error{color:var(--red)}
-.toggle-field{display:flex;flex-direction:column;gap:6px;justify-content:end;min-width:0}.toggle-label{color:var(--muted);font-size:12px}.toggle{display:inline-flex;align-items:center;gap:9px;width:max-content;background:#172737;border:1px solid var(--line);padding:8px 16px;border-radius:999px;color:var(--muted);font-weight:650;transition:border-color .15s,color .15s,background .15s}.toggle-knob{width:14px;height:14px;border-radius:50%;background:var(--muted);display:inline-block;transition:background .15s}.toggle-state{font-size:11px;letter-spacing:.1em;text-transform:uppercase}.toggle[aria-checked="true"]{border-color:var(--green);color:var(--green);background:#132b1e}.toggle[aria-checked="true"] .toggle-knob{background:var(--green);box-shadow:0 0 10px #83d89e66}.toggle:disabled{opacity:.6;cursor:not-allowed}.toggle-hint{font-size:11px;color:var(--muted)}
-.planner-links{display:flex;gap:14px;margin-top:10px;flex-wrap:wrap}.planner-links button{background:none;border:0;padding:0;color:var(--cyan);font:inherit;font-size:12px;text-decoration:underline;cursor:pointer}.planner-links button:hover{text-shadow:0 0 10px #67d8e588}.planner-links button:disabled{opacity:.5;cursor:not-allowed}
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Loopback-only dashboard for the single-pair TerminalBot Planner ↔ Worker relay.">
+<meta name="theme-color" content="#070a12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#e9edf3" media="(prefers-color-scheme: light)">
+<title>TerminalBot — Planner ↔ Worker relay</title>
+<script>
+  (function () {
+    var stored = null;
+    try { stored = window.localStorage.getItem('tb-theme'); } catch (e) {}
+    var mode = (stored === 'light' || stored === 'dark' || stored === 'auto') ? stored : 'auto';
+    document.documentElement.dataset.theme = mode;
+  })();
+</script>
+<link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+<header class="appbar">
+  <div class="brand">
+    <div class="eyebrow"><span class="dot">◆</span>TerminalBot · Operational relay</div>
+    <h1>Planner ↔ Worker</h1>
+    <div class="tagline">Independent conversation relay — Planner composes, Worker implements, TerminalBot executes the handoff.</div>
+  </div>
+  <div class="statuscluster">
+    <div class="status-pill idle" id="status-pill"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span class="phase" id="status-pill-phase">Idle</span></div>
+    <div class="clock" id="clock">Local time</div>
+  </div>
+  <div class="actions">
+    <button class="btn primary" id="start" type="button">Start</button>
+    <button class="btn" id="stop" type="button" disabled>Pause</button>
+    <button class="btn" id="resume" type="button" disabled>Resume</button>
+    <button class="btn danger" id="emergency_stop" type="button">Stop</button>
+    <div class="theme-seg" id="theme_seg" role="group" aria-label="Theme">
+      <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
+      <button type="button" data-theme="light" aria-pressed="false">Light</button>
+      <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
+    </div>
+  </div>
+</header>
+<main>
 
-</style><style>
-.layout{grid-template-columns:repeat(3,minmax(0,1fr))}.card,.live-state,.pair-preview,.pair-grid>*{min-width:0}.live,.legacy,.full,.wide{grid-column:1/-1}
-.top>div,.actions,.form,.pair-grid,.timeline-scroll{min-width:0}.actions button{min-width:0;white-space:normal}.form{grid-template-columns:repeat(2,minmax(0,1fr))}.pair-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
-.track{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}.track-segment{display:flex;flex-direction:column;align-items:center;gap:5px}.track-badge{font-size:10px;color:var(--muted);text-align:center;white-space:pre-line;line-height:1.35}.track-badge.active{color:var(--cyan)}.track-badge.confirmed{color:var(--green);font-weight:700}.track-note{padding:6px 10px;margin:0 0 12px;border-left:2px solid var(--cyan);background:#0d1924;text-align:left}
-.timeline li{display:grid;grid-template-columns:minmax(110px,145px) minmax(120px,1fr) minmax(110px,145px) minmax(90px,120px) 95px;align-items:start;gap:12px;padding:10px 0;border-bottom:1px solid #1c2a39;font-size:12px;overflow-wrap:anywhere}.timeline li b{color:var(--cyan)}.timeline li .timestamp{color:var(--muted);font-family:ui-monospace,monospace}.timeline li .outcome{font-weight:700}.timeline li.confirmed .outcome{color:var(--green)}.timeline li.waiting .outcome,.timeline li.observed .outcome{color:var(--amber)}.timeline li.unresolved .outcome{color:var(--red)}.timeline-cell-label{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.timeline-head{display:grid;grid-template-columns:minmax(110px,145px) minmax(120px,1fr) minmax(110px,145px) minmax(90px,120px) 95px;gap:8px;color:var(--muted);font-size:10px;text-transform:uppercase}
-.expected-tag{display:block;margin-top:4px;color:var(--amber);font-size:9px;letter-spacing:.08em;text-transform:uppercase}.expected-tag[hidden]{display:none}
-@media(max-width:740px){.layout{grid-template-columns:repeat(2,minmax(0,1fr))}.live,.legacy,.full,.wide{grid-column:1/-1}.live-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pair-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.timeline li{grid-template-columns:repeat(2,minmax(0,1fr))}.timeline-head{display:none}.timeline-cell-label{position:static!important;display:block;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip:auto;white-space:normal;color:var(--muted);font-size:10px;text-transform:uppercase;border:0}}
-@media(max-width:480px){main{padding:16px 12px}.layout{grid-template-columns:minmax(0,1fr)}.top{align-items:stretch;flex-direction:column;gap:14px}.actions{width:100%;gap:8px}.actions button{flex:1;padding:10px 8px}.live-grid,.pair-grid,.form{grid-template-columns:minmax(0,1fr)}.track{grid-template-columns:minmax(0,1fr);justify-items:stretch;gap:6px;padding:10px}.node{text-align:center;padding:8px 6px;font-size:12px}.track-segment{flex-direction:row;justify-content:center;align-items:center;gap:8px}.track-segment .arrow{transform:rotate(90deg)}.track-badge{max-width:100%;overflow-wrap:anywhere;white-space:pre-line}.timeline li{grid-template-columns:minmax(0,1fr)}.timeline-head{display:none}.form-actions{flex-wrap:wrap}.pair-note{margin-left:0}}
-.recovery-list{display:grid;gap:10px}.recovery-item{border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:8px;padding:10px 12px;background:#0b1622}.recovery-item.closed{border-left-color:#2a3a4c;opacity:.72}.recovery-item-head{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline;font-size:12px;color:var(--muted)}.recovery-issue{white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0;font-size:13px}.recovery-item .form-actions{margin-top:6px}
-.track-badge.unresolved{color:var(--red);font-weight:700}.track-note.unresolved{border-left-color:var(--red);color:#ffd5d5}.node.unresolved-target{border-color:var(--red);color:var(--red)}.track-badge.queued{color:var(--amber);font-weight:700}.track-note.queued{border-left-color:var(--amber)}.node.queued-target{border-color:var(--amber);color:var(--amber)}.card,button,input,select,.pair-id-value{border-radius:8px}button{transition:border-color .15s,color .15s,background .15s}button:focus-visible,input:focus-visible,select:focus-visible{box-shadow:0 0 0 3px #67d8e533}main{max-width:1180px}body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}.timeline-scroll:focus-visible{outline:2px solid var(--cyan);outline-offset:-2px}
-</style></head><body><main>
-<header class="top"><div><div class="eyebrow">TerminalBot · independent conversation relay</div><h1>Planner ↔ Worker</h1><div class="clock" id="clock">Local time</div></div><div class="actions"><button id="start">Start</button><button id="stop" disabled>Pause</button><button id="resume" disabled>Resume</button><button id="emergency_stop" type="button">Stop</button></div></header>
-<section class="layout">
-<article class="card full"><div class="label">Connections · one active pair</div><section class="pair-preview" aria-label="Pair profiles"><div class="pair-head"><div class="pair-title">Pair profiles</div></div><div class="sub">Saved locally · selected pair is used by Verify and Start.</div><div class="pair-grid"><label>Select pair<select id="profile_select" aria-label="Select pair"></select></label><label>Pair name<input id="profile_name" autocomplete="off" spellcheck="false"><span class="pair-errors" id="name_error" aria-live="polite"></span></label><label>Pair ID<span class="pair-id-value" role="textbox" aria-readonly="true" aria-label="Pair ID"><span class="pair-id-placeholder" id="profile_id">Waiting for status…</span><span class="readonly-tag" aria-hidden="true">READ-ONLY</span></span></label><label>Planner URL<input id="profile_planner" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"><span class="pair-errors" id="planner_error" aria-live="polite"></span></label><label>Worker session ID<input id="profile_worker" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="pair-errors" id="worker_error" aria-live="polite"></span></label><div class="toggle-field"><span class="toggle-label" id="auto_resume_label">Auto-resume after restart</span><button class="toggle" id="auto_resume_toggle" type="button" role="switch" aria-checked="false" aria-labelledby="auto_resume_label" aria-describedby="auto_resume_hint"><span class="toggle-knob" aria-hidden="true"></span><span class="toggle-state" aria-hidden="true">Off</span></button><span class="toggle-hint" id="auto_resume_hint">Applies to the selected pair only · resumes it on the next restart (clean journal) · Stop/Pause resets it</span></div></div><div class="pair-actions"><button class="future" id="add_pair" type="button">Add Pair</button><button class="future" id="save_pair" type="button">Save Pair</button><button id="cancel_pair" type="button" hidden>Cancel draft</button><button id="discard_pair" type="button" hidden>Discard edits</button><span class="pair-note" id="pair_note">Saved locally · selected pair is used by Verify and Start.</span></div></section><div class="runtime-heading">Current runtime connection · used by Save Connections, Verify, and automation</div><div class="form"><label>Planner URL<input id="planner_url" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"></label><label>Worker session ID<input id="worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div><div class="form-actions"><button id="save">Save Connections</button><button id="verify">Verify Connections</button></div><div class="sub" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Start continues an active turn from either side; when both are idle, Planner goes first.</div></article>
-<section class="card live" aria-labelledby="live-title"><div class="live-head"><h2 id="live-title">Live Run</h2><span class="label">Observed status</span></div><div class="track" role="group" aria-label="Planner to Worker to Planner handoff track"><span class="node" id="planner_node">Planner<span class="expected-tag" id="planner_expected" hidden>Expected</span></span><div class="track-segment"><span class="arrow" id="arrow_out" aria-hidden="true">→</span><span class="track-badge" id="out_badge">Idle</span></div><span class="node" id="worker_node">Worker<span class="expected-tag" id="worker_expected" hidden>Expected</span></span><div class="track-segment"><span class="arrow" id="arrow_back" aria-hidden="true">→</span><span class="track-badge" id="back_badge">Idle</span></div><span class="node" id="planner_return">Planner</span></div><div class="track-note" id="handoff_note" role="status">Transport idle; no confirmed handoff observed.</div><div class="live-grid"><article class="live-state"><div class="label">Planner</div><div class="value" id="planner_state">Unknown</div><div class="sub" id="planner_detail">Planner state is not exposed.</div><div class="estimate" id="planner_estimate">UI-observed estimate: —</div><div class="estimate" id="planner_context">Context usage: not reported by provider</div><div class="planner-links"><button id="refresh_planner_tab" type="button">Refresh planner tab</button><button id="open_planner_tab" type="button">Open planner tab</button></div><div class="planner-action-result" id="planner_action_result" role="status" aria-live="polite"></div></article><article class="live-state"><div class="label">Worker</div><div class="value" id="worker_state">Unknown</div><div class="sub" id="worker_detail">Worker readiness is not exposed.</div><div class="estimate" id="worker_estimate">UI-observed estimate: —</div><div class="estimate" id="worker_context">Context usage: not reported by provider</div></article><article class="live-state"><div class="label">Extraction</div><div class="value" id="extract_state">Idle</div><div class="estimate" id="extract_estimate">UI-observed estimate: —</div></article><article class="live-state"><div class="label">Transport</div><div class="value" id="transport_state">Idle</div><div class="estimate" id="transport_estimate">UI-observed estimate: —</div></article></div><div class="sub" id="planner_countdown"></div></section>
-<section class="card full" aria-labelledby="recovery_title"><div class="live-head"><h2 id="recovery_title">Needs attention</h2><span class="label" id="recovery_count">No open calls</span></div><div class="sub">Situations the engine escalated. The Recovery Agent and you receive the same call; you can act on it here or mark it handled.</div><div id="recovery_list" class="recovery-list" role="log" aria-live="polite"><div class="sub">No recovery calls.</div></div><div class="planner-links"><button id="recovery_open_planner" type="button">Open planner tab</button><button id="recovery_refresh_planner" type="button">Refresh planner tab</button><button id="recovery_verify" type="button">Verify connections</button></div><div class="planner-action-result" id="recovery_result" role="status" aria-live="polite"></div></section>
-<details class="legacy"><summary>Legacy status cards</summary><div class="layout"><article class="card"><div class="label">Automation</div><div class="value state" id="status">Stopped</div><div class="sub" id="health">Automation does not start automatically.</div><div class="sub" id="runtime">Elapsed: —</div></article>
- <article class="card"><div class="label">Relay phase</div><div class="value" id="turn">Planner</div><div class="sub" id="turnsub">Waiting for a fresh completed assistant message.</div></article>
-<article class="card"><div class="label">Extraction</div><div class="value" id="extraction">Idle</div><div class="sub" id="lastplanner">No message consumed yet.</div></article>
-<article class="card"><div class="label">Delivery</div><div class="value" id="delivery">No pending delivery</div><div class="sub" id="lastworker">No confirmed turn yet.</div></article></div></details>
-<article class="card wide"><div class="label">Compliance settings</div><div class="form"><label>History retention (days; blank = not configured)<input id="history_retention_days" type="number" min="0" inputmode="numeric"></label><label>Approved Worker model allowlist for Recovery Agent (one model per line)<textarea id="model_allowlist" rows="4" spellcheck="false" style="width:100%;margin-top:6px;padding:11px;background:#09121c;border:1px solid var(--line);color:var(--text);font:12px ui-monospace,monospace;resize:vertical"></textarea></label></div><div class="form-actions"><button id="save_compliance" type="button">Save Compliance Settings</button></div><div class="sub" id="compliance_status" role="status" aria-live="polite">Compliance settings are saved immediately and applied at the next safe boundary.</div></article><article class="card wide"><div class="label">Errors</div><div class="value" id="errors" role="alert" aria-live="assertive">None reported</div></article>
-<article class="card wide"><div class="label">Recovery Agent session</div>
-<div class="form"><label>Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div>
-<div class="form-actions"><button id="save_master">Save Recovery Agent</button><button id="approve_stop">Stop after verified Recovery Agent decision</button></div>
-<div class="sub" id="master_status">Recovery Agent not configured.</div>
-<div class="sub" id="master_issues">No Recovery Agent issues.</div></article>
-<article class="card full"><div class="label">Recovery Agent Chat</div>
-<div id="master_chat" class="timeline-scroll" aria-live="polite" role="log" aria-label="Recovery Agent chat" tabindex="0"><div class="sub">No Recovery Agent messages yet.</div></div></article>
-<article class="card timeline full"><div class="label">Recent activity</div><div class="timeline-scroll" role="region" aria-label="Recent relay activity" tabindex="0"><div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span>Outcome</span></div><ol id="timeline"><li><span>—</span><b>Ready</b><span>Verify connections, then explicitly start automation.</span></li></ol></div></article>
- <section class="card full" aria-labelledby="help-title"><details><summary id="help-title">How to use this dashboard</summary><div class="sub" style="margin-top:8px">1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this pair. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 7. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. Keyboard: Tab moves between fields; Enter submits focused button; P pauses; S stops the selected pair. Operator controls take precedence.</div></details></section><footer>Loopback-only · configuration only is saved · session state is disposable · no historical replay</footer></main>
+  <!-- HERO · Live run -->
+  <section class="panel hero" aria-labelledby="live-title">
+    <div class="hero-main">
+      <div class="hero-head">
+        <div class="live-title-row"><span class="panel-label">Status</span><h2 id="live-title">Live run</h2></div>
+        <div class="countdown" id="planner_countdown"></div>
+      </div>
+
+      <div class="headline">Autonomous handoff between <span class="thin">a Planner conversation</span> and <span class="thin">a Worker session.</span></div>
+
+      <div class="track" role="group" aria-label="Planner to Worker to Planner handoff track">
+        <span class="node" id="planner_node">Planner<span class="expected-tag" id="planner_expected" hidden>Expected</span></span>
+        <div class="track-segment"><div class="track-line" id="track_out"><i class="arrow" id="arrow_out" aria-hidden="true">→</i></div><div class="track-badge" id="out_badge">Idle</div></div>
+        <span class="node" id="worker_node">Worker<span class="expected-tag" id="worker_expected" hidden>Expected</span></span>
+        <div class="track-segment"><div class="track-line" id="track_back"><i class="arrow" id="arrow_back" aria-hidden="true">→</i></div><div class="track-badge" id="back_badge">Idle</div></div>
+        <span class="node" id="planner_return">Planner</span>
+      </div>
+      <div class="track-note" id="handoff_note" role="status">Transport idle; no confirmed handoff observed.</div>
+    </div>
+
+    <div class="staterail" aria-label="Live state">
+      <article class="live-state" id="rail_planner">
+        <div class="rail-label">Planner</div>
+        <div class="value" id="planner_state">Unknown</div>
+        <div class="rail-detail" id="planner_detail">Planner state is not exposed.</div>
+        <div class="rail-estimate" id="planner_estimate">UI-observed estimate: —</div>
+        <div class="rail-estimate live-context" id="planner_context">Context usage: not reported by provider</div>
+        <div class="planner-links"><button id="refresh_planner_tab" type="button">Refresh Planner tab</button><button id="open_planner_tab" type="button">Open Planner tab</button></div>
+        <div class="planner-action-result" id="planner_action_result" role="status" aria-live="polite"></div>
+      </article>
+      <article class="live-state" id="rail_worker">
+        <div class="rail-label">Worker</div>
+        <div class="value" id="worker_state">Unknown</div>
+        <div class="rail-detail" id="worker_detail">Worker readiness is not exposed.</div>
+        <div class="rail-estimate" id="worker_estimate">UI-observed estimate: —</div>
+        <div class="rail-estimate live-context" id="worker_context">Context usage: not reported by provider</div>
+      </article>
+      <article class="live-state" id="rail_extraction">
+        <div class="rail-label">Extraction</div>
+        <div class="value" id="extract_state">Idle</div>
+        <div class="rail-estimate" id="extract_estimate">UI-observed estimate: —</div>
+      </article>
+      <article class="live-state" id="rail_transport">
+        <div class="rail-label">Transport</div>
+        <div class="value" id="transport_state">Idle</div>
+        <div class="rail-estimate" id="transport_estimate">UI-observed estimate: —</div>
+      </article>
+    </div>
+  </section>
+
+  <!-- Needs attention + timeline -->
+  <div class="secondary-grid">
+    <section class="panel needs" aria-labelledby="recovery_title">
+      <div class="needs-head">
+        <div class="live-title-row"><span class="panel-label">Recovery</span><h2 id="recovery_title">Needs attention</h2></div>
+        <span class="chip" id="recovery_count">No open calls</span>
+      </div>
+      <div class="sub" style="color:var(--muted);font-size:11px;margin-top:4px">Situations the engine escalated. The Recovery Agent and you receive the same call — you can act on it here, or mark it handled.</div>
+      <div class="recovery-list" id="recovery_list" role="log" aria-live="polite"><div class="sub" style="color:var(--muted)">No recovery calls.</div></div>
+      <div class="planner-links"><button id="recovery_open_planner" type="button">Open Planner tab</button><button id="recovery_refresh_planner" type="button">Refresh Planner tab</button><button id="recovery_verify" type="button">Verify connections</button></div>
+      <div class="planner-action-result" id="recovery_result" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="panel timeline" aria-labelledby="timeline-title">
+      <div class="live-title-row" style="margin-bottom:8px"><span class="panel-label">Journal</span><h2 id="timeline-title" style="font-size:15px">Recent activity</h2></div>
+      <div class="timeline-scroll" role="region" aria-label="Recent relay activity" tabindex="0">
+        <div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span style="text-align:right">Outcome</span></div>
+        <ol id="timeline"><li><span class="timestamp">—</span><b>Ready</b><span class="timeline-cell">Verify connections, then explicitly start automation.</span></li></ol>
+      </div>
+    </section>
+  </div>
+
+  <div class="errors-strip" id="errors_strip" data-clear="true">
+    <span class="label">Errors</span>
+    <div class="value" id="errors" role="alert" aria-live="assertive">None reported</div>
+  </div>
+
+  <!-- Legacy status -->
+  <details class="panel accordion">
+    <summary><span><span class="summary-title">Legacy status</span><br><span class="summary-sub">Raw automation and turn state — kept for diagnosis.</span></span><span class="chev">›</span></summary>
+    <div class="accordion-body">
+      <div class="config-grid">
+        <div class="subpanel"><div class="subpanel-title">Automation</div><div class="value" id="status" style="margin-top:6px">Stopped</div><div class="sub" id="health">Automation does not start automatically.</div><div class="sub" id="runtime">Elapsed: —</div></div>
+        <div class="subpanel"><div class="subpanel-title">Relay phase</div><div class="value" id="turn" style="margin-top:6px">Planner</div><div class="sub" id="turnsub">Waiting for a fresh completed assistant message.</div></div>
+        <div class="subpanel"><div class="subpanel-title">Extraction</div><div class="value" id="extraction" style="margin-top:6px">Idle</div><div class="sub" id="lastplanner">No message consumed yet.</div></div>
+        <div class="subpanel"><div class="subpanel-title">Delivery</div><div class="value" id="delivery" style="margin-top:6px">No pending delivery</div><div class="sub" id="lastworker">No confirmed turn yet.</div></div>
+      </div>
+    </div>
+  </details>
+
+  <!-- Configuration -->
+  <details class="panel accordion">
+    <summary><span><span class="summary-title">Configuration</span><br><span class="summary-sub">Pair profiles · saved connections · compliance · Recovery Agent.</span></span><span class="chev">›</span></summary>
+    <div class="accordion-body">
+      <div class="config-grid">
+
+        <section class="subpanel span2" aria-labelledby="pair-title">
+          <div class="subpanel-title" id="pair-title">Connections · one active pair</div>
+          <div class="sub">The selected pair is used by Verify and Start. Saved locally; nothing leaves this machine.</div>
+          <div class="pair-grid" style="margin-top:10px">
+            <label>Select pair<select id="profile_select" aria-label="Select pair"></select></label>
+            <label>Pair name<input id="profile_name" autocomplete="off" spellcheck="false"><span class="pair-errors" id="name_error" aria-live="polite"></span></label>
+            <div class="toggle-field"><span class="toggle-label" id="auto_resume_label">Auto-resume after restart</span>
+              <button class="toggle" id="auto_resume_toggle" type="button" role="switch" aria-checked="false" aria-labelledby="auto_resume_label" aria-describedby="auto_resume_hint"><span class="toggle-knob" aria-hidden="true"></span><span class="toggle-state" aria-hidden="true">Off</span></button>
+              <span class="toggle-hint" id="auto_resume_hint">Applies to the selected pair only · resumes it on the next restart (clean journal) · Stop/Pause resets it</span>
+            </div>
+            <label>Pair ID<div class="pair-id-value" role="textbox" aria-readonly="true" aria-label="Pair ID"><span class="pair-id-placeholder" id="profile_id">Waiting for status…</span><span class="readonly-tag" aria-hidden="true">Read-only</span></div></label>
+            <label>Planner URL<input id="profile_planner" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"><span class="pair-errors" id="planner_error" aria-live="polite"></span></label>
+            <label>Worker session ID<input id="profile_worker" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="pair-errors" id="worker_error" aria-live="polite"></span></label>
+          </div>
+          <div class="pair-actions"><button class="btn ghost small-btn" id="add_pair" type="button">New pair</button><button class="btn ghost small-btn" id="save_pair" type="button">Save pair</button><button class="btn ghost small-btn" id="cancel_pair" type="button" hidden>Cancel draft</button><button class="btn ghost small-btn" id="discard_pair" type="button" hidden>Discard edits</button><span class="pair-note" id="pair_note">Saved locally.</span></div>
+
+          <div class="runtime-heading">Current runtime connection</div>
+          <div class="form"><label>Planner URL<input id="planner_url" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"></label><label>Worker session ID<input id="worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div>
+          <div class="form-actions"><button class="btn small-btn" id="save" type="button">Save connections</button><button class="btn small-btn" id="verify" type="button">Verify connections</button></div>
+          <div class="sub" id="message" role="status" aria-live="polite" style="color:var(--muted);font-size:10.5px;margin-top:6px">Verify checks both destinations without starting the relay.</div>
+        </section>
+
+        <section class="subpanel" aria-labelledby="compliance-title">
+          <div class="subpanel-title" id="compliance-title">Compliance</div>
+          <div class="form"><label>History retention days<input id="history_retention_days" type="number" min="0" inputmode="numeric" placeholder="Not configured"></label>
+          <label style="grid-column:1/-1">Approved Worker models for Recovery Agent (one per line)<textarea id="model_allowlist" rows="3" spellcheck="false" style="resize:vertical"></textarea></label></div>
+          <div class="form-actions"><button class="btn small-btn" id="save_compliance" type="button">Save compliance</button></div>
+          <div class="sub" id="compliance_status" role="status" aria-live="polite">Saved immediately; applied at the next safe boundary.</div>
+        </section>
+
+        <section class="subpanel" aria-labelledby="recovery-agent-title">
+          <div class="subpanel-title" id="recovery-agent-title">Recovery Agent session</div>
+          <div class="form"><label style="grid-column:1/-1">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
+          <div class="form-actions"><button class="btn small-btn" id="save_master" type="button">Save Recovery Agent</button><button class="btn small-btn" id="approve_stop" type="button">Stop after verified decision</button></div>
+          <div class="sub" id="master_status">Recovery Agent not configured.</div>
+          <div class="sub" id="master_issues">No Recovery Agent issues.</div>
+          <div id="master_chat" role="log" aria-live="polite" aria-label="Recovery Agent chat" tabindex="0"><div class="chat-row"><div class="sub">No Recovery Agent messages yet.</div></div></div>
+        </section>
+
+      </div>
+    </div>
+  </details>
+
+  <!-- Help -->
+  <details class="panel accordion">
+    <summary><span><span class="summary-title">How to use this dashboard</span><br><span class="summary-sub">Verify → Start · Read the track before you act.</span></span><span class="chev">›</span></summary>
+    <div class="accordion-body" style="color:var(--muted);font-size:11.5px;line-height:1.65;max-width:72ch">
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this pair. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected pair. Operator controls take precedence.
+    </div>
+  </details>
+
+</main>
+<footer><span>Loopback-only · configuration is saved, session state is disposable</span><span>TerminalBot</span></footer>
+
 <script>
 let csrf = '';
 let dirty = false;
@@ -554,4 +685,43 @@ document.addEventListener('keydown', (event) => {
     if (!$('emergency_stop').disabled) { event.preventDefault(); $('emergency_stop').click(); }
   }
 });
-</script></body></html>
+</script><<script>
+(function () {
+  var seg = document.getElementById('theme_seg');
+  if (!seg) return;
+  var apply = function (mode) {
+    try { window.localStorage.setItem('tb-theme', mode); } catch (e) {}
+    document.documentElement.dataset.theme = mode;
+    seg.querySelectorAll('button').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(button.dataset.theme === mode));
+    });
+  };
+  seg.addEventListener('click', function (event) {
+    var button = event.target.closest('button');
+    if (!button) return;
+    event.preventDefault();
+    apply(button.dataset.theme);
+  });
+  apply(document.documentElement.dataset.theme || 'auto');
+})();
+(function () {
+  /* Reflect the phase in the status pill without touching the existing render. */
+  var pill = document.getElementById('status-pill');
+  var pillText = document.getElementById('status-pill-text');
+  var pillPhase = document.getElementById('status-pill-phase');
+  if (!pill || !pillText || !pillPhase || typeof render !== 'function') return;
+  var strip = document.getElementById('errors_strip');
+  var originalRender = render;
+  window.render = function (data) {
+    originalRender(data);
+    var running = data && data.status === 'running';
+    var phase = (data && (data.phase || data.turn && data.turn.phase)) || '';
+    pill.classList.toggle('running', !!running);
+    pill.classList.toggle('idle', !running);
+    pillText.textContent = running ? 'Running' : 'Stopped';
+    pillPhase.textContent = phase ? String(phase).replace(/_/g, ' ') : 'Idle';
+    if (strip) strip.dataset.clear = (!data || !data.error || data.error === 'None reported') ? 'true' : 'false';
+  };
+})();
+</script>
+</body></html>

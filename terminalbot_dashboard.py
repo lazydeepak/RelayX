@@ -534,9 +534,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status": return self.json(200, self.app().status())
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
             if path == "/": path = "/index.html"
-            if path == "/index.html":
-                body = (ROOT / "index.html").read_bytes(); self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body)))
+            if path == "/index.html" or path == "/dashboard.css":
+                content_type = "text/css; charset=utf-8" if path == "/dashboard.css" else "text/html; charset=utf-8"
+                body = (ROOT / path.lstrip("/")).read_bytes(); self.send_response(200)
+                self.send_header("Content-Type", content_type); self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 try: self.wfile.write(body)
                 except (BrokenPipeError, ConnectionResetError): pass
