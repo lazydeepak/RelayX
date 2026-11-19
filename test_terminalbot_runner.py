@@ -830,6 +830,33 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         self.assertEqual(adapters.sent_planner, [])
 
+    def test_resume_promptless_reply_is_treated_as_pending_work(self):
+        """A completed assistant reply with no Worker prompt must not be consumed
+        as a silent watermark on (re)start: the engine asks for the prompt, as
+        before, instead of sitting idle forever."""
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-promptless-reply", "text": "Review complete, 05G verdict.",
+                            "role": "assistant", "completed": True, "writing_blocks": []}
+        runner = self.make(adapters, prompt_scan_window=0)
+        runner.start()
+        self.assertTrue(self.wait_for(lambda: any("Worker prompt not found" in item[1]
+                                                  for item in adapters.sent_planner), timeout=3))
+        self.assertTrue(runner.state["prompt_recovery_attempted"])
+        runner.stop()
+
+    def test_resume_reply_with_block_stays_bound_never_resent(self):
+        """A preexisting prompt at (re)start is already dispatched evidence —
+        it must not be short-circuited to the Worker just because it went unseen."""
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-with-block", "text": "prompt inside",
+                            "role": "assistant", "completed": True,
+                            "writing_blocks": ["dispatched Worker prompt body"]}
+        runner = self.make(adapters, prompt_scan_window=0)
+        runner.start()
+        self.assertFalse(self.wait_for(lambda: len(adapters.sent_worker) >= 1, timeout=1))
+        self.assertEqual(adapters.sent_worker, [])
+        runner.stop()
+
     def test_idle_start_waits_indefinitely_without_nagging_planner(self):
         adapters = FakeAdapters()
         adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}

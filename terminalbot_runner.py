@@ -849,8 +849,19 @@ class RelayRunner:
                 else:
                     # Idle/ambiguous non-active snapshots: park without a timer
                     # (no expectation exists yet) and kick off a fresh automation
-                    # session with one explicit prompt to the Planner.
-                    self.state["last_planner_id"] = planner.get("id") if planner else None
+                    # session with one explicit prompt to the Planner. A completed
+                    # assistant reply WITHOUT a prompt is treated as pending work —
+                    # the same missing-prompt path as a fresh reply — not as a
+                    # consumed watermark, or the engine would sit idle forever.
+                    planner_turns = planner.get("all_turns") or [] if planner else []
+                    latest_id = planner.get("id") if planner else None
+                    has_prompt = bool(self._planner_prompt_blocks(planner)) if planner else False
+                    if planner and planner.get("role") == "assistant" and planner.get("completed") and not has_prompt:
+                        previous = next((turn.get("id") for turn in reversed(planner_turns)
+                                         if turn.get("id") and turn.get("id") != latest_id), None)
+                        self.state["last_planner_id"] = previous
+                    else:
+                        self.state["last_planner_id"] = latest_id
                     self.state["last_worker_id"] = latest_worker.get("id") if latest_worker else None
                     self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = None
