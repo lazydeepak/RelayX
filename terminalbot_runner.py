@@ -598,6 +598,26 @@ class RelayRunner:
             }
             self._write_pair_journal(journal)
 
+    def _mark_prompt_recovery_sent(self, operation):
+        """The recovery flag is spent only when the re-ask actually crosses the
+        Planner submit boundary. A request that died in `preparing` (no click,
+        no receipt) must not count as the one allowed re-ask, so the next
+        promptless reply may re-ask instead of escalating."""
+        if operation.get("direction") != "terminalbot_to_planner":
+            return
+        self.state["prompt_recovery_attempted"] = True
+        source_id = operation.get("source_id")
+        self.state["prompt_recovery_source_id"] = source_id
+        self._record_prompt_recovery(True, False, source_id)
+
+    def _clear_prompt_recovery_sent(self, operation):
+        """Reverse the flag when the boundary proved no click occurred."""
+        if operation.get("direction") != "terminalbot_to_planner":
+            return
+        self.state["prompt_recovery_attempted"] = False
+        self.state["prompt_recovery_source_id"] = None
+        self._record_prompt_recovery(False, False)
+
     def _record_operator_intent(self, intent):
         with self.lock:
             journal = self._read_pair_journal()
@@ -1182,9 +1202,6 @@ class RelayRunner:
                                 "info" if decision in ("RESOLVED", "UNRESOLVED") else "warning")
                     self._save()
                 return
-            self.state["prompt_recovery_attempted"] = True
-            self.state["prompt_recovery_source_id"] = msg["id"]
-            self._record_prompt_recovery(True, False, msg["id"])
             request = "Worker prompt not found. Please generate the next Worker prompt."
             operation = self._new_operation("terminalbot_to_planner", msg["id"], request)
             self._begin_operation(operation)
@@ -1523,6 +1540,7 @@ class RelayRunner:
                     # delivery. The adapter may explicitly prove that no click
                     # occurred with PlannerNotReady below.
                     operation["submission_attempted"] = True
+                    self._mark_prompt_recovery_sent(operation)
                     self._set_operation(operation, "submitting")
                     self._record_attempt(operation)
                     try:
@@ -1532,6 +1550,7 @@ class RelayRunner:
                         # readiness poll. No click occurred, so wait and retry only
                         # the readiness check; never repeat an attempted send.
                         operation["submission_attempted"] = False
+                        self._clear_prompt_recovery_sent(operation)
                         operation["stage"] = "waiting_for_planner_ready"
                         self._set_operation(operation, "waiting_for_planner_ready")
                         journal = self._read_pair_journal()
@@ -1544,6 +1563,8 @@ class RelayRunner:
                         continue
                     except PlannerSubmissionError as exc:
                         operation["submission_attempted"] = exc.submission_attempted
+                        if not exc.submission_attempted:
+                            self._clear_prompt_recovery_sent(operation)
                         raise
                     operation["stage"] = "verifying"
                     self._set_operation(operation, "verifying")
