@@ -134,11 +134,16 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(runner.stop_event.is_set())
         runner.stop()
         recovered = self.make(adapters)
-        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
-            recovered.start()
+        recovered.start()  # Fresh start is never blocked; the prior attempt is archived and never re-sent.
         self.assertEqual(len(adapters.sent_worker), 1)
+        journal = recovered._read_pair_journal()
+        self.assertFalse(journal.get("uncertain"))
+        archived = journal["superseded_uncertain"]
+        self.assertEqual(len(archived), 1)
+        self.assertTrue(archived[0]["reason"].startswith("operator start"))
+        recovered.stop()
 
-    def test_confirmed_worker_delivery_without_return_remains_fenced_after_restart(self):
+    def test_confirmed_worker_delivery_without_return_starts_fresh_after_restart(self):
         adapters = FakeAdapters(); adapters.worker_busy = True
         runner = self.make(adapters)
         runner.start()
@@ -149,10 +154,12 @@ class RelayRunnerTests(unittest.TestCase):
         runner._begin_operation(operation)
         runner.confirm_delivery(operation, {"confirmed": True, "destination_message_id": "worker-user-ui32"})
         recovered = self.make(adapters)
-        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
-            recovered.start()
+        recovered.start()  # Fresh start; the confirmed Worker delivery is archived, not awaited.
         self.assertEqual(adapters.sent_worker, [])
-        self.assertTrue(recovered.status()["unresolved"]["inflight"])
+        recovered.stop()
+        journal = recovered._read_pair_journal()
+        self.assertIsNone(journal["awaiting_worker"])
+        self.assertEqual([row["reason"].startswith("operator start") for row in journal["superseded_awaiting_worker"]], [True])
 
     def test_master_response_must_identify_session_and_explicit_decision_and_is_not_retried(self):
         calls = []
@@ -634,7 +641,7 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["expected_speaker"], "worker")
         self.assertIsNone(runner.state["unresolved"])
 
-    def test_restart_preserves_uncertain_delivery_fence(self):
+    def test_restart_archives_uncertain_delivery_evidence_and_starts_fresh(self):
         adapters = FakeAdapters(); adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}
         runner = self.make(adapters); runner.start(); runner.stop()
         restarted = self.make(adapters); restarted.start()
@@ -649,10 +656,10 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["last_planner_id"], "user-old")
         runner.stop()
         recovered = self.make(adapters)
-        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
-            recovered.start()
-        self.assertIsNotNone(recovered.state["unresolved"])
+        recovered.start()  # Fresh start; prior attempt archived; nothing re-dispatched.
         self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertFalse(recovered._read_pair_journal().get("uncertain"))
+        recovered.stop()
 
     def test_controller_state_is_never_written_to_disk(self):
         runner = self.make(FakeAdapters())
@@ -669,10 +676,15 @@ class RelayRunnerTests(unittest.TestCase):
             "stage": "submitting", "text": "uncertain payload", "reason": "old receipt failure"}
         first.state["phase"] = "unresolved"
         first._save()
-        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
-            first.start()
+        first.start()  # Synthetic in-memory-only uncertainty does not block a fresh start.
+        self.assertEqual(adapters.sent_planner, [])
+        journal = first._read_pair_journal()
+        archived = journal.get("superseded_uncertain") or []
+        self.assertEqual(len(archived), 1)
+        self.assertEqual(archived[0]["source_id"], "legacy-source")
+        first.stop()
         restarted = self.make(adapters)
-        restarted.start()  # Synthetic in-memory-only record cannot survive a process restart.
+        restarted.start()
         restarted.stop()
         self.assertEqual(adapters.sent_planner, [])
 
@@ -854,9 +866,9 @@ class RelayRunnerTests(unittest.TestCase):
         called = []
         adapters.preflight = lambda *_a: called.append(_a) or []
         restarted = self.make(adapters)
-        with self.assertRaisesRegex(RuntimeError, "reconciliation before Start"):
-            restarted.start(heal=True)
-        self.assertEqual(called, [])
+        restarted.start(heal=True)  # Fresh start runs pre-flight even with a prior unconfirmed delivery.
+        self.assertTrue(called)
+        restarted.stop()
 
     def test_project_name_from_url(self):
         self.assertEqual(RelayRunner._project_name_from_url(
@@ -1227,11 +1239,9 @@ class RelayRunnerTests(unittest.TestCase):
         adapters.planner_messages.append({"id": "late-receipt", "text": operation["text"]})
         recovered = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
                                 interval=.005, receipt_timeout=.05)
-        with self.assertRaisesRegex(RuntimeError, "Previous delivery verified"):
-            recovered.start()
+        recovered.start()  # Fresh start; the late receipt is verified read-only, nothing is re-sent.
         self.assertEqual(len(adapters.sent_planner), submits)
         self.assertIsNone(recovered._unsafe_operation())
-        recovered.start()
         recovered.stop()
         self.assertEqual(len(adapters.sent_planner), submits)
 

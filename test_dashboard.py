@@ -350,18 +350,22 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(status["extraction"], "Worker response extracted")
         self.assertEqual(status["delivery"], "submitting")
 
-    def test_dashboard_start_cannot_discard_uncertain_journal_and_reset_is_gone(self):
+    def test_dashboard_start_starts_fresh_and_retains_uncertain_evidence(self):
         app = self.app()
         operation = app.relay._new_operation("planner_to_worker", "planner-ui32", "UI-32")
         operation["destination_baseline_ids"] = []
         operation["submission_attempted"] = True
         app.relay._record_attempt(operation)
         journal = app.relay._pair_journal_path()
-        original = journal.read_bytes()
-        with self.assertRaisesRegex(RuntimeError, "reconcil"):
-            app.mutate("start")
-        self.assertEqual(journal.read_bytes(), original)
+        result = app.mutate("start")
+        self.assertTrue(result["ok"])
+        data = json.loads(journal.read_text(encoding="utf8"))
+        self.assertFalse(data.get("uncertain"))
+        archived = data.get("superseded_uncertain") or []
+        self.assertEqual([row["source_id"] for row in archived], ["planner-ui32"])
+        # Nothing was re-dispatched to the Worker.
         self.assertEqual(self.adapters.sent_worker, [])
+        app.mutate("stop")
         # Reset was removed: TerminalBot only waits, it has no hold to clear.
         with self.assertRaisesRegex(ValueError, "Unsupported operation"):
             app.mutate("refresh")

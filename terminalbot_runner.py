@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -636,23 +637,68 @@ class RelayRunner:
                     "inflight": True, **journal["awaiting_worker"]}
         return None
 
-    def _reconcile_uncertain(self, operation):
-        """Read-only receipt check. Never infer absence or resend from a missing receipt."""
-        if not operation.get("operation_id") or not isinstance(operation.get("destination_baseline_ids"), list):
-            return False
-        if operation.get("direction") == "planner_to_worker":
-            receipt = self._worker_receipt(operation)
-        elif operation.get("direction") in ("worker_to_planner", "terminalbot_to_planner"):
-            receipt = self._planner_receipt(operation)
-        else:
-            return False
-        if receipt:
-            self._record_confirmed(operation, receipt)
-            self.state["unresolved"] = None
-            self.state["phase"] = "reconciled"
-            self._event("recovery", "Previous delivery receipt verified; review sessions before another Start")
-            return True
-        return False
+    def _archive_legacy_evidence(self, legacy_path):
+        archive_dir = self.runtime / "evidence-archive"
+        archive_dir.mkdir(exist_ok=True, mode=0o700)
+        destination = archive_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{legacy_path.name}"
+        shutil.move(str(legacy_path), str(destination))
+        self._event("recovery", f"Legacy evidence archived as {destination.name}; starting fresh; nothing was deleted or re-sent", "warning")
+
+    def _supersede_stale_start_blockers(self):
+        """Start is operator-authorized and always fresh.
+
+        Prior unconfirmed deliveries are never re-sent and never discarded:
+        a read-only receipt check is attempted, confirmed receipts are recorded,
+        and everything else is archived in the pair journal. Nothing here blocks.
+        """
+        with self.lock:
+            for legacy in (self._unresolved_state_path(), self.runtime / "dispatched_hashes.json"):
+                try:
+                    if legacy.exists():
+                        self._archive_legacy_evidence(legacy)
+                except OSError as exc:
+                    self._event("error", f"Legacy evidence archive failed ({legacy.name}): {exc}", "error")
+            try:
+                journal = self._read_pair_journal()
+            except Exception as exc:
+                self._event("error", f"Pair journal unreadable ({exc}); starting fresh without prior state", "error")
+                return
+            uncertain = journal.get("uncertain") or self.state.get("unresolved")
+            if uncertain:
+                operation = dict(uncertain) if isinstance(uncertain, dict) else {"reason": str(uncertain)}
+                operation.pop("superseded_at", None)
+                receipt = None
+                if (operation.get("operation_id") and isinstance(operation.get("destination_baseline_ids"), list)
+                        and not operation.get("legacy") and not operation.get("inflight")):
+                    try:
+                        if operation.get("direction") == "planner_to_worker":
+                            receipt = self._worker_receipt(operation)
+                        elif operation.get("direction") in ("worker_to_planner", "terminalbot_to_planner"):
+                            receipt = self._planner_receipt(operation)
+                    except Exception as exc:
+                        self._event("error", f"Read-only receipt check on the prior unconfirmed delivery failed: {exc}", "error")
+                if receipt:
+                    self._record_confirmed(operation, receipt)
+                    self._event("recovery", "Prior unconfirmed delivery receipt verified and recorded; starting fresh")
+                else:
+                    journal = self._read_pair_journal()
+                    archived = list(journal.get("superseded_uncertain") or [])
+                    archived.append({**operation, "superseded_at": time.time(),
+                                     "reason": "operator start; evidence retained; prior attempt was never re-sent"})
+                    journal["superseded_uncertain"] = archived[-50:]
+                    journal["uncertain"] = None
+                    self._write_pair_journal(journal)
+                    self._event("recovery", "Prior unconfirmed delivery retained as evidence; starting fresh; it was never re-sent", "warning")
+            awaiting = journal.get("awaiting_worker")
+            if awaiting:
+                journal = self._read_pair_journal()
+                archived = list(journal.get("superseded_awaiting_worker") or [])
+                archived.append({**awaiting, "superseded_at": time.time(),
+                                 "reason": "operator start; prior Worker delivery is not awaited by the new run"})
+                journal["superseded_awaiting_worker"] = archived[-50:]
+                journal["awaiting_worker"] = None
+                self._write_pair_journal(journal)
+                self._event("recovery", "Prior in-flight Worker delivery archived as evidence; starting fresh; its report will not be re-delivered", "warning")
 
     def _save(self):
         """Update presentation state; delivery safety is kept in the pair journal."""
@@ -675,25 +721,9 @@ class RelayRunner:
     def start(self, kickoff=False, heal=False):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
-            if self.state.get("unresolved") and not self._unsafe_operation():
-                raise RuntimeError("In-memory unresolved delivery requires reconciliation before Start")
-            if self.state.get("pending"):
-                raise RuntimeError("Prior operation is still pending; reconcile before Start")
-            uncertain = self._unsafe_operation()
-            if uncertain:
-                self.state["unresolved"] = uncertain
-                self.state["phase"] = "unresolved"
-                if not uncertain.get("legacy") and not uncertain.get("inflight"):
-                    try:
-                        if self._reconcile_uncertain(uncertain):
-                            raise RuntimeError("Previous delivery verified; no dispatch occurred. Review sessions before starting again")
-                    except RuntimeError as exc:
-                        if "Previous delivery verified" in str(exc): raise
-                        self._event("error", f"Receipt check failed: {exc}", "error")
-                    except Exception as exc:
-                        self._event("error", f"Receipt check failed: {exc}", "error")
-                self._event("error", "Uncertain delivery requires reconciliation; Start did not dispatch", "error")
-                raise RuntimeError("Uncertain delivery requires reconciliation before Start")
+            # Start is operator-authoritative and always begins fresh; prior
+            # uncertain state is retained as evidence, never re-sent, never blocking.
+            self._supersede_stale_start_blockers()
             self.state = _empty_state(self.planner_url, self.worker_session)
             self.master_approved_stop = False
             self.master_stop_authorized = False
