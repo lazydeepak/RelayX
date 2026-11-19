@@ -418,6 +418,44 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [("ses_one", "recovered Worker prompt")])
         self.assertFalse(runner.state["prompt_recovery_attempted"])
 
+    def test_runner_recreation_does_not_reprocess_same_missing_prompt_turn(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        master_calls = []
+
+        def master_runner(*args, **kwargs):
+            master_calls.append(args[0])
+            return SimpleNamespace(returncode=0, stdout="WAIT", stderr="")
+
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             interval=.01, master_worker_session="ses_master", master_runner=master_runner)
+        adapters.planner = {"id": "planner-recovery-boundary", "text": "No prompt.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(len(adapters.sent_planner), 1)
+
+        restarted = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                                interval=.01, master_worker_session="ses_master", master_runner=master_runner)
+        restarted._planner_turn()
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(len(master_calls), 0)
+        self.assertEqual(restarted.state["last_planner_id"], "planner-recovery-boundary")
+
+    def test_prompt_recovery_journal_isolated_by_pair_identity(self):
+        first = FakeAdapters(); first.auto_ack = False
+        second = FakeAdapters(); second.auto_ack = False
+        first.planner = {"id": "same-planner-id", "text": "No prompt one.",
+                         "writing_blocks": [], "role": "assistant", "completed": True}
+        second.planner = {"id": "same-planner-id", "text": "No prompt two.",
+                          "writing_blocks": [], "role": "assistant", "completed": True}
+        runner_one = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-one", "ses_one", first)
+        runner_two = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-two", "ses_two", second)
+        runner_one._planner_turn()
+        runner_two._planner_turn()
+        self.assertEqual(len(first.sent_planner), 1)
+        self.assertEqual(len(second.sent_planner), 1)
+        self.assertTrue(runner_one.state["prompt_recovery_attempted"])
+        self.assertTrue(runner_two.state["prompt_recovery_attempted"])
+
     def test_second_missing_prompt_escalates_exact_reply_to_master(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         master_calls = []

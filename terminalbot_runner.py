@@ -37,6 +37,7 @@ def _empty_state(url, session):
         "last_confirmed_turn": None, "unresolved": None,
         "prompt_recovery_attempted": False,
         "prompt_recovery_exhausted": False,
+        "prompt_recovery_source_id": None,
         "phase": "stopped", "planner_wait_deadline": None,
         "updated_at": time.time(), "activity": [],
     }
@@ -368,6 +369,7 @@ class RelayRunner:
         recovery = self._read_pair_journal().get("prompt_recovery") or {}
         self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
         self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
+        self.state["prompt_recovery_source_id"] = recovery.get("source_id")
 
     def _pair_journal_path(self):
         identity = hashlib.sha256(f"{self.planner_url}\0{self.worker_session}".encode()).hexdigest()
@@ -556,6 +558,7 @@ class RelayRunner:
             recovery = journal.get("prompt_recovery") or {}
             self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
             self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
+            self.state["prompt_recovery_source_id"] = recovery.get("source_id")
             self.planner_recovery_attempts = 0
             self.planner_recovery_requests = set()
             lock_path = self.runtime / "automation.lock"
@@ -594,6 +597,7 @@ class RelayRunner:
                 recovery = journal.get("prompt_recovery") or {}
                 self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
                 self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
+                self.state["prompt_recovery_source_id"] = recovery.get("source_id")
                 self.planner_recovery_attempts = 0
                 self.planner_recovery_requests = set()
                 latest_worker = worker_state.get("latest_completed")
@@ -899,6 +903,15 @@ class RelayRunner:
         if msg["id"] == self.state.get("last_planner_id"):
             self._wait_for_planner("waiting_for_planner")
             return
+        # A restart can restore the one-request recovery flags before it has
+        # established an in-memory Planner watermark. The journal source ID is
+        # the durable boundary for that exact completed turn; do not process it
+        # again as a fresh missing-prompt event.
+        if (self.state.get("prompt_recovery_attempted")
+                and msg["id"] == self.state.get("prompt_recovery_source_id")):
+            self.state["last_planner_id"] = msg["id"]
+            self._wait_for_planner("waiting_for_planner")
+            return
         prompts = self._planner_prompt_blocks(msg)
         if not prompts:
             # The completion signal and rendered writing-block widget can race.
@@ -935,6 +948,7 @@ class RelayRunner:
                 with self.lock:
                     decision = self._master_decision(result)
                     self.state["last_planner_id"] = msg["id"]
+                    self.state["prompt_recovery_source_id"] = msg["id"]
                     self.state["prompt_recovery_exhausted"] = True
                     self._record_prompt_recovery(True, True, msg["id"])
                     self.state["phase"] = "waiting_for_planner"
@@ -946,6 +960,7 @@ class RelayRunner:
                     self._save()
                 return
             self.state["prompt_recovery_attempted"] = True
+            self.state["prompt_recovery_source_id"] = msg["id"]
             self._record_prompt_recovery(True, False, msg["id"])
             request = "Worker prompt not found. Please generate the next Worker prompt."
             operation = self._new_operation("terminalbot_to_planner", msg["id"], request)
@@ -962,6 +977,7 @@ class RelayRunner:
             return
         self.state["prompt_recovery_attempted"] = False
         self.state["prompt_recovery_exhausted"] = False
+        self.state["prompt_recovery_source_id"] = None
         operation = self._new_operation("planner_to_worker", msg["id"], prompts[0])
         operation["raw_payload_sha256"] = prompt_digest
         self._begin_operation(operation)
