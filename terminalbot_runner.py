@@ -52,6 +52,45 @@ class LiveAdapters:
         self.opencode_bin = opencode_bin
         self.runner = runner
         self._worker_cache = {}
+        self._call_lock = threading.Lock()
+        self._call_cache = {}
+        self._call_inflight = {}
+
+    def _singleflight(self, key, ttl, fn):
+        """Run fn at most once per `ttl` seconds per key. Concurrent callers
+        sharing a key always wait for the leader and get its result.
+        `ttl<=0` disables the freshness window (in-flight dedup only,
+        no stale answers); errors are never cached."""
+        with self._call_lock:
+            if ttl > 0:
+                cached = self._call_cache.get(key)
+                if cached and time.monotonic() - cached[1] <= ttl:
+                    return cached[0]
+            entry = self._call_inflight.get(key)
+            if entry is None:
+                entry = {"event": threading.Event()}
+                self._call_inflight[key] = entry
+                is_leader = True
+            else:
+                is_leader = False
+        if is_leader:
+            try:
+                entry["result"] = fn()
+                entry["error"] = None
+            except Exception as exc:
+                entry["result"], entry["error"] = None, exc
+            with self._call_lock:
+                self._call_inflight.pop(key, None)
+                if entry["error"] is None and ttl > 0:
+                    self._call_cache[key] = (entry["result"], time.monotonic())
+            entry["event"].set()
+            if entry["error"] is not None:
+                raise entry["error"]
+            return entry["result"]
+        entry["event"].wait()
+        if entry["error"] is not None:
+            raise entry["error"]
+        return entry["result"]
 
     @staticmethod
     def _json(result):
@@ -166,7 +205,11 @@ class LiveAdapters:
         messages = data if isinstance(data, list) else []
         return list(reversed(messages))
 
-    def worker_state(self, session):
+    def worker_state(self, session, cache_seconds=0.0):
+        return self._singleflight(("worker_state", session), cache_seconds,
+                                  lambda: self._worker_state_uncached(session))
+
+    def _worker_state_uncached(self, session):
         payload = self._worker_session_info(session)
         timing = payload.get("time") or {}
         updated = timing.get("updated")

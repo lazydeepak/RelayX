@@ -738,6 +738,54 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(calls[0][-1], "Worker response payload")
         self.assertNotIn("timeout", options[0])
 
+    def test_singleflight_collapses_concurrent_calls_to_one(self):
+        adapter = LiveAdapters(self.tmp.name, runner=lambda *_a, **_k: None)
+        calls = []
+        release = threading.Event()
+
+        def fn():
+            calls.append(1)
+            release.wait(2)
+            return {"value": len(calls)}
+
+        results = []
+
+        def worker():
+            results.append(adapter._singleflight("k", 0.0, fn))
+
+        threads = [threading.Thread(target=worker) for _ in range(6)]
+        for t in threads: t.start()
+        time.sleep(0.05)   # let followers pile up behind the leader
+        release.set()
+        for t in threads: t.join(5)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([r["value"] for r in results], [1] * 6)
+
+    def test_singleflight_errors_propagate_and_are_not_cached(self):
+        adapter = LiveAdapters(self.tmp.name, runner=lambda *_a, **_k: None)
+        attempts = []
+
+        def fn():
+            attempts.append(1)
+            raise RuntimeError("boom")
+
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                adapter._singleflight("k", 10.0, fn)
+        self.assertEqual(len(attempts), 2)
+
+    def test_singleflight_ttl_serves_fresh_result_without_recomputing(self):
+        adapter = LiveAdapters(self.tmp.name, runner=lambda *_a, **_k: None)
+        calls = []
+
+        def fn():
+            calls.append(1)
+            return {"n": len(calls)}
+
+        self.assertEqual(adapter._singleflight("k", 60.0, fn)["n"], 1)
+        self.assertEqual(adapter._singleflight("k", 60.0, fn)["n"], 1)
+        self.assertEqual(len(calls), 1)
+
     def test_worker_busy_uses_session_metadata_and_paged_assistant_window(self):
         calls = []
         updated = 10
