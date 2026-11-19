@@ -254,6 +254,8 @@ function render(data) {
   const locked = active || !!data.pending || !!data.unresolved;
   $('start').disabled = active || pairBusy;
   $('refresh_run').disabled = active || pairBusy;
+  $('refresh_planner_tab').disabled = pairBusy;
+  $('open_planner_tab').disabled = pairBusy;
   $('stop').disabled = !active || pairBusy;
   $('emergency_stop').disabled = pairBusy;
   $('emergency_stop_all').disabled = pairBusy;
