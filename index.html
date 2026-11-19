@@ -136,7 +136,7 @@ function render(data) {
   const pending = data.pending;
   currentLockReason = active ? 'Stop automation before changing profiles.' : (data.pending || data.unresolved ? 'Resolve pending delivery before changing profiles.' : '');
   if (data.settings) {
-    previewProfiles = (data.pairs || []).map((p) => ({id:p.id,name:p.name,planner:p.planner_url,worker:p.worker_session}));
+    previewProfiles = (data.pairs || []).map((p) => ({id:p.id,name:p.name,planner:p.planner_url,worker:p.worker_session,auto_resume:!!p.auto_resume}));
     selectedProfileId = data.selected_pair_id || null;
     previewSeeded = true;
     renderProfiles();
