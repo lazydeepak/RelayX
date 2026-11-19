@@ -391,21 +391,6 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown recovery request"):
             app.mutate("recovery_dismiss", {"id": "missing"})
 
-    def test_stop_all_is_one_time_stop_for_single_pair_and_disables_auto_resume(self):
-        app = self.app()
-        app.pairs[0]["auto_resume"] = True
-        app.relay.start()
-        result = app.mutate("emergency_stop_all")
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["termination"], "unverified")
-        self.assertFalse(app.relay.status()["emergency_stopped"])
-        self.assertEqual(app.relay.status()["operator_intent"], "stopped")
-        self.assertFalse(app.pairs[0]["auto_resume"])
-        self.assertFalse(app.relay.status()["last_stop_all"]["termination_requested"])
-        self.assertEqual(app.relay._read_pair_journal()["last_stop_all"]["affected_pair_ids"],
-                         [pair["id"] for pair in app.pairs])
-        self.assertEqual(self.adapters.sent_worker, [])
-
     def test_stop_disables_selected_pair_auto_resume_without_clearing_delivery_fence(self):
         app = self.app()
         app.pairs[0]["auto_resume"] = True

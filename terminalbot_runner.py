@@ -604,31 +604,6 @@ class RelayRunner:
             journal["operator_intent"] = {"value": intent, "updated_at": time.time()}
             self._write_pair_journal(journal)
 
-    def record_stop_all(self, affected_pair_ids):
-        """Durably record Stop All without claiming unsupported Worker termination."""
-        observed_busy = None
-        observation_error = None
-        try:
-            observed_busy = bool(self.adapters.worker_state(self.worker_session).get("busy"))
-        except Exception as exc:
-            observation_error = str(exc)
-        record = {
-            "affected_pair_ids": list(affected_pair_ids),
-            "requested_at": time.time(),
-            "termination_requested": False,
-            "termination_verified": False,
-            "termination_status": "unverified",
-            "worker_busy_observed": observed_busy,
-            "reason": "No ownership-scoped Worker termination capability is available",
-        }
-        if observation_error:
-            record["observation_error"] = observation_error
-        with self.lock:
-            journal = self._read_pair_journal()
-            journal["last_stop_all"] = record
-            self._write_pair_journal(journal)
-        return record
-
     def _unsafe_operation(self):
         # Legacy records have no reliable pair binding. Fence rather than discard them.
         legacy = self._unresolved_state_path()
@@ -2080,13 +2055,11 @@ Based on priorities and queue, prompt please."""
                                                               else self._unsafe_operation())
                 journal = self._read_pair_journal()
                 emergency_stopped = self.emergency_stopped or bool(journal.get("emergency_stopped"))
-                last_stop_all = journal.get("last_stop_all")
                 operator_intent = (journal.get("operator_intent") or {}).get(
                     "value", "running" if self.running else "stopped")
             except (OSError, ValueError, TypeError) as exc:
                 unresolved = {"reason": f"Pair journal unreadable; operator reconciliation required: {exc}"}
                 emergency_stopped = self.emergency_stopped
-                last_stop_all = None
                 operator_intent = "unknown"
             return {"status": "running" if self.running else "stopped",
                     "operator_intent": operator_intent,
@@ -2102,7 +2075,6 @@ Based on priorities and queue, prompt please."""
                     "master_worker_session": self.master_worker_session,
                     "master_approved_stop": self.master_approved_stop,
                     "emergency_stopped": emergency_stopped,
-                    "last_stop_all": last_stop_all,
                     "master_issues": list(self.master_issues),
                     "master_chat": list(self.master_chat),
                     "recovery_requests": list(reversed(self.recovery_requests)),

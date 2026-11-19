@@ -315,7 +315,6 @@ class App:
                 "master_approved_stop": relay.get("master_approved_stop", False),
                 "emergency_stopped": relay.get("emergency_stopped", False),
                 "operator_intent": relay.get("operator_intent", "unknown"),
-                "last_stop_all": relay.get("last_stop_all"),
                 "master_issues": relay.get("master_issues", []),
                 "master_chat": relay.get("master_chat", []),
                 "recovery_requests": relay.get("recovery_requests", []),
@@ -489,19 +488,6 @@ class App:
                 result = self.relay.stop()
                 self._disable_selected_auto_resume()
                 return result
-            if action == "emergency_stop_all":
-                # One-time Stop All maps to the only active pair in this engine.
-                # This adapter has no ownership-scoped Worker termination API.
-                result = self.relay.stop()
-                self._disable_all_auto_resume()
-                termination = self.relay.record_stop_all([pair["id"] for pair in self.pairs])
-                result["termination"] = termination["termination_status"]
-                self.relay._event(
-                    "stop_all",
-                    "Stop All stopped relay transport; Bot-owned Worker termination is unsupported and remains unverified",
-                    "warning",
-                )
-                return result
             if action == "resume":
                 result = self.relay.resume()
                 if not result["ok"]: self.last_error = result.get("error") or result.get("status")
@@ -527,13 +513,6 @@ class App:
                      for p in self.pairs]
             self._write_profiles(pairs, self.selected_pair_id)
             self.pairs = pairs
-
-    def _disable_all_auto_resume(self):
-        if any(pair.get("auto_resume") for pair in self.pairs):
-            pairs = [{**pair, "auto_resume": False} for pair in self.pairs]
-            self._write_profiles(pairs, self.selected_pair_id)
-            self.pairs = pairs
-
 
 class PairValidationError(ValueError):
     def __init__(self, errors): self.errors = errors; super().__init__("Pair validation failed")
@@ -576,7 +555,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/pairs/save": result = self.app().save_pair(data)
             elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/emergency_stop_all", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
