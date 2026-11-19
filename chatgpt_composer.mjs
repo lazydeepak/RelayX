@@ -70,7 +70,8 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
   // Poll until the composer retains at least a prefix of the inserted text.
   const normalize = (v) => String(v || '').normalize('NFC').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\\n').replace(/\\s+/g, ' ').trim();
   const prefix = normalize(text).slice(0, 80);
-  const deadline = Date.now() + 10000;
+  // Large reports need proportionally longer for ProseMirror to parse and render.
+  const deadline = Date.now() + Math.min(60000, 10000 + text.length * 2);
   while (Date.now() < deadline) {
     await page.waitForTimeout(250);
     const current = normalize(await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => ''));

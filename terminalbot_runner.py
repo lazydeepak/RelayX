@@ -451,7 +451,7 @@ class LiveAdapters:
         """Attempt one Planner submission after a final busy/composer guard."""
         try:
             result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text],
-                                 capture_output=True, text=True, timeout=300, env=os.environ.copy())
+                                 capture_output=True, text=True, timeout=600, env=os.environ.copy())
         except subprocess.TimeoutExpired as exc:
             raise PlannerSubmissionError("Planner submit process timed out; send outcome is uncertain", True) from exc
         payload = self._json(result)
@@ -469,7 +469,9 @@ class RelayRunner:
                  receipt_poll_interval=120.0, planner_ready_timeout=600.0,
                  planner_ready_poll_interval=5.0, *, master_worker_session=None,
                  master_opencode_bin="opencode", master_runner=subprocess.run,
-                 worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None):
+                 worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
+                 planner_stall_timeout=1800.0, prompt_scan_window=30.0,
+                 idle_ramp_after=120.0, idle_max_interval=120.0):
         self.runtime = Path(runtime)
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
@@ -493,6 +495,11 @@ class RelayRunner:
         self.recovery_requests = []
         self.manual_stop_requested = False
         self.worker_wait_timeout = worker_wait_timeout
+        self.planner_stall_timeout = float(planner_stall_timeout)
+        self.prompt_scan_window = float(prompt_scan_window)
+        self.idle_ramp_after = float(idle_ramp_after)
+        self.idle_max_interval = float(idle_max_interval)
+        self._last_activity = time.time()
         self.watermark_enabled = bool(watermark)
         self._worker_connection_retried = False
         self.worker_connection_retry_at = None
@@ -508,6 +515,8 @@ class RelayRunner:
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
         self._kickoff_pending = False
+        self._prompt_scan_id = None
+        self._prompt_scan_deadline = None
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -707,13 +716,36 @@ class RelayRunner:
     def _unresolved_state_path(self):
         return self.runtime / "unresolved_state.json"
 
+    def _note_activity(self):
+        self._last_activity = time.time()
+
     def _event(self, kind, message, level="info"):
+        self._note_activity()
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
                "kind": kind, "message": message, "level": level}
         self.state.setdefault("activity", []).append(row)
         self.state["activity"] = self.state["activity"][-self.history_retention:]
         self._save()
         if self.on_event: self.on_event(row)
+
+    def _idle_interval(self):
+        """Seconds until the next loop wake.
+
+        Snappy while anything may move (pending operation, fencing, or recent
+        observations); ramps from 5s to a 30-120s heartbeat while both sides are
+        provably quiet. Stop/Pause still wakes instantly through the Event.
+        """
+        if (self.state.get("pending") is not None or self.state.get("unresolved") is not None):
+            return self.interval
+        if (self.state.get("phase") in ("waiting_for_planner_completion", "master_worker_resolving",
+                                        "planner_recovery_wait", "worker_recovery_wait")):
+            return self.interval
+        quiet = time.time() - getattr(self, "_last_activity", time.time())
+        if quiet < self.idle_ramp_after:
+            return self.interval
+        if quiet < 300.0:
+            return min(30.0, self.idle_max_interval)
+        return self.idle_max_interval
 
     def verify(self):
         return self.adapters.verify(self.planner_url, self.worker_session)
@@ -1083,7 +1115,7 @@ class RelayRunner:
                 if self.state.get("phase") == "planner_timeout":
                     if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
                         self._trigger_planner_recovery()
-                self.stop_event.wait(self.interval)
+                self.stop_event.wait(self._idle_interval())
         finally:
             with self.lock:
                 if ((self.stop_event.is_set() or self.pause_requested) and not self.state.get("pending")
@@ -1117,19 +1149,21 @@ class RelayRunner:
         prompts = self._planner_prompt_blocks(msg)
         if not prompts:
             # The completion signal and rendered writing-block widget can race.
-            # Re-read only the same completed turn; never treat a newer or
-            # still-generating turn as evidence that this one lacked a prompt.
-            for delay in (0.1, 0.25):
-                time.sleep(delay)
-                refreshed = self.adapters.planner_latest(self.planner_url)
-                if (not refreshed or refreshed.get("id") != msg["id"]
-                        or refreshed.get("role") != "assistant"
-                        or not refreshed.get("completed")):
+            # Window-bounded re-scan of the SAME completed turn, one read per
+            # outer tick — never a newer or still-generating turn, never a block.
+            now = time.time()
+            if self._prompt_scan_id == msg["id"]:
+                if now < (self._prompt_scan_deadline or 0):
+                    self._note_activity()
                     return
-                msg = refreshed
-                prompts = self._planner_prompt_blocks(msg)
-                if prompts:
-                    break
+                self._prompt_scan_id = None
+                self._prompt_scan_deadline = None
+            elif self.prompt_scan_window > 0:
+                self._prompt_scan_id = msg["id"]
+                self._prompt_scan_deadline = now + self.prompt_scan_window
+                self._note_activity()
+                self._event("extract", "No prompt in completed Planner reply yet; re-scanning the same turn briefly", "info")
+                return
         # A complete structured writing block is the dispatch payload. Its
         # presence is sufficient to deliver it. If the DOM extractor missed
         # the widget, a separately labelled "Next Worker prompt" section is
@@ -1173,6 +1207,8 @@ class RelayRunner:
             operation["bind_source_to_planner_watermark"] = True
             self._submit_and_confirm_planner(operation)
             return
+        self._prompt_scan_id = None
+        self._prompt_scan_deadline = None
         prompt_digest = self._payload_fingerprint(prompts[0])[0]
         if prompt_digest in self.dispatched_planner_payloads:
             self.state["last_planner_id"] = msg["id"]
@@ -1231,10 +1267,14 @@ class RelayRunner:
         now = time.time()
         deadline = self.state.get("planner_wait_deadline")
         changed = self.state.get("phase") != phase
+        if phase == "waiting_for_planner_completion":
+            # Planner is demonstrably generating; busy is not a failure and
+            # reasoning can take a long time. Wait as long as it generates.
+            deadline = None
         if deadline is None:
-            # No outstanding expectation (fresh Start, or after a previous
-            # nudge already fired): waiting indefinitely. Planner cannot know
-            # anyone is waiting, so a response timer would only nag it.
+            # No outstanding expectation (fresh Start, or busy-generation):
+            # waiting indefinitely. Planner cannot know anyone is waiting, so
+            # a response timer would only nag it.
             self.state["phase"] = phase
             if changed:
                 self._save()
@@ -1465,14 +1505,21 @@ class RelayRunner:
                 "payload_bytes": operation["payload_bytes"]}
 
     def _submit_and_confirm_planner(self, operation):
-        deadline = time.monotonic() + self.planner_ready_timeout
-        with self.lock:
-            self.state["planner_wait_deadline"] = time.time() + self.planner_ready_timeout
-            self._save()
         last_wait_phase = None
+        probe_snapshot = None
+        last_change = time.monotonic()
+        busy_since = None
+        busy_heartbeat_at = 0.0
         try:
             while not self.stop_event.is_set():
                 readiness = self._planner_readiness(operation["text"])
+                snapshot = (readiness.get("busy"), readiness.get("streaming"),
+                            readiness.get("latest_message_is_assistant"),
+                            readiness.get("composer_count"), readiness.get("composer_visible"),
+                            readiness.get("composer_editable"), readiness.get("reason"))
+                if snapshot != probe_snapshot:
+                    probe_snapshot = snapshot
+                    last_change = time.monotonic()
                 if readiness.get("ready") is True:
                     # Capture the baseline only after Planner is ready, so manual
                     # Planner activity during the wait cannot look like our receipt.
@@ -1518,7 +1565,27 @@ class RelayRunner:
                     self.confirm_delivery(operation, receipt)
                     return
 
-                phase = "waiting_for_planner_completion" if readiness.get("busy") else "waiting_for_planner_ready"
+                busy = bool(readiness.get("busy"))
+                if busy:
+                    if busy_since is None:
+                        busy_since = time.monotonic()
+                    busy_for = time.monotonic() - busy_since
+                    # Generation can legitimately run a long time; back off the
+                    # probe cadence and keep an audible heartbeat instead of an error.
+                    base = self.planner_ready_poll_interval
+                    probe_interval = base if busy_for < 120.0 else (max(base, 15.0) if busy_for < 300.0 else max(base, 30.0))
+                    self.state["planner_wait_deadline"] = None
+                else:
+                    busy_since = None
+                    probe_interval = self.planner_ready_poll_interval
+                    # Wedged page: not busy, not ready, and nothing in the DOM
+                    # changed for planner_stall_timeout. Fence as unanswerable;
+                    # never infer delivery safety from an empty page.
+                    if time.monotonic() - last_change > self.planner_stall_timeout:
+                        raise PlannerReadinessTimeout(
+                            "Planner page is not ready and is not generating; no DOM change observed for "
+                            f"{int(self.planner_stall_timeout)}s; delivery was not attempted")
+                phase = "waiting_for_planner_completion" if busy else "waiting_for_planner_ready"
                 operation["submission_attempted"] = False
                 operation["stage"] = "waiting_for_planner_ready"
                 with self.lock:
@@ -1526,24 +1593,25 @@ class RelayRunner:
                     self.state["pending"] = operation
                     self.state["phase"] = phase
                     self._save()
-                    if changed or phase != last_wait_phase:
-                        if operation["direction"] == "terminalbot_to_planner":
-                            message = ("Planner is generating after the prompt request"
-                                       if phase == "waiting_for_planner_completion"
-                                       else "Waiting for Planner readiness; prompt request not sent")
+                    heartbeat_due = busy and time.monotonic() - busy_heartbeat_at >= 60.0
+                    if changed or phase != last_wait_phase or heartbeat_due:
+                        if busy:
+                            message = ("Planner is generating; delivery queued and not sent"
+                                       if operation["direction"] != "terminalbot_to_planner"
+                                       else "Planner is generating after the prompt request")
+                            message += f" ({int(busy_for // 60)}m elapsed)" if heartbeat_due else ""
+                        elif operation["direction"] == "terminalbot_to_planner":
+                            message = "Waiting for Planner readiness; prompt request not sent"
                         else:
-                            message = ("Planner is generating; Worker report queued and not sent"
-                                       if phase == "waiting_for_planner_completion"
-                                       else "Waiting for Planner composer readiness; Worker report not sent")
+                            message = "Waiting for Planner composer readiness; Worker report not sent"
                         reason = readiness.get("reason")
-                        if reason:
+                        if reason and not busy:
                             message += f" ({reason})"
                         self._event("wait", message, "info")
+                        if heartbeat_due:
+                            busy_heartbeat_at = time.monotonic()
                 last_wait_phase = phase
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise PlannerReadinessTimeout("Planner did not become ready within the ten-minute readiness window")
-                if self.stop_event.wait(min(self.planner_ready_poll_interval, remaining)):
+                if self.stop_event.wait(probe_interval):
                     return
         finally:
             with self.lock:

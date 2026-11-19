@@ -21,8 +21,9 @@ class RelayRunnerTests(unittest.TestCase):
             time.sleep(.01)
         return False
 
-    def make(self, adapters, session="ses_one"):
-        return RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", session, adapters, interval=.01, watermark=False)
+    def make(self, adapters, session="ses_one", **kwargs):
+        return RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", session, adapters,
+                           interval=.01, watermark=False, **kwargs)
 
     def test_complete_turn_fresh_baseline_and_ack_turn(self):
         adapters = FakeAdapters()
@@ -238,6 +239,55 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(closed["decision"], "SELF_HEALED")
         self.assertEqual(closed["actor"], "engine")
 
+    def test_busy_planner_never_hits_readiness_timeout(self):
+        """Busy (streaming) is not a failure; only a wedged page fences."""
+        class BusyForeverThenReady(FakeAdapters):
+            def __init__(self):
+                super().__init__()
+                self.checks = 0
+            def planner_readiness(self, url, expected_text=None):
+                self.checks += 1
+                busy = self.checks <= 4
+                return {"ready": not busy, "busy": busy, "streaming": busy,
+                        "latest_message_is_assistant": not busy,
+                        "reason": "Planner is generating" if busy else ""}
+        adapters = BusyForeverThenReady()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             planner_ready_timeout=0.001, planner_ready_poll_interval=0.001,
+                             receipt_timeout=0.1)
+        operation = runner._new_operation("worker_to_planner", "worker-busy", "worker report")
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_planner(operation)
+        self.assertEqual(len(adapters.sent_planner), 1)
+
+    def test_wedged_planner_fences_instead_of_waiting_forever(self):
+        class WedgedPage(FakeAdapters):
+            def planner_readiness(self, url, expected_text=None):
+                return {"ready": False, "busy": False, "streaming": False,
+                        "latest_message_is_assistant": True,
+                        "composer_count": 1, "composer_visible": False, "composer_editable": False,
+                        "reason": "Planner composer is not visible and editable"}
+        adapters = WedgedPage()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             planner_ready_poll_interval=0.001, planner_stall_timeout=0.05)
+        operation = runner._new_operation("worker_to_planner", "worker-wedged", "worker report")
+        runner._begin_operation(operation)
+        with self.assertRaisesRegex(RuntimeError, "wedged|no DOM change|not generating"):
+            runner._submit_and_confirm_planner(operation)
+        self.assertEqual(adapters.sent_planner, [])
+
+    def test_idle_interval_ramps_and_snaps_back(self):
+        runner = self.make(FakeAdapters())
+        runner._last_activity = time.time()
+        self.assertEqual(runner._idle_interval(), runner.interval)
+        runner._last_activity = time.time() - 200
+        self.assertEqual(runner._idle_interval(), 30.0)
+        runner._last_activity = time.time() - 400
+        self.assertEqual(runner._idle_interval(), 120.0)
+        # Anything live forces the fast cadence.
+        runner.state["pending"] = {"operation_id": "x"}
+        self.assertEqual(runner._idle_interval(), runner.interval)
+
     def test_graceful_pause_drains_worker_report_before_next_dispatch(self):
         adapters = FakeAdapters(); adapters.worker_busy = True
         runner = self.make(adapters)
@@ -356,7 +406,7 @@ class RelayRunnerTests(unittest.TestCase):
 
     def test_scoped_planner_hold_suppresses_dispatch_without_global_stop(self):
         adapters = FakeAdapters()
-        runner = self.make(adapters)
+        runner = self.make(adapters, prompt_scan_window=0)
         runner.start()
         adapters.planner = {"id": "planner-hold", "text": "Planner decision: HOLD. No new Worker job authorized.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
@@ -367,7 +417,7 @@ class RelayRunnerTests(unittest.TestCase):
 
     def test_global_hold_prose_does_not_stop_missing_prompt_recovery(self):
         adapters = FakeAdapters()
-        runner = self.make(adapters)
+        runner = self.make(adapters, prompt_scan_window=0)
         runner.start()
         adapters.planner = {"id": "planner-global-hold", "text": "GLOBAL_HOLD: no work may proceed.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
@@ -378,7 +428,7 @@ class RelayRunnerTests(unittest.TestCase):
 
     def test_missing_prompt_requests_one_generated_worker_prompt(self):
         adapters = FakeAdapters()
-        runner = self.make(adapters)
+        runner = self.make(adapters, prompt_scan_window=0)
         runner.start()
         adapters.planner = {"id": "planner-recommendation",
                             "text": "BOT-OBS-01E is selected as the next proposed job, but this review does not itself dispatch or authorize that job.",
@@ -453,13 +503,15 @@ class RelayRunnerTests(unittest.TestCase):
         ]
         adapters.planner_latest = lambda _url: snapshots.pop(0)
         runner = self.make(adapters)
-        runner._planner_turn()
+        runner._planner_turn()  # widget not rendered yet; scan window armed
+        self.assertEqual(adapters.sent_worker, [])
+        runner._planner_turn()  # re-scan of the same completed turn finds the block
         self.assertEqual(adapters.sent_worker, [("ses_one", "late rendered Worker prompt")])
         self.assertEqual(adapters.sent_planner, [])
 
     def test_missing_prompt_requests_once_then_forwards_only_recovered_prompt(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
-        runner = self.make(adapters)
+        runner = self.make(adapters, prompt_scan_window=0)
         adapters.planner = {"id": "planner-no-block", "text": "No structured prompt.",
                             "writing_blocks": [], "role": "assistant", "completed": True}
         runner._planner_turn()
@@ -484,7 +536,8 @@ class RelayRunnerTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout="WAIT", stderr="")
 
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
-                             interval=.01, master_worker_session="ses_master", master_runner=master_runner)
+                             interval=.01, master_worker_session="ses_master", master_runner=master_runner,
+                             prompt_scan_window=0)
         adapters.planner = {"id": "planner-recovery-boundary", "text": "No prompt.",
                             "writing_blocks": [], "role": "assistant", "completed": True}
         runner._planner_turn()
@@ -504,8 +557,10 @@ class RelayRunnerTests(unittest.TestCase):
                          "writing_blocks": [], "role": "assistant", "completed": True}
         second.planner = {"id": "same-planner-id", "text": "No prompt two.",
                           "writing_blocks": [], "role": "assistant", "completed": True}
-        runner_one = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-one", "ses_one", first)
-        runner_two = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-two", "ses_two", second)
+        runner_one = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-one", "ses_one", first,
+                                 prompt_scan_window=0)
+        runner_two = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-two", "ses_two", second,
+                                 prompt_scan_window=0)
         runner_one._planner_turn()
         runner_two._planner_turn()
         self.assertEqual(len(first.sent_planner), 1)
@@ -522,7 +577,8 @@ class RelayRunnerTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout="WAIT", stderr="")
 
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
-                             interval=.01, master_worker_session="ses_master", master_runner=master_runner)
+                             interval=.01, master_worker_session="ses_master", master_runner=master_runner,
+                             prompt_scan_window=0)
         adapters.planner = {"id": "planner-no-block-1", "text": "No prompt one.",
                             "writing_blocks": [], "role": "assistant", "completed": True}
         runner._planner_turn()
@@ -552,7 +608,8 @@ class RelayRunnerTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout=output, stderr="")
 
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
-                             interval=.01, master_worker_session="ses_master", master_runner=master_runner)
+                             interval=.01, master_worker_session="ses_master", master_runner=master_runner,
+                             prompt_scan_window=0)
         adapters.planner = {"id": "planner-no-block-1", "text": "No prompt one.",
                             "writing_blocks": [], "role": "assistant", "completed": True}
         runner._planner_turn()
@@ -598,7 +655,7 @@ class RelayRunnerTests(unittest.TestCase):
             {"id": "historical-hello10", "role": "user", "text": f'"{payload}"'},
             {"id": "msg_1a0ff2ca6001s06Agjwdj0D8Bh", "role": "user", "text": f'"{payload}"'},
         ]
-        runner = self.make(adapters)
+        runner = self.make(adapters, prompt_scan_window=0)
         operation = runner._new_operation("planner_to_worker", "6e3a9b58-1e4c-41f8-aceb-b6f4040f06f6", payload)
         operation["destination_baseline_ids"] = ["historical-hello10"]
         runner._begin_operation(operation)
