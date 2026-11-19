@@ -84,6 +84,21 @@ def _patch_cdp_port_source(text):
     return patched
 
 
+def _patch_profile_source(text):
+    """Point the pinned extractor at TerminalBot's own browser profile.
+
+    The pinned adapter predates the split from Agent and still names the
+    shared ``.agent-relay`` directory, which reads as if the profile belonged
+    to Agent. TerminalBot's profile lives in ``.terminalbot``; ownership
+    verification compares this path against the CDP browser's
+    ``--user-data-dir``, so the extractor and LaunchAgent must agree.
+    """
+    patched = text.replace(".agent-relay", ".terminalbot")
+    if patched == text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported profile path format")
+    return patched
+
+
 def _prepare_runtime(runtime):
     runtime = Path(runtime)
     runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -103,6 +118,7 @@ def _prepare_runtime(runtime):
             if target.name == "extract_chatgpt.js":
                 text = _patch_extractor_source(text)
                 text = _patch_cdp_port_source(text)
+                text = _patch_profile_source(text)
             target.write_text(text, encoding="utf8")
     shutil.copy2(ROOT / "send_chatgpt.js", adapter_dir / "send_chatgpt.js")
     shutil.copy2(ROOT / "chatgpt_composer.mjs", adapter_dir / "chatgpt_composer.mjs")

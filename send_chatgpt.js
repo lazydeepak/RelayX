@@ -16,7 +16,7 @@ try {
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
   if (!expectedId) throw new Error('Planner URL must identify a conversation');
-  const profile = path.resolve(process.env.BOT_CHROME_PROFILE || path.join(os.homedir(), '.agent-relay/chrome-profile'));
+  const profile = path.resolve(process.env.BOT_CHROME_PROFILE || path.join(os.homedir(), '.terminalbot/chrome-profile'));
   // TerminalBot uses its own dedicated automation browser on CDP port 9223.
   const cdpPort = 9223;
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);

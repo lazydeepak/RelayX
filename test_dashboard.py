@@ -129,6 +129,22 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             _patch_cdp_port_source("no port markers present")
 
+    def test_terminalbot_uses_its_own_profile_directory(self):
+        from terminalbot_dashboard import ROOT, _patch_profile_source
+        with tarfile.open(ARCHIVE, "r:gz") as archive:
+            member = archive.extractfile("relay-beacon-cli/extract_chatgpt.js")
+            source = member.read().decode("utf8")
+        patched = _patch_profile_source(source)
+        self.assertNotIn(".agent-relay", patched)
+        self.assertIn(".terminalbot", patched)
+        self.assertNotIn(".agent-relay", (ROOT / "send_chatgpt.js").read_text())
+        self.assertIn(".terminalbot/chrome-profile", (ROOT / "send_chatgpt.js").read_text())
+
+    def test_patch_profile_source_rejects_unrecognized_extractor(self):
+        from terminalbot_dashboard import _patch_profile_source
+        with self.assertRaises(RuntimeError):
+            _patch_profile_source("no profile markers present")
+
     def test_planner_reopen_command_reaches_reopen_branch(self):
         from terminalbot_dashboard import ROOT
         source = (ROOT / "send_chatgpt.js").read_text()
