@@ -105,6 +105,9 @@
         <button id="journal_tab" class="activity-tab" type="button" role="tab" aria-label="Recent activity" aria-controls="journal_section" aria-selected="true" tabindex="0">
           <span class="panel-label">Journal</span><span id="timeline-title">Recent activity</span>
         </button>
+        <button id="pairs_tab" class="activity-tab" type="button" role="tab" aria-label="Pair list" aria-controls="pairs_section" aria-selected="false" tabindex="-1">
+          <span class="panel-label">Pairs</span><span>Pair list</span>
+        </button>
         <button id="configuration_tab" class="activity-tab" type="button" role="tab" aria-label="Configuration" aria-controls="configuration_section" aria-selected="false" tabindex="-1">
           <span class="panel-label">Control</span><span>Configuration</span>
         </button>
@@ -123,12 +126,10 @@
           <ol id="timeline"><li><span class="timestamp">—</span><b>Ready</b><span class="timeline-cell">Verify connections, then explicitly start automation.</span></li></ol>
         </div>
       </section>
-      <section class="tab-panel configuration-panel" id="configuration_section" role="tabpanel" aria-labelledby="configuration_tab" hidden>
-        <div class="tab-panel-heading"><span><span class="panel-label">Control</span><br><span class="summary-title">Configuration</span></span><span class="summary-state editable" id="configuration_state">Editable while stopped</span></div>
-
-      <div class="config-notice" id="configuration_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
-      <div class="config-grid">
-
+      <section class="tab-panel configuration-panel" id="pairs_section" role="tabpanel" aria-labelledby="pairs_tab" hidden>
+        <div class="tab-panel-heading"><span><span class="panel-label">Pairs</span><br><span class="summary-title">Pair list</span></span><span class="summary-state editable" id="pairs_state">Editable while stopped</span></div>
+        <div class="config-notice" id="pairs_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Pairs are saved locally and used by automation.</div>
+        <div class="config-grid">
         <section class="subpanel span2" aria-labelledby="pair-title">
           <div class="subpanel-title" id="pair-title">Connections · one active pair</div>
           <div class="sub">The selected pair is used by Verify and Start. Saved locally; nothing leaves this machine.</div>
@@ -150,6 +151,14 @@
           <div class="form-actions"><button class="btn small-btn" id="save" type="button">Save connections</button><button class="btn small-btn" id="verify" type="button">Verify connections</button></div>
           <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay.</div>
         </section>
+        </div>
+      </section>
+
+      <section class="tab-panel configuration-panel" id="configuration_section" role="tabpanel" aria-labelledby="configuration_tab" hidden>
+        <div class="tab-panel-heading"><span><span class="panel-label">Control</span><br><span class="summary-title">Configuration</span></span><span class="summary-state editable" id="configuration_state">Editable while stopped</span></div>
+
+      <div class="config-notice" id="configuration_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
+      <div class="config-grid">
 
         <section class="subpanel" aria-labelledby="compliance-title">
           <div class="subpanel-title" id="compliance-title">Compliance</div>
@@ -269,7 +278,7 @@ function updateText(id, value) {
   if (element && element.textContent !== value) element.textContent = value;
 }
 function selectActivityTab(tab, userSelected = false) {
-  const tabs = [['recovery', 'recovery_tab', 'recovery_section'], ['journal', 'journal_tab', 'journal_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
+  const tabs = [['recovery', 'recovery_tab', 'recovery_section'], ['journal', 'journal_tab', 'journal_section'], ['pairs', 'pairs_tab', 'pairs_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
   const selected = tabs.some(([name]) => name === tab) ? tab : 'journal';
   for (const [name, tabId, panelId] of tabs) {
     const isSelected = name === selected;
@@ -286,7 +295,7 @@ function selectActivityTab(tab, userSelected = false) {
 function storedActivityTab() {
   try {
     const value = window.localStorage.getItem(activityTabStorageKey);
-    return ['recovery', 'journal', 'configuration', 'help'].includes(value) ? value : null;
+    return ['recovery', 'journal', 'pairs', 'configuration', 'help'].includes(value) ? value : null;
   } catch (error) { return null; }
 }
 
@@ -576,6 +585,10 @@ function render(data) {
   $('operator_mode').closest('.operator-readout').className = `operator-readout ${operatorMode.toLowerCase()}${held ? ' has-unresolved' : ''}`;
   updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
   $('configuration_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
+  if ($('pairs_state')) {
+    updateText('pairs_state', active ? 'Locked while running' : 'Editable while stopped');
+    $('pairs_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
+  }
   const configurationNotice = active
     ? '<strong>Configuration is locked while running.</strong> Stop or pause automation before changing connections, pair profiles, or compliance settings.'
     : '<strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.';
@@ -799,7 +812,7 @@ for (const [inputId, errorId, key] of [['profile_name','name_error','name'],['pr
     setPairError(inputId, errorId, duplicate ? `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is already used.` : value ? '' : `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is required.`);
   });
 }
-const activityTabOrder = ['recovery', 'journal', 'configuration', 'help'];
+const activityTabOrder = ['recovery', 'journal', 'pairs', 'configuration', 'help'];
 for (const [index, tabName] of activityTabOrder.entries()) {
   const tabId = `${tabName}_tab`;
   $(tabId).addEventListener('click', () => selectActivityTab(tabName, true));

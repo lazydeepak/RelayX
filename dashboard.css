@@ -817,6 +817,7 @@ footer {
   .activity-tab .panel-label { grid-column: 1; }
   .activity-tab:nth-child(even) { border-right: 0; }
   .activity-tab:nth-last-child(-n+2) { border-bottom: 0; }
+  .activity-tab:last-child { grid-column: 1 / -1; border-right: 0; }
   .activity-tab .chip { display: none; }
   #recovery_count { display: inline-flex; }
   .operator-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
