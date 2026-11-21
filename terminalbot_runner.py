@@ -649,16 +649,22 @@ class RelayRunner:
             journal["last_confirmed"] = confirmation
             self._write_pair_journal(journal)
 
-    def _record_prompt_recovery(self, attempted, exhausted, source_id=None):
+    def _record_prompt_recovery(self, attempted, exhausted, source_id=None,
+                                content_sha256=None, content_length=None):
         """Persist the one-request recovery boundary across process restarts."""
         with self.lock:
             journal = self._read_pair_journal()
-            journal["prompt_recovery"] = {
+            recovery = {
                 "attempted": bool(attempted),
                 "exhausted": bool(exhausted),
                 "source_id": source_id,
                 "updated_at": time.time(),
             }
+            if content_sha256 is not None:
+                recovery["content_sha256"] = content_sha256
+            if content_length is not None:
+                recovery["content_length"] = int(content_length)
+            journal["prompt_recovery"] = recovery
             self._write_pair_journal(journal)
 
     def _mark_prompt_recovery_sent(self, operation):
@@ -671,7 +677,10 @@ class RelayRunner:
         self.state["prompt_recovery_attempted"] = True
         source_id = operation.get("source_id")
         self.state["prompt_recovery_source_id"] = source_id
-        self._record_prompt_recovery(True, False, source_id)
+        self._record_prompt_recovery(
+            True, False, source_id,
+            operation.get("planner_source_sha256"),
+            operation.get("planner_source_length"))
 
     def _clear_prompt_recovery_sent(self, operation):
         """Reverse the flag when the boundary proved no click occurred."""
@@ -1212,16 +1221,34 @@ class RelayRunner:
         if not msg or msg.get("role") != "assistant" or not msg.get("id") or not msg.get("text"):
             self._wait_for_planner("waiting_for_planner")
             return
-        if msg["id"] == self.state.get("last_planner_id"):
-            self._wait_for_planner("waiting_for_planner")
-            return
+        observation_sha256, observation_length = self._planner_observation_identity(msg["text"])
         # A restart can restore the one-request recovery flags before it has
         # established an in-memory Planner watermark. The journal source ID is
         # the durable boundary for that exact completed turn; do not process it
         # again as a fresh missing-prompt event.
         if (self.state.get("prompt_recovery_attempted")
                 and msg["id"] == self.state.get("prompt_recovery_source_id")):
+            observed = self._read_pair_journal().get("prompt_recovery") or {}
+            recorded_sha256 = observed.get("content_sha256")
+            recorded_length = observed.get("content_length")
+            # Journals written before content identity was added remain
+            # compatible: their source boundary is still authoritative, but
+            # there is no historical digest against which to detect mutation.
+            if (recorded_sha256 is not None and recorded_length is not None
+                    and (recorded_sha256 != observation_sha256
+                         or int(recorded_length) != observation_length)):
+                self.state["phase"] = "planner_identity_conflict"
+                self.state["planner_wait_deadline"] = None
+                self._event(
+                    "identity",
+                    "Planner source ID was reused with changed content; holding for reconciliation",
+                    "error")
+                self._save()
+                return
             self.state["last_planner_id"] = msg["id"]
+            self._wait_for_planner("waiting_for_planner")
+            return
+        if msg["id"] == self.state.get("last_planner_id"):
             self._wait_for_planner("waiting_for_planner")
             return
         prompts = self._planner_prompt_blocks(msg)
@@ -1265,7 +1292,9 @@ class RelayRunner:
                     self.state["last_planner_id"] = msg["id"]
                     self.state["prompt_recovery_source_id"] = msg["id"]
                     self.state["prompt_recovery_exhausted"] = True
-                    self._record_prompt_recovery(True, True, msg["id"])
+                    self._record_prompt_recovery(
+                        True, True, msg["id"],
+                        observation_sha256, observation_length)
                     self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = None
                     self.master_issues.append({"time": time.time(), "issue": issue,
@@ -1276,6 +1305,8 @@ class RelayRunner:
                 return
             request = "Worker prompt not found. Please generate the next Worker prompt."
             operation = self._new_operation("terminalbot_to_planner", msg["id"], request)
+            operation["planner_source_sha256"] = observation_sha256
+            operation["planner_source_length"] = observation_length
             self._begin_operation(operation)
             operation["stage"] = "requesting_worker_prompt"
             self._event("extract", "No writing block found; requesting a Worker prompt from Planner")
@@ -1456,6 +1487,11 @@ class RelayRunner:
 
     @staticmethod
     def _payload_fingerprint(text):
+        payload = text.encode("utf8")
+        return hashlib.sha256(payload).hexdigest(), len(payload)
+
+    @staticmethod
+    def _planner_observation_identity(text):
         payload = text.encode("utf8")
         return hashlib.sha256(payload).hexdigest(), len(payload)
 

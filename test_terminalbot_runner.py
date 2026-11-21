@@ -527,6 +527,45 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [("ses_one", "recovered Worker prompt")])
         self.assertFalse(runner.state["prompt_recovery_attempted"])
 
+    def test_prompt_recovery_records_source_content_identity(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters, prompt_scan_window=0)
+        adapters.planner = {"id": "planner-identity", "text": "No prompt.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        recovery = runner._read_pair_journal()["prompt_recovery"]
+        digest, length = runner._planner_observation_identity("No prompt.")
+        self.assertEqual(recovery["content_sha256"], digest)
+        self.assertEqual(recovery["content_length"], length)
+
+    def test_same_planner_source_with_changed_content_fails_closed(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters, prompt_scan_window=0)
+        adapters.planner = {"id": "planner-mutated", "text": "No prompt.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        adapters.planner = {"id": "planner-mutated", "text": "Changed content.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(runner.state["phase"], "planner_identity_conflict")
+        self.assertTrue(any("changed content" in row["message"] for row in runner.state["activity"]))
+
+    def test_legacy_prompt_recovery_without_digest_remains_deduplicated(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters, prompt_scan_window=0)
+        adapters.planner = {"id": "planner-legacy", "text": "No prompt.",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        journal = runner._read_pair_journal()
+        journal["prompt_recovery"].pop("content_sha256")
+        journal["prompt_recovery"].pop("content_length")
+        runner._write_pair_journal(journal)
+        restarted = self.make(adapters, prompt_scan_window=0)
+        restarted._planner_turn()
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(restarted.state["last_planner_id"], "planner-legacy")
+
     def test_runner_recreation_does_not_reprocess_same_missing_prompt_turn(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         master_calls = []
