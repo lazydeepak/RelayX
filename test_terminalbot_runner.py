@@ -991,6 +991,14 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(incident["classification"], "unknown_worker_failure")
         self.assertIn("cause is unknown", incident["summary"])
 
+    def test_worker_delivery_failure_does_not_read_relay_state_from_adapter(self):
+        def fake_process(*_args, **_kwargs):
+            return SimpleNamespace(returncode=130, stdout="", stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        with self.assertRaisesRegex(RuntimeError, "Incident: unknown_worker_failure"):
+            adapter.deliver_worker("ses_selected", "Worker response payload")
+
     def test_worker_failure_classification_ignores_quota_discussion_in_worker_output(self):
         result = SimpleNamespace(
             returncode=1,
