@@ -47,7 +47,7 @@
     <div class="hero-main">
       <div class="hero-head">
         <div class="live-title-row"><span class="panel-label">Status</span><h2 id="live-title">Live run</h2></div>
-        <div style="display:flex;align-items:center;gap:14px"><span class="countdown" id="runtime" style="color:var(--faint)">—</span><span class="countdown" id="planner_countdown"></span></div>
+        <div class="hero-timers"><span class="countdown countdown-muted" id="runtime">—</span><span class="countdown" id="planner_countdown"></span></div>
       </div>
 
       <div class="headline">Autonomous handoff between <span class="thin">a Planner conversation</span> and <span class="thin">a Worker session.</span></div>
@@ -119,7 +119,7 @@
       </section>
       <section class="tab-panel timeline" id="journal_section" role="tabpanel" aria-labelledby="journal_tab">
         <div class="timeline-scroll" role="region" aria-label="Recent relay activity" tabindex="0">
-          <div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span style="text-align:right">Outcome</span></div>
+          <div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span class="timeline-outcome-head">Outcome</span></div>
           <ol id="timeline"><li><span class="timestamp">—</span><b>Ready</b><span class="timeline-cell">Verify connections, then explicitly start automation.</span></li></ol>
         </div>
       </section>
@@ -132,7 +132,7 @@
         <section class="subpanel span2" aria-labelledby="pair-title">
           <div class="subpanel-title" id="pair-title">Connections · one active pair</div>
           <div class="sub">The selected pair is used by Verify and Start. Saved locally; nothing leaves this machine.</div>
-          <div class="pair-grid" style="margin-top:10px">
+          <div class="pair-grid pair-grid-spaced">
             <label>Select pair<select id="profile_select" aria-label="Select pair"></select></label>
             <label>Pair name<input id="profile_name" autocomplete="off" spellcheck="false"><span class="pair-errors" id="name_error" aria-live="polite"></span></label>
             <div class="toggle-field"><span class="toggle-label" id="auto_resume_label">Auto-resume after restart</span>
@@ -148,20 +148,20 @@
           <div class="runtime-heading">Current runtime connection</div>
           <div class="form"><label>Planner URL<input id="planner_url" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"></label><label>Worker session ID<input id="worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div>
           <div class="form-actions"><button class="btn small-btn" id="save" type="button">Save connections</button><button class="btn small-btn" id="verify" type="button">Verify connections</button></div>
-          <div class="sub" id="message" role="status" aria-live="polite" style="color:var(--muted);font-size:10.5px;margin-top:6px">Verify checks both destinations without starting the relay.</div>
+          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay.</div>
         </section>
 
         <section class="subpanel" aria-labelledby="compliance-title">
           <div class="subpanel-title" id="compliance-title">Compliance</div>
           <div class="form"><label>History retention days<input id="history_retention_days" type="number" min="0" inputmode="numeric" placeholder="Not configured"></label>
-          <label style="grid-column:1/-1">Approved Worker models for Recovery Agent (one per line)<textarea id="model_allowlist" rows="3" spellcheck="false" style="resize:vertical"></textarea></label></div>
+          <label class="span-full">Approved Worker models for Recovery Agent (one per line)<textarea id="model_allowlist" rows="3" spellcheck="false" class="textarea-resizable"></textarea></label></div>
           <div class="form-actions"><button class="btn small-btn" id="save_compliance" type="button">Save compliance</button></div>
           <div class="sub" id="compliance_status" role="status" aria-live="polite">Saved immediately; applied at the next safe boundary.</div>
         </section>
 
         <section class="subpanel" aria-labelledby="recovery-agent-title">
           <div class="subpanel-title" id="recovery-agent-title">Recovery Agent session</div>
-          <div class="form"><label style="grid-column:1/-1">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
+          <div class="form"><label class="span-full">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
           <div class="form-actions"><button class="btn small-btn" id="save_master" type="button">Save Recovery Agent</button><button class="btn small-btn" id="approve_stop" type="button">Stop after verified decision</button></div>
           <div class="sub" id="master_status">Recovery Agent not configured.</div>
           <div class="sub" id="master_issues">No Recovery Agent issues.</div>
@@ -332,6 +332,7 @@ function renderRecovery(data) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'btn small-btn recovery-handle-btn';
+      button.textContent = 'Mark handled';
       button.onclick = () => post('/api/recovery_dismiss', {id: request.id}, 'recovery_result');
       actions.append(button);
       item.append(actions);
@@ -827,7 +828,7 @@ document.addEventListener('keydown', (event) => {
     if (!$('emergency_stop').disabled) { event.preventDefault(); $('emergency_stop').click(); }
   }
 });
-</script><<script>
+</script><script>
 (function () {
   var seg = document.getElementById('theme_seg');
   if (!seg) return;
@@ -847,7 +848,7 @@ document.addEventListener('keydown', (event) => {
   apply(document.documentElement.dataset.theme || 'auto');
 })();
 (function () {
-  /* Reflect the phase in the status pill without touching the existing render. */
+  /* Mirror the hero's computed display phase in the status pill. */
   var pill = document.getElementById('status-pill');
   var pillText = document.getElementById('status-pill-text');
   var pillPhase = document.getElementById('status-pill-phase');
@@ -856,13 +857,16 @@ document.addEventListener('keydown', (event) => {
   var originalRender = render;
   window.render = function (data) {
     originalRender(data);
-    var running = data && data.status === 'running';
-    var phase = (data && (data.phase || data.turn && data.turn.phase)) || '';
-    pill.classList.toggle('running', !!running);
-    pill.classList.toggle('idle', !running);
-    pillText.textContent = running ? 'Running' : 'Stopped';
-    var phaseText = typeof phaseLabel === 'function' ? phaseLabel(phase) : String(phase).replace(/_/g, ' ');
-    pillPhase.textContent = phase ? `Phase: ${phaseText.split(' · ')[0]}` : 'Phase: Idle';
+    var mode = document.getElementById('operator_mode');
+    var phaseEl = document.getElementById('operator_phase');
+    var modeText = (mode && mode.textContent.trim()) || ((data && data.status === 'running') ? 'Running' : 'Stopped');
+    pill.classList.toggle('running', modeText === 'Running');
+    pill.classList.toggle('paused', modeText === 'Paused');
+    pill.classList.toggle('idle', modeText === 'Stopped');
+    pillText.textContent = modeText;
+    var displayPhase = (phaseEl && phaseEl.textContent.trim()) || '';
+    pillPhase.textContent = `Phase: ${displayPhase && displayPhase !== modeText ? displayPhase : 'Idle'}`;
+    pillPhase.title = displayPhase && displayPhase !== modeText ? displayPhase : 'No active phase';
     if (strip) strip.dataset.clear = (!data || !data.error || data.error === 'None reported') ? 'true' : 'false';
   };
 })();
