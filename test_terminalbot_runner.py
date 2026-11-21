@@ -595,6 +595,76 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertTrue(any("escalating the exact reply" in row["message"]
                             for row in runner.state["activity"]))
 
+    def test_prompt_recovery_exhaustion_survives_status_delivery_ack(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters, prompt_scan_window=0)
+        runner.state["prompt_recovery_attempted"] = True
+        runner.state["prompt_recovery_exhausted"] = True
+        runner.state["prompt_recovery_source_id"] = "planner-status"
+        runner._record_prompt_recovery(True, True, "planner-status")
+
+        operation = runner._new_operation(
+            "planner_to_worker", "planner-status", "status/hold response"
+        )
+        runner._begin_operation(operation)
+        runner.confirm_delivery(operation, {
+            "confirmed": True,
+            "destination_message_id": "worker-status-receipt",
+        })
+
+        self.assertTrue(runner.state["prompt_recovery_attempted"])
+        self.assertTrue(runner.state["prompt_recovery_exhausted"])
+        self.assertTrue(runner._read_pair_journal()["prompt_recovery"]["exhausted"])
+
+    def test_exhausted_cycle_does_not_generate_duplicate_request_after_status(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        master_calls = []
+
+        def master_runner(*args, **kwargs):
+            master_calls.append(args[0])
+            return SimpleNamespace(returncode=0, stdout="WAIT", stderr="")
+
+        runner = self.make(
+            adapters,
+            prompt_scan_window=0,
+            master_worker_session="ses_master",
+            master_runner=master_runner,
+        )
+        adapters.planner = {
+            "id": "planner-missing-1", "text": "No prompt.",
+            "writing_blocks": [], "role": "assistant", "completed": True,
+        }
+        runner._planner_turn()
+        adapters.planner = {
+            "id": "planner-missing-2", "text": "Still no prompt.",
+            "writing_blocks": [], "role": "assistant", "completed": True,
+        }
+        runner._planner_turn()
+        self.assertEqual(len(master_calls), 1)
+        self.assertTrue(runner.state["prompt_recovery_exhausted"])
+
+        # A non-dispatchable status response is observed after escalation.
+        adapters.planner = {
+            "id": "planner-status-after-escalation",
+            "text": "Assignment complete; remain stopped.",
+            "writing_blocks": [], "role": "assistant", "completed": True,
+        }
+        runner._planner_turn()
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(len(master_calls), 1)
+        self.assertTrue(runner.state["prompt_recovery_exhausted"])
+
+        # A later genuinely structured prompt is still dispatched immediately.
+        adapters.planner = {
+            "id": "planner-new-assignment",
+            "text": "New task.",
+            "writing_blocks": ["Do the new bounded task."],
+            "role": "assistant", "completed": True,
+        }
+        runner._planner_turn()
+        self.assertEqual(adapters.sent_worker, [("ses_one", "Do the new bounded task.")])
+        self.assertFalse(runner.state["prompt_recovery_exhausted"])
+
     def test_unresolved_escalation_waits_without_prompt_retry_and_accepts_new_block(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         master_calls = []

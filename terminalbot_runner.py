@@ -1761,9 +1761,11 @@ class RelayRunner:
             if operation["direction"] == "planner_to_worker":
                 self.dispatched_planner_payloads.add(operation.get("raw_payload_sha256") or operation["payload_sha256"])
             if operation["direction"] == "planner_to_worker":
-                self._record_prompt_recovery(False, False)
-                self.state["prompt_recovery_attempted"] = False
-                self.state["prompt_recovery_exhausted"] = False
+                # Prompt-recovery state is cleared when _planner_turn accepts a
+                # genuinely new structured prompt, before delivery begins.
+                # Delivery confirmation alone is not sufficient: a hold or
+                # escalation response can be delivered through this direction
+                # without starting a new coordination cycle.
                 self.state["last_planner_id"] = operation["source_id"]
                 self.state["worker_response_baseline_id"] = operation.get("worker_response_baseline_id")
                 self.state["expected_speaker"] = "worker"
