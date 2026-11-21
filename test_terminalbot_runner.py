@@ -975,6 +975,47 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(calls[0][-1], "Worker response payload")
         self.assertNotIn("timeout", options[0])
 
+    def test_worker_failure_classification_uses_provider_evidence(self):
+        result = SimpleNamespace(
+            returncode=1,
+            stdout='{"type":"error","error":{"type":"provider.quota","message":"usage limit reached"}}',
+            stderr="",
+        )
+        incident = LiveAdapters._classify_worker_failure(result)
+        self.assertEqual(incident["classification"], "provider_quota")
+        self.assertIn("quota", incident["summary"])
+
+    def test_worker_failure_classification_does_not_infer_from_exit_130(self):
+        result = SimpleNamespace(returncode=130, stdout="", stderr="")
+        incident = LiveAdapters._classify_worker_failure(result)
+        self.assertEqual(incident["classification"], "unknown_worker_failure")
+        self.assertIn("cause is unknown", incident["summary"])
+
+    def test_worker_failure_classification_ignores_quota_discussion_in_worker_output(self):
+        result = SimpleNamespace(
+            returncode=1,
+            stdout='{"type":"text","part":{"type":"text","text":"The report discusses quota limits."}}',
+            stderr="",
+        )
+        incident = LiveAdapters._classify_worker_failure(result)
+        self.assertEqual(incident["classification"], "unknown_worker_failure")
+
+    def test_worker_failure_classification_reports_real_signal_when_available(self):
+        result = SimpleNamespace(returncode=-15, stdout="", stderr="")
+        incident = LiveAdapters._classify_worker_failure(result)
+        self.assertEqual(incident["classification"], "subprocess_signal")
+        self.assertIn("SIGTERM", incident["summary"])
+
+    def test_master_accepts_rich_response_with_explicit_result(self):
+        result = SimpleNamespace(returncode=0, stderr="", stdout="\n".join([
+            json.dumps({"type": "text", "sessionID": "ses_master",
+                        "part": {"type": "text", "text": "Worker was continued and verified.\n"}}),
+            json.dumps({"type": "text", "sessionID": "ses_master",
+                        "part": {"type": "text", "text": "RESULT: RESOLVED"}}),
+        ]))
+        runner = self.make(FakeAdapters(), master_worker_session="ses_master")
+        self.assertEqual(runner._master_decision(result), "RESOLVED")
+
     def test_singleflight_collapses_concurrent_calls_to_one(self):
         adapter = LiveAdapters(self.tmp.name, runner=lambda *_a, **_k: None)
         calls = []

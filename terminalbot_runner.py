@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -243,14 +244,7 @@ class LiveAdapters:
             stderr = (result.stderr or "").strip()
             stdout = (result.stdout or "").strip()
             detail = stderr if stderr else stdout
-            interruption_note = ""
-            if result.returncode == 130:
-                interruption_note = (
-                    " The OpenCode delivery subprocess was interrupted (exit 130); "
-                    "this does not prove that the Worker session stopped. Inspect the "
-                    "Worker session independently."
-                )
-            last_known = self.state.get("last_known_state") or {}
+            incident = self._classify_worker_failure(result)
             # Save full output to a debug file for inspection.
             try:
                 debug_path = Path(tempfile.gettempdir()) / "terminalbot-opencode-debug.log"
@@ -261,8 +255,10 @@ class LiveAdapters:
             # echoed message content that fills most of the output.
             detail = detail[-800:] if len(detail) > 800 else detail
             raise RuntimeError(
-                f"Worker delivery subprocess ended unsuccessfully (exit {result.returncode})."
-                f"{interruption_note} Last known relay state: {json.dumps(last_known, sort_keys=True)} "
+                f"{incident['summary']} "
+                f"Incident: {incident['classification']}. "
+                f"Phase: worker delivery. "
+                f"Exit code: {result.returncode}. "
                 f"Evidence: {debug_path if 'debug_path' in locals() else 'unavailable'}. "
                 f"Raw detail: {detail}"
             )
@@ -270,6 +266,56 @@ class LiveAdapters:
         # extra exact-text/unique-message acceptance rule on its session export;
         # extract the completed assistant response there and relay it unchanged.
         return {"confirmed": True, "provenance": "opencode.run.completed"}
+
+    @staticmethod
+    def _classify_worker_failure(result):
+        """Classify a failed Worker delivery from evidence, never exit code alone."""
+        raw = "\n".join(value for value in (result.stdout or "", result.stderr or "") if value)
+        events = []
+        for line in raw.splitlines():
+            try:
+                value = json.loads(line)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(value, dict):
+                events.append(value)
+        error_text = []
+        error_codes = []
+        for event in events:
+            error = event.get("error")
+            if isinstance(error, dict):
+                error_text.extend(str(error.get(key, "")) for key in ("type", "message", "code"))
+                error_codes.extend(str(error.get(key, "")) for key in ("status", "code"))
+            elif error:
+                error_text.append(str(error))
+            part = event.get("part") or {}
+            if part.get("error"):
+                error_text.append(str(part["error"]))
+        # Do not classify from normal Worker stdout: a report may discuss
+        # quotas, tokens, or assertions without having failed for that reason.
+        evidence = ("\n".join(error_text) + "\n" + (result.stderr or "")).lower()
+        codes = "\n".join(error_codes).lower()
+        if "usage_limit_reached" in evidence or "quota" in evidence or "usage limit" in evidence:
+            return {"classification": "provider_quota",
+                    "summary": "The Worker stopped because the provider reported a usage or quota limit."}
+        if "rate limit" in evidence or "rate-limit" in evidence or "429" in codes:
+            return {"classification": "provider_rate_limit",
+                    "summary": "The Worker stopped because the provider rejected the request for rate limiting."}
+        if "context_length" in evidence or "context length" in evidence or "token limit" in evidence:
+            return {"classification": "context_limit",
+                    "summary": "The Worker stopped because the provider reported a context or token limit."}
+        if "assertionerror" in evidence or "err_assertion" in evidence:
+            return {"classification": "tool_assertion",
+                    "summary": "The Worker stopped while a tool or test assertion was being checked."}
+        if result.returncode < 0:
+            try:
+                name = signal.Signals(-result.returncode).name
+            except (ValueError, TypeError):
+                name = "unknown signal"
+            return {"classification": "subprocess_signal",
+                    "summary": f"The Worker delivery subprocess was terminated by {name}."}
+        return {"classification": "unknown_worker_failure",
+                "summary": "The Worker delivery stopped before a final report was confirmed; the cause is unknown."}
 
     def cdp_port_reachable(self, port=9223, timeout=1.0):
         """Cheap TCP probe of TerminalBot's dedicated automation browser."""
@@ -526,8 +572,7 @@ class RelayRunner:
         self.worker_wait_started_at = None
         self.worker_progress_marker = None
         self.worker_recovery_attempted = False
-        journal = self._read_pair_journal()
-        self.dispatched_planner_payloads = set(journal.get("dispatched_raw_hashes") or [])
+        self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
         self.planner_recovery_attempts = 0
         self.planner_recovery_requests = set()
         self.emergency_stopped = False
@@ -541,11 +586,10 @@ class RelayRunner:
         self.running = False
         self._lock_fd = None
         self.state = _empty_state(self.planner_url, self.worker_session)
-        recovery = journal.get("prompt_recovery") or {}
+        recovery = self._read_pair_journal().get("prompt_recovery") or {}
         self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
         self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
         self.state["prompt_recovery_source_id"] = recovery.get("source_id")
-        self.state["last_known_state"] = journal.get("last_known_state")
         self.recovery_requests = self._load_recovery_requests()
 
     def _pair_journal_path(self):
@@ -726,33 +770,6 @@ class RelayRunner:
     def _save(self):
         """Update presentation state; delivery safety is kept in the pair journal."""
         self.state["updated_at"] = time.time()
-        operation = self.state.get("pending") or self.state.get("unresolved") or {}
-        try:
-            operator_intent = (self._read_pair_journal().get("operator_intent") or {}).get("value")
-        except Exception:
-            operator_intent = None
-        self.state["last_known_state"] = {
-            "time": self.state["updated_at"],
-            "phase": self.state.get("phase"),
-            "expected_speaker": self.state.get("expected_speaker"),
-            "pending_direction": operation.get("direction") if isinstance(operation, dict) else None,
-            "pending_operation_id": operation.get("operation_id") if isinstance(operation, dict) else None,
-            "pending_stage": operation.get("stage") if isinstance(operation, dict) else None,
-            "last_planner_id": self.state.get("last_planner_id"),
-            "last_worker_id": self.state.get("last_worker_id"),
-            "operator_intent": operator_intent,
-        }
-
-    def _record_durable_last_known_state(self):
-        """Persist only the recovery boundary, not transient controller state."""
-        try:
-            journal = self._read_pair_journal()
-            journal["last_known_state"] = dict(self.state.get("last_known_state") or {})
-            self._write_pair_journal(journal)
-        except Exception:
-            # Presentation updates must not turn a recoverable state snapshot
-            # failure into a delivery failure.
-            pass
 
     def _unresolved_state_path(self):
         return self.runtime / "unresolved_state.json"
@@ -872,7 +889,6 @@ class RelayRunner:
                 self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
                 self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
                 self.state["prompt_recovery_source_id"] = recovery.get("source_id")
-                self.state["last_known_state"] = journal.get("last_known_state")
                 self.planner_recovery_attempts = 0
                 self.planner_recovery_requests = set()
                 self._kickoff_pending = False
@@ -1475,7 +1491,6 @@ class RelayRunner:
             self.state["phase"] = "extracting"
             self.state["planner_wait_deadline"] = None
             self._save()
-            self._record_durable_last_known_state()
 
     def _set_operation(self, operation, phase):
         with self.lock:
@@ -1483,7 +1498,6 @@ class RelayRunner:
             self.state["pending"] = operation
             self.state["phase"] = phase
             self._save()
-            self._record_durable_last_known_state()
 
     @staticmethod
     def _same_payload(expected, observed):
@@ -2076,7 +2090,9 @@ Based on priorities and queue, prompt please."""
             "- preserve unresolved evidence before any lifecycle action.\n\n"
             f"Approved Worker model list: {approved_models}. "
             "No model change is permitted unless the exact target is authorized. "
-            "Current operation: " + json.dumps({
+            "Incident metadata: " + json.dumps({
+                "source": source,
+                "time": time.time(),
                 "phase": self.state.get("phase"),
                 "expected_speaker": self.state.get("expected_speaker"),
                 "worker_session": self.worker_session,
@@ -2084,10 +2100,9 @@ Based on priorities and queue, prompt please."""
                 "operation_id": operation.get("operation_id"),
                 "operation_direction": operation.get("direction"),
                 "operation_stage": operation.get("stage"),
+                "last_planner_id": self.state.get("last_planner_id"),
+                "last_worker_id": self.state.get("last_worker_id"),
             }, sort_keys=True) + "\n\n"
-            "Last-known relay snapshot: " + json.dumps(
-                self.state.get("last_known_state") or {}, sort_keys=True
-            ) + "\n\n"
             "Important process distinction: an interrupted TerminalBot or "
             "OpenCode delivery subprocess does not prove that the Worker "
             "session stopped. Check the Worker session independently before "
@@ -2098,7 +2113,9 @@ Based on priorities and queue, prompt please."""
             "ACTION: RECONCILE_WORKER_REPORT\n"
             "ACTION: STOP_AUTOMATION\n"
             "ACTION: UNRESOLVED\n"
-            "After any action, verify the selected pair state and report the result. "
+            "After any action, verify the selected pair state. End with exactly one "
+            "final line: RESULT: RESOLVED, RESULT: UNRESOLVED, or "
+            "RESULT: STOP_AUTOMATION. "
             "Do not claim RESOLVED without verification.\n\n"
             + str(issue_text)
         )
@@ -2138,7 +2155,7 @@ Based on priorities and queue, prompt please."""
             self._save()
 
     def _master_decision(self, result):
-        """Only a bound, explicit final answer is a Recovery Agent decision."""
+        """Parse a bound, explicit final result from a rich Master response."""
         if isinstance(result, Exception) or result is None or getattr(result, "returncode", 1) != 0:
             return None
         answers = []
@@ -2153,7 +2170,18 @@ Based on priorities and queue, prompt please."""
             if event.get("type") == "text" and part.get("type") == "text":
                 answers.append(part.get("text", ""))
         answer = "".join(answers).strip().upper()
-        return answer if answer in ("RESOLVED", "UNRESOLVED", "STOP_AUTOMATION") else None
+        if answer in ("RESOLVED", "UNRESOLVED", "STOP_AUTOMATION"):
+            return answer
+        matches = re.findall(r"(?im)^\s*RESULT\s*:\s*(RESOLVED|UNRESOLVED|STOP_AUTOMATION)\s*$", answer)
+        if len(matches) == 1:
+            return matches[0]
+        # Backward-compatible handling for a response containing only the
+        # explicit action that terminates automation.
+        if re.search(r"(?im)^\s*ACTION\s*:\s*STOP_AUTOMATION\s*$", answer):
+            return "STOP_AUTOMATION"
+        if re.search(r"(?im)^\s*ACTION\s*:\s*UNRESOLVED\s*$", answer):
+            return "UNRESOLVED"
+        return None
 
     def approve_stop(self):
         with self.lock:
