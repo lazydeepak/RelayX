@@ -60,7 +60,7 @@
   --bad: #ff9a8e;
   --bad-bg: rgba(255, 154, 142, 0.14);
   --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.35);
-  --blur: blur(22px) saturate(150%);
+  --blur: blur(24px) saturate(180%);
   --radius: var(--radius-lg);
   --radius-control: var(--radius-md);
   --focus: #6ee3f5;
@@ -76,8 +76,8 @@
              radial-gradient(950px 560px at 115% -10%, rgba(93, 82, 214, 0.30), transparent 62%),
              radial-gradient(760px 700px at 50% 135%, rgba(16, 132, 80, 0.20), transparent 60%);
   --grid-dot: rgba(0, 96, 122, 0.16);
-  --panel: rgba(255, 255, 255, 0.78);
-  --panel-strong: rgba(255, 255, 255, 0.94);
+  --panel: rgba(255, 255, 255, 0.52);
+  --panel-strong: rgba(255, 255, 255, 0.72);
   --panel-solid: #ffffff;
   --panel-soft: rgba(0, 96, 122, 0.10);
   --hairline: rgba(18, 52, 78, 0.16);
@@ -110,8 +110,8 @@
                radial-gradient(950px 560px at 115% -10%, rgba(93, 82, 214, 0.30), transparent 62%),
                radial-gradient(760px 700px at 50% 135%, rgba(16, 132, 80, 0.20), transparent 60%);
     --grid-dot: rgba(0, 96, 122, 0.16);
-    --panel: rgba(255, 255, 255, 0.78);
-    --panel-strong: rgba(255, 255, 255, 0.94);
+    --panel: rgba(255, 255, 255, 0.52);
+    --panel-strong: rgba(255, 255, 255, 0.72);
     --panel-solid: #ffffff;
     --panel-soft: rgba(0, 96, 122, 0.10);
     --hairline: rgba(18, 52, 78, 0.16);
