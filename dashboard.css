@@ -65,19 +65,21 @@
   --radius-control: var(--radius-md);
   --focus: #6ee3f5;
   --track: rgba(148, 182, 215, 0.14);
+  --appbar-bg: var(--panel);
+  --hero-accent: transparent;
 }
 
 /* Theme overrides: explicit light or system light when theme is auto. */
 :root[data-theme="light"] { color-scheme: light;
-  --bg: #e7edf6;
-  --ambient: radial-gradient(1100px 480px at 10% -10%, rgba(0, 134, 168, 0.24), transparent 60%),
-             radial-gradient(950px 560px at 115% -10%, rgba(93, 82, 214, 0.22), transparent 62%),
-             radial-gradient(760px 700px at 50% 135%, rgba(16, 132, 80, 0.14), transparent 60%);
-  --grid-dot: rgba(0, 96, 122, 0.11);
+  --bg: #e3ecf7;
+  --ambient: radial-gradient(1100px 480px at 10% -10%, rgba(0, 134, 168, 0.34), transparent 60%),
+             radial-gradient(950px 560px at 115% -10%, rgba(93, 82, 214, 0.30), transparent 62%),
+             radial-gradient(760px 700px at 50% 135%, rgba(16, 132, 80, 0.20), transparent 60%);
+  --grid-dot: rgba(0, 96, 122, 0.16);
   --panel: rgba(255, 255, 255, 0.78);
   --panel-strong: rgba(255, 255, 255, 0.94);
   --panel-solid: #ffffff;
-  --panel-soft: rgba(0, 96, 122, 0.06);
+  --panel-soft: rgba(0, 96, 122, 0.10);
   --hairline: rgba(18, 52, 78, 0.16);
   --hairline-strong: rgba(18, 52, 78, 0.30);
   --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
@@ -87,29 +89,31 @@
   --accent: #006b87;
   --accent-deep: #005a72;
   --accent-ink: #ffffff;
-  --accent-bg: rgba(0, 107, 135, 0.13);
+  --accent-bg: rgba(0, 107, 135, 0.18);
   --accent-glow: rgba(0, 107, 135, 0.32);
   --ok: #0a7443;
-  --ok-bg: rgba(10, 116, 67, 0.13);
+  --ok-bg: rgba(10, 116, 67, 0.18);
   --warn: #8a5a00;
-  --warn-bg: rgba(180, 118, 0, 0.16);
+  --warn-bg: rgba(180, 118, 0, 0.22);
   --bad: #b3261e;
-  --bad-bg: rgba(179, 38, 30, 0.11);
+  --bad-bg: rgba(179, 38, 30, 0.16);
   --shadow-soft: 0 10px 30px rgba(20, 55, 85, 0.14);
   --track: rgba(18, 52, 78, 0.16);
+  --appbar-bg: linear-gradient(180deg, var(--accent-bg), var(--panel));
+  --hero-accent: var(--accent);
   --focus: #006b87;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) { color-scheme: light;
-    --bg: #e7edf6;
-    --ambient: radial-gradient(1100px 480px at 10% -10%, rgba(0, 134, 168, 0.24), transparent 60%),
-               radial-gradient(950px 560px at 115% -10%, rgba(93, 82, 214, 0.22), transparent 62%),
-               radial-gradient(760px 700px at 50% 135%, rgba(16, 132, 80, 0.14), transparent 60%);
-    --grid-dot: rgba(0, 96, 122, 0.11);
+    --bg: #e3ecf7;
+    --ambient: radial-gradient(1100px 480px at 10% -10%, rgba(0, 134, 168, 0.34), transparent 60%),
+               radial-gradient(950px 560px at 115% -10%, rgba(93, 82, 214, 0.30), transparent 62%),
+               radial-gradient(760px 700px at 50% 135%, rgba(16, 132, 80, 0.20), transparent 60%);
+    --grid-dot: rgba(0, 96, 122, 0.16);
     --panel: rgba(255, 255, 255, 0.78);
     --panel-strong: rgba(255, 255, 255, 0.94);
     --panel-solid: #ffffff;
-    --panel-soft: rgba(0, 96, 122, 0.06);
+    --panel-soft: rgba(0, 96, 122, 0.10);
     --hairline: rgba(18, 52, 78, 0.16);
     --hairline-strong: rgba(18, 52, 78, 0.30);
     --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
@@ -119,16 +123,18 @@
     --accent: #006b87;
     --accent-deep: #005a72;
     --accent-ink: #ffffff;
-    --accent-bg: rgba(0, 107, 135, 0.13);
+    --accent-bg: rgba(0, 107, 135, 0.18);
     --accent-glow: rgba(0, 107, 135, 0.32);
     --ok: #0a7443;
-    --ok-bg: rgba(10, 116, 67, 0.13);
+    --ok-bg: rgba(10, 116, 67, 0.18);
     --warn: #8a5a00;
-    --warn-bg: rgba(180, 118, 0, 0.16);
+    --warn-bg: rgba(180, 118, 0, 0.22);
     --bad: #b3261e;
-    --bad-bg: rgba(179, 38, 30, 0.11);
+    --bad-bg: rgba(179, 38, 30, 0.16);
     --shadow-soft: 0 10px 30px rgba(20, 55, 85, 0.14);
     --track: rgba(18, 52, 78, 0.16);
+  --appbar-bg: linear-gradient(180deg, var(--accent-bg), var(--panel));
+  --hero-accent: var(--accent);
     --focus: #006b87;
   }
 }
@@ -182,7 +188,7 @@ main {
   justify-content: space-between;
   gap: 10px 18px;
   padding: var(--space-3) 22px;
-  background: var(--panel);
+  background: var(--appbar-bg);
   border-bottom: var(--border-width) solid var(--hairline);
   backdrop-filter: var(--blur);
   -webkit-backdrop-filter: var(--blur);
@@ -331,6 +337,7 @@ main {
   grid-template-columns: minmax(0, 1fr);
   gap: 22px;
   overflow: hidden;
+  border-top: 3px solid var(--hero-accent);
 }
 .hero::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
