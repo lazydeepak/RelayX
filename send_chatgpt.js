@@ -19,7 +19,7 @@ try {
   const profile = path.resolve(process.env.BOT_CHROME_PROFILE || path.join(os.homedir(), '.terminalbot/chrome-profile'));
   // TerminalBot uses its own dedicated automation browser on CDP port 9223.
   const cdpPort = 9223;
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`, { noDefaults: true });
   const cdp = await browser.newBrowserCDPSession();
   const commandLine = await cdp.send('Browser.getBrowserCommandLine');
   if (!browserOwnershipMatches(commandLine.arguments, profile, cdpPort)) throw new Error('CDP browser ownership could not be verified');

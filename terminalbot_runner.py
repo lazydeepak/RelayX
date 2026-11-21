@@ -340,6 +340,11 @@ class LiveAdapters:
     def open_planner(self, url):
         """Open (claim or create) the owned Planner tab in the dedicated browser
         and bring it to the front. Read-only apart from bringToFront/goto."""
+        # Open Planner is also an operator recovery path. Unlike Start, it
+        # must heal a stopped dedicated browser before invoking the CDP-backed
+        # adapter.
+        if not self.cdp_port_reachable():
+            self.launch_dedicated_browser()
         result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "open", url],
                              capture_output=True, text=True, timeout=60, env=os.environ.copy())
         payload = self._json(result)
@@ -735,6 +740,15 @@ class RelayRunner:
         if (self.state.get("phase") in ("waiting_for_planner_completion", "master_worker_resolving",
                                         "planner_recovery_wait", "worker_recovery_wait")):
             return self.interval
+        # Don't ramp while awaiting Worker completion and Worker is demonstrably
+        # active (busy or has recent progress marker).
+        if (self.state.get("expected_speaker") == "worker"):
+            try:
+                ws = self.adapters.worker_state(self.worker_session)
+                if ws.get("busy") or self.worker_progress_marker is not None:
+                    return self.interval
+            except Exception:
+                pass
         quiet = time.time() - getattr(self, "_last_activity", time.time())
         if quiet < self.idle_ramp_after:
             return self.interval

@@ -99,6 +99,20 @@ def _patch_profile_source(text):
     return patched
 
 
+def _patch_cdp_defaults_source(text):
+    """Avoid unsupported browser-context defaults on Chrome's CDP endpoint."""
+    patched = text.replace(
+        "chromium.connectOverCDP('http://localhost:9223/json/version')",
+        "chromium.connectOverCDP('http://localhost:9223/json/version', { noDefaults: true })",
+    ).replace(
+        "chromium.connectOverCDP('http://127.0.0.1:9223')",
+        "chromium.connectOverCDP('http://127.0.0.1:9223', { noDefaults: true })",
+    )
+    if patched == text:
+        raise RuntimeError("pinned ChatGPT extractor has unsupported CDP connection format")
+    return patched
+
+
 def _prepare_runtime(runtime):
     runtime = Path(runtime)
     runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -119,12 +133,13 @@ def _prepare_runtime(runtime):
                 text = _patch_extractor_source(text)
                 text = _patch_cdp_port_source(text)
                 text = _patch_profile_source(text)
+                text = _patch_cdp_defaults_source(text)
             target.write_text(text, encoding="utf8")
     shutil.copy2(ROOT / "send_chatgpt.js", adapter_dir / "send_chatgpt.js")
     shutil.copy2(ROOT / "chatgpt_composer.mjs", adapter_dir / "chatgpt_composer.mjs")
     package = runtime / "package.json"
     if not package.exists():
-        package.write_text(json.dumps({"private": True, "type": "module", "dependencies": {"playwright": "1.64.0"}}, indent=2) + "\n")
+        package.write_text(json.dumps({"private": True, "type": "module", "dependencies": {"playwright": "1.65.1"}}, indent=2) + "\n")
         os.chmod(package, 0o600)
     if not (runtime / "node_modules/playwright").exists():
         result = subprocess.run(["npm", "install", "--omit=dev", "--no-audit", "--no-fund"],
