@@ -2003,14 +2003,54 @@ Based on priorities and queue, prompt please."""
         if request is not None:
             self._update_recovery_request(request_id, agent_status="called", assignee="recovery_agent")
         approved_models = ", ".join(self.approved_worker_models) or "(none)"
-        payload = ("TerminalBot Recovery Agent issue. Diagnose only within operator-approved authority. "
-                   "Do not change engine source code, replace sessions, switch Worker models without an "
-                   "operator-approved model list, or terminate shared OpenCode processes while another "
-                   "pair may be active. Respond before undertaking Worker disconnection repair. "
-                   f"Approved Worker model list: {approved_models}. No model change is permitted unless "
-                   "the exact target model appears in that list. "
-                   "Reply with RESOLVED or UNRESOLVED (or STOP_AUTOMATION only if explicitly warranted).\n\n"
-                   + str(issue_text))
+        operation = self.state.get("pending") or self.state.get("unresolved") or {}
+        payload = (
+            "TerminalBot Recovery Agent issue. Act as a control-plane recovery "
+            "operator for the selected pair, not as a software engineer.\n\n"
+            "Explain the issue in plain language first:\n"
+            "- what was happening;\n"
+            "- what stopped or became inconsistent;\n"
+            "- when and where it stopped;\n"
+            "- what was completed and what remains unverified;\n"
+            "- the impact on the current Planner/Worker turn.\n\n"
+            "Then give the safest next action and the evidence supporting it. "
+            "Do not describe token exhaustion unless provider evidence explicitly "
+            "confirms quota, rate limit, context, or token exhaustion.\n\n"
+            "Selected pair control-plane authority:\n"
+            "- inspect the existing Worker session, Planner, dashboard, logs, and journal;\n"
+            "- continue the existing Worker session when the relay expects Worker and no final report exists;\n"
+            "- switch the existing Worker to an available free model only when quota exhaustion is explicitly "
+            "confirmed and the target is authorized by the operator/model policy;\n"
+            "- stop, pause, start, resume, or restart automation for this selected pair when required;\n"
+            "- if a completed Worker report was missed during restart, forward that exact report to Planner "
+            "once after checking the delivery journal and verifying no receipt exists.\n\n"
+            "Strict prohibitions:\n"
+            "- do not modify repositories, projects, source files, tests, branches, worktrees, or databases;\n"
+            "- do not commit, push, merge, reset, or perform engineering work;\n"
+            "- do not replace the Worker session or terminate shared OpenCode processes;\n"
+            "- do not invent, shorten, replay, or duplicate a Worker task/report/delivery;\n"
+            "- preserve unresolved evidence before any lifecycle action.\n\n"
+            f"Approved Worker model list: {approved_models}. "
+            "No model change is permitted unless the exact target is authorized. "
+            "Current operation: " + json.dumps({
+                "phase": self.state.get("phase"),
+                "expected_speaker": self.state.get("expected_speaker"),
+                "worker_session": self.worker_session,
+                "planner_url": self.planner_url,
+                "operation_id": operation.get("operation_id"),
+                "operation_direction": operation.get("direction"),
+                "operation_stage": operation.get("stage"),
+            }, sort_keys=True) + "\n\n"
+            "Use one explicit outcome:\n"
+            "ACTION: CONTINUE_WORKER\n"
+            "ACTION: SWITCH_TO_FREE_MODEL\n"
+            "ACTION: RECONCILE_WORKER_REPORT\n"
+            "ACTION: STOP_AUTOMATION\n"
+            "ACTION: UNRESOLVED\n"
+            "After any action, verify the selected pair state and report the result. "
+            "Do not claim RESOLVED without verification.\n\n"
+            + str(issue_text)
+        )
         self._record_master_chat("outgoing", payload, "sent")
         try:
             result = self.master_runner(
