@@ -480,14 +480,6 @@ main {
 .countdown-muted { color: var(--faint); }
 
 /* ---------- Hero actions and inline evidence ---------- */
-.planner-links { display: flex; gap: var(--space-4); margin-top: 10px; flex-wrap: wrap; }
-.planner-links button {
-  appearance: none; background: none; border: 0; padding: 0; cursor: pointer;
-  color: var(--accent); font: 600 var(--text-base)/1.4 var(--font-sans);
-  border-bottom: var(--border-width) solid transparent;
-}
-.planner-links button:hover { border-bottom-color: var(--accent); }
-.planner-links button:disabled { color: var(--faint); cursor: not-allowed; }
 .planner-action-result { margin-top: 6px; font-size: var(--text-sm); min-height: 14px; color: var(--muted); }
 .planner-action-result.ok { color: var(--ok); }
 .planner-action-result.error { color: var(--bad); }
@@ -500,17 +492,8 @@ main {
   margin-top: -var(--space-1);
 }
 .hero-actions button {
-  appearance: none;
-  border: 0;
-  padding: 0;
-  color: var(--accent);
-  background: transparent;
-  border-bottom: var(--border-width) solid transparent;
-  cursor: pointer;
-  font: 650 var(--text-base)/1.4 inherit;
+  white-space: nowrap;
 }
-.hero-actions button:hover:not(:disabled) { border-bottom-color: var(--accent); }
-.hero-actions button:disabled { color: var(--faint); cursor: not-allowed; }
 .hero-evidence {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
