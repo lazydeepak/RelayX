@@ -51,6 +51,20 @@
       </div>
 
       <div class="headline">Autonomous handoff between <span class="thin">a Planner conversation</span> and <span class="thin">a Worker session.</span></div>
+      <div class="operator-readout" aria-live="polite">
+        <div class="operator-readout-item"><span class="readout-label">Automation</span><strong id="operator_mode">Stopped</strong></div>
+        <div class="operator-readout-item"><span class="readout-label">Active now</span><strong id="operator_active">Unknown</strong></div>
+        <div class="operator-readout-item"><span class="readout-label">Expected next</span><strong id="operator_expected">Planner</strong></div>
+        <div class="operator-readout-item"><span class="readout-label">Phase</span><strong id="operator_phase">Stopped</strong></div>
+        <div class="operator-readout-item"><span class="readout-label">Stage</span><strong id="operator_stage">Idle</strong></div>
+        <div class="operator-readout-item"><span class="readout-label">Delivery confidence</span><strong id="operator_confidence">No active delivery</strong></div>
+        <p id="operator_explanation">Transport is idle. Verify connections, then explicitly start automation.</p>
+      </div>
+      <div class="errors-strip relay-health" id="errors_strip" data-clear="true">
+        <span class="label">Relay health</span>
+        <strong class="health-state" id="health_state">Healthy</strong>
+        <div class="value" id="errors" role="alert" aria-live="assertive">No current runtime error</div>
+      </div>
 
       <div class="track" role="group" aria-label="Planner to Worker to Planner handoff track">
         <span class="node" id="planner_node">Planner<span class="expected-tag" id="planner_expected" hidden>Expected</span></span>
@@ -59,80 +73,60 @@
         <div class="track-segment"><div class="track-line" id="track_back"><i class="arrow" id="arrow_back" aria-hidden="true">→</i></div><div class="track-badge" id="back_badge">Idle</div></div>
         <span class="node" id="planner_return">Planner</span>
       </div>
+      <div class="track-legend" role="list" aria-label="Handoff state legend"><span class="legend-item active" role="listitem">Active</span><span class="legend-item queued" role="listitem">Queued</span><span class="legend-item confirmed" role="listitem">Confirmed</span><span class="legend-item unresolved" role="listitem">Unresolved</span></div>
       <div class="track-note" id="handoff_note" role="status">Transport idle; no confirmed handoff observed.</div>
-    </div>
-
-    <div class="staterail" aria-label="Live state">
-      <article class="live-state" id="rail_planner">
-        <div class="rail-label">Planner</div>
-        <div class="value" id="planner_state">Unknown</div>
-        <div class="rail-detail" id="planner_detail">Planner state is not exposed.</div>
-        <div class="rail-estimate" id="planner_estimate">UI-observed estimate: —</div>
-        <div class="rail-estimate live-context" id="planner_context">Context usage: not reported by provider</div>
-        <div class="planner-links"><button id="refresh_planner_tab" type="button">Refresh Planner tab</button><button id="open_planner_tab" type="button">Open Planner tab</button></div>
-        <div class="planner-action-result" id="planner_action_result" role="status" aria-live="polite"></div>
-      </article>
-      <article class="live-state" id="rail_worker">
-        <div class="rail-label">Worker</div>
-        <div class="value" id="worker_state">Unknown</div>
-        <div class="rail-detail" id="worker_detail">Worker readiness is not exposed.</div>
-        <div class="rail-estimate" id="worker_estimate">UI-observed estimate: —</div>
-        <div class="rail-estimate live-context" id="worker_context">Context usage: not reported by provider</div>
-      </article>
+      <div class="hero-actions" aria-label="Primary connection actions">
+        <button id="open_planner_tab" type="button">Open Planner tab</button>
+        <button id="refresh_planner_tab" type="button">Refresh Planner tab</button>
+        <button id="recovery_verify" type="button">Verify connections</button>
+        <span class="planner-action-result" id="planner_action_result" role="status" aria-live="polite"></span>
+      </div>
+      <div class="hero-evidence" aria-label="Observed destination evidence">
+        <div><span class="evidence-label">Planner</span><span id="planner_detail">Planner state is not exposed.</span><span id="lastplanner">No message consumed yet.</span></div>
+        <div><span class="evidence-label">Worker</span><span id="worker_detail">Worker readiness is not exposed.</span><span id="lastworker">No confirmed turn yet.</span></div>
+        <div><span class="evidence-label">Message evidence</span><span id="extraction">Idle</span><span id="delivery">No pending delivery</span></div>
+      </div>
       <span id="extract_state" hidden></span>
-      <article class="live-state" id="rail_extraction">
-        <div class="rail-label">Extraction</div>
-        <div class="value" id="extraction">Idle</div>
-        <div class="rail-detail" id="lastplanner">No message consumed yet.</div>
-        <div class="rail-estimate" id="extract_estimate">UI-observed estimate: —</div>
-      </article>
-      <article class="live-state tone-live" id="rail_phase">
-        <div class="rail-label">Relay phase</div>
-        <div class="value" id="turn">Planner</div>
-        <div class="rail-detail" id="turnsub">Waiting for a fresh completed assistant message.</div>
-      </article>
-      <article class="live-state" id="rail_transport">
-        <div class="rail-label">Transport</div>
-        <div class="value" id="transport_state">Idle</div>
-        <div class="rail-detail" id="delivery">No pending delivery</div>
-        <div class="rail-estimate" id="lastworker">No confirmed turn yet.</div>
-        <div class="rail-estimate live-context" id="transport_estimate">UI-observed estimate: —</div>
-      </article>
+      <span id="planner_state" hidden></span><span id="planner_estimate" hidden></span><span id="planner_context" hidden></span>
+      <span id="worker_state" hidden></span><span id="worker_estimate" hidden></span><span id="worker_context" hidden></span>
+      <span id="extract_estimate" hidden></span><span id="turn" hidden></span><span id="turnsub" hidden></span>
+      <span id="transport_state" hidden></span><span id="transport_estimate" hidden></span>
     </div>
   </section>
 
-  <!-- Needs attention + timeline -->
+  <!-- Unified activity and operator guidance -->
   <div class="secondary-grid">
-    <section class="panel needs" aria-labelledby="recovery_title">
-      <div class="needs-head">
-        <div class="live-title-row"><span class="panel-label">Recovery</span><h2 id="recovery_title">Needs attention</h2></div>
-        <span class="chip" id="recovery_count">No open calls</span>
+    <section class="panel activity-panel" aria-label="Dashboard sections">
+      <div class="activity-tabs" role="tablist" aria-label="Dashboard sections">
+        <button id="recovery_tab" class="activity-tab" type="button" role="tab" aria-label="Needs attention" aria-describedby="recovery_count recovery_history_count" aria-controls="recovery_section" aria-selected="false" tabindex="-1">
+          <span class="panel-label">Recovery</span><span id="recovery_title">Needs attention</span>
+          <span class="chip" id="recovery_count">No open calls</span><span class="chip" id="recovery_history_count" hidden></span>
+        </button>
+        <button id="journal_tab" class="activity-tab" type="button" role="tab" aria-label="Recent activity" aria-controls="journal_section" aria-selected="true" tabindex="0">
+          <span class="panel-label">Journal</span><span id="timeline-title">Recent activity</span>
+        </button>
+        <button id="configuration_tab" class="activity-tab" type="button" role="tab" aria-label="Configuration" aria-controls="configuration_section" aria-selected="false" tabindex="-1">
+          <span class="panel-label">Control</span><span>Configuration</span>
+        </button>
+        <button id="help_tab" class="activity-tab" type="button" role="tab" aria-label="How to use this dashboard" aria-controls="help_section" aria-selected="false" tabindex="-1">
+          <span class="panel-label">Guide</span><span>How to use</span>
+        </button>
       </div>
-      <div class="sub" style="color:var(--muted);font-size:11px;margin-top:4px">Situations the engine escalated. The Recovery Agent and you receive the same call — you can act on it here, or mark it handled.</div>
-      <div class="recovery-list" id="recovery_list" role="log" aria-live="polite"><div class="sub" style="color:var(--muted)">No recovery calls.</div></div>
-      <div class="planner-links"><button id="recovery_open_planner" type="button">Open Planner tab</button><button id="recovery_refresh_planner" type="button">Refresh Planner tab</button><button id="recovery_verify" type="button">Verify connections</button></div>
-      <div class="planner-action-result" id="recovery_result" role="status" aria-live="polite"></div>
-    </section>
+      <section class="tab-panel needs" id="recovery_section" role="tabpanel" aria-labelledby="recovery_tab" hidden>
+        <div class="recovery-helper sub">Situations the engine escalated. The Recovery Agent and you receive the same call — you can act on it here, or mark it handled.</div>
+        <div class="recovery-list" id="recovery_list" role="log" aria-live="polite"><div class="sub">No recovery calls.</div></div>
+        <div class="planner-action-result" id="recovery_result" role="status" aria-live="polite"></div>
+      </section>
+      <section class="tab-panel timeline" id="journal_section" role="tabpanel" aria-labelledby="journal_tab">
+        <div class="timeline-scroll" role="region" aria-label="Recent relay activity" tabindex="0">
+          <div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span style="text-align:right">Outcome</span></div>
+          <ol id="timeline"><li><span class="timestamp">—</span><b>Ready</b><span class="timeline-cell">Verify connections, then explicitly start automation.</span></li></ol>
+        </div>
+      </section>
+      <section class="tab-panel configuration-panel" id="configuration_section" role="tabpanel" aria-labelledby="configuration_tab" hidden>
+        <div class="tab-panel-heading"><span><span class="panel-label">Control</span><br><span class="summary-title">Configuration</span></span><span class="summary-state editable" id="configuration_state">Editable while stopped</span></div>
 
-    <section class="panel timeline" aria-labelledby="timeline-title">
-      <div class="live-title-row" style="margin-bottom:8px"><span class="panel-label">Journal</span><h2 id="timeline-title" style="font-size:15px">Recent activity</h2></div>
-      <div class="timeline-scroll" role="region" aria-label="Recent relay activity" tabindex="0">
-        <div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span style="text-align:right">Outcome</span></div>
-        <ol id="timeline"><li><span class="timestamp">—</span><b>Ready</b><span class="timeline-cell">Verify connections, then explicitly start automation.</span></li></ol>
-      </div>
-    </section>
-  </div>
-
-  <span id="status" hidden></span><span id="health" hidden></span>
-  <div class="errors-strip" id="errors_strip" data-clear="true">
-    <span class="label">Errors</span>
-    <div class="value" id="errors" role="alert" aria-live="assertive">None reported</div>
-  </div>
-
-  <!-- Configuration -->
-  <details class="panel accordion">
-    <summary><span><span class="summary-title">Configuration</span><br><span class="summary-sub">Pair profiles · saved connections · compliance · Recovery Agent.</span></span><span class="chev">›</span></summary>
-    <div class="accordion-body">
+      <div class="config-notice" id="configuration_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
       <div class="config-grid">
 
         <section class="subpanel span2" aria-labelledby="pair-title">
@@ -175,17 +169,15 @@
         </section>
 
       </div>
-    </div>
-  </details>
+      </section>
+      <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-  <!-- Help -->
-  <details class="panel accordion">
-    <summary><span><span class="summary-title">How to use this dashboard</span><br><span class="summary-sub">Verify → Start · Read the track before you act.</span></span><span class="chev">›</span></summary>
-    <div class="accordion-body" style="color:var(--muted);font-size:11.5px;line-height:1.65;max-width:72ch">
       1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this pair. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected pair. Operator controls take precedence.
-    </div>
-  </details>
+      </section>
+    </section>
+  </div>
 
+  <span id="status" hidden></span><span id="health" hidden></span>
 </main>
 <footer><span>Loopback-only · configuration is saved, session state is disposable</span><span>TerminalBot</span></footer>
 
@@ -204,6 +196,9 @@ let pairBusy = false;
 let autoResumeBusy = false;
 let pairEditing = false;
 let focusAfterPost = null;
+let activityTabInitialized = false;
+let activityTab = 'journal';
+const activityTabStorageKey = 'tb-activity-tab';
 const observedActions = { extraction:{key:null,since:null}, transport:{key:null,since:null}, planner:{key:null,since:null}, worker:{key:null,since:null} };
 const observedTransitions = [];
 let lastObservedPhase = null;
@@ -252,10 +247,15 @@ function phaseLabel(phase) {
     planner_recovery_wait: 'Planner · local recovery waiting',
     worker_prompt_unavailable: 'Worker prompt not available · relay paused',
     unresolved: 'Delivery unresolved · durable fence; reconciliation required',
-    paused: 'Gracefully paused',
-    stopped: 'Stopped',
-  };
-  return labels[phase] || phase;
+     paused: 'Gracefully paused',
+     stopped: 'Stopped',
+     planner: 'Planner',
+     worker: 'Worker',
+   };
+   return labels[phase] || String(phase || '').replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
+}
+function stageLabel(stage) {
+  return String(stage || 'idle').replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function recoveryAge(seconds) {
@@ -264,18 +264,55 @@ function recoveryAge(seconds) {
   if (value < 5400) return `${Math.round(value / 60)}m ago`;
   return `${Math.round(value / 3600)}h ago`;
 }
+function updateText(id, value) {
+  const element = $(id);
+  if (element && element.textContent !== value) element.textContent = value;
+}
+function selectActivityTab(tab, userSelected = false) {
+  const tabs = [['recovery', 'recovery_tab', 'recovery_section'], ['journal', 'journal_tab', 'journal_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
+  const selected = tabs.some(([name]) => name === tab) ? tab : 'journal';
+  for (const [name, tabId, panelId] of tabs) {
+    const isSelected = name === selected;
+    $(tabId).setAttribute('aria-selected', String(isSelected));
+    $(tabId).tabIndex = isSelected ? 0 : -1;
+    $(panelId).hidden = !isSelected;
+  }
+  activityTab = selected;
+  if (userSelected) {
+    activityTabInitialized = true;
+    try { window.localStorage.setItem(activityTabStorageKey, selected); } catch (error) {}
+  }
+}
+function storedActivityTab() {
+  try {
+    const value = window.localStorage.getItem(activityTabStorageKey);
+    return ['recovery', 'journal', 'configuration', 'help'].includes(value) ? value : null;
+  } catch (error) { return null; }
+}
 
 function renderRecovery(data) {
   const requests = data.recovery_requests || [];
   const open = requests.filter((request) => request.status === 'open');
-  $('recovery_count').textContent = open.length ? `${open.length} open` : 'No open calls';
-  $('recovery_list').replaceChildren(...(requests.length ? requests.map((request) => {
+  const closed = requests.filter((request) => request.status !== 'open');
+  const unresolved = data.unresolved && typeof data.unresolved === 'object' ? data.unresolved : null;
+  const currentUnresolved = unresolved && data.status === 'running';
+  const historicalCount = closed.length + (unresolved ? 1 : 0);
+  if (!activityTabInitialized) {
+    selectActivityTab(storedActivityTab() || (open.length > 0 || !!currentUnresolved ? 'recovery' : 'journal'));
+    activityTabInitialized = true;
+  }
+  $('recovery_count').textContent = open.length ? `${open.length} action${open.length === 1 ? '' : 's'} required` : 'No action required';
+  $('recovery_count').className = `chip ${open.length ? 'warn' : 'ok'}`;
+  $('recovery_tab').className = `activity-tab ${open.length ? 'has-action' : ''}`;
+  $('recovery_history_count').hidden = !historicalCount;
+  $('recovery_history_count').textContent = historicalCount ? `${historicalCount} retained in audit` : '';
+  const makeItem = (request, historical = false) => {
     const item = document.createElement('article');
-    item.className = 'recovery-item' + (request.status === 'open' ? '' : ' closed');
+    item.className = 'recovery-item' + (historical || request.status !== 'open' ? ' closed' : '');
     const head = document.createElement('div');
     head.className = 'recovery-item-head';
     const who = request.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged';
-    head.textContent = `${request.status === 'open' ? 'Open' : 'Closed'} · ${who} · ${request.phase || 'unknown phase'} · ${recoveryAge(Date.now() / 1000 - (request.time || 0))}`;
+    head.textContent = `${historical ? 'Retained evidence' : request.status === 'open' ? 'Open' : 'Closed'} · ${who} · ${request.phase ? phaseLabel(request.phase) : 'Unknown phase'} · ${recoveryAge(Date.now() / 1000 - (request.time || 0))}`;
     const issue = document.createElement('div');
     issue.className = 'recovery-issue';
     issue.textContent = request.issue || '';
@@ -289,25 +326,51 @@ function renderRecovery(data) {
     const note = request.note ? ` · ${request.note}` : '';
     meta.textContent = `${agent} · agent status: ${request.agent_status || 'unknown'}${decision}${operation}${note}`;
     item.append(head, issue, meta);
-    if (request.status === 'open') {
+    if (request.status === 'open' && !historical) {
       const actions = document.createElement('div');
       actions.className = 'form-actions';
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = 'Mark handled';
+      button.className = 'btn small-btn recovery-handle-btn';
       button.onclick = () => post('/api/recovery_dismiss', {id: request.id}, 'recovery_result');
       actions.append(button);
       item.append(actions);
     }
     return item;
-  }) : [Object.assign(document.createElement('div'), {className: 'sub', textContent: 'No recovery calls.'})]));
+  };
+  const heading = (text, className) => {
+    const element = document.createElement('h3');
+    element.className = `recovery-section-title ${className}`;
+    element.textContent = text;
+    return element;
+  };
+  const actionContent = open.length
+    ? [heading('Action required now', 'current'), ...open.map((request) => makeItem(request))]
+    : [heading('Action required now', 'current'), Object.assign(document.createElement('div'), {className:'sub recovery-empty', textContent:'No open recovery calls.'})];
+  const evidence = closed.map((request) => makeItem(request, true));
+  if (unresolved) {
+    evidence.unshift(makeItem({
+      status: 'closed',
+      assignee: 'operator',
+      phase: unresolved.phase || unresolved.stage || 'delivery',
+      time: unresolved.time || 0,
+      issue: `Unresolved delivery retained · ${unresolved.direction || 'direction unavailable'}`,
+      recovery_agent: null,
+      agent_status: 'not resent',
+      note: unresolved.reason || 'No unique destination receipt was confirmed.',
+    }, true));
+  }
+  const evidenceContent = historicalCount
+    ? [heading('Historical evidence · audit', 'historical'), ...evidence]
+    : [heading('Historical evidence · audit', 'historical'), Object.assign(document.createElement('div'), {className:'sub recovery-empty', textContent:'No retained recovery evidence.'})];
+  $('recovery_list').replaceChildren(...actionContent, ...evidenceContent);
 }
 
 function render(data) {
   const active = data.status === 'running';
   const turn = data.turn || {};
   const pending = data.pending;
-  currentLockReason = active ? 'Stop automation before changing profiles.' : (data.pending || data.unresolved ? 'Resolve pending delivery before changing profiles.' : '');
+  currentLockReason = active ? 'Stop automation before changing profiles.' : '';
   if (data.settings) {
     previewProfiles = (data.pairs || []).map((p) => ({id:p.id,name:p.name,planner:p.planner_url,worker:p.worker_session,auto_resume:!!p.auto_resume}));
     selectedProfileId = data.selected_pair_id || null;
@@ -320,14 +383,50 @@ function render(data) {
   const extractionSide = phase === 'extracting' && pending ? (pending.direction === 'planner_to_worker' ? 'Planner' : pending.direction === 'worker_to_planner' ? 'Worker' : null) : null;
   const transportActive = !!pending && phase !== 'extracting' && (pending.direction === 'terminalbot_to_planner' || /deliver|submit|receipt|verif/i.test(`${phase} ${pending.stage || ''}`));
   const directionLabel = (direction) => direction === 'planner_to_worker' ? 'Planner → Worker' : direction === 'worker_to_planner' ? 'Worker → Planner' : direction === 'terminalbot_to_planner' ? 'TerminalBot → Planner' : 'Unknown';
-  const transportLabel = held ? `Unresolved · ${directionLabel(held.direction)}` : queuedForPlanner ? (phase === 'planner_ready_timeout' ? 'Queued · readiness timed out' : phase === 'planner_readiness_error' ? 'Queued · readiness check failed' : 'Queued · waiting for Planner') : transportActive ? directionLabel(pending.direction) : 'Idle';
-  const plannerWorking = phase === 'waiting_for_planner_completion';
-  const plannerReady = phase === 'waiting_for_worker';
-  const plannerWaiting = ['waiting_for_planner','waiting_for_planner_completion','waiting_for_planner_ready'].includes(phase);
-  $('planner_state').textContent = plannerWorking ? 'Working' : plannerReady ? 'Ready / Idle' : 'Unknown';
+   const workerObservation = data.worker_observation || {};
+   const workerState = workerObservation.state;
+   const workerProcessingDelivery = !!pending && pending.direction === 'planner_to_worker'
+     && workerState === 'busy' && !held;
+   const transportLabel = held ? `Unresolved · ${directionLabel(held.direction)}` : workerProcessingDelivery ? 'Worker working' : queuedForPlanner ? (phase === 'planner_ready_timeout' ? 'Queued · readiness timed out' : phase === 'planner_readiness_error' ? 'Queued · readiness check failed' : 'Queued · waiting for Planner') : transportActive ? directionLabel(pending.direction) : 'Idle';
+   const plannerWorking = phase === 'waiting_for_planner_completion';
+   const plannerReady = phase === 'waiting_for_worker';
+   const plannerWaiting = ['waiting_for_planner','waiting_for_planner_completion','waiting_for_planner_ready'].includes(phase);
+   const plannerObservedWorking = plannerWorking || phase === 'processing_planner';
+   const activeNow = workerState === 'busy'
+     ? 'Worker · Busy'
+     : plannerObservedWorking
+       ? 'Planner · Working'
+       : workerState === 'idle'
+         ? 'Worker · Idle'
+         : plannerReady
+           ? 'Planner · Idle'
+           : 'Unknown';
+   const operatorExpectedValue = workerProcessingDelivery
+     ? 'planner'
+     : data.expected_turn || turn.expected_speaker || 'planner';
+   const operatorPhase = workerProcessingDelivery ? 'Worker working' : phaseLabel(phase);
+   const operatorStage = workerProcessingDelivery
+     ? 'Receipt confirmation pending'
+     : queuedForPlanner
+       ? 'Queued · not sent'
+       : held
+         ? 'Reconciliation required'
+         : pending?.stage
+           ? stageLabel(pending.stage)
+           : data.delivery
+             ? stageLabel(data.delivery)
+             : 'Idle';
+   const operatorConfidence = held
+     ? 'Unresolved'
+     : queuedForPlanner
+       ? 'Queued · not sent'
+       : pending || transportActive || workerProcessingDelivery
+         ? 'Pending confirmation'
+         : data.last_confirmed_delivery
+           ? 'Confirmed'
+           : 'No active delivery';
+   $('planner_state').textContent = plannerWorking ? 'Working' : plannerReady ? 'Ready / Idle' : 'Unknown';
   $('planner_detail').textContent = queuedForPlanner && plannerWorking ? 'Planner is generating; the Worker report is queued and has not been sent.' : queuedForPlanner && phase === 'planner_ready_timeout' ? 'Planner readiness wait timed out; the Worker report remains queued and was not sent.' : queuedForPlanner && phase === 'planner_readiness_error' ? 'Planner readiness could not be confirmed; the Worker report remains queued and was not sent.' : queuedForPlanner ? 'Worker report is queued; waiting for the Planner composer to be ready. No send attempted.' : plannerWorking ? 'Planner response is explicitly generating.' : plannerReady ? 'Planner turn is complete; Worker is expected.' : 'Planner state is not exposed for this phase.';
-  const workerObservation = data.worker_observation || {};
-  const workerState = workerObservation.state;
   $('worker_state').textContent = workerState === 'busy' ? 'Busy' : workerState === 'idle' ? 'Idle' : 'Unknown';
   $('worker_detail').textContent = workerState === 'busy'
     ? `OpenCode reports Worker activity${workerObservation.latest_completed_id ? `; last completed message ${workerObservation.latest_completed_id}` : ''}.`
@@ -343,7 +442,7 @@ function render(data) {
   let returnTag = $('planner_return_tag');
   if (!returnTag) { returnTag = document.createElement('span'); returnTag.id = 'planner_return_tag'; returnTag.className = 'expected-tag'; returnTag.textContent = 'Unconfirmed target'; $('planner_return').append(returnTag); }
   returnTag.hidden = unresolvedTarget !== 'planner';
-  $('worker_expected').textContent = held ? 'Unconfirmed target' : transportActive ? 'Delivery target' : 'Expected'; $('planner_expected').textContent = 'Expected';
+   $('worker_expected').textContent = held ? 'Unconfirmed target' : workerProcessingDelivery ? 'Working on payload' : transportActive ? 'Delivery target' : 'Expected'; $('planner_expected').textContent = 'Expected';
   $('worker_expected').hidden = displayExpected !== 'worker' && unresolvedTarget !== 'worker'; $('planner_expected').hidden = displayExpected !== 'planner';
   $('planner_return').classList.toggle('queued-target', queuedForPlanner);
   returnTag.textContent = unresolvedTarget === 'planner' ? 'Unconfirmed target' : phase === 'planner_ready_timeout' || phase === 'planner_readiness_error' ? 'Queued · not sent' : 'Queued · waiting';
@@ -351,17 +450,20 @@ function render(data) {
   const confirmed = data.last_confirmed_delivery;
   const confirmedOut = confirmed?.direction === 'planner_to_worker', confirmedBack = confirmed?.direction === 'worker_to_planner';
   const unresolvedOut = held?.direction === 'planner_to_worker', unresolvedBack = held?.direction === 'worker_to_planner';
-  $('out_badge').textContent = `${unresolvedOut ? 'Unresolved · Planner → Worker' : outActive ? 'Active · Planner → Worker' : 'Idle'}${confirmedOut ? '\n✓ Last confirmed receipt' : ''}`;
+   $('out_badge').textContent = `${unresolvedOut ? 'Unresolved · Planner → Worker' : workerProcessingDelivery ? 'Worker working · Planner → Worker' : outActive ? 'Active · Planner → Worker' : 'Idle'}${confirmedOut ? '\n✓ Last confirmed receipt' : ''}`;
   $('back_badge').textContent = `${unresolvedBack ? 'Unresolved · Worker → Planner' : backActive ? 'Active · Worker → Planner' : 'Idle'}${confirmedBack ? '\n✓ Last confirmed receipt' : ''}`;
   if (queuedForPlanner) $('back_badge').textContent = `Queued · Worker → Planner\nNot sent`;
-  $('out_badge').classList.toggle('active', outActive); $('back_badge').classList.toggle('active', backActive);
-  $('out_badge').classList.toggle('confirmed', confirmedOut); $('back_badge').classList.toggle('confirmed', confirmedBack);
-  $('out_badge').classList.toggle('unresolved', unresolvedOut); $('back_badge').classList.toggle('unresolved', unresolvedBack);
-  $('back_badge').classList.toggle('queued', queuedForPlanner);
-  $('handoff_note').classList.toggle('unresolved', !!held); $('handoff_note').classList.toggle('queued', queuedForPlanner);
+   $('out_badge').classList.toggle('active', outActive); $('out_badge').classList.toggle('working', workerProcessingDelivery); $('back_badge').classList.toggle('active', backActive);
+   $('out_badge').classList.toggle('confirmed', confirmedOut); $('back_badge').classList.toggle('confirmed', confirmedBack);
+   $('out_badge').classList.toggle('unresolved', unresolvedOut); $('back_badge').classList.toggle('unresolved', unresolvedBack);
+   $('back_badge').classList.toggle('queued', queuedForPlanner);
+   $('track_out').classList.toggle('confirmed', confirmedOut); $('track_back').classList.toggle('confirmed', confirmedBack);
+   $('track_out').classList.toggle('unresolved', unresolvedOut); $('track_back').classList.toggle('unresolved', unresolvedBack);
+   $('track_out').classList.toggle('queued', false); $('track_back').classList.toggle('queued', queuedForPlanner);
+   $('handoff_note').classList.toggle('unresolved', !!held); $('handoff_note').classList.toggle('queued', queuedForPlanner); $('handoff_note').classList.toggle('working', workerProcessingDelivery);
   const queuedDetail = phase === 'planner_ready_timeout' ? 'Planner readiness timed out; Worker report remains queued and was not sent.' : phase === 'planner_readiness_error' ? 'Planner readiness could not be checked; Worker report remains queued and was not sent.' : 'Worker report is queued while Planner generation finishes and the composer becomes ready. No send has been attempted.';
-  const expectation = held ? `${held.reason || 'Delivery is unresolved; no unique destination receipt was confirmed'}; automation status: ${data.status || 'unknown'}` : queuedForPlanner ? queuedDetail : transportActive ? `delivery target: ${directionLabel(pending.direction) === 'Planner → Worker' ? 'Worker' : directionLabel(pending.direction) === 'Worker → Planner' ? 'Planner' : 'unknown'}; API expected turn: ${data.expected_turn || 'unknown'} (advances after confirmation)` : `expected next speaker: ${data.expected_turn || 'unknown'}`;
-  $('handoff_note').textContent = `${held ? `Delivery unresolved—not active: ${directionLabel(held.direction)}` : queuedForPlanner ? `Worker → Planner queued—not active (${transportLabel})` : `Transport ${transportLabel === 'Idle' ? 'idle' : `active: ${transportLabel}`}`}; ${expectation}; ${confirmed ? `last confirmed handoff: ${confirmed.direction} · ${confirmed.receipt?.destination_message_id || 'receipt recorded'}` : 'no confirmed handoff observed'}.`;
+   const expectation = held ? `${held.reason || 'Delivery is unresolved; no unique destination receipt was confirmed'}; automation status: ${data.status || 'unknown'}` : workerProcessingDelivery ? `Worker activity observed for the delivered payload; API expected turn remains ${data.expected_turn || 'unknown'} until receipt confirmation` : queuedForPlanner ? queuedDetail : transportActive ? `delivery target: ${directionLabel(pending.direction) === 'Planner → Worker' ? 'Worker' : directionLabel(pending.direction) === 'Worker → Planner' ? 'Planner' : 'unknown'}; API expected turn: ${data.expected_turn || 'unknown'} (advances after confirmation)` : `expected next speaker: ${data.expected_turn || 'unknown'}`;
+   $('handoff_note').textContent = `${held ? `Delivery unresolved—not active: ${directionLabel(held.direction)}` : workerProcessingDelivery ? 'Worker is working on the delivered payload; destination receipt confirmation is still pending' : queuedForPlanner ? `Worker → Planner queued—not active (${transportLabel})` : `Transport ${transportLabel === 'Idle' ? 'idle' : `active: ${transportLabel}`}`}; ${expectation}; ${confirmed ? `last confirmed handoff: ${confirmed.direction} · ${confirmed.receipt?.destination_message_id || 'receipt recorded'}` : 'no confirmed handoff observed'}.`;
   $('planner_countdown').textContent = turn.planner_wait_seconds_remaining != null ? `API-reported Planner countdown: ${Math.floor(turn.planner_wait_seconds_remaining / 60)}:${String(turn.planner_wait_seconds_remaining % 60).padStart(2,'0')} remaining` : '';
   const workerWaiting = phase === 'waiting_for_worker';
   observedDuration('extraction', extractionSide ? `${phase}:${pending.direction}:${pending.stage || ''}` : null, 'extract_estimate');
@@ -403,7 +505,9 @@ function render(data) {
   $('lastworker').textContent = data.last_confirmed_delivery
     ? `Last receipt: ${data.last_confirmed_delivery.direction} · ${data.last_confirmed_delivery.receipt?.destination_message_id || 'recorded'}`
     : 'No confirmed delivery yet.';
-  $('errors').textContent = data.error || 'None reported';
+  $('health_state').textContent = data.error ? 'Error' : 'Healthy';
+  $('health_state').className = `health-state ${data.error ? 'error' : 'ok'}`;
+  $('errors').textContent = data.error || 'No current runtime error';
   $('errors').className = 'value ' + (data.error ? 'error' : '');
   if (!dirty) {
     $('master_worker_session').value = data.master_worker_session || '';
@@ -428,18 +532,24 @@ function render(data) {
     return row;
   }) : [Object.assign(document.createElement('div'), {className:'sub', textContent:'No Recovery Agent messages yet.'})]));
   renderRecovery(data);
-  const locked = active || !!data.pending || !!data.unresolved;
+  // Historical unresolved evidence is an audit signal, not a configuration lock.
+  // Only an actively running relay locks configuration controls.
+  const locked = active;
   $('start').disabled = active || pairBusy;
   $('refresh_planner_tab').disabled = pairBusy;
   $('open_planner_tab').disabled = pairBusy;
-  $('recovery_open_planner').disabled = pairBusy;
-  $('recovery_refresh_planner').disabled = pairBusy;
   $('recovery_verify').disabled = pairBusy;
   $('stop').disabled = !active || pairBusy;
   $('emergency_stop').disabled = pairBusy;
   $('resume').disabled = active || pairBusy || data.phase !== 'paused';
   $('save').disabled = locked || pairBusy;
   $('verify').disabled = locked || pairDraft || pairBusy;
+  for (const id of ['planner_url','worker_session','history_retention_days','model_allowlist','master_worker_session']) {
+    $(id).disabled = locked || pairBusy;
+  }
+  for (const id of ['save_compliance','save_master']) {
+    $(id).disabled = locked || pairBusy;
+  }
   if (!dirty) {
     $('planner_url').value = data.settings.planner_url || '';
     $('worker_session').value = data.settings.worker_session || '';
@@ -447,6 +557,28 @@ function render(data) {
     $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\\n') : '';
   }
   $('clock').textContent = data.now || '';
+  const operatorMode = data.status === 'paused' || phase === 'paused' ? 'Paused' : active ? 'Running' : 'Stopped';
+  const operatorExpected = String(operatorExpectedValue).replace(/^./, (character) => character.toUpperCase());
+  updateText('operator_mode', operatorMode);
+  updateText('operator_active', activeNow);
+  updateText('operator_phase', operatorPhase);
+  updateText('operator_expected', operatorExpected);
+  updateText('operator_stage', operatorStage);
+  updateText('operator_confidence', operatorConfidence);
+  updateText('operator_explanation', held
+    ? 'A delivery is unresolved and retained as evidence; no automatic resend is in progress.'
+    : queuedForPlanner
+      ? 'The Worker report is queued for Planner readiness; it has not been sent.'
+      : active
+        ? `Relay is active. ${phaseLabel(phase)}.`
+        : 'Transport is idle. Verify connections, then explicitly start automation.');
+  $('operator_mode').closest('.operator-readout').className = `operator-readout ${operatorMode.toLowerCase()}${held ? ' has-unresolved' : ''}`;
+  updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
+  $('configuration_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
+  const configurationNotice = active
+    ? '<strong>Configuration is locked while running.</strong> Stop or pause automation before changing connections, pair profiles, or compliance settings.'
+    : '<strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.';
+  if ($('configuration_notice').innerHTML !== configurationNotice) $('configuration_notice').innerHTML = configurationNotice;
   const timeline = $('timeline');
   timeline.replaceChildren();
   const rows = (data.timeline || []).map((item, index) => {
@@ -563,6 +695,8 @@ async function refresh() {
     const detail = error instanceof TypeError
       ? `Dashboard connection failed before an HTTP response (${location.origin}/api/status). The server may be stopped or unreachable. Browser detail: ${error.message}`
       : `Dashboard status request failed: ${error.message || error}`;
+    $('health_state').textContent = 'Error';
+    $('health_state').className = 'health-state error';
     $('errors').textContent = detail;
     $('errors').className = 'value error';
   } finally { refreshing = false; }
@@ -579,7 +713,7 @@ function showResult(text, resultTarget, isError) {
 }
 
 async function post(path, data = {}, resultTarget = null) {
-  const buttons = [$('start'), $('stop'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_open_planner'), $('recovery_refresh_planner'), $('recovery_verify')];
+  const buttons = [$('start'), $('stop'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')];
   pairBusy = true; renderProfiles();
   buttons.forEach((button) => { button.disabled = true; });
   $('message').textContent = 'Working…';
@@ -625,9 +759,7 @@ $('approve_stop').onclick = () => post('/api/approve_stop', {});
 $('verify').onclick = () => post('/api/verify', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
 $('refresh_planner_tab').onclick = () => post('/api/refresh_planner', {}, 'planner_action_result');
 $('open_planner_tab').onclick = () => post('/api/open_planner', {}, 'planner_action_result');
-$('recovery_open_planner').onclick = () => post('/api/open_planner', {}, 'recovery_result');
-$('recovery_refresh_planner').onclick = () => post('/api/refresh_planner', {}, 'recovery_result');
-$('recovery_verify').onclick = () => post('/api/verify', {planner_url: $('planner_url').value, worker_session: $('worker_session').value}, 'recovery_result');
+$('recovery_verify').onclick = () => post('/api/verify', {planner_url: $('planner_url').value, worker_session: $('worker_session').value}, 'planner_action_result');
 $('start').onclick = () => post('/api/start');
 $('stop').onclick = () => post('/api/pause');
 $('emergency_stop').onclick = () => post('/api/stop');
@@ -664,6 +796,19 @@ for (const [inputId, errorId, key] of [['profile_name','name_error','name'],['pr
     }
     if (value && key === 'worker') duplicate = candidates.some((item) => item.worker.trim() === value);
     setPairError(inputId, errorId, duplicate ? `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is already used.` : value ? '' : `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is required.`);
+  });
+}
+const activityTabOrder = ['recovery', 'journal', 'configuration', 'help'];
+for (const [index, tabName] of activityTabOrder.entries()) {
+  const tabId = `${tabName}_tab`;
+  $(tabId).addEventListener('click', () => selectActivityTab(tabName, true));
+  $(tabId).addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? activityTabOrder.length - 1 : Math.max(0, Math.min(activityTabOrder.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
+    const next = activityTabOrder[nextIndex];
+    selectActivityTab(next, true);
+    $(`${next}_tab`).focus();
   });
 }
 (async () => {
@@ -716,7 +861,8 @@ document.addEventListener('keydown', (event) => {
     pill.classList.toggle('running', !!running);
     pill.classList.toggle('idle', !running);
     pillText.textContent = running ? 'Running' : 'Stopped';
-    pillPhase.textContent = phase ? String(phase).replace(/_/g, ' ') : 'Idle';
+    var phaseText = typeof phaseLabel === 'function' ? phaseLabel(phase) : String(phase).replace(/_/g, ' ');
+    pillPhase.textContent = phase ? `Phase: ${phaseText.split(' · ')[0]}` : 'Phase: Idle';
     if (strip) strip.dataset.clear = (!data || !data.error || data.error === 'None reported') ? 'true' : 'false';
   };
 })();

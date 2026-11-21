@@ -184,9 +184,9 @@ class DashboardTests(unittest.TestCase):
         app.save_pair({"id":added["id"], "name":"Second", "planner_url":"https://chatgpt.com/c/second-edited", "worker_session":"ses_second"})
         self.assertEqual(app.settings["planner_url"], "https://chatgpt.com/c/second-edited")
         app.relay.state["pending"] = {"stage":"submitting"}
-        with self.assertRaises(ValueError): app.select_pair(profile["id"])
-        with self.assertRaises(ValueError): app.save_pair({"name":"Third", "planner_url":"https://chatgpt.com/c/third", "worker_session":"ses_third"})
-        self.assertEqual(json.loads(path.read_text())["planner_url"], "https://chatgpt.com/c/second-edited")
+        app.select_pair(profile["id"])
+        app.save_pair({"name":"Third", "planner_url":"https://chatgpt.com/c/third", "worker_session":"ses_third"})
+        self.assertEqual(json.loads(path.read_text())["planner_url"], "https://chatgpt.com/c/third")
 
     def test_empty_runtime_seeds_stable_default_profile(self):
         app = self.app()
@@ -219,16 +219,18 @@ class DashboardTests(unittest.TestCase):
         finally:
             server.shutdown(); thread.join(); server.server_close()
 
-    def test_pair_operations_fail_closed_for_busy_running_pending_and_unresolved(self):
+    def test_pair_operations_only_lock_while_busy_or_running(self):
         app = self.app(); original = app.relay; selected = app.selected_pair_id
         app.operation_busy = True
         with self.assertRaises(ValueError): app.select_pair(selected)
         app.operation_busy = False
         app.relay.state["unresolved"] = {"stage":"held"}
-        with self.assertRaises(ValueError): app.save_pair({"name":"X", "planner_url":"https://chatgpt.com/c/x", "worker_session":"ses_x"})
-        with self.assertRaises(ValueError): app.mutate("verify")
-        self.assertIs(app.relay, original)
-        self.assertEqual(app.selected_pair_id, selected)
+        saved = app.save_pair({"name":"X", "planner_url":"https://chatgpt.com/c/x", "worker_session":"ses_x"})
+        self.assertTrue(saved["ok"])
+        self.assertNotEqual(app.selected_pair_id, selected)
+        self.assertIsNone(app.relay.state["unresolved"])
+        self.assertIsNot(app.relay, original)
+        self.assertTrue(app.verify()["ok"])
 
     def test_save_pair_rejects_unknown_and_nonselected_ids_without_mutation(self):
         app = self.app()

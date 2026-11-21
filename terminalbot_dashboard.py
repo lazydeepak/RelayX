@@ -402,8 +402,8 @@ class App:
 
     def _ensure_unlocked(self, check_busy=True):
         state = self.relay.status()
-        if (check_busy and self.operation_busy) or state["status"] != "stopped" or state.get("pending") or state.get("unresolved"):
-            raise ValueError("Stop automation and resolve pending delivery before changing pair profiles")
+        if (check_busy and self.operation_busy) or state["status"] != "stopped":
+            raise ValueError("Stop automation before changing pair profiles")
 
     def save_pair(self, data):
         with self.lock:
