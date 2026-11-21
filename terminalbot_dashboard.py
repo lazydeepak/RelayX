@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import secrets
+import signal
 import shutil
 import subprocess
 import tarfile
@@ -594,6 +595,13 @@ def main():
     except OSError as exc: print(f"Failed to bind port {args.port}: {exc}", flush=True); raise SystemExit(1)
     url = f"http://127.0.0.1:{server.server_port}/"; print(url, flush=True)
     if args.open: webbrowser.open(url)
+    def handle_shutdown(signum, frame):
+        # Record operator/process shutdown before the active delivery
+        # subprocess can be mistaken for a Worker failure.
+        app.relay.stop()
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, handle_shutdown)
+    signal.signal(signal.SIGTERM, handle_shutdown)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally:
