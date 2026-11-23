@@ -133,6 +133,7 @@
         <section class="subpanel span2" aria-labelledby="pair-title">
           <div class="subpanel-title" id="pair-title">Connections · one active pair</div>
           <div class="sub">The selected pair is used by Verify and Start. Saved locally; nothing leaves this machine.</div>
+          <div class="pair-list" id="pair_list" role="list" aria-label="Saved pairs"></div>
           <div class="pair-grid pair-grid-spaced">
             <label>Select pair<select id="profile_select" aria-label="Select pair"></select></label>
             <label>Pair name<input id="profile_name" autocomplete="off" spellcheck="false"><span class="pair-errors" id="name_error" aria-live="polite"></span></label>
@@ -637,6 +638,53 @@ function renderProfiles() {
   select.replaceChildren(...options);
   select.disabled = pairDraft || !previewSeeded;
   select.value = pairDraft ? '__draft__' : selectedProfileId || '';
+  const list = $('pair_list');
+  if (list) {
+    const items = previewProfiles.map((profile) => {
+      const item = document.createElement('div');
+      item.className = 'pair-list-item' + (profile.id === selectedProfileId && !pairDraft ? ' selected' : '');
+      item.setAttribute('role', 'listitem');
+      const head = document.createElement('div');
+      head.className = 'pair-list-head';
+      const name = document.createElement('div');
+      name.className = 'pair-list-name';
+      name.textContent = profile.name || '(unnamed pair)';
+      const status = document.createElement('span');
+      status.className = `chip ${profile.id === selectedProfileId && !pairDraft ? 'live' : ''}`;
+      status.textContent = profile.id === selectedProfileId && !pairDraft ? 'Selected' : 'Inactive';
+      head.append(name, status);
+      const meta = document.createElement('div');
+      meta.className = 'pair-list-meta';
+      meta.textContent = `${profile.id.slice(0, 12)}… · ${profile.planner || 'no planner'} · ${profile.worker || 'no worker'}${profile.auto_resume ? ' · auto-resume on' : ''}`;
+      const action = document.createElement('button');
+      action.type = 'button';
+      action.className = 'btn ghost small-btn pair-list-select';
+      action.textContent = profile.id === selectedProfileId && !pairDraft ? 'Selected' : 'Select';
+      action.disabled = pairDraft || !previewSeeded || !!currentLockReason || pairBusy;
+      action.onclick = () => { if (pairDraft || currentLockReason) return; $('profile_select').value = profile.id; $('profile_select').dispatchEvent(new Event('change')); };
+      item.append(head, meta, action);
+      return item;
+    });
+    if (pairDraft) {
+      const draftItem = document.createElement('div');
+      draftItem.className = 'pair-list-item selected';
+      draftItem.setAttribute('role', 'listitem');
+      const head = document.createElement('div'); head.className = 'pair-list-head';
+      const name = document.createElement('div'); name.className = 'pair-list-name'; name.textContent = 'New pair draft';
+      const status = document.createElement('span'); status.className = 'chip live'; status.textContent = 'Draft';
+      head.append(name, status);
+      const meta = document.createElement('div'); meta.className = 'pair-list-meta'; meta.textContent = 'Fill the fields below, then click Save Draft.';
+      draftItem.append(head, meta);
+      items.push(draftItem);
+    }
+    if (!previewSeeded) {
+      list.replaceChildren(Object.assign(document.createElement('div'), {className:'sub', textContent:'Loading pairs…'}));
+    } else if (items.length === 0) {
+      list.replaceChildren(Object.assign(document.createElement('div'), {className:'sub', textContent:'No pairs saved yet.'}));
+    } else {
+      list.replaceChildren(...items);
+    }
+  }
   const profile = previewProfiles.find((item) => item.id === selectedProfileId);
   if (!pairDraft && !pairEditing) {
     $('profile_name').value = profile?.name || '';
