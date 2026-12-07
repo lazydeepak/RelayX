@@ -36,8 +36,18 @@ export async function expandCollapsedPlannerUserMessages(page) {
     for (let controlIndex = 0; controlIndex < controlCount; controlIndex += 1) {
       const control = controls.nth(controlIndex);
       if (!await control.isVisible()) continue;
-      await control.click({ timeout: 5000 });
-      expanded += 1;
+      // The Planner thread is a virtualized scroller: a collapsed bubble's
+      // control usually sits far outside the viewport, where Playwright never
+      // considers it stable. Expansion is presentation-only because innerText
+      // already carries the full text, so a failed click must never abort the
+      // read-only receipt snapshot that runs before the submit boundary.
+      try {
+        await control.scrollIntoViewIfNeeded({ timeout: 2000 });
+        await control.click({ timeout: 2000 });
+        expanded += 1;
+      } catch {
+        continue;
+      }
     }
   }
   return expanded;

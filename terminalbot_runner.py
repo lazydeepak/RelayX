@@ -1464,11 +1464,21 @@ class RelayRunner:
         if not msg.get("completed") or msg.get("role") != "assistant" or not msg.get("id") or not msg.get("text"):
             return
         if msg["id"] in (self.state.get("last_worker_id"), self.state.get("worker_response_baseline_id")): return
-        operation = self._new_operation("worker_to_planner", msg["id"], msg["text"])
-        self._begin_operation(operation)
-        operation["stage"] = "waiting_for_planner_ready"
-        self._set_operation(operation, "waiting_for_planner_ready")
-        self._event("extract", "Completed Worker response extracted; queued until Planner is ready")
+        queued = self.state.get("pending")
+        if (queued and queued.get("direction") == "worker_to_planner"
+                and queued.get("source_id") == msg["id"]
+                and not queued.get("submission_attempted")):
+            # Reuse the queued identity. The watermark embeds a timestamp, so
+            # re-minting the same message would derive a new operation_id and
+            # _record_attempt would refuse it forever. Skipping _begin_operation
+            # also preserves planner_wait_deadline so local recovery can run.
+            operation = queued
+        else:
+            operation = self._new_operation("worker_to_planner", msg["id"], msg["text"])
+            self._begin_operation(operation)
+            operation["stage"] = "waiting_for_planner_ready"
+            self._set_operation(operation, "waiting_for_planner_ready")
+            self._event("extract", "Completed Worker response extracted; queued until Planner is ready")
         self._submit_and_confirm_planner(operation)
 
     def _planner_readiness(self, expected_text=None):

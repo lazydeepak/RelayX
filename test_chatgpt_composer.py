@@ -54,14 +54,20 @@ assert.equal(plannerTextMatches('hello world','helloworld'),false);
 '''
         self.run_node(script)
 
-    def test_expands_only_visible_show_more_controls_in_user_bubbles(self):
+    def test_expands_visible_show_more_controls_and_survives_unclickable_ones(self):
         script = r'''import assert from 'node:assert/strict';
 import {expandCollapsedPlannerUserMessages} from './chatgpt_composer.mjs';
-const clicks=[];
-const controls=[
- {visible:true,click:async options=>clicks.push(options.timeout)},
- {visible:false,click:async()=>{throw Error('hidden control must not be clicked')}},
-];
+const calls=[];
+const clickable={visible:true,
+ scrollIntoViewIfNeeded:async options=>calls.push(['scroll',options.timeout]),
+ click:async options=>calls.push(['click',options.timeout])};
+const hidden={visible:false,
+ scrollIntoViewIfNeeded:async()=>{throw Error('hidden control must not be scrolled')},
+ click:async()=>{throw Error('hidden control must not be clicked')}};
+const unclickable={visible:true,
+ scrollIntoViewIfNeeded:async options=>calls.push(['scroll-blocked',options.timeout]),
+ click:async()=>{throw Error('locator.click: Timeout 2000ms exceeded.')}};
+const controls=[clickable,hidden,unclickable];
 const collection=(items)=>({
  count:async()=>items.length,
  nth:index=>items[index],
@@ -74,8 +80,10 @@ const page={locator:selector=>{assert.match(selector,/data-user-message-bubble/)
 for (const control of controls) {
  control.isVisible=async()=>control.visible;
 }
+// Expansion is presentation-only: an off-screen or unclickable control must
+// never abort the receipt snapshot, and only real expansions are counted.
 assert.equal(await expandCollapsedPlannerUserMessages(page),1);
-assert.deepEqual(clicks,[5000]);
+assert.deepEqual(calls,[['scroll',2000],['click',2000],['scroll-blocked',2000]]);
 '''
         self.run_node(script)
 
