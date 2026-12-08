@@ -380,6 +380,8 @@ function renderRecovery(data) {
 function render(data) {
   const active = data.status === 'running';
   const starting = data.status === 'starting';
+  document.body.classList.toggle('is-running', active);
+  document.body.classList.toggle('is-starting', starting);
   const turn = data.turn || {};
   const pending = data.pending;
   currentLockReason = active ? 'Stop automation before changing profiles.' : '';
