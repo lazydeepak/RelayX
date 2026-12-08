@@ -326,6 +326,7 @@ class App:
                 "last_confirmed_delivery": relay["last_confirmed_delivery"],
                 "last_confirmed_turn": relay["last_confirmed_turn"],
                 "last_planner_id": relay["last_planner_id"], "last_worker_id": relay["last_worker_id"],
+                "counters": relay.get("counters") or {},
                 "master_worker_session": self.master_worker_session,
                 "master_approved_stop": relay.get("master_approved_stop", False),
                 "emergency_stopped": relay.get("emergency_stopped", False),

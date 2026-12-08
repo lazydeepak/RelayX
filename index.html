@@ -47,7 +47,7 @@
     <div class="hero-main">
       <div class="hero-head">
         <div class="live-title-row"><h2 id="live-title">Live Automation</h2></div>
-        <div class="hero-timers"><span class="countdown countdown-muted" id="runtime">—</span><span class="countdown" id="planner_countdown"></span></div>
+        <div class="hero-timers"><span class="countdown countdown-muted" id="runtime">—</span><span class="countdown" id="cycle_count">Cycle 0</span><span class="countdown" id="turn_timer">Turn: —</span><span class="countdown" id="planner_countdown"></span></div>
       </div>
 
       <div class="operator-readout" aria-live="polite">
@@ -485,6 +485,8 @@ function render(data) {
   $('status').textContent = active ? 'Running' : 'Stopped';
   $('status').className = 'value ' + (active ? 'ok' : 'state');
   $('health').textContent = active ? 'Live ChatGPT/OpenCode messaging is enabled.' : 'Automation does not start automatically.';
+  const counters = data.counters || {};
+  const serverElapsed = Number.isFinite(counters.run_elapsed_seconds) ? Math.floor(counters.run_elapsed_seconds) : null;
   if (active) {
     const startEvent = (data.timeline || []).find((item) => item.kind === 'start');
     if (startEvent && startEvent.time !== observedRunKey) {
@@ -494,13 +496,17 @@ function render(data) {
       observedRunKey = 'observed-running';
       observedRunStartedAt = Date.now();
     }
-    const elapsed = observedRunStartedAt === null ? 0 : Math.max(0, Math.floor((Date.now() - observedRunStartedAt) / 1000));
-    $('runtime').textContent = `${startEvent ? 'Elapsed' : 'Elapsed since observed'}: ${formatElapsed(elapsed)}`;
+    const elapsed = serverElapsed !== null ? serverElapsed
+      : observedRunStartedAt === null ? 0 : Math.max(0, Math.floor((Date.now() - observedRunStartedAt) / 1000));
+    $('runtime').textContent = `Elapsed: ${formatElapsed(elapsed)}`;
   } else {
     observedRunKey = null;
     observedRunStartedAt = null;
-    $('runtime').textContent = 'Elapsed: —';
+    $('runtime').textContent = serverElapsed !== null ? `Elapsed: ${formatElapsed(serverElapsed)}` : 'Elapsed: —';
   }
+  $('cycle_count').textContent = `Cycle ${counters.cycle_count ?? 0}`;
+  $('turn_timer').textContent = Number.isFinite(counters.turn_elapsed_seconds)
+    ? `Turn: ${formatElapsed(Math.floor(counters.turn_elapsed_seconds))}` : 'Turn: —';
   $('turn').textContent = phaseLabel(phase);
   const wait = turn.planner_wait_seconds_remaining;
   let detail = pending ? `${pending.direction} · ${pending.stage} · source ${pending.source_id}` :

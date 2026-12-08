@@ -41,6 +41,8 @@ def _empty_state(url, session):
         "prompt_recovery_exhausted": False,
         "prompt_recovery_source_id": None,
         "phase": "stopped", "planner_wait_deadline": None,
+        "run_started_at": None, "paused_at": None, "paused_seconds": 0.0, "run_ended_at": None,
+        "cycle_count": 0, "turn_count": 0, "cycle_leg": None, "turn_started_at": None,
         "updated_at": time.time(), "activity": [],
     }
 
@@ -238,8 +240,14 @@ class LiveAdapters:
         return None
 
     def deliver_worker(self, session, text):
-        result = self.runner([self.opencode_bin, "run", "--session", session, "--format", "json", text],
-                             capture_output=True, text=True, env=os.environ.copy())
+        command = [self.opencode_bin, "run", "--session", session, "--format", "json", text]
+        kwargs = dict(capture_output=True, text=True, env=os.environ.copy())
+        # Run the Worker delivery in its own session so Ctrl+C aimed at the
+        # dashboard process group cannot kill an in-flight Worker turn.
+        if self.runner is subprocess.run:
+            result = subprocess.run(command, start_new_session=True, **kwargs)
+        else:
+            result = self.runner(command, **kwargs)
         if result.returncode:
             stderr = (result.stderr or "").strip()
             stdout = (result.stdout or "").strip()
@@ -947,6 +955,8 @@ class RelayRunner:
                 journal["operator_intent"] = {"value": "running", "updated_at": time.time()}
                 self._write_pair_journal(journal)
                 self.stop_event.clear()
+                self.state["run_started_at"] = time.time()
+                self.state["turn_started_at"] = self.state["run_started_at"]
                 self.running = True
                 self._event("start", "New session started; Planner and Worker baselines established")
                 self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
@@ -982,6 +992,7 @@ class RelayRunner:
             if thread.is_alive():
                 return {"ok": False, "status": "stopping", "warning": "Current adapter call has not returned; state is retained"}
             self.running = False
+            self.state["run_ended_at"] = time.time()
             self._event("stop", "Operator stopped relay transport; Worker execution was not forcibly terminated")
             return {"ok": intent_error is None, "status": "stopped", **(
                 {"warning": f"Relay stopped, but Stop intent could not be persisted: {intent_error}"} if intent_error else {})}
@@ -1058,6 +1069,12 @@ class RelayRunner:
                 self.stop_event.clear()
                 self.manual_stop_requested = False
                 self.pause_requested = False
+                paused_at = self.state.get("paused_at")
+                if paused_at:
+                    self.state["paused_seconds"] = (float(self.state.get("paused_seconds") or 0.0)
+                                                    + max(0.0, time.time() - paused_at))
+                self.state["paused_at"] = None
+                self.state["run_ended_at"] = None
                 self._record_operator_intent("running")
                 self.running = True
                 self._event("resume", "Operator resumed after session identity and activity checks")
@@ -1209,6 +1226,10 @@ class RelayRunner:
                         and not self.state.get("unresolved") and self.state.get("phase") not in
                         ("planner_timeout", "worker_prompt_unavailable")):
                     self.state["phase"] = "paused" if self.pause_requested else "stopped"
+                    if self.pause_requested:
+                        self.state["paused_at"] = time.time()
+                    else:
+                        self.state["run_ended_at"] = time.time()
                     self._save()
                 self.running = False
                 self._release_runtime_lock()
@@ -1804,6 +1825,16 @@ class RelayRunner:
                       "confirmed_at": time.time()}
             self.state["last_confirmed_operation_id"] = operation["operation_id"]
             self.state["last_confirmed_delivery"] = record
+            self.state["turn_started_at"] = time.time()
+            direction = operation["direction"]
+            if direction in ("planner_to_worker", "worker_to_planner"):
+                self.state["turn_count"] = int(self.state.get("turn_count") or 0) + 1
+            if direction == "planner_to_worker":
+                self.state["cycle_leg"] = "planner_to_worker"
+            elif direction == "worker_to_planner" and self.state.get("cycle_leg") == "planner_to_worker":
+                # A full Planner → Worker → Planner round trip is one cycle.
+                self.state["cycle_count"] = int(self.state.get("cycle_count") or 0) + 1
+                self.state["cycle_leg"] = None
             if operation["direction"] == "planner_to_worker":
                 self.dispatched_planner_payloads.add(operation.get("raw_payload_sha256") or operation["payload_sha256"])
             if operation["direction"] == "planner_to_worker":
@@ -2250,6 +2281,32 @@ Based on priorities and queue, prompt please."""
                     "chat": list(self.master_chat),
                     "recovery_requests": list(reversed(self.recovery_requests))}
 
+    def _run_elapsed_seconds(self):
+        """Active automation seconds since the last Start, excluding pauses."""
+        started = self.state.get("run_started_at")
+        if not started:
+            return None
+        if self.state.get("paused_at"):
+            end = self.state["paused_at"]
+        elif self.state.get("run_ended_at"):
+            end = self.state["run_ended_at"]
+        else:
+            end = time.time()
+        return max(0.0, end - started - float(self.state.get("paused_seconds") or 0.0))
+
+    def _turn_elapsed_seconds(self):
+        """Seconds in the current turn; resets on each confirmed handoff."""
+        started = self.state.get("turn_started_at")
+        if not started:
+            return None
+        if self.state.get("paused_at"):
+            end = self.state["paused_at"]
+        elif self.state.get("run_ended_at"):
+            end = self.state["run_ended_at"]
+        else:
+            end = time.time()
+        return max(0.0, end - started)
+
     def status(self):
         with self.lock:
             try:
@@ -2273,6 +2330,14 @@ Based on priorities and queue, prompt please."""
                     "last_confirmed_turn": self.state.get("last_confirmed_turn"),
                     "last_planner_id": self.state.get("last_planner_id"),
                     "last_worker_id": self.state.get("last_worker_id"),
+                    "counters": {
+                        "run_elapsed_seconds": self._run_elapsed_seconds(),
+                        "paused_seconds": float(self.state.get("paused_seconds") or 0.0),
+                        "paused": bool(self.state.get("paused_at")),
+                        "cycle_count": int(self.state.get("cycle_count") or 0),
+                        "turn_count": int(self.state.get("turn_count") or 0),
+                        "turn_elapsed_seconds": self._turn_elapsed_seconds(),
+                    },
                     "activity": list(reversed(self.state.get("activity", []))),
                     "master_worker_session": self.master_worker_session,
                     "master_approved_stop": self.master_approved_stop,

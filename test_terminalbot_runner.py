@@ -36,10 +36,31 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_planner[0][1], "reply:hello")
         self.assertEqual(runner.state["expected_speaker"], "planner")
         self.assertEqual(runner.state["last_confirmed_turn"]["worker_id"], "worker-reply-1")
+        # One full Planner → Worker → Planner round trip: two turns, one cycle.
+        self.assertEqual(runner.state["turn_count"], 2)
+        self.assertEqual(runner.state["cycle_count"], 1)
         adapters.planner = {"id": "planner-ack", "text": "Acknowledged", "role": "assistant", "completed": True}
         self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 2))
         self.assertEqual(adapters.sent_worker[1], ("ses_one", "Acknowledged"))
+        self.assertEqual(runner.state["turn_count"], 3)
+        self.assertEqual(runner.state["cycle_count"], 1)
         runner.stop()
+
+    def test_run_and_turn_elapsed_exclude_paused_time(self):
+        runner = self.make(FakeAdapters())
+        now = time.time()
+        runner.state.update({"run_started_at": now - 100, "paused_seconds": 20.0,
+                             "turn_started_at": now - 10})
+        self.assertAlmostEqual(runner._run_elapsed_seconds(), 80, delta=2)
+        self.assertAlmostEqual(runner._turn_elapsed_seconds(), 10, delta=2)
+        # While paused the counters freeze at the pause timestamp.
+        runner.state.update({"paused_at": now - 5})
+        self.assertAlmostEqual(runner._run_elapsed_seconds(), 75, delta=2)
+        self.assertAlmostEqual(runner._turn_elapsed_seconds(), 5, delta=2)
+        # After stop they stay frozen at the end timestamp.
+        runner.state.update({"paused_at": None, "run_ended_at": now - 2})
+        self.assertAlmostEqual(runner._run_elapsed_seconds(), 78, delta=2)
+        self.assertAlmostEqual(runner._turn_elapsed_seconds(), 8, delta=2)
 
     def test_planner_timeout_requests_next_job_instead_of_waiting_forever(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
