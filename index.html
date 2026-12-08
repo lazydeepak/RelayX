@@ -256,6 +256,7 @@ function phaseLabel(phase) {
     planner_recovery_wait: 'Planner · local recovery waiting',
     worker_prompt_unavailable: 'Worker prompt not available · relay paused',
     unresolved: 'Delivery unresolved · durable fence; reconciliation required',
+     starting: 'Starting · verifying connections',
      paused: 'Gracefully paused',
      stopped: 'Stopped',
      planner: 'Planner',
@@ -378,6 +379,7 @@ function renderRecovery(data) {
 
 function render(data) {
   const active = data.status === 'running';
+  const starting = data.status === 'starting';
   const turn = data.turn || {};
   const pending = data.pending;
   currentLockReason = active ? 'Stop automation before changing profiles.' : '';
@@ -482,9 +484,9 @@ function render(data) {
   observedDuration('worker', workerWaiting ? `worker:${phase}` : null, 'worker_estimate');
   if (lastObservedPhase !== null && lastObservedPhase !== phase) observedTransitions.unshift({time:data.now || new Date().toLocaleString(), phase, previous:lastObservedPhase, direction:pending?.direction || '', duration:'—'});
   lastObservedPhase = phase; observedTransitions.splice(30);
-  $('status').textContent = active ? 'Running' : 'Stopped';
-  $('status').className = 'value ' + (active ? 'ok' : 'state');
-  $('health').textContent = active ? 'Live ChatGPT/OpenCode messaging is enabled.' : 'Automation does not start automatically.';
+  $('status').textContent = starting ? 'Starting…' : active ? 'Running' : 'Stopped';
+  $('status').className = 'value ' + (starting ? 'state' : active ? 'ok' : 'state');
+  $('health').textContent = starting ? 'Start is in progress: verifying the Planner tab and Worker session before the relay loop begins.' : active ? 'Live ChatGPT/OpenCode messaging is enabled.' : 'Automation does not start automatically.';
   const counters = data.counters || {};
   const serverElapsed = Number.isFinite(counters.run_elapsed_seconds) ? Math.floor(counters.run_elapsed_seconds) : null;
   if (active) {
@@ -551,7 +553,7 @@ function render(data) {
   // Historical unresolved evidence is an audit signal, not a configuration lock.
   // Only an actively running relay locks configuration controls.
   const locked = active;
-  $('start').disabled = active || pairBusy;
+  $('start').disabled = active || starting || pairBusy;
   $('refresh_planner_tab').disabled = pairBusy;
   $('open_planner_tab').disabled = pairBusy;
   $('recovery_verify').disabled = pairBusy;
@@ -566,14 +568,14 @@ function render(data) {
   for (const id of ['save_compliance','save_master']) {
     $(id).disabled = locked || pairBusy;
   }
-  if (!dirty) {
+  if (!dirty && data.settings) {
     $('planner_url').value = data.settings.planner_url || '';
     $('worker_session').value = data.settings.worker_session || '';
     $('history_retention_days').value = data.history_retention_days == null ? '' : data.history_retention_days;
     $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\\n') : '';
   }
   $('clock').textContent = data.now || '';
-  const operatorMode = data.status === 'paused' || phase === 'paused' ? 'Paused' : active ? 'Running' : 'Stopped';
+  const operatorMode = data.status === 'paused' || phase === 'paused' ? 'Paused' : starting ? 'Starting…' : active ? 'Running' : 'Stopped';
   const operatorExpected = String(operatorExpectedValue).replace(/^./, (character) => character.toUpperCase());
   updateText('operator_mode', operatorMode);
   updateText('operator_active', activeNow);

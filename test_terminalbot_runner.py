@@ -62,6 +62,35 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertAlmostEqual(runner._run_elapsed_seconds(), 78, delta=2)
         self.assertAlmostEqual(runner._turn_elapsed_seconds(), 8, delta=2)
 
+    def test_status_reports_starting_while_start_holds_the_lock(self):
+        class SlowAdapters(FakeAdapters):
+            def __init__(self):
+                super().__init__()
+                self.entered = threading.Event()
+                self.release = threading.Event()
+            def verify(self, url, session):
+                self.entered.set()
+                self.release.wait(5)
+                return super().verify(url, session)
+
+        adapters = SlowAdapters()
+        runner = self.make(adapters)
+        starter = threading.Thread(target=runner.start, daemon=True)
+        starter.start()
+        try:
+            self.assertTrue(adapters.entered.wait(5))
+            began = time.time()
+            value = runner.status()
+            self.assertLess(time.time() - began, 2)
+            self.assertEqual(value["status"], "starting")
+            self.assertEqual(value["phase"], "starting")
+        finally:
+            adapters.release.set()
+            starter.join(5)
+        self.assertFalse(starter.is_alive())
+        self.assertNotEqual(runner.status()["status"], "starting")
+        runner.stop()
+
     def test_planner_timeout_requests_next_job_instead_of_waiting_forever(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         master_calls = []

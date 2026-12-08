@@ -558,6 +558,10 @@ class RelayRunner:
         self.master_opencode_bin = master_opencode_bin
         self.master_runner = master_runner
         self.master_approved_stop = False
+        # Start performs slow browser/OpenCode preflight while holding the lock;
+        # status() must stay responsive and report the explicit starting state.
+        self._starting = False
+        self._last_status = None
         self.master_stop_authorized = False
         self.emergency_stopped = False
         self.pause_requested = False
@@ -837,6 +841,7 @@ class RelayRunner:
     def start(self, kickoff=False, heal=False):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
+            self._starting = True
             # Start is operator-authoritative and always begins fresh; prior
             # uncertain state is retained as evidence, never re-sent, never blocking.
             self._supersede_stale_start_blockers()
@@ -958,10 +963,12 @@ class RelayRunner:
                 self.state["run_started_at"] = time.time()
                 self.state["turn_started_at"] = self.state["run_started_at"]
                 self.running = True
+                self._starting = False
                 self._event("start", "New session started; Planner and Worker baselines established")
                 self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
                 self.thread.start()
             except Exception as exc:
+                self._starting = False
                 self._event("error", f"Automation did not start: {exc}", "error")
                 self._release_runtime_lock()
                 raise
@@ -2308,6 +2315,35 @@ Based on priorities and queue, prompt please."""
         return max(0.0, end - started)
 
     def status(self):
+        """Responsive status: never stall behind a slow Start preflight.
+
+        Start holds the relay lock while it launches/verifies the browser and
+        OpenCode; dashboard polls must still answer, so report "starting"
+        (with the last known snapshot) instead of blocking until it finishes.
+        """
+        if self.lock.acquire(timeout=0.25):
+            try:
+                value = self._status_locked()
+            finally:
+                self.lock.release()
+            self._last_status = value
+            return value
+        snapshot = self._last_status or {
+            "status": "running" if self.running else "stopped",
+            "operator_intent": "unknown",
+            "expected_speaker": None, "phase": None,
+            "planner_wait_deadline": None, "pending": None, "unresolved": None,
+            "last_confirmed_delivery": None, "last_confirmed_turn": None,
+            "last_planner_id": None, "last_worker_id": None,
+            "counters": {"run_elapsed_seconds": None, "paused_seconds": 0.0,
+                         "paused": False, "cycle_count": 0, "turn_count": 0,
+                         "turn_elapsed_seconds": None},
+            "activity": []}
+        if self._starting:
+            return {**snapshot, "status": "starting", "phase": "starting"}
+        return snapshot
+
+    def _status_locked(self):
         with self.lock:
             try:
                 unresolved = self.state.get("unresolved") or (None if self.running and self.state.get("pending")
