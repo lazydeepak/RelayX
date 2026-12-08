@@ -212,6 +212,28 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIsNone(journal["awaiting_worker"])
         self.assertEqual([row["reason"].startswith("operator start") for row in journal["superseded_awaiting_worker"]], [True])
 
+    def test_start_archives_awaiting_worker_recreated_by_a_successful_receipt_check(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        text = "prior worker payload"
+        operation = {"operation_id": "op-prior", "direction": "planner_to_worker",
+                     "source_id": "planner-msg-1", "payload_sha256": "x",
+                     "payload_bytes": len(text), "text": text, "stage": "submitting",
+                     "submission_attempted": True, "destination_baseline_ids": []}
+        journal = runner._read_pair_journal()
+        journal["uncertain"] = operation
+        runner._write_pair_journal(journal)
+        # The read-only receipt check during Start succeeds and records the
+        # receipt; that write must not leave a fresh awaiting_worker fence.
+        adapters.worker_messages = [{"id": "worker-user-9", "text": text, "role": "user"}]
+        runner.start()
+        journal = runner._read_pair_journal()
+        self.assertIsNone(journal.get("awaiting_worker"))
+        self.assertEqual(len(journal.get("superseded_awaiting_worker") or []), 1)
+        self.assertIsNone(runner._unsafe_operation())
+        self.assertNotEqual(runner.state.get("phase"), "unresolved")
+        runner.stop()
+
     def test_master_response_must_identify_session_and_explicit_decision_and_is_not_retried(self):
         calls = []
         def master(command, **kwargs):

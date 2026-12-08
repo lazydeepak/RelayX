@@ -780,7 +780,11 @@ class RelayRunner:
                     journal["uncertain"] = None
                     self._write_pair_journal(journal)
                     self._event("recovery", "Prior unconfirmed delivery retained as evidence; starting fresh; it was never re-sent", "warning")
-            awaiting = journal.get("awaiting_worker")
+            # Re-read: a confirmed receipt above calls _record_confirmed, which
+            # rewrites the journal and can re-create awaiting_worker. Archive
+            # from the current file, not the pre-check snapshot, or the new run
+            # would fence on the entry this pass itself just recorded.
+            awaiting = self._read_pair_journal().get("awaiting_worker")
             if awaiting:
                 journal = self._read_pair_journal()
                 archived = list(journal.get("superseded_awaiting_worker") or [])
