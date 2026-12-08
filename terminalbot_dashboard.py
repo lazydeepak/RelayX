@@ -166,6 +166,7 @@ class App:
         self.selected_pair_id = None
         self.model_allowlist = []
         self.history_retention_days = None
+        settings_existed = self.settings_path.exists()
         try:
             saved = json.loads(self.settings_path.read_text(encoding="utf8"))
             if isinstance(saved, dict):
@@ -187,12 +188,15 @@ class App:
                 selected_pair = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
                 self.settings = validate_settings(selected_pair)
         except FileNotFoundError: pass
-        except (ValueError, TypeError): self.last_error = "Saved settings are invalid; review both connection fields"
+        except (ValueError, TypeError, OSError): self.last_error = "Saved settings are invalid; review both connection fields"
         if not hasattr(self, "settings"):
             self.settings = dict(DEFAULTS)
             self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **self.settings, "auto_resume": False}]
             self.selected_pair_id = self.pairs[0]["id"]
-            self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
+            # A load failure must never clobber the operator's saved profiles:
+            # run from defaults in memory and leave the existing file as evidence.
+            if not settings_existed:
+                self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
         self.relay = self._make_relay()
         self._maybe_auto_resume()
 
@@ -536,6 +540,7 @@ class PairValidationError(ValueError):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "RelayLoop/2.0"
+    MAX_POST_BYTES = 10 * 1024 * 1024
     def app(self): return self.server.app
     def json(self, status, value):
         body = json.dumps(value).encode()
@@ -568,7 +573,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Origin") not in expected: return self.json(403, {"error": "same-origin request required"})
         if self.headers.get("X-CSRF-Token") != self.app().csrf: return self.json(403, {"error": "CSRF token required"})
         try:
-            size = int(self.headers.get("Content-Length", "0")); data = json.loads(self.rfile.read(size) or b"{}")
+            size = int(self.headers.get("Content-Length", "0"))
+            if size < 0 or size > self.MAX_POST_BYTES:
+                return self.json(413, {"error": "request body too large"})
+            data = json.loads(self.rfile.read(size) or b"{}")
             path = urlparse(self.path).path
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/pairs/save": result = self.app().save_pair(data)

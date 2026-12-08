@@ -15,6 +15,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 
 class PlannerNotReady(RuntimeError):
@@ -110,7 +111,6 @@ class LiveAdapters:
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout or "Planner extraction failed")[-1500:])
         data = self._json(result)
-        from urllib.parse import urlparse
         def conv_id(value):
             parts = urlparse(value or "").path.rstrip("/").split("/")
             return parts[-1] if len(parts) >= 2 and parts[-2] == "c" else None
@@ -322,6 +322,12 @@ class LiveAdapters:
                 name = "unknown signal"
             return {"classification": "subprocess_signal",
                     "summary": f"The Worker delivery subprocess was terminated by {name}."}
+        # The delivery CLI streams over a local socket to the OpenCode server.
+        # That socket dying (for example while OpenCode restarts) is transport
+        # loss, not proof that the Worker session stopped.
+        if re.search(r"socket connection was closed|connection closed|econnreset|econnrefused|fetch failed|network error", evidence):
+            return {"classification": "worker_transport_lost",
+                    "summary": "The Worker delivery lost its connection to the OpenCode server; the Worker session itself may still be running."}
         return {"classification": "unknown_worker_failure",
                 "summary": "The Worker delivery stopped before a final report was confirmed; the cause is unknown."}
 
@@ -417,7 +423,6 @@ class LiveAdapters:
         payload = self._json(result)
         if result.returncode or payload.get("ok") is not True:
             raise RuntimeError(payload.get("reason") or payload.get("error") or "Planner tab could not be opened")
-        from urllib.parse import urlparse
         expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
         if payload.get("conversation_id") != expected_id:
             raise RuntimeError("Opened Planner tab belongs to a different conversation")
@@ -437,7 +442,6 @@ class LiveAdapters:
         payload = self._json(result)
         if result.returncode or payload.get("ok") is not True:
             raise RuntimeError(payload.get("reason") or "Planner readiness check failed")
-        from urllib.parse import urlparse
         expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
         if payload.get("conversation_id") != expected_id:
             raise RuntimeError("Planner readiness check belongs to a different conversation")
@@ -449,7 +453,6 @@ class LiveAdapters:
         payload = self._json(result)
         if result.returncode or payload.get("ok") is not True:
             raise RuntimeError(payload.get("reason") or "Planner receipt verification failed")
-        from urllib.parse import urlparse
         expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
         if payload.get("conversation_id") != expected_id:
             raise RuntimeError("Planner receipt snapshot belongs to a different conversation")
@@ -802,9 +805,10 @@ class RelayRunner:
         self._note_activity()
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
                "kind": kind, "message": message, "level": level}
-        self.state.setdefault("activity", []).append(row)
-        self.state["activity"] = self.state["activity"][-self.history_retention:]
-        self._save()
+        with self.lock:
+            self.state.setdefault("activity", []).append(row)
+            self.state["activity"] = self.state["activity"][-self.history_retention:]
+            self._save()
         if self.on_event: self.on_event(row)
 
     def _idle_interval(self):
@@ -841,7 +845,6 @@ class RelayRunner:
     def start(self, kickoff=False, heal=False):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
-            self._starting = True
             # Start is operator-authoritative and always begins fresh; prior
             # uncertain state is retained as evidence, never re-sent, never blocking.
             self._supersede_stale_start_blockers()
@@ -874,6 +877,7 @@ class RelayRunner:
                 os.close(self._lock_fd); self._lock_fd = None
                 raise RuntimeError("Another TerminalBot automation loop already owns this runtime")
             try:
+                self._starting = True
                 if heal:
                     # Pre-flight: heal what is safely openable (dedicated
                     # browser, Planner tab, OpenCode app) so Start works from a
@@ -1078,8 +1082,12 @@ class RelayRunner:
                 self.pause_requested = False
                 paused_at = self.state.get("paused_at")
                 if paused_at:
-                    self.state["paused_seconds"] = (float(self.state.get("paused_seconds") or 0.0)
-                                                    + max(0.0, time.time() - paused_at))
+                    paused_for = max(0.0, time.time() - paused_at)
+                    self.state["paused_seconds"] = float(self.state.get("paused_seconds") or 0.0) + paused_for
+                    # Keep the current-turn timer consistent with the run timer:
+                    # shift its anchor past the pause instead of counting it.
+                    if self.state.get("turn_started_at"):
+                        self.state["turn_started_at"] = float(self.state["turn_started_at"]) + paused_for
                 self.state["paused_at"] = None
                 self.state["run_ended_at"] = None
                 self._record_operator_intent("running")
@@ -1146,7 +1154,7 @@ class RelayRunner:
                         if self.state.get("phase") != "unresolved":
                             self.state["phase"] = "unresolved"
                             self._event("error", "Delivery fenced pending destination reconciliation", "error")
-                        time.sleep(self.interval)
+                        self.stop_event.wait(self.interval)
                         continue
                     if (queued and queued.get("direction") == "worker_to_planner"
                             and not queued.get("submission_attempted")
@@ -1632,7 +1640,6 @@ class RelayRunner:
             self._planner_conversation_id(), baseline_ids)
 
     def _planner_conversation_id(self):
-        from urllib.parse import urlparse
         return urlparse(self.planner_url).path.rstrip("/").split("/")[-1]
 
     def _worker_receipt(self, operation):
@@ -1881,7 +1888,6 @@ class RelayRunner:
 
     @staticmethod
     def _project_name_from_url(url):
-        from urllib.parse import urlparse
         match = re.search(r"/g-p-[0-9a-fA-F]{10,}-([^/?#]+)", urlparse(url or "").path)
         return match.group(1).replace("-", " ") if match else "this project"
 
@@ -2352,7 +2358,7 @@ Based on priorities and queue, prompt please."""
                 emergency_stopped = self.emergency_stopped or bool(journal.get("emergency_stopped"))
                 operator_intent = (journal.get("operator_intent") or {}).get(
                     "value", "running" if self.running else "stopped")
-            except (OSError, ValueError, TypeError) as exc:
+            except (OSError, ValueError, TypeError, RuntimeError) as exc:
                 unresolved = {"reason": f"Pair journal unreadable; operator reconciliation required: {exc}"}
                 emergency_stopped = self.emergency_stopped
                 operator_intent = "unknown"

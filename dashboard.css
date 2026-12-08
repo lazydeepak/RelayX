@@ -230,6 +230,8 @@ main {
 .status-pill.idle { color: var(--muted); }
 .status-pill.paused { color: var(--warn); border-color: var(--warn); background: var(--warn-bg); }
 .status-pill.paused .pulse { background: var(--warn); }
+.status-pill.starting { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+.status-pill.starting .pulse { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse .8s ease-in-out infinite; }
 .status-pill .phase {
   color: var(--muted);
   font-weight: 500;
@@ -490,12 +492,12 @@ main {
   content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px;
   border-radius: 50%; background: var(--faint); vertical-align: 2px;
 }
-body.is-running .live-title-row h2::before { background: var(--ok); box-shadow: 0 0 10px var(--ok); animation: pulse 1.4s ease-in-out infinite; }
-body.is-starting .live-title-row h2::before { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse .8s ease-in-out infinite; }
+body.relay-running .live-title-row h2::before { background: var(--ok); box-shadow: 0 0 10px var(--ok); animation: pulse 1.4s ease-in-out infinite; }
+body.relay-starting .live-title-row h2::before { background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse .8s ease-in-out infinite; }
 #runtime::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .35; }
-body.is-running #runtime::before { background: var(--ok); box-shadow: 0 0 8px var(--ok); opacity: 1; animation: live-blink 1.2s ease-in-out infinite; }
-body.is-starting #runtime::before { background: var(--accent); box-shadow: 0 0 8px var(--accent); opacity: 1; animation: live-blink .7s ease-in-out infinite; }
-body.is-starting .hero { animation: starting-border 1.2s ease-in-out infinite; }
+body.relay-running #runtime::before { background: var(--ok); box-shadow: 0 0 8px var(--ok); opacity: 1; animation: live-blink 1.2s ease-in-out infinite; }
+body.relay-starting #runtime::before { background: var(--accent); box-shadow: 0 0 8px var(--accent); opacity: 1; animation: live-blink .7s ease-in-out infinite; }
+body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite; }
 
 /* Theme switches fade instead of snapping. */
 .panel, .track, .node, .status-pill, .operator-readout, .track-badge, .btn, .activity-tab,
@@ -521,7 +523,7 @@ body.is-starting .hero { animation: starting-border 1.2s ease-in-out infinite; }
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
-  margin-top: -var(--space-1);
+  margin-top: calc(-1 * var(--space-1));
 }
 .hero-actions button {
   white-space: nowrap;
@@ -608,7 +610,7 @@ body.is-starting .hero { animation: starting-border 1.2s ease-in-out infinite; }
 .needs-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-1); }
 .needs-head .live-title-row { min-width: 0; margin-right: auto; }
 .needs-head .chev { margin-left: 2px; }
-.recovery-helper { margin: -var(--space-1) 0 10px; }
+.recovery-helper { margin: calc(-1 * var(--space-1)) 0 10px; }
 .allclear {
   display: flex; align-items: center; gap: var(--space-3); padding: 18px 10px;
   color: var(--ok); font-size: var(--text-md); font-weight: 600;

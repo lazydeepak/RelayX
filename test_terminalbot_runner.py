@@ -454,6 +454,30 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["phase"], "paused")
         self.assertFalse(runner.running)
 
+    def test_resume_excludes_paused_time_from_the_turn_timer(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        now = time.time()
+        runner.state.update({"phase": "paused", "expected_speaker": "planner",
+                             "last_planner_id": adapters.planner["id"],
+                             "last_worker_id": adapters.worker["id"],
+                             "turn_started_at": now - 90, "paused_at": now - 30,
+                             "paused_seconds": 0.0})
+        result = runner.resume()
+        self.assertTrue(result["ok"])
+        # The 30s pause is excluded: the turn anchor moved forward by 30s.
+        self.assertAlmostEqual(runner.state["turn_started_at"], now - 60, delta=2)
+        self.assertAlmostEqual(runner.state["paused_seconds"], 30, delta=2)
+        runner.stop()
+
+    def test_failed_start_does_not_leave_status_stuck_on_starting(self):
+        runner = self.make(FakeAdapters())
+        runner._pair_journal_path().write_text(json.dumps(
+            {"planner_url": "https://chatgpt.com/c/other", "worker_session": "ses_other"}))
+        with self.assertRaises(RuntimeError):
+            runner.start()
+        self.assertNotEqual(runner.status()["status"], "starting")
+
     def test_scoped_planner_hold_suppresses_dispatch_without_global_stop(self):
         adapters = FakeAdapters()
         runner = self.make(adapters, prompt_scan_window=0)
@@ -1172,6 +1196,24 @@ class RelayRunnerTests(unittest.TestCase):
         incident = LiveAdapters._classify_worker_failure(result)
         self.assertEqual(incident["classification"], "subprocess_signal")
         self.assertIn("SIGTERM", incident["summary"])
+
+    def test_worker_failure_classification_reports_transport_loss(self):
+        result = SimpleNamespace(
+            returncode=1, stderr="",
+            stdout=json.dumps({"type": "error", "error": {"type": "unknown",
+                "message": "Transport: The socket connection was closed unexpectedly."}}),
+        )
+        incident = LiveAdapters._classify_worker_failure(result)
+        self.assertEqual(incident["classification"], "worker_transport_lost")
+        self.assertIn("may still be running", incident["summary"])
+
+    def test_status_survives_unreadable_pair_journal(self):
+        runner = self.make(FakeAdapters())
+        runner._pair_journal_path().write_text(json.dumps(
+            {"planner_url": "https://chatgpt.com/c/other", "worker_session": "ses_other"}))
+        value = runner.status()
+        self.assertIsNotNone(value["unresolved"])
+        self.assertIn("Pair journal unreadable", value["unresolved"]["reason"])
 
     def test_master_accepts_rich_response_with_explicit_result(self):
         result = SimpleNamespace(returncode=0, stderr="", stdout="\n".join([

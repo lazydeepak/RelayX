@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from terminalbot import App, DEFAULT_PORT, make_server, validate_settings
 from terminalbot_runner import LiveAdapters
-from terminalbot_dashboard import ARCHIVE, _patch_extractor_source
+from terminalbot_dashboard import ARCHIVE, Handler, _patch_extractor_source
 
 
 class FakeAdapters:
@@ -194,6 +194,38 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(first["name"], "Core plus plugin architecture")
         self.assertEqual(app.status()["selected_pair_id"], first["id"])
         self.assertEqual(App(self.tmp.name, adapters=self.adapters).pairs[0]["id"], first["id"])
+
+    def test_invalid_saved_settings_are_not_overwritten_with_defaults(self):
+        path = Path(self.tmp.name) / "settings.json"
+        original = json.dumps({
+            "pairs": [{"id": "kept", "name": "Kept profile", "planner_url": "not-a-url",
+                       "worker_session": "ses_kept", "auto_resume": False}],
+            "selected_pair_id": "kept", "planner_url": "not-a-url", "worker_session": "ses_kept"})
+        path.write_text(original)
+        app = self.app()
+        self.assertIsNotNone(app.last_error)
+        # The unreadable file is evidence: loading must not clobber it.
+        self.assertEqual(path.read_text(), original)
+
+    def test_oversized_post_body_is_rejected(self):
+        import http.client
+        app = self.app(); server = make_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                connection.request("POST", "/api/settings", body=b"{}", headers={
+                    "Content-Type": "application/json", "Origin": base, "X-CSRF-Token": csrf,
+                    "Content-Length": str(Handler.MAX_POST_BYTES + 1)})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 413)
+                self.assertIn("too large", json.loads(response.read())["error"])
+            finally:
+                connection.close()
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
 
     def test_pair_http_payload_field_errors_and_legacy_duplicate_check(self):
         app = self.app(); server = make_server(app, port=0)

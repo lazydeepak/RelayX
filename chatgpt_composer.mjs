@@ -78,7 +78,7 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
   await page.keyboard.insertText(text);
   // Large payloads need time for ProseMirror to parse and render the text.
   // Poll until the composer retains at least a prefix of the inserted text.
-  const normalize = (v) => String(v || '').normalize('NFC').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\\n').replace(/\\s+/g, ' ').trim();
+  const normalize = (v) => String(v || '').normalize('NFC').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\\n').replace(/\s+/g, ' ').trim();
   const prefix = normalize(text).slice(0, 80);
   // Large reports need proportionally longer for ProseMirror to parse and render.
   const deadline = Date.now() + Math.min(60000, 10000 + text.length * 2);

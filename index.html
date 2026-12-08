@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Loopback-only dashboard for the single-pair TerminalBot Planner ↔ Worker relay.">
 <meta name="theme-color" content="#070a12" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#e7edf6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#e8f0fc" media="(prefers-color-scheme: light)">
 <title>TerminalBot — Planner ↔ Worker relay</title>
 <script>
   (function () {
@@ -380,8 +380,8 @@ function renderRecovery(data) {
 function render(data) {
   const active = data.status === 'running';
   const starting = data.status === 'starting';
-  document.body.classList.toggle('is-running', active);
-  document.body.classList.toggle('is-starting', starting);
+  document.body.classList.toggle('relay-running', active);
+  document.body.classList.toggle('relay-starting', starting);
   const turn = data.turn || {};
   const pending = data.pending;
   currentLockReason = active ? 'Stop automation before changing profiles.' : '';
@@ -542,7 +542,7 @@ function render(data) {
   const chat = data.master_chat || [];
   $('master_chat').replaceChildren(...(chat.length ? chat.slice().reverse().map(message => {
     const row = document.createElement('div');
-    row.style.cssText = 'border-bottom:1px solid #1c2a39;padding:10px 0;white-space:pre-wrap;overflow-wrap:anywhere';
+    row.className = 'chat-row';
     const heading = document.createElement('b');
     heading.textContent = `${message.direction === 'outgoing' ? 'TerminalBot → Recovery Agent' : 'Recovery Agent → TerminalBot'} · ${new Date(message.time*1000).toLocaleTimeString()} · ${message.status}`;
     const body = document.createElement('div');
@@ -804,7 +804,6 @@ async function post(path, data = {}, resultTarget = null) {
                resultTarget, !!result.error);
     if (result.field_errors) { const fields = {name:['profile_name','name_error'],planner_url:['profile_planner','planner_error'],worker_session:['profile_worker','worker_error']}; for (const [key,message] of Object.entries(result.field_errors)) { const [input,error] = fields[key] || []; if (input) { setPairError(input,error,message); focusAfterPost ||= input; } } }
     if (path === '/api/settings' && result.ok) dirty = false;
-    await refresh();
     return result.ok ? result : null;
   } catch (error) {
     showResult(error instanceof TypeError
@@ -886,14 +885,14 @@ for (const [index, tabName] of activityTabOrder.entries()) {
   try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; }
   catch (error) { $('errors').textContent = String(error); }
   await refresh();
-  setInterval(refresh, 2000);
+  setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 })();
 document.addEventListener('keydown', (event) => {
   const tag = (event.target && event.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (event.key === 'p' || event.key === 'P') {
     if (!$('stop').disabled) { event.preventDefault(); $('stop').click(); }
-  } else if ((event.key === 's' || event.key === 'S') && event.shiftKey) {
   } else if (event.key === 's' || event.key === 'S') {
     if (!$('emergency_stop').disabled) { event.preventDefault(); $('emergency_stop').click(); }
   }
@@ -929,8 +928,9 @@ document.addEventListener('keydown', (event) => {
     originalRender(data);
     var mode = document.getElementById('operator_mode');
     var phaseEl = document.getElementById('operator_phase');
-    var modeText = (mode && mode.textContent.trim()) || ((data && data.status === 'running') ? 'Running' : 'Stopped');
+    var modeText = (mode && mode.textContent.trim()) || ((data && data.status === 'running') ? 'Running' : (data && data.status === 'starting') ? 'Starting…' : 'Stopped');
     pill.classList.toggle('running', modeText === 'Running');
+    pill.classList.toggle('starting', modeText === 'Starting…');
     pill.classList.toggle('paused', modeText === 'Paused');
     pill.classList.toggle('idle', modeText === 'Stopped');
     pillText.textContent = modeText;
