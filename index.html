@@ -135,7 +135,7 @@
           <div class="project-list" id="project_list" role="list" aria-label="Saved projects"></div>
           <div class="project-grid project-grid-spaced">
             <label>Select project<select id="project_select" aria-label="Select project"></select></label>
-            <label>Project name<input id="project_name" autocomplete="off" spellcheck="false"><span class="project-errors" id="name_error" aria-live="polite"></span></label>
+            <label>Project name<select id="project_name" aria-label="Project name (pick a /dev folder)"><option value="">Select a project folder…</option></select><span class="project-errors" id="name_error" aria-live="polite"></span><span class="toggle-hint">Names are fixed to real /dev folders — pick, never type. Auto-filled from the working directory or ChatGPT project when known.</span></label>
             <div class="toggle-field"><span class="toggle-label" id="auto_resume_label">Auto-resume after restart</span>
               <button class="toggle" id="auto_resume_toggle" type="button" role="switch" aria-checked="false" aria-labelledby="auto_resume_label" aria-describedby="auto_resume_hint"><span class="toggle-knob" aria-hidden="true"></span><span class="toggle-state" aria-hidden="true">Off</span></button>
               <span class="toggle-hint" id="auto_resume_hint">Applies to the selected project only · resumes it on the next restart (clean journal) · Stop/Pause resets it</span>
@@ -186,7 +186,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Replacing it — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. 2c. The operator chooses the worker for a new session: type a session ID or load recent sessions and pick one (worker 1/2 labels arrive later). Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Project names come from real /dev folders (auto-derived from the working directory or ChatGPT project, or picked from the folder list) and are never typed. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. 2c. The operator chooses the worker for a new session: type a session ID or load recent sessions and pick one (worker 1/2 labels arrive later). Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -729,8 +729,17 @@ function renderProjects() {
     }
   }
   const project = previewProjects.find((item) => item.id === selectedProjectId);
+  // Project names are picked from real /dev folders, never typed.
+  if (document.activeElement !== $('project_name')) {
+    const current = projectDraft ? ($('project_name').value || '') : (project?.name || '');
+    const select = $('project_name');
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Pick a project folder…';
+    select.replaceChildren(placeholder, ...projectNameOptions(current));
+    select.value = current;
+  }
   if (!projectDraft && !projectEditing) {
-    $('project_name').value = project?.name || '';
     $('project_id').textContent = project?.id || 'Waiting for status…';
     $('project_planner').value = project?.planner || '';
     $('project_worker').value = project?.worker || '';
@@ -748,7 +757,10 @@ function renderProjects() {
   $('save_project').hidden = projectDraft;
   $('cancel_project').hidden = !projectDraft;
   $('discard_project').hidden = !projectEditing || projectDraft;
-  for (const id of ['project_name','project_planner','project_worker']) $(id).disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  // Project names are picked from real /dev folders, never typed.
+  $('project_name').disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  $('project_name').title = 'Pick the real /dev folder for this project';
+  for (const id of ['project_planner','project_worker']) $(id).disabled = !previewSeeded || !!currentLockReason || requestBusy;
   select.disabled = projectDraft || !previewSeeded || !!currentLockReason || dirty || projectEditing || requestBusy;
   $('add_project').disabled = !previewSeeded || !!currentLockReason || requestBusy;
   $('save_project').disabled = !previewSeeded || projectDraft || !!currentLockReason || requestBusy;
@@ -772,11 +784,39 @@ function renderProjects() {
       + projectDetailText(detailProject.detail) + (detailProject.detail?.verified_at
       ? ` · verified ${new Date(detailProject.detail.verified_at * 1000).toLocaleString()}` : ' · not yet verified');
 }
+let devProjectNames = [];
+let devProjectsLoaded = false;
+async function loadDevProjects() {
+  if (devProjectsLoaded) return devProjectNames;
+  try {
+    const response = await fetch('/api/dev_projects', { cache: 'no-store' });
+    const data = await response.json();
+    if (data.ok && Array.isArray(data.projects)) {
+      devProjectNames = data.projects;
+      devProjectsLoaded = true;
+    }
+  } catch (error) {}
+  return devProjectNames;
+}
+function projectNameOptions(current) {
+  const seen = new Set();
+  const options = [];
+  for (const name of [current, ...devProjectNames]) {
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const option = document.createElement('option');
+    option.value = name;
+    option.textContent = name;
+    options.push(option);
+  }
+  return options;
+}
 function clearProjectErrors() {
-  for (const [inputId, errorId] of [['project_name','name_error'],['project_planner','planner_error'],['project_worker','worker_error']]) {
+  for (const [inputId, errorId] of [['project_planner','planner_error'],['project_worker','worker_error']]) {
     $(errorId).textContent = '';
     $(inputId).removeAttribute('aria-invalid');
   }
+  $('name_error').textContent = '';
 }
 function setProjectError(inputId, errorId, message) {
   $(errorId).textContent = message;
@@ -784,20 +824,21 @@ function setProjectError(inputId, errorId, message) {
   else $(inputId).removeAttribute('aria-invalid');
 }
 async function commitProject() {
-  const values = { name: $('project_name').value.trim(), planner_url: $('project_planner').value.trim(), worker_session: $('project_worker').value.trim(), auto_resume: $('auto_resume_toggle').getAttribute('aria-checked') === 'true' };
-  const conflicts = { name:false, planner:false, worker:false };
+  // The project name is picked from real /dev folders, never typed.
+  // A pick is required; duplicates are allowed (selection is by id).
+  const values = { name: $('project_name').value, planner_url: $('project_planner').value.trim(), worker_session: $('project_worker').value.trim(), auto_resume: $('auto_resume_toggle').getAttribute('aria-checked') === 'true' };
+  const conflicts = { planner:false, worker:false };
   const normalizeUrl = (value) => { try { const url = new URL(value.trim()); return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${url.pathname.replace(/\/$/, '').toLowerCase()}`; } catch { return value.trim().toLowerCase(); } };
   for (const project of previewProjects) {
     if (!projectDraft && project.id === selectedProjectId) continue;
-    conflicts.name ||= !!values.name && project.name.trim().toLowerCase() === values.name.toLowerCase();
     conflicts.planner ||= !!values.planner_url && normalizeUrl(project.planner) === normalizeUrl(values.planner_url);
     conflicts.worker ||= !!values.worker_session && project.worker.trim() === values.worker_session;
   }
   const required = !values.name || !values.planner_url || !values.worker_session;
-  setProjectError('project_name','name_error',conflicts.name ? 'Name is already used.' : !values.name ? 'Name is required.' : '');
+  setProjectError('project_name','name_error',!values.name ? 'Pick a project folder from the list.' : '');
   setProjectError('project_planner','planner_error',conflicts.planner ? 'Planner URL is already used.' : !values.planner_url ? 'Planner URL is required.' : '');
   setProjectError('project_worker','worker_error',conflicts.worker ? 'Worker session ID is already used.' : !values.worker_session ? 'Worker session ID is required.' : '');
-  const bad = conflicts.name || conflicts.planner || conflicts.worker || required;
+  const bad = conflicts.planner || conflicts.worker || required;
   if (bad) { ($('name_error').textContent ? $('project_name') : $('planner_error').textContent ? $('project_planner') : $('project_worker')).focus(); return; }
   const result = await post('/api/projects/save', {...values, ...(projectDraft ? {} : {id:selectedProjectId})});
   if (!result) return;
@@ -936,7 +977,7 @@ renderProjects = function() {
 $('save_project').onclick = commitProject;
 $('cancel_project').onclick = () => { projectDraft = false; projectEditing = false; dirty = false; renderProjects(); };
 $('discard_project').onclick = () => { projectEditing = false; dirty = false; clearProjectErrors(); renderProjects(); };
-for (const [inputId, errorId, key] of [['project_name','name_error','name'],['project_planner','planner_error','planner'],['project_worker','worker_error','worker']]) {
+for (const [inputId, errorId, key] of [['project_planner','planner_error','planner'],['project_worker','worker_error','worker']]) {
   $(inputId).setAttribute('aria-describedby', errorId);
   $(inputId).addEventListener('input', () => { dirty = true; projectEditing = true; });
   $(inputId).addEventListener('input', () => {
@@ -944,15 +985,16 @@ for (const [inputId, errorId, key] of [['project_name','name_error','name'],['pr
     const project = previewProjects.find((item) => !projectDraft && item.id === selectedProjectId);
     const candidates = previewProjects.filter((item) => item !== project);
     let duplicate = false;
-    if (value && key === 'name') duplicate = candidates.some((item) => item.name.trim().toLowerCase() === value.toLowerCase());
     if (value && key === 'planner') {
       const normalize = (value) => { try { const parsed = new URL(value.trim()); return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${parsed.pathname.replace(/\/$/, '').toLowerCase()}`; } catch { return value.trim().toLowerCase(); } };
       duplicate = candidates.some((item) => item.planner && normalize(item.planner) === normalize(value));
     }
     if (value && key === 'worker') duplicate = candidates.some((item) => item.worker.trim() === value);
-    setProjectError(inputId, errorId, duplicate ? `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is already used.` : value ? '' : `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is required.`);
+    setProjectError(inputId, errorId, duplicate ? `${key === 'planner' ? 'Planner URL' : 'Worker session ID'} is already used.` : value ? '' : `${key === 'planner' ? 'Planner URL' : 'Worker session ID'} is required.`);
   });
 }
+$('project_name').setAttribute('aria-describedby', 'name_error');
+$('project_name').addEventListener('change', () => { dirty = true; projectEditing = true; });
 const activityTabOrder = ['recovery', 'journal', 'projects', 'configuration', 'help'];
 for (const [index, tabName] of activityTabOrder.entries()) {
   const tabId = `${tabName}_tab`;
@@ -969,6 +1011,7 @@ for (const [index, tabName] of activityTabOrder.entries()) {
 (async () => {
   try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; }
   catch (error) { $('errors').textContent = String(error); }
+  loadDevProjects().then(() => renderProjects());
   let failures = 0;
   let delay = 2000;
   const poll = async () => {

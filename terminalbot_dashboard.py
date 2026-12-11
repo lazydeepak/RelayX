@@ -26,6 +26,7 @@ ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
 CHECKSUM = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz.sha256"
 DEFAULT_RUNTIME = Path.home() / ".local/state/terminalbot/standalone"
 DEFAULT_PORT = 5555
+DEFAULT_DEV_ROOT = Path.home() / "dev"
 DEFAULTS = {
     "planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/6ae4d33a-bee0-83ec-9308-7d48b781c915",
     "worker_session": "ses_e68a35de3ffep9JYScN5236MsG",
@@ -119,6 +120,78 @@ def _archive_pair_binding(project, reason):
     history.append(entry)
     project["archived_pairs"] = history[-50:]
     return entry
+
+
+def _pair_journal_activity(runtime, planner_url, worker_session):
+    """Last confirmed activity for a binding's journal, or 0.
+
+    Read-only and total-failure-tolerant: anything unreadable counts as
+    never active. Used only to pick the canonical binding when several
+    entries share one real project.
+    """
+    try:
+        identity = hashlib.sha256(f"{planner_url}\0{worker_session}".encode()).hexdigest()
+        data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        confirmed = (data.get("last_confirmed") or {}).get("confirmed_at") or 0
+        return confirmed if isinstance(confirmed, (int, float)) else 0
+    except Exception:
+        return 0
+
+
+def _consolidate_projects(projects, selected_id, runtime):
+    """Merge duplicate entries that share one real ChatGPT project.
+
+    Each real project keeps exactly one visible entry: the selected one
+    when it belongs to the group (the operator's live default),
+    otherwise the binding with the most recent journal activity. Every
+    other entry's active binding moves into the canonical entry's
+    read-only history and the entry itself is dropped from the main
+    view. Entries without a GPT binding are their own projects and are
+    never merged. Returns (projects, selected_id).
+    """
+    groups = {}
+    order = []
+    for project in projects:
+        pair = (project.get("pairs") or [{}])[0]
+        chatgpt = ((project.get("detail") or {}).get("chatgpt_project")
+                   or _planner_project(pair.get("planner_url") if isinstance(pair, dict) else None)
+                   or {})
+        key = chatgpt.get("id") or f"ungrouped:{project.get('id')}"
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(project)
+    consolidated = []
+    selected = selected_id
+    for key in order:
+        members = groups[key]
+        if len(members) == 1:
+            consolidated.append(members[0])
+            continue
+        canonical = next((m for m in members if m.get("id") == selected_id), None)
+        if canonical is None:
+            canonical = max(members, key=lambda m: (
+                _pair_journal_activity(runtime, (m.get("pairs") or [{}])[0].get("planner_url"),
+                                       (m.get("pairs") or [{}])[0].get("worker_session")),
+                members.index(m)))
+        for duplicate in members:
+            if duplicate is canonical:
+                continue
+            for stale in duplicate.get("pairs") or []:
+                if isinstance(stale, dict) and stale.get("planner_url") and stale.get("worker_session"):
+                    canonical.setdefault("archived_pairs", []).append({
+                        "id": stale.get("id") or secrets.token_urlsafe(18),
+                        "title": stale.get("title"), "planner_url": stale["planner_url"],
+                        "worker_session": stale["worker_session"],
+                        "archived_at": time.time(), "reason": "consolidated duplicate project"})
+            for stale in duplicate.get("archived_pairs") or []:
+                if isinstance(stale, dict):
+                    canonical.setdefault("archived_pairs", []).append(stale)
+            if duplicate.get("id") == selected:
+                selected = canonical["id"]
+        canonical["archived_pairs"] = canonical.get("archived_pairs", [])[-50:]
+        consolidated.append(canonical)
+    return consolidated, selected
 
 
 def _synthesize_project_detail(pair, stored=None):
@@ -306,10 +379,11 @@ def _prepare_runtime(runtime):
 
 
 class App:
-    def __init__(self, runtime=None, runner=None, adapters=None):
+    def __init__(self, runtime=None, runner=None, adapters=None, dev_root=None):
         self.runtime = Path(runtime or DEFAULT_RUNTIME).expanduser().resolve()
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.settings_path = self.runtime / "settings.json"
+        self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
         self.lock = threading.RLock()
         self.operation_busy = False
         self.csrf = secrets.token_urlsafe(32)
@@ -334,15 +408,23 @@ class App:
                 if isinstance(saved.get("projects"), list) and saved.get("projects"):
                     projects = [_coerce_project(entry) for entry in saved["projects"]]
                     selected = saved.get("selected_project_id")
-                    self.selected_project_id = (selected if any(p["id"] == selected for p in projects)
-                                                else projects[0]["id"])
+                    selected = (selected if any(p["id"] == selected for p in projects)
+                                else projects[0]["id"])
+                    projects, selected = _consolidate_projects(projects, selected, self.runtime)
+                    self.selected_project_id = selected
                     self.projects = projects
-                    if saved.get("schema") != 5:
+                    needs_write = saved.get("schema") != 6
+                    for project in self.projects:
+                        if self._ensure_real_name(project):
+                            needs_write = True
+                    if needs_write:
                         self._write_projects(self.projects, self.selected_project_id,
                                              self.master_worker_session, self.model_allowlist,
                                              self.history_retention_days)
                 else:
-                    self.projects, self.selected_project_id = _migrate_pairs_to_projects(saved)
+                    projects, selected = _migrate_pairs_to_projects(saved)
+                    projects, selected = _consolidate_projects(projects, selected, self.runtime)
+                    self.projects, self.selected_project_id = projects, selected
                     self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                          self.model_allowlist, self.history_retention_days)
                 self.settings = validate_settings(self._selected_pair())
@@ -351,9 +433,11 @@ class App:
         if not hasattr(self, "settings"):
             self.settings = dict(DEFAULTS)
             default_pair = {"id": secrets.token_urlsafe(18), **self.settings}
-            self.projects = [{"id": secrets.token_urlsafe(18), "name": DEFAULT_PROJECT_NAME,
-                              "auto_resume": False, "pairs": [default_pair], "archived_pairs": [],
-                              "detail": _synthesize_project_detail(default_pair)}]
+            default_project = {"id": secrets.token_urlsafe(18), "name": DEFAULT_PROJECT_NAME,
+                               "auto_resume": False, "pairs": [default_pair], "archived_pairs": [],
+                               "detail": _synthesize_project_detail(default_pair)}
+            self._ensure_real_name(default_project)
+            self.projects = [default_project]
             self.selected_project_id = self.projects[0]["id"]
             # A load failure must never clobber the operator's saved profiles:
             # run from defaults in memory and leave the existing file as evidence.
@@ -412,7 +496,7 @@ class App:
             model_allowlist = getattr(self, "model_allowlist", [])
         if history_retention_days is None:
             history_retention_days = getattr(self, "history_retention_days", None)
-        payload = {"schema": 5, "projects": projects, "selected_project_id": selected_id,
+        payload = {"schema": 6, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
                    "model_allowlist": model_allowlist,
@@ -571,7 +655,8 @@ class App:
             settings = validate_settings(data)
             project = self._selected_project()
             pair = self._selected_pair()
-            self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"))
+            self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"),
+                                             exclude_project_id=project.get("id"))
             self._check_gpt_continuity(project, settings)
             changed = self._apply_connection_replace(project, settings)
             self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
@@ -658,6 +743,67 @@ class App:
                                f"not this project's '{previous.get('slug')}'. Rotations must stay "
                                f"inside one project; create a new project for a different GPT."})
 
+    def _dev_dir_names(self):
+        """Top-level directory names under the dev root, or None when
+        unreadable. No caching: the listing is tiny and always fresh."""
+        try:
+            root = Path(self.dev_root) if self.dev_root else DEFAULT_DEV_ROOT
+            return sorted(entry.name for entry in os.scandir(root) if entry.is_dir(follow_symlinks=False))
+        except OSError:
+            return None
+
+    def _resolve_project_name(self, project):
+        """Derive the real project name, or None when it cannot be established.
+
+        Prefers the live working directory's basename, then a
+        case-insensitive match of the ChatGPT URL slug against the dev
+        folder (slug "odarehub" resolves to the real "OdareHub"). Only
+        real /dev folder names are ever returned.
+        """
+        detail = project.get("detail") if isinstance(project.get("detail"), dict) else {}
+        worker = detail.get("worker") if isinstance(detail.get("worker"), dict) else {}
+        directory = worker.get("directory") or ""
+        if directory:
+            base = os.path.basename(os.path.normpath(directory))
+            if base and self._valid_dev_name(base):
+                return base
+        chatgpt = detail.get("chatgpt_project") if isinstance(detail.get("chatgpt_project"), dict) else {}
+        if not chatgpt:
+            pair = (project.get("pairs") or [{}])[0]
+            chatgpt = _planner_project(pair.get("planner_url") if isinstance(pair, dict) else None) or {}
+        slug = (chatgpt.get("slug") or "").strip().lower()
+        if slug:
+            entries = self._dev_dir_names() or []
+            for entry in entries:
+                if entry.lower() == slug:
+                    return entry
+        return None
+
+    def _ensure_real_name(self, project):
+        """Adopt the derived real name when the stored one is not real.
+
+        Stored names that already match a /dev folder are left untouched,
+        so explicit picks and previous derivations are stable and never
+        churn. Returns True when the name changed.
+        """
+        entries = self._dev_dir_names()
+        if entries is None:
+            return False
+        if project.get("name") in entries:
+            return False
+        derived = self._resolve_project_name(project)
+        if derived and derived != project.get("name"):
+            project["name"] = derived
+            return True
+        return False
+
+    def _valid_dev_name(self, name):
+        """Whether a name is an actual /dev top-level directory."""
+        if not name:
+            return False
+        entries = self._dev_dir_names()
+        return entries is not None and name in entries
+
     def _read_conversation_title(self, url):
         """Best-effort real title for a Planner conversation.
 
@@ -692,16 +838,21 @@ class App:
             pair["id"] = secrets.token_urlsafe(18)
             pair["title"] = self._read_conversation_title(settings["planner_url"])
         self._refresh_project_detail(project, settings)
+        self._ensure_real_name(project)
         return changed
 
-    def _check_connection_duplicate(self, settings, exclude_pair_id=None, exclude_project_id=None, name=None):
+    def _check_connection_duplicate(self, settings, exclude_pair_id=None, exclude_project_id=None):
         # Only live bindings are checked. Archived pairs are history, not
         # inventory: their sessions and URLs may be reused freely.
+        # Project names are system-derived, not identifiers: duplicates are
+        # allowed (selection is always by project id).
         errors = {}
+        new_gpt = _planner_project(settings["planner_url"]) or {}
         for project in self.projects:
-            if name is not None and project["id"] != exclude_project_id:
-                if project["name"].strip().casefold() == name.strip().casefold():
-                    errors["name"] = "Name is already used"
+            if (new_gpt.get("id") and project["id"] != exclude_project_id
+                    and self._project_gpt_id(project) == new_gpt["id"].lower()):
+                errors["planner_url"] = (f"ChatGPT project '{new_gpt.get('slug')}' already has a project entry "
+                                         f"('{project.get('name')}'); replace that project's connection instead.")
             for pair in project.get("pairs") or []:
                 if pair.get("id") == exclude_pair_id:
                     continue
@@ -711,32 +862,53 @@ class App:
                     errors["worker_session"] = "Worker session ID is already used"
         if errors: raise PairValidationError(errors)
 
+    @staticmethod
+    def _project_gpt_id(project):
+        """Stored ChatGPT project id for one project, derived when needed."""
+        detail = project.get("detail") if isinstance(project.get("detail"), dict) else {}
+        chatgpt = detail.get("chatgpt_project") if isinstance(detail.get("chatgpt_project"), dict) else {}
+        if chatgpt.get("id"):
+            return str(chatgpt["id"]).lower()
+        pair = (project.get("pairs") or [{}])[0]
+        parsed = _planner_project(pair.get("planner_url") if isinstance(pair, dict) else None)
+        return (parsed.get("id", "").lower() if parsed else "")
+
     def _save_project(self, data):
         self._ensure_unlocked()
         data = data or {}
         if isinstance(data.get("pairs"), list) and len(data["pairs"]) != 1:
             raise ValueError("Each project holds exactly one pair for now")
-        name = str(data.get("name", "")).strip()
+        # Project names are system-owned and picked from real /dev folders,
+        # never free-typed. A typed name is only honored at creation, and
+        # only when it names a real /dev folder; afterwards the name slot
+        # follows derivation and explicit picks alike are preserved.
+        typed_name = str(data.get("name", "")).strip()
         settings = validate_settings(data)
         project_id = data.get("id")
         existing = next((p for p in self.projects if p["id"] == project_id), None) if project_id else None
         if project_id and not existing: raise ValueError("Unknown project")
         if existing and existing["id"] != self.selected_project_id:
             raise ValueError("Only the selected project can be updated")
-        if not name: raise PairValidationError({"name": "Name is required"})
         auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
         existing_pair_id = (existing.get("pairs") or [{}])[0].get("id") if existing else None
         self._check_connection_duplicate(settings, exclude_pair_id=existing_pair_id,
-                                         exclude_project_id=existing["id"] if existing else None, name=name)
+                                         exclude_project_id=existing["id"] if existing else None)
         if existing:
             self._check_gpt_continuity(existing, settings)
-            existing["name"] = name
             existing["auto_resume"] = auto_resume
             self._apply_connection_replace(existing, settings)
+            if typed_name and typed_name != existing.get("name"):
+                if not self._valid_dev_name(typed_name):
+                    raise PairValidationError({"name": "Pick a project folder from the list."})
+                existing["name"] = typed_name
             project = existing
         else:
+            if not typed_name:
+                raise PairValidationError({"name": "Pick a project folder from the list."})
+            if not self._valid_dev_name(typed_name):
+                raise PairValidationError({"name": "Pick a project folder from the list."})
             pair = {"id": secrets.token_urlsafe(18), **settings}
-            project = {"id": secrets.token_urlsafe(18), "name": name,
+            project = {"id": secrets.token_urlsafe(18), "name": typed_name,
                        "auto_resume": auto_resume, "pairs": [pair], "archived_pairs": []}
             pair["title"] = self._read_conversation_title(settings["planner_url"])
             self._refresh_project_detail(project, settings)
@@ -757,6 +929,9 @@ class App:
             if not project: raise ValueError("Unknown project")
             if len(project.get("pairs") or []) != 1:
                 raise ValueError("Each project holds exactly one pair for now")
+            target_settings = validate_settings(project["pairs"][0])
+            self._refresh_project_detail(project, target_settings)
+            self._ensure_real_name(project)
             self._write_projects(self.projects, project_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
             self.selected_project_id = project_id
             self.settings = validate_settings(project["pairs"][0])
@@ -781,6 +956,16 @@ class App:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
+    def dev_projects(self):
+        """Read-only catalogue of real /dev top-level folders for the
+        project-name picker. Never raises; an unreadable dev root yields
+        an empty list and the UI keeps the stored value."""
+        try:
+            entries = self._dev_dir_names()
+            return {"ok": True, "projects": entries if entries is not None else []}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     def verify(self, data=None):
         try:
             self._ensure_unlocked(check_busy=False)
@@ -798,6 +983,7 @@ class App:
                         and settings["worker_session"].strip() == stored["worker_session"].strip()):
                     project = self._selected_project()
                     self._refresh_project_detail(project, stored)
+                    self._ensure_real_name(project)
                     pair = (project.get("pairs") or [{}])[0]
                     if isinstance(pair, dict) and not pair.get("title"):
                         pair["title"] = self._read_conversation_title(stored["planner_url"])
@@ -899,6 +1085,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/worker_sessions":
                 query = dict(parse_qsl(urlparse(self.path).query))
                 return self.json(200, self.app().worker_sessions(query.get("directory") or None))
+            if path == "/api/dev_projects":
+                return self.json(200, self.app().dev_projects())
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
             if path == "/": path = "/index.html"
             if path == "/index.html" or path == "/dashboard.css":
@@ -927,6 +1115,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/projects/save": result = self.app().save_project(data)
             elif path == "/api/projects/select": result = self.app().select_project(data.get("id"))
+            elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)

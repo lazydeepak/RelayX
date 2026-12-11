@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import tarfile
 import threading
@@ -8,7 +9,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from terminalbot import App, DEFAULT_PORT, make_server, validate_settings
-from terminalbot_runner import LiveAdapters
+from terminalbot_runner import LiveAdapters, RelayRunner
 from terminalbot_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch_extractor_source
 
 
@@ -121,13 +122,23 @@ class FakeAdapters:
 
 
 class DashboardTests(unittest.TestCase):
+    # Real /dev folder names the tests may pick. Kept disjoint from gizmo
+    # slugs used in fixtures so slug fallback never fires by accident.
+    FIXTURE_PROJECTS = ("Second", "Third", "X", "Other", "ProjA", "OdareHub")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.adapters = FakeAdapters()
+        self.devroot = os.path.join(self.tmp.name, "dev")
+        for name in self.FIXTURE_PROJECTS:
+            os.makedirs(os.path.join(self.devroot, name))
 
     def tearDown(self): self.tmp.cleanup()
 
-    def app(self): return App(self.tmp.name, adapters=self.adapters)
+    def app(self, **kwargs):
+        kwargs.setdefault("adapters", self.adapters)
+        kwargs.setdefault("dev_root", self.devroot)
+        return App(self.tmp.name, **kwargs)
 
     def test_runtime_extractor_exposes_structured_writing_block_text(self):
         with tarfile.open(ARCHIVE, "r:gz") as archive:
@@ -196,7 +207,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual((profile["pairs"][0]["planner_url"], profile["pairs"][0]["worker_session"]),
                          ("https://chatgpt.com/c/legacy", "ses_legacy"))
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(App(self.tmp.name, adapters=self.adapters).projects[0]["id"], profile["id"])
+        self.assertEqual(App(self.tmp.name, adapters=self.adapters, dev_root=self.devroot).projects[0]["id"], profile["id"])
         added = app.save_project({"name":"Second", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_second"})["project"]
         app.select_project(added["id"])
         self.assertEqual(app.settings["worker_session"], "ses_second")
@@ -213,7 +224,7 @@ class DashboardTests(unittest.TestCase):
         first = app.status()["projects"][0]
         self.assertEqual(first["name"], "Core plus plugin architecture")
         self.assertEqual(app.status()["selected_project_id"], first["id"])
-        self.assertEqual(App(self.tmp.name, adapters=self.adapters).projects[0]["id"], first["id"])
+        self.assertEqual(App(self.tmp.name, adapters=self.adapters, dev_root=self.devroot).projects[0]["id"], first["id"])
 
     def test_invalid_saved_settings_are_not_overwritten_with_defaults(self):
         path = Path(self.tmp.name) / "settings.json"
@@ -354,7 +365,7 @@ class DashboardTests(unittest.TestCase):
         app.projects[0]["auto_resume"] = True
         app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
                             app.model_allowlist, app.history_retention_days)
-        restarted = App(self.tmp.name, adapters=FakeAdapters())
+        restarted = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
         try:
             self.assertEqual(restarted.relay.status()["status"], "running")
             kinds = [row["kind"] for row in restarted.relay.state.get("activity", [])]
@@ -370,7 +381,7 @@ class DashboardTests(unittest.TestCase):
         app.projects[0]["auto_resume"] = True
         app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
                             app.model_allowlist, app.history_retention_days)
-        restarted = App(self.tmp.name, adapters=FakeAdapters())
+        restarted = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
         self.assertEqual(restarted.relay.status()["status"], "stopped")
         kinds = [row["kind"] for row in restarted.relay.state.get("activity", [])]
         self.assertIn("auto_resume", kinds)
@@ -386,7 +397,7 @@ class DashboardTests(unittest.TestCase):
         app.projects[0]["auto_resume"] = True
         app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
                             app.model_allowlist, app.history_retention_days)
-        restarted = App(self.tmp.name, adapters=FakeAdapters())
+        restarted = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
         self.assertEqual(restarted.relay.status()["status"], "stopped")
         self.assertTrue(any(row["kind"] == "auto_resume" for row in restarted.relay.state.get("activity", [])))
 
@@ -481,13 +492,13 @@ class DashboardTests(unittest.TestCase):
         app.relay.state.update({"unresolved": operation, "phase": "stopped"})
         app.relay._save()
         app.last_error = "stale dashboard error"
-        restarted = App(self.tmp.name, adapters=self.adapters)
+        restarted = App(self.tmp.name, adapters=self.adapters, dev_root=self.devroot)
         status = restarted.status()
         self.assertEqual(status["phase"], "stopped")
         self.assertIsNone(status["unresolved"])
         self.assertIsNone(status["error"])
 
-    def test_schema2_migration_becomes_projects_with_schema5(self):
+    def test_schema2_migration_becomes_projects_with_schema6(self):
         path = Path(self.tmp.name) / "settings.json"
         path.write_text(json.dumps({
             "schema": 2,
@@ -508,10 +519,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(projects[1]["pairs"][0]["planner_url"], "https://chatgpt.com/c/beta")
         self.assertEqual(app.settings["worker_session"], "ses_beta")
         saved = json.loads(path.read_text())
-        self.assertEqual(saved["schema"], 5)
+        self.assertEqual(saved["schema"], 6)
         self.assertEqual(saved["selected_project_id"], "keep-b")
         self.assertEqual(saved["planner_url"], "https://chatgpt.com/c/beta")
-        self.assertEqual(App(self.tmp.name, adapters=self.adapters).status()["selected_project_id"], "keep-b")
+        self.assertEqual(App(self.tmp.name, adapters=self.adapters, dev_root=self.devroot).status()["selected_project_id"], "keep-b")
 
     def test_planner_project_identity_parses_gizmo_and_short_urls(self):
         from terminalbot_dashboard import _planner_project
@@ -534,7 +545,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(detail["chatgpt_project"]["slug"], "bot")
         self.assertIsNone(detail["worker"])
         self.assertEqual(detail["identity_status"], "incomplete")
-        self.assertEqual(json.loads(path.read_text())["schema"], 5)
+        self.assertEqual(json.loads(path.read_text())["schema"], 6)
 
     def test_connection_replace_refreshes_detail_and_reports_it(self):
         app = self.app()
@@ -560,7 +571,7 @@ class DashboardTests(unittest.TestCase):
         class NoIdentityAdapters(FakeAdapters):
             def worker_session_identity(self, session):
                 raise RuntimeError("session gone")
-        app = App(self.tmp.name, adapters=NoIdentityAdapters())
+        app = App(self.tmp.name, adapters=NoIdentityAdapters(), dev_root=self.devroot)
         app.save({"planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/7bf9c057-ba34-83ec-9420-9d16f81ee303",
                   "worker_session": "ses_gone"})
         detail = app.status()["projects"][0]["detail"]
@@ -653,7 +664,7 @@ class DashboardTests(unittest.TestCase):
         class GenericTitleAdapters(FakeAdapters):
             def planner_conversation_title(self, url):
                 return "New chat"
-        app = App(self.tmp.name, adapters=GenericTitleAdapters())
+        app = App(self.tmp.name, adapters=GenericTitleAdapters(), dev_root=self.devroot)
         app.save({"planner_url": "https://chatgpt.com/c/untitled", "worker_session": "ses_x"})
         self.assertIsNone(app.status()["projects"][0]["pairs"][0]["title"])
 
@@ -674,7 +685,7 @@ class DashboardTests(unittest.TestCase):
         class Broken(FakeAdapters):
             def list_worker_sessions(self, directory=None, limit=50):
                 raise RuntimeError("boom")
-        app = App(self.tmp.name, adapters=Broken())
+        app = App(self.tmp.name, adapters=Broken(), dev_root=self.devroot)
         result = app.worker_sessions("/tmp")
         self.assertFalse(result["ok"])
         self.assertIn("boom", result["error"])
@@ -692,6 +703,80 @@ class DashboardTests(unittest.TestCase):
         finally:
             server.shutdown(); thread.join(); server.server_close()
 
+    def _write_binding_journal(self, app, url, session, confirmed_at):
+        proto = RelayRunner(app.runtime, url, session, app.adapters)
+        path = proto._pair_journal_path()
+        path.write_text(json.dumps({"planner_url": url, "worker_session": session,
+                                    "dispatched_raw_hashes": [], "uncertain": None,
+                                    "last_confirmed": ({"confirmed_at": confirmed_at}
+                                                       if confirmed_at else None)}))
+        return path
+
+    def test_consolidation_keeps_selected_and_archives_rest(self):
+        gizmo = "g-p-6ab749f725548191934d1e5c4da00f2a-bot"
+        def proj(pid, name, conv, session):
+            return {"id": pid, "name": name, "auto_resume": False,
+                    "pairs": [{"id": "pair-" + pid,
+                               "planner_url": f"https://chatgpt.com/g/{gizmo}/c/{conv}",
+                               "worker_session": session}]}
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({
+            "schema": 5, "selected_project_id": "keep",
+            "projects": [
+                proj("old1", "Old One", "6af9c057-ba34-83ec-9420-9d16f81ee301", "ses_old1"),
+                proj("keep", "Keeper", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_keep"),
+                proj("old2", "Old Two", "6af9c057-ba34-83ec-9420-9d16f81ee303", "ses_old2"),
+                {"id": "other", "name": "Other GPT", "auto_resume": False,
+                 "pairs": [{"id": "pair-other",
+                            "planner_url": "https://chatgpt.com/g/g-p-bbb22222222222222222222222222222-other/c/6af9c057-ba34-83ec-9420-9d16f81ee304",
+                            "worker_session": "ses_other"}]}]}))
+        app = self.app()
+        projects = app.status()["projects"]
+        self.assertEqual([p["id"] for p in projects], ["keep", "other"])
+        self.assertEqual(app.status()["selected_project_id"], "keep")
+        keep = projects[0]
+        self.assertEqual(keep["pairs"][0]["worker_session"], "ses_keep")
+        self.assertFalse(keep["auto_resume"])
+        self.assertEqual([(row["worker_session"], row["reason"]) for row in keep["archived_pairs"]],
+                         [("ses_old1", "consolidated duplicate project"),
+                          ("ses_old2", "consolidated duplicate project")])
+        self.assertEqual(json.loads(path.read_text())["schema"], 6)
+
+    def test_consolidation_prefers_most_recent_binding(self):
+        gizmo = "g-p-6ab749f725548191934d1e5c4da00f2a-bot"
+        conv_a = "6af9c057-ba34-83ec-9420-9d16f81ee311"
+        conv_b = "6af9c057-ba34-83ec-9420-9d16f81ee312"
+        url_a = f"https://chatgpt.com/g/{gizmo}/c/{conv_a}"
+        url_b = f"https://chatgpt.com/g/{gizmo}/c/{conv_b}"
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({
+            "schema": 5, "selected_project_id": "solo",
+            "projects": [
+                {"id": "aaa", "name": "AAA", "auto_resume": False,
+                 "pairs": [{"id": "pair-aaa", "planner_url": url_a, "worker_session": "ses_aaa"}]},
+                {"id": "bbb", "name": "BBB", "auto_resume": False,
+                 "pairs": [{"id": "pair-bbb", "planner_url": url_b, "worker_session": "ses_bbb"}]},
+                {"id": "solo", "name": "Solo", "auto_resume": False,
+                 "pairs": [{"id": "pair-solo", "planner_url": "https://chatgpt.com/c/solo",
+                            "worker_session": "ses_solo"}]}]}))
+        probe = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        self._write_binding_journal(probe, url_a, "ses_aaa", 100)
+        self._write_binding_journal(probe, url_b, "ses_bbb", 200)
+        app = self.app()
+        projects = app.status()["projects"]
+        self.assertEqual([p["id"] for p in projects], ["bbb", "solo"])
+        self.assertEqual(app.status()["selected_project_id"], "solo")
+        self.assertEqual(projects[0]["pairs"][0]["worker_session"], "ses_bbb")
+        self.assertEqual([row["worker_session"] for row in projects[0]["archived_pairs"]], ["ses_aaa"])
+
+    def test_save_project_rejects_duplicate_chatgpt_project(self):
+        app = self.app()
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save_project({"name": "Dup", "worker_session": "ses_new",
+                              "planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/7bf9c057-ba34-83ec-9420-9d16f81ee303"})
+        self.assertIn("planner_url", ctx.exception.errors)
+        self.assertIn("already has a project entry", ctx.exception.errors["planner_url"])
+
     def test_project_connection_must_be_unique_across_projects(self):
         app = self.app()
         app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/second",
@@ -700,10 +785,10 @@ class DashboardTests(unittest.TestCase):
             app.save_project({"name": "Dupe", "planner_url": "https://CHATGPT.com/c/second?x=1",
                               "worker_session": "ses_other"})
         self.assertIn("planner_url", ctx.exception.errors)
-        with self.assertRaises(PairValidationError) as ctx:
-            app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/other",
-                              "worker_session": "ses_other"})
-        self.assertIn("name", ctx.exception.errors)
+        # Project names are display labels, not identifiers: duplicates allowed.
+        dup = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/other",
+                                "worker_session": "ses_other2"})
+        self.assertEqual(dup["project"]["name"], "Second")
         with self.assertRaises(PairValidationError) as ctx:
             app.save_project({"name": "Other", "planner_url": "https://chatgpt.com/c/other",
                               "worker_session": "ses_second"})
@@ -713,6 +798,84 @@ class DashboardTests(unittest.TestCase):
                               "worker_session": "ses_bad",
                               "pairs": [{"planner_url": "https://chatgpt.com/c/bad", "worker_session": "ses_bad"},
                                         {"planner_url": "https://chatgpt.com/c/bad2", "worker_session": "ses_bad2"}]})
+
+    def test_create_project_requires_a_real_dev_folder_name(self):
+        app = self.app()
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save_project({"name": "", "planner_url": "https://chatgpt.com/c/named",
+                              "worker_session": "ses_named"})
+        self.assertIn("name", ctx.exception.errors)
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save_project({"name": "NoSuchDir", "planner_url": "https://chatgpt.com/c/named",
+                              "worker_session": "ses_named"})
+        self.assertIn("name", ctx.exception.errors)
+        created = app.save_project({"name": "ProjA", "planner_url": "https://chatgpt.com/c/named",
+                                    "worker_session": "ses_named"})["project"]
+        self.assertEqual(created["name"], "ProjA")
+
+    def test_edit_project_applies_a_valid_picked_name(self):
+        app = self.app()
+        selected = app.status()["selected_project_id"]
+        app.save_project({"id": selected, "name": "ProjA",
+                          "planner_url": "https://chatgpt.com/c/new-url",
+                          "worker_session": "ses_new"})
+        self.assertEqual(app.status()["projects"][0]["name"], "ProjA")
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save_project({"id": selected, "name": "NoSuchDir",
+                              "planner_url": "https://chatgpt.com/c/new-url",
+                              "worker_session": "ses_new"})
+        self.assertIn("name", ctx.exception.errors)
+        self.assertEqual(app.status()["projects"][0]["name"], "ProjA")
+
+    def test_load_derives_names_from_working_directory(self):
+        path = Path(self.tmp.name) / "settings.json"
+        workdir = os.path.join(self.devroot, "ProjA")
+        path.write_text(json.dumps({"schema": 5, "selected_project_id": "p1", "projects": [{
+            "id": "p1", "name": "Junk Name", "auto_resume": False,
+            "pairs": [{"id": "pair1", "planner_url": "https://chatgpt.com/c/legacy",
+                       "worker_session": "ses_x"}],
+            "archived_pairs": [],
+            "detail": {"chatgpt_project": None,
+                       "worker": {"session_id": "ses_x", "opencode_project_id": "p",
+                                  "directory": workdir, "directory_available": True},
+                       "identity_status": "verified", "verified_at": 1}}]}))
+        app = self.app()
+        self.assertEqual(app.status()["projects"][0]["name"], "ProjA")
+
+    def test_load_derives_name_from_gpt_slug(self):
+        path = Path(self.tmp.name) / "settings.json"
+        os.makedirs(os.path.join(self.devroot, "OdareHub"), exist_ok=True)
+        path.write_text(json.dumps({"schema": 5, "selected_project_id": "p1", "projects": [{
+            "id": "p1", "name": "Junk Name", "auto_resume": False,
+            "pairs": [{"id": "pair1",
+                       "planner_url": "https://chatgpt.com/g/g-p-abc123-odarehub/c/6af9c057-ba34-83ec-9420-9d16f81ee302",
+                       "worker_session": "ses_x"}],
+            "archived_pairs": []}]}))
+        app = self.app()
+        self.assertEqual(app.status()["projects"][0]["name"], "OdareHub")
+
+    def test_load_keeps_stored_name_when_nothing_derivable(self):
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({"schema": 5, "selected_project_id": "p1", "projects": [{
+            "id": "p1", "name": "Legacy Label", "auto_resume": False,
+            "pairs": [{"id": "pair1", "planner_url": "https://chatgpt.com/c/legacy",
+                       "worker_session": "ses_x"}],
+            "archived_pairs": []}]}))
+        app = self.app()
+        self.assertEqual(app.status()["projects"][0]["name"], "Legacy Label")
+
+    def test_dev_projects_endpoint_lists_folders(self):
+        import http.client
+        app = self.app(); server = make_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            data = json.loads(urlopen(base + "/api/dev_projects").read())
+            self.assertTrue(data["ok"])
+            self.assertIn("ProjA", data["projects"])
+            self.assertIn("OdareHub", data["projects"])
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
 
     def test_connection_replace_while_stopped_rebuilds_relay(self):
         app = self.app()
