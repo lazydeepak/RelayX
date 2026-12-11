@@ -680,12 +680,14 @@ function syncEditFromProject(project) {
 }
 function shortId(value) { return (value || '').slice(0, 12); }
 function relativeTime(epochSeconds) {
-  if (!epochSeconds) return '';
-  const delta = Math.max(0, Date.now() / 1000 - epochSeconds);
+  let epoch = Number(epochSeconds) || 0;
+  if (epoch >= 1e12) epoch = Math.floor(epoch / 1000); // OpenCode reports milliseconds
+  if (!epoch) return '';
+  const delta = Math.max(0, Date.now() / 1000 - epoch);
   if (delta < 90) return 'just now';
   if (delta < 5400) return `${Math.round(delta / 60)}m ago`;
   if (delta < 86400 * 2) return `${Math.round(delta / 3600)}h ago`;
-  return new Date(epochSeconds * 1000).toLocaleString();
+  return new Date(epoch * 1000).toLocaleString();
 }
 function shortPlanner(project) {
   if (project.pairTitle) return `Planner “${project.pairTitle}”`;
@@ -1060,7 +1062,7 @@ function buildFunnel(project, isDraft, card) {
   const summary = document.createElement('div');
   summary.className = 'binding-summary';
   const wTitle = (sessionCache[key] || []).find((s) => s.session_id === edit.worker_session);
-  summary.textContent = `${edit.name || '(pick a folder)'} · Planner “${(project && project.pairTitle) || edit.planner_url || '—'}” · Worker “${(wTitle && wTitle.title) || edit.worker_session || '—'}” · /dev/${edit.name || '…'}`;
+  summary.textContent = `${edit.name || '(pick a folder)'} · ${shortPlanner({ pairTitle: (project && project.pairTitle) || '', planner: edit.planner_url || '' })} · Worker “${(wTitle && wTitle.title) || edit.worker_session || '—'}” · /dev/${edit.name || '…'}`;
   s4.append(summary);
   const actions = document.createElement('div');
   actions.className = 'project-actions';
