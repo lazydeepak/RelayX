@@ -1,7 +1,11 @@
 {
   "name": "terminalbot-dashboard",
   "private": true,
+  "version": "1.0.0",
+  "description": "Dashboard for the TerminalBot Planner <-> Worker relay (loopback by default, Tailnet via serve-tailnet.sh).",
   "scripts": {
-    "dev": "python3 terminalbot.py"
+    "dev": "./serve-tailnet.sh",
+    "dev:local": "python3 terminalbot.py",
+    "test": "python3 -m pytest test_dashboard.py test_chatgpt_composer.py test_terminalbot_runner.py -q"
   }
 }
