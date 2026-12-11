@@ -721,7 +721,8 @@ body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite
 .pair-list-head { display: flex; align-items: center; gap: var(--space-2); grid-column: 1; }
 .pair-list-name { font-weight: 650; color: var(--text); font-size: var(--text-md); }
 .pair-list-meta { grid-column: 1; color: var(--muted); font-size: var(--text-xs); font-family: var(--font-mono); overflow-wrap: anywhere; }
-.pair-list-select { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+.pair-list-select { grid-column: 2; grid-row: 1 / span 2; align-self: center; flex: none; min-width: 76px; }
+.pair-list-meta { word-break: break-all; }
 .form-status { color: var(--muted); font-size: var(--text-sm); margin-top: 6px; }
 .pair-errors, .pair-error { color: var(--bad); font-size: var(--text-xs); min-height: 13px; display: block; margin-top: 3px; }
 
@@ -797,6 +798,8 @@ footer {
   .config-grid { grid-template-columns: minmax(0, 1fr); }
   .appbar { flex-wrap: wrap; }
   .brand .tagline { display: none; }
+  .hero-head { flex-wrap: wrap; row-gap: var(--space-2); }
+  .hero-timers { width: 100%; justify-content: flex-start; row-gap: 8px; }
 }
 @media (max-width: 740px) {
   .actions { width: 100%; order: 4; gap: 6px; }
@@ -869,7 +872,8 @@ footer {
   .activity-tab:nth-last-child(-n+2) { border-bottom: 0; }
   .activity-tab:last-child { grid-column: 1 / -1; border-right: 0; }
   .activity-tab .chip { display: none; }
-  #recovery_count { display: inline-flex; }
+  /* Recovery chips stay visible: they carry the action-required signal. */
+  #recovery_count, #recovery_history_count { display: inline-flex; }
   .operator-readout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .operator-readout-item { align-content: start; }
   .operator-readout-item:has(#operator_phase) { grid-column: 1 / -1; }

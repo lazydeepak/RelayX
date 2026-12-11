@@ -29,10 +29,10 @@
     <div class="clock" id="clock">Local time</div>
   </div>
   <div class="actions">
-    <button class="btn primary" id="start" type="button">Start</button>
-    <button class="btn" id="stop" type="button" disabled>Pause</button>
-    <button class="btn" id="resume" type="button" disabled>Resume</button>
-    <button class="btn danger" id="emergency_stop" type="button">Stop</button>
+    <button class="btn primary" id="start" type="button" title="Begin live relay messaging">Start</button>
+    <button class="btn ghost" id="stop" type="button" disabled title="Graceful pause: finish the current turn, then pause (P)">Pause</button>
+    <button class="btn" id="resume" type="button" disabled title="Resume the paused relay after identity checks">Resume</button>
+    <button class="btn danger" id="emergency_stop" type="button" title="Stop relay transport now (S)">Stop</button>
     <div class="theme-seg" id="theme_seg" role="group" aria-label="Theme">
       <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
       <button type="button" data-theme="light" aria-pressed="false">Light</button>
@@ -47,7 +47,7 @@
     <div class="hero-main">
       <div class="hero-head">
         <div class="live-title-row"><h2 id="live-title">Live Automation</h2></div>
-        <div class="hero-timers"><span class="countdown countdown-muted" id="runtime">—</span><span class="countdown" id="cycle_count" title="Cycles this run · total cycles for this Planner URL">Cycle 0 · Total 0</span><span class="countdown" id="turn_timer">Turn: —</span><span class="countdown" id="planner_countdown"></span></div>
+        <div class="hero-timers"><span class="countdown countdown-muted" id="runtime">—</span><span class="countdown" id="cycle_count" title="Cycle = completed round trips this run (resets on Start); Total = cumulative completed round trips for this Planner URL (persists across restarts)">Cycle 0 · Total 0</span><span class="countdown" id="turn_timer">Turn: —</span><span class="countdown" id="planner_countdown" hidden></span></div>
       </div>
 
       <div class="operator-readout" aria-live="polite">
@@ -181,7 +181,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this pair. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected pair. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this pair. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected pair. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -478,13 +478,17 @@ function render(data) {
   const queuedDetail = phase === 'planner_ready_timeout' ? 'Planner readiness timed out; Worker report remains queued and was not sent.' : phase === 'planner_readiness_error' ? 'Planner readiness could not be checked; Worker report remains queued and was not sent.' : 'Worker report is queued while Planner generation finishes and the composer becomes ready. No send has been attempted.';
    const expectation = held ? `${held.reason || 'Delivery is unresolved; no unique destination receipt was confirmed'}; automation status: ${data.status || 'unknown'}` : workerProcessingDelivery ? `Worker activity observed for the delivered payload; API expected turn remains ${data.expected_turn || 'unknown'} until receipt confirmation` : queuedForPlanner ? queuedDetail : transportActive ? `delivery target: ${directionLabel(pending.direction) === 'Planner → Worker' ? 'Worker' : directionLabel(pending.direction) === 'Worker → Planner' ? 'Planner' : 'unknown'}; API expected turn: ${data.expected_turn || 'unknown'} (advances after confirmation)` : `expected next speaker: ${data.expected_turn || 'unknown'}`;
    $('handoff_note').textContent = `${held ? `Delivery unresolved—not active: ${directionLabel(held.direction)}` : workerProcessingDelivery ? 'Worker is working on the delivered payload; destination receipt confirmation is still pending' : queuedForPlanner ? `Worker → Planner queued—not active (${transportLabel})` : `Transport ${transportLabel === 'Idle' ? 'idle' : `active: ${transportLabel}`}`}; ${expectation}; ${confirmed ? `last confirmed handoff: ${confirmed.direction} · ${confirmed.receipt?.destination_message_id || 'receipt recorded'}` : 'no confirmed handoff observed'}.`;
-  $('planner_countdown').textContent = turn.planner_wait_seconds_remaining != null ? `API-reported Planner countdown: ${Math.floor(turn.planner_wait_seconds_remaining / 60)}:${String(turn.planner_wait_seconds_remaining % 60).padStart(2,'0')} remaining` : '';
+  const countdownText = turn.planner_wait_seconds_remaining != null ? `API-reported Planner countdown: ${Math.floor(turn.planner_wait_seconds_remaining / 60)}:${String(turn.planner_wait_seconds_remaining % 60).padStart(2,'0')} remaining` : '';
+  $('planner_countdown').textContent = countdownText;
+  $('planner_countdown').hidden = !countdownText;
   const workerWaiting = phase === 'waiting_for_worker';
   observedDuration('extraction', extractionSide ? `${phase}:${pending.direction}:${pending.stage || ''}` : null, 'extract_estimate');
   observedDuration('transport', transportActive ? `${phase}:${pending.direction}:${pending.stage || ''}` : null, 'transport_estimate');
   observedDuration('planner', plannerWaiting ? `planner:${phase}` : null, 'planner_estimate');
   observedDuration('worker', workerWaiting ? `worker:${phase}` : null, 'worker_estimate');
-  if (lastObservedPhase !== null && lastObservedPhase !== phase) observedTransitions.unshift({time:data.now || new Date().toLocaleString(), phase, previous:lastObservedPhase, direction:pending?.direction || '', duration:'—'});
+  // Client-clock observations (reset on reload) are labeled as such so they
+  // are never mistaken for server-timeline rows when the two are merged.
+  if (lastObservedPhase !== null && lastObservedPhase !== phase) observedTransitions.unshift({time:data.now || new Date().toLocaleString(), phase, previous:lastObservedPhase, direction:pending?.direction || '', duration:'— (client clock)'});
   lastObservedPhase = phase; observedTransitions.splice(30);
   $('status').textContent = starting ? 'Starting…' : active ? 'Running' : 'Stopped';
   $('status').className = 'value ' + (starting ? 'state' : active ? 'ok' : 'state');
@@ -616,7 +620,7 @@ function render(data) {
     const waiting = /\b(waiting|pending)\b/i.test(kindText + ' ' + text);
     return {time:item.time || '', stamp:localTimestamp(item.time), event:`${item.kind || 'Event'} · ${item.message || ''}`,direction,duration:item.duration || '—',outcome:unresolved?'Unresolved':confirmed?'Confirmed':waiting?'Waiting':'Observed',kind:unresolved?'unresolved':confirmed?'confirmed':waiting?'waiting':'observed',source:0,index};
   });
-  observedTransitions.forEach((item,index) => rows.push({time:item.time||'',stamp:localTimestamp(item.time),event:`UI-observed phase: ${item.previous} → ${item.phase}`,direction:item.direction==='planner_to_worker'?'Planner → Worker':item.direction==='worker_to_planner'?'Worker → Planner':'—',duration:'—',outcome:'Observed · UI-observed',kind:'observed',source:1,index}));
+  observedTransitions.forEach((item,index) => rows.push({time:item.time||'',stamp:localTimestamp(item.time),event:`UI-observed phase (client clock): ${item.previous} → ${item.phase}`,direction:item.direction==='planner_to_worker'?'Planner → Worker':item.direction==='worker_to_planner'?'Worker → Planner':'—',duration:item.duration || '—',outcome:'Observed · UI-observed',kind:'observed',source:1,index}));
   rows.sort((a,b) => (b.stamp ?? -Infinity) - (a.stamp ?? -Infinity) || a.source-b.source || a.index-b.index);
   for (const item of rows) {
     const row=document.createElement('li'); row.className=item.kind;
@@ -884,8 +888,23 @@ for (const [index, tabName] of activityTabOrder.entries()) {
 (async () => {
   try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; }
   catch (error) { $('errors').textContent = String(error); }
-  await refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+  let failures = 0;
+  let delay = 2000;
+  const poll = async () => {
+    // Skip the fetch while hidden (as before); the visibility handler
+    // refreshes immediately on return.
+    if (!document.hidden) {
+      await refresh();
+      const healthy = $('health_state').textContent !== 'Error';
+      failures = healthy ? 0 : failures + 1;
+      // Back off while the server is unreachable instead of hammering it
+      // every 2 s; the error banner already shows the retry delay.
+      delay = healthy ? 2000 : Math.min(30000, 2000 * Math.pow(2, Math.min(failures, 4)));
+      if (!healthy) $('errors').textContent += ` Retrying in ${Math.round(delay / 1000)}s.`;
+    }
+    setTimeout(poll, delay);
+  };
+  await poll();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 })();
 document.addEventListener('keydown', (event) => {
@@ -926,14 +945,19 @@ document.addEventListener('keydown', (event) => {
   var originalRender = render;
   window.render = function (data) {
     originalRender(data);
-    var mode = document.getElementById('operator_mode');
-    var phaseEl = document.getElementById('operator_phase');
-    var modeText = (mode && mode.textContent.trim()) || ((data && data.status === 'running') ? 'Running' : (data && data.status === 'starting') ? 'Starting…' : 'Stopped');
+    // Drive the pill from server state, not rendered operator text, so a
+    // mid-update render failure cannot leave pill and body disagreeing.
+    var serverStatus = data && data.status;
+    var serverPhase = data && data.phase;
+    var modeText = serverStatus === 'running' ? (serverPhase === 'paused' ? 'Paused' : 'Running')
+      : serverStatus === 'starting' ? 'Starting…'
+      : 'Stopped';
     pill.classList.toggle('running', modeText === 'Running');
     pill.classList.toggle('starting', modeText === 'Starting…');
     pill.classList.toggle('paused', modeText === 'Paused');
     pill.classList.toggle('idle', modeText === 'Stopped');
     pillText.textContent = modeText;
+    var phaseEl = document.getElementById('operator_phase');
     var displayPhase = (phaseEl && phaseEl.textContent.trim()) || '';
     pillPhase.textContent = `Phase: ${displayPhase && displayPhase !== modeText ? displayPhase : 'Idle'}`;
     pillPhase.title = displayPhase && displayPhase !== modeText ? displayPhase : 'No active phase';
