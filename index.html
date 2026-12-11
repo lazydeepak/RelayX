@@ -132,10 +132,10 @@
         <section class="subpanel span2" aria-labelledby="project-title">
           <div class="subpanel-title" id="project-title">Connections · one connection per project</div>
           <div class="sub">The selected project is used by Verify and Start. Saved locally; nothing leaves this machine.</div>
-          <div class="pair-list" id="project_list" role="list" aria-label="Saved pairs"></div>
+          <div class="project-list" id="project_list" role="list" aria-label="Saved projects"></div>
           <div class="project-grid project-grid-spaced">
-            <label>Select pair<select id="project_select" aria-label="Select project"></select></label>
-            <label>Pair name<input id="project_name" autocomplete="off" spellcheck="false"><span class="project-errors" id="name_error" aria-live="polite"></span></label>
+            <label>Select project<select id="project_select" aria-label="Select project"></select></label>
+            <label>Project name<input id="project_name" autocomplete="off" spellcheck="false"><span class="project-errors" id="name_error" aria-live="polite"></span></label>
             <div class="toggle-field"><span class="toggle-label" id="auto_resume_label">Auto-resume after restart</span>
               <button class="toggle" id="auto_resume_toggle" type="button" role="switch" aria-checked="false" aria-labelledby="auto_resume_label" aria-describedby="auto_resume_hint"><span class="toggle-knob" aria-hidden="true"></span><span class="toggle-state" aria-hidden="true">Off</span></button>
               <span class="toggle-hint" id="auto_resume_hint">Applies to the selected project only · resumes it on the next restart (clean journal) · Stop/Pause resets it</span>
@@ -280,7 +280,7 @@ function updateText(id, value) {
   if (element && element.textContent !== value) element.textContent = value;
 }
 function selectActivityTab(tab, userSelected = false) {
-  const tabs = [['recovery', 'recovery_tab', 'recovery_section'], ['journal', 'journal_tab', 'journal_section'], ['pairs', 'projects_tab', 'projects_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
+  const tabs = [['recovery', 'recovery_tab', 'recovery_section'], ['journal', 'journal_tab', 'journal_section'], ['projects', 'projects_tab', 'projects_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
   const selected = tabs.some(([name]) => name === tab) ? tab : 'journal';
   for (const [name, tabId, panelId] of tabs) {
     const isSelected = name === selected;

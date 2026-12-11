@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from terminalbot import App, DEFAULT_PORT, make_server, validate_settings
 from terminalbot_runner import LiveAdapters
-from terminalbot_dashboard import ARCHIVE, Handler, PairValidationError, _patch_extractor_source
+from terminalbot_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch_extractor_source
 
 
 class FakeAdapters:
@@ -561,6 +561,29 @@ class DashboardTests(unittest.TestCase):
             self.assertFalse(any("old-payload-never-sent" in text for _, text in self.adapters.sent_worker))
         finally:
             app.mutate("stop")
+
+    def test_activity_tab_registry_matches_dom_ids(self):
+        # Guards the tab-rename bug class: the registry inside
+        # selectActivityTab and the tab order must name the same tabs, and
+        # every tab must have a matching button and panel in the DOM.
+        import re
+        html = (ROOT / "index.html").read_text(encoding="utf8")
+        ids = set(re.findall(r'id="([^"]+)"', html))
+        order = re.search(r"activityTabOrder = \[(.*?)\];", html, re.S).group(1)
+        order_names = re.findall(r"'([^']+)'", order)
+        registry = re.search(r"const tabs = \[(.*?)\];", html, re.S).group(1)
+        registry_names = re.findall(r"\['([^']+)'", registry)
+        self.assertEqual(sorted(registry_names), sorted(order_names))
+        for name in order_names:
+            self.assertIn(f"{name}_tab", ids)
+            self.assertIn(f"{name}_section", ids)
+        targets = (set(re.findall(r"getElementById\('([^']+)'\)", html))
+                   | set(re.findall(r'getElementById\("([^"]+)"', html))
+                   | set(re.findall(r"\$\('([^']+)'\)", html)))
+        for target in targets:
+            if target == "planner_return_tag":
+                continue  # Created dynamically on first render.
+            self.assertIn(target, ids, f"missing element id: {target}")
 
     def test_dashboard_to_runner_integration_shows_real_fake_activity(self):
         app = self.app()
