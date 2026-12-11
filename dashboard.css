@@ -66,7 +66,7 @@
   --focus: #6ee3f5;
   --track: rgba(148, 182, 215, 0.14);
   --appbar-bg: var(--panel);
-  --hero-accent: transparent;
+  --hero-accent: var(--accent);
 }
 
 /* Theme overrides: explicit light or system light when theme is auto. */

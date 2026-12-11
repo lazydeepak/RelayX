@@ -788,7 +788,7 @@ function showResult(text, resultTarget, isError) {
 }
 
 async function post(path, data = {}, resultTarget = null) {
-  const buttons = [$('start'), $('stop'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')];
+  const buttons = [$('start'), $('stop'), $('resume'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')];
   pairBusy = true; renderProfiles();
   buttons.forEach((button) => { button.disabled = true; });
   $('message').textContent = 'Working…';
