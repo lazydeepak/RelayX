@@ -1102,9 +1102,28 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             try: self.json(500, {"error": str(exc)})
             except (BrokenPipeError, ConnectionResetError): pass
+    def _is_same_origin(self):
+        # Tailnet-safe CSRF check: the Origin must name the same host:port
+        # the request arrived on (loopback, Tailnet IP, or MagicDNS name all
+        # work without configuration). A foreign site cannot forge this in a
+        # browser, which is all this check defends against; it is not access
+        # control — keep the bind address private.
+        from urllib.parse import urlsplit
+        try:
+            origin = urlsplit(self.headers.get("Origin") or "")
+            if origin.scheme not in ("http", "https") or not origin.hostname:
+                return False
+            request_host = urlsplit("//" + (self.headers.get("Host") or ""))
+            if not request_host.hostname:
+                return False
+            origin_port = origin.port or (443 if origin.scheme == "https" else 80)
+            request_port = request_host.port or 80
+            return (origin.hostname.lower() == request_host.hostname.lower()
+                    and origin_port == request_port)
+        except Exception:
+            return False
     def do_POST(self):
-        expected = {f"http://127.0.0.1:{self.server.server_port}", f"http://localhost:{self.server.server_port}"}
-        if self.headers.get("Origin") not in expected: return self.json(403, {"error": "same-origin request required"})
+        if not self._is_same_origin(): return self.json(403, {"error": "same-origin request required"})
         if self.headers.get("X-CSRF-Token") != self.app().csrf: return self.json(403, {"error": "CSRF token required"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
@@ -1127,16 +1146,17 @@ class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-def make_server(app, port=DEFAULT_PORT):
-    server = _ReusableThreadingHTTPServer(("127.0.0.1", port), Handler); server.app = app; return server
+def make_server(app, port=DEFAULT_PORT, host="127.0.0.1"):
+    server = _ReusableThreadingHTTPServer((host, port), Handler); server.app = app; return server
 
 
 def main():
-    parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=str(DEFAULT_RUNTIME)); parser.add_argument("--port", type=int, default=DEFAULT_PORT); parser.add_argument("--open", action="store_true")
+    parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=str(DEFAULT_RUNTIME)); parser.add_argument("--port", type=int, default=DEFAULT_PORT); parser.add_argument("--host", default="127.0.0.1", help="Interface to bind (default loopback only; use the Tailnet IP for tailnet access, never expose publicly — the dashboard has no login)"); parser.add_argument("--open", action="store_true")
     args = parser.parse_args(); app = App(args.runtime)
-    try: server = make_server(app, args.port)
-    except OSError as exc: print(f"Failed to bind port {args.port}: {exc}", flush=True); raise SystemExit(1)
-    url = f"http://127.0.0.1:{server.server_port}/"; print(url, flush=True)
+    try: server = make_server(app, args.port, args.host)
+    except OSError as exc: print(f"Failed to bind {args.host}:{args.port}: {exc}", flush=True); raise SystemExit(1)
+    shown_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    url = f"http://{shown_host}:{server.server_port}/"; print(url, flush=True)
     if args.open: webbrowser.open(url)
     try: server.serve_forever()
     except KeyboardInterrupt: pass

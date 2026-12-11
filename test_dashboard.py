@@ -703,6 +703,36 @@ class DashboardTests(unittest.TestCase):
         finally:
             server.shutdown(); thread.join(); server.server_close()
 
+    def test_post_origin_follows_host_for_tailnet(self):
+        # The CSRF origin check must accept any interface the server is
+        # reached on (loopback today, Tailnet IP tomorrow) while still
+        # rejecting a foreign site. Unknown paths prove the point without
+        # side effects: accepted origins reach routing (404), forged ones
+        # are refused (403).
+        import http.client
+        app = self.app(); server = make_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            def post_status(origin, host):
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+                conn.putrequest("POST", "/api/nope", skip_host=1)
+                conn.putheader("Host", host)
+                conn.putheader("Origin", origin)
+                conn.putheader("X-CSRF-Token", csrf)
+                conn.putheader("Content-Length", "2")
+                conn.endheaders(b"{}")
+                status = conn.getresponse().status
+                conn.close()
+                return status
+            port = server.server_port
+            self.assertEqual(post_status("http://evil.example", f"127.0.0.1:{port}"), 403)
+            self.assertEqual(post_status(f"http://127.0.0.1:{port}", f"127.0.0.1:{port}"), 404)
+            self.assertEqual(post_status(f"http://100.95.192.126:{port}", "100.95.192.126:%d" % port), 404)
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
+
     def _write_binding_journal(self, app, url, session, confirmed_at):
         proto = RelayRunner(app.runtime, url, session, app.adapters)
         path = proto._pair_journal_path()

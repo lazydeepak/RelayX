@@ -9,7 +9,7 @@ cd /Users/lazydeepak/dev/TerminalBot
 npm run dev
 ```
 
-The dashboard binds to `127.0.0.1:5555` by default and prints its URL. Override the port with `--port`; if the selected port is busy, startup reports the bind error rather than silently choosing another port. It never starts automation automatically. Only Planner URL and Worker session ID are saved as configuration under `~/.local/state/terminalbot/standalone` (or `--runtime PATH`); adapter dependencies are runtime support, while logs and relay state are memory-only. Existing Relay Beacon data and release archives are left untouched.
+The dashboard binds to `127.0.0.1:5555` by default and prints its URL. Override the port with `--port`; if the selected port is busy, startup reports the bind error rather than silently choosing another port. For Tailnet access, bind the Tailnet IP explicitly — `python3 terminalbot.py --host 100.95.192.126` — then open `http://100.95.192.126:5555` from any device on the tailnet (browser CSRF protection follows the Host you arrive on, so loopback and Tailnet URLs both work). Never expose it with `tailscale funnel` or to `0.0.0.0` on an untrusted network: the dashboard has no login, and anyone who can reach it can drive the relay. It never starts automation automatically. Only Planner URL and Worker session ID are saved as configuration under `~/.local/state/terminalbot/standalone` (or `--runtime PATH`); adapter dependencies are runtime support, while logs and relay state are memory-only. Existing Relay Beacon data and release archives are left untouched.
 
 ## Use
 
