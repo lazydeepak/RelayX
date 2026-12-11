@@ -1126,6 +1126,7 @@ function buildFunnel(project, isDraft, card) {
 function renderProjects() {
   const list = $('project_list');
   if (!list) return;
+  try {
   if (!previewSeeded) {
     list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'Loading projects…' }));
     return;
@@ -1182,7 +1183,16 @@ function renderProjects() {
     meta.className = 'project-list-meta';
     meta.textContent = cardMetaText(project);
     card.append(meta);
-    if (selected) card.append(buildFunnel(project, false, card));
+    if (selected) {
+      try {
+        card.append(buildFunnel(project, false, card));
+      } catch (err) {
+        const boom = document.createElement('div');
+        boom.className = 'sub';
+        boom.textContent = `Could not render this project's setup: ${err && err.message ? err.message : err}. Your data is safe — tell me this exact text.`;
+        card.append(boom);
+      }
+    }
     else card.addEventListener('click', () => { if (!projectDraft && !currentLockReason && !requestBusy) selectProject(project.id); });
     items.push(card);
   }
@@ -1199,7 +1209,14 @@ function renderProjects() {
     head.append(chip);
     draft.append(head);
     draft.append(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'Pick the /dev folder first — it scopes the Planner GPT and the Worker sessions below.' }));
-    draft.append(buildFunnel(null, true, draft));
+    try {
+      draft.append(buildFunnel(null, true, draft));
+    } catch (err) {
+      const boom = document.createElement('div');
+      boom.className = 'sub';
+      boom.textContent = `Could not render the new-project draft: ${err && err.message ? err.message : err}. Your data is safe — tell me this exact text.`;
+      draft.append(boom);
+    }
     items.push(draft);
   }
   if (!items.length) {
@@ -1217,6 +1234,12 @@ function renderProjects() {
   const startBtn = $('start');
   if (startBtn && sel) startBtn.textContent = `Start · ${sel.name || 'project'}`;
   else if (startBtn) startBtn.textContent = 'Start';
+  } catch (err) {
+    list.replaceChildren(Object.assign(document.createElement('div'), {
+      className: 'sub',
+      textContent: `Projects could not be displayed (${err && err.message ? err.message : err}). Your saved projects are untouched — tell me this exact text.`,
+    }));
+  }
 }
 
 async function refresh() {
