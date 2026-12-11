@@ -144,6 +144,7 @@
             <label>Planner URL<input id="project_planner" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"><span class="project-errors" id="planner_error" aria-live="polite"></span></label>
             <label>Worker session ID<input id="project_worker" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="project-errors" id="worker_error" aria-live="polite"></span></label>
           </div>
+          <div class="sub" id="project_detail" role="status">Project detail appears after the first status load.</div>
           <div class="project-actions"><button class="btn ghost small-btn" id="add_project" type="button">New project</button><button class="btn ghost small-btn" id="save_project" type="button">Save project</button><button class="btn ghost small-btn" id="cancel_project" type="button" hidden>Cancel draft</button><button class="btn ghost small-btn" id="discard_project" type="button" hidden>Discard edits</button><span class="project-note" id="project_note">Saved locally.</span></div>
 
           <div class="runtime-heading">Current runtime connection</div>
@@ -182,7 +183,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Replacing it — stopped or live — re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Replacing it — stopped or live — re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. Replacements must stay inside the project's ChatGPT GPT. Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -390,7 +391,7 @@ function render(data) {
     // Each project holds exactly one pair for now; the list shows that connection.
     previewProjects = (data.projects || []).map((p) => ({id:p.id,name:p.name,
       planner:((p.pairs || [])[0] || {}).planner_url, worker:((p.pairs || [])[0] || {}).worker_session,
-      auto_resume:!!p.auto_resume}));
+      auto_resume:!!p.auto_resume, detail:(p.detail || {})}));
     selectedProjectId = data.selected_project_id || null;
     previewSeeded = true;
     renderProjects();
@@ -646,6 +647,17 @@ function render(data) {
   }
 }
 
+function projectDetailText(detail) {
+  const chatgpt = (detail && detail.chatgpt_project) || {};
+  const worker = (detail && detail.worker) || {};
+  const parts = [];
+  if (chatgpt.slug) parts.push(`GPT ${chatgpt.slug}`);
+  else parts.push('no ChatGPT project');
+  if (worker.directory) parts.push(worker.directory);
+  else parts.push('no working directory');
+  parts.push(`identity ${detail?.identity_status || 'incomplete'}`);
+  return parts.join(' · ');
+}
 function newPreviewId() {
   let id;
   do { id = 'preview-' + (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`); }
@@ -679,13 +691,16 @@ function renderProjects() {
       const meta = document.createElement('div');
       meta.className = 'project-list-meta';
       meta.textContent = `${project.id.slice(0, 12)}… · ${project.planner || 'no planner'} · ${project.worker || 'no worker'}${project.auto_resume ? ' · auto-resume on' : ''}`;
+      const detailLine = document.createElement('div');
+      detailLine.className = 'project-list-meta project-detail-line';
+      detailLine.textContent = projectDetailText(project.detail);
       const action = document.createElement('button');
       action.type = 'button';
       action.className = 'btn ghost small-btn project-list-select';
       action.textContent = project.id === selectedProjectId && !projectDraft ? 'Selected' : 'Select';
       action.disabled = projectDraft || !previewSeeded || !!currentLockReason || requestBusy;
       action.onclick = () => { if (projectDraft || currentLockReason) return; $('project_select').value = project.id; $('project_select').dispatchEvent(new Event('change')); };
-      item.append(head, meta, action);
+      item.append(head, meta, detailLine, action);
       return item;
     });
     if (projectDraft) {
@@ -736,6 +751,11 @@ function renderProjects() {
   $('discard_project').disabled = !previewSeeded || requestBusy || !!currentLockReason;
   if (!previewSeeded) $('project_note').textContent = 'Loading current project from status…';
   else $('project_note').textContent = currentLockReason || 'Projects are saved locally and used by automation.';
+  const detailProject = projectDraft ? null : project;
+  $('project_detail').textContent = !previewSeeded ? 'Project detail appears after the first status load.'
+    : !detailProject ? 'No project selected.'
+    : projectDetailText(detailProject.detail) + (detailProject.detail?.verified_at
+      ? ` · verified ${new Date(detailProject.detail.verified_at * 1000).toLocaleString()}` : ' · not yet verified');
 }
 function clearProjectErrors() {
   for (const [inputId, errorId] of [['project_name','name_error'],['project_planner','planner_error'],['project_worker','worker_error']]) {

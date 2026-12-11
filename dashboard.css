@@ -721,6 +721,7 @@ body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite
 .project-list-head { display: flex; align-items: center; gap: var(--space-2); grid-column: 1; }
 .project-list-name { font-weight: 650; color: var(--text); font-size: var(--text-md); }
 .project-list-meta { grid-column: 1; color: var(--muted); font-size: var(--text-xs); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.project-detail-line { color: var(--faint); }
 .project-list-select { grid-column: 2; grid-row: 1 / span 2; align-self: center; flex: none; min-width: 76px; }
 .project-list-meta { word-break: break-all; }
 .form-status { color: var(--muted); font-size: var(--text-sm); margin-top: 6px; }

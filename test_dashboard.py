@@ -101,6 +101,10 @@ class FakeAdapters:
             raise RuntimeError("synthetic provider timeout after submission")
         return {"submitted": True}
 
+    def worker_session_identity(self, session):
+        return {"session_id": session, "opencode_project_id": "proj-test",
+                "directory": tempfile.gettempdir()}
+
 
 class DashboardTests(unittest.TestCase):
     def setUp(self):
@@ -162,8 +166,9 @@ class DashboardTests(unittest.TestCase):
     def test_settings_and_identity_validation(self):
         app = self.app()
         self.assertEqual(app.settings["worker_session"], "ses_e68a35de3ffep9JYScN5236MsG")
-        self.assertEqual(app.save({"planner_url": "https://chatgpt.com/c/test", "worker_session": "ses_switch"}),
-                         {"planner_url": "https://chatgpt.com/c/test", "worker_session": "ses_switch"})
+        result = app.save({"planner_url": "https://chatgpt.com/c/test", "worker_session": "ses_switch"})
+        self.assertEqual(result["planner_url"], "https://chatgpt.com/c/test")
+        self.assertEqual(result["worker_session"], "ses_switch")
         self.assertEqual(app.relay.worker_session, "ses_switch")
         self.assertEqual(validate_settings(app.settings)["worker_session"], "ses_switch")
         with self.assertRaises(ValueError): validate_settings({"planner_url": "nope", "worker_session": "x"})
@@ -489,10 +494,72 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(projects[1]["pairs"][0]["planner_url"], "https://chatgpt.com/c/beta")
         self.assertEqual(app.settings["worker_session"], "ses_beta")
         saved = json.loads(path.read_text())
-        self.assertEqual(saved["schema"], 3)
+        self.assertEqual(saved["schema"], 4)
         self.assertEqual(saved["selected_project_id"], "keep-b")
         self.assertEqual(saved["planner_url"], "https://chatgpt.com/c/beta")
         self.assertEqual(App(self.tmp.name, adapters=self.adapters).status()["selected_project_id"], "keep-b")
+
+    def test_planner_project_identity_parses_gizmo_and_short_urls(self):
+        from terminalbot_dashboard import _planner_project
+        gizmo = _planner_project("https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/6af9c057-ba34-83ec-9420-9d16f81ee302")
+        self.assertEqual(gizmo, {"id": "g-p-6ab749f725548191934d1e5c4da00f2a", "slug": "bot",
+                                 "conversation_id": "6af9c057-ba34-83ec-9420-9d16f81ee302"})
+        self.assertIsNone(_planner_project("https://chatgpt.com/c/6aee140f-7fbc-83ee-8815-a5d574ac7659"))
+        self.assertIsNone(_planner_project("not a url"))
+
+    def test_schema3_migration_synthesizes_gpt_detail_and_bumps_schema(self):
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({"schema": 3, "projects": [
+            {"id": "p1", "name": "One", "auto_resume": False,
+             "pairs": [{"id": "pair1",
+                        "planner_url": "https://chatgpt.com/g/g-p-abc123-bot/c/6af9c057-ba34-83ec-9420-9d16f81ee302",
+                        "worker_session": "ses_one"}]}],
+            "selected_project_id": "p1"}))
+        app = self.app()
+        detail = app.status()["projects"][0]["detail"]
+        self.assertEqual(detail["chatgpt_project"]["slug"], "bot")
+        self.assertIsNone(detail["worker"])
+        self.assertEqual(detail["identity_status"], "incomplete")
+        self.assertEqual(json.loads(path.read_text())["schema"], 4)
+
+    def test_connection_replace_refreshes_detail_and_reports_it(self):
+        app = self.app()
+        result = app.save({"planner_url": "https://chatgpt.com/c/fresh", "worker_session": "ses_fresh"})
+        self.assertIn("identity", result["message"])
+        detail = app.status()["projects"][0]["detail"]
+        self.assertIsNone(detail["chatgpt_project"])
+        self.assertEqual(detail["worker"]["opencode_project_id"], "proj-test")
+        self.assertEqual(detail["worker"]["directory"], tempfile.gettempdir())
+        self.assertEqual(detail["identity_status"], "incomplete")
+
+    def test_connection_replace_blocks_gpt_switch(self):
+        app = self.app()
+        same_gpt = "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/7bf9c057-ba34-83ec-9420-9d16f81ee303"
+        app.save({"planner_url": same_gpt, "worker_session": "ses_one"})
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save({"planner_url": "https://chatgpt.com/g/g-p-bbb22222222222222222222222222222-other/c/7bf9c057-ba34-83ec-9420-9d16f81ee303",
+                      "worker_session": "ses_one"})
+        self.assertIn("planner_url", ctx.exception.errors)
+        self.assertEqual(app.status()["projects"][0]["detail"]["chatgpt_project"]["slug"], "bot")
+
+    def test_connection_replace_survives_unreachable_worker_session(self):
+        class NoIdentityAdapters(FakeAdapters):
+            def worker_session_identity(self, session):
+                raise RuntimeError("session gone")
+        app = App(self.tmp.name, adapters=NoIdentityAdapters())
+        app.save({"planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/7bf9c057-ba34-83ec-9420-9d16f81ee303",
+                  "worker_session": "ses_gone"})
+        detail = app.status()["projects"][0]["detail"]
+        self.assertIsNone(detail["worker"])
+        self.assertEqual(detail["identity_status"], "incomplete")
+
+    def test_verify_refreshes_stored_detail_for_matching_connection(self):
+        app = self.app()
+        self.assertIsNone(app.status()["projects"][0]["detail"]["worker"])
+        self.assertTrue(app.verify()["ok"])
+        detail = app.status()["projects"][0]["detail"]
+        self.assertEqual(detail["worker"]["opencode_project_id"], "proj-test")
+        self.assertEqual(detail["identity_status"], "verified")
 
     def test_project_connection_must_be_unique_across_projects(self):
         app = self.app()

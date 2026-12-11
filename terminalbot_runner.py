@@ -174,6 +174,16 @@ class LiveAdapters:
             raise RuntimeError("OpenCode returned a different Worker session")
         return payload
 
+    def worker_session_identity(self, session):
+        """Project-grade identity for one Worker session: the OpenCode
+        project it belongs to and the working directory it runs in.
+        Read-only; raises when the session cannot be resolved."""
+        info = self._worker_session_info(session)
+        location = info.get("location") if isinstance(info.get("location"), dict) else {}
+        return {"session_id": info.get("id") or session,
+                "opencode_project_id": info.get("projectID"),
+                "directory": location.get("directory")}
+
     def _worker_messages(self, session, updated=None):
         cached = self._worker_cache.get(session)
         if (updated is not None and cached and cached[0] == updated

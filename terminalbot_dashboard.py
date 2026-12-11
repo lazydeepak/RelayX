@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -63,6 +64,43 @@ def _project_pair_entry(entry):
             "worker_session": settings["worker_session"]}
 
 
+def _planner_project(url):
+    """Derive the ChatGPT project (GPT) identity from a Planner URL.
+
+    Returns {"id", "slug", "conversation_id"} for gizmo conversations,
+    None for short /c/ URLs that carry no project binding.
+    """
+    match = re.search(r"/g/(g-p-[0-9a-fA-F]+)-([^/?#]+)/c/([0-9a-fA-F-]{36})", str(url or ""))
+    if not match:
+        return None
+    gizmo_id, slug, conversation_id = match.groups()
+    return {"id": gizmo_id, "slug": slug, "conversation_id": conversation_id}
+
+
+def _synthesize_project_detail(pair, stored=None):
+    """Build the stored project detail from a pair record.
+
+    The ChatGPT project side is a pure URL parse. The worker side comes
+    from a previous identity lookup; without one the identity is
+    incomplete rather than guessed.
+    """
+    stored = stored if isinstance(stored, dict) else {}
+    chatgpt = _planner_project(pair.get("planner_url"))
+    worker = stored.get("worker") if isinstance(stored.get("worker"), dict) else None
+    if worker and worker.get("session_id") != (pair.get("worker_session") or "").strip():
+        worker = None
+    status = "verified"
+    if not chatgpt or not worker or not worker.get("opencode_project_id"):
+        status = "incomplete"
+    if worker and worker.get("directory") and not os.path.isdir(worker["directory"]):
+        status = "stale"
+    stored_chatgpt = stored.get("chatgpt_project") if isinstance(stored.get("chatgpt_project"), dict) else None
+    if stored_chatgpt and chatgpt and stored_chatgpt.get("id") != chatgpt.get("id"):
+        status = "stale"
+    return {"chatgpt_project": chatgpt, "worker": worker, "identity_status": status,
+            "verified_at": stored.get("verified_at") if status != "verified" else time.time()}
+
+
 def _coerce_project(entry):
     if not isinstance(entry, dict):
         raise ValueError("Project entries must be objects")
@@ -72,9 +110,11 @@ def _coerce_project(entry):
     pairs = entry.get("pairs")
     if not isinstance(pairs, list) or len(pairs) != 1:
         raise ValueError("Each project holds exactly one pair for now")
+    pair = _project_pair_entry(pairs[0])
+    stored_detail = entry.get("detail") if isinstance(entry.get("detail"), dict) else None
     return {"id": str(entry.get("id") or secrets.token_urlsafe(18)), "name": name,
             "auto_resume": bool(entry.get("auto_resume")),
-            "pairs": [_project_pair_entry(pairs[0])]}
+            "pairs": [pair], "detail": _synthesize_project_detail(pair, stored_detail)}
 
 
 def _migrate_pairs_to_projects(saved):
@@ -232,6 +272,10 @@ class App:
                     self.selected_project_id = (selected if any(p["id"] == selected for p in projects)
                                                 else projects[0]["id"])
                     self.projects = projects
+                    if saved.get("schema") != 4:
+                        self._write_projects(self.projects, self.selected_project_id,
+                                             self.master_worker_session, self.model_allowlist,
+                                             self.history_retention_days)
                 else:
                     self.projects, self.selected_project_id = _migrate_pairs_to_projects(saved)
                     self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
@@ -241,9 +285,10 @@ class App:
         except (ValueError, TypeError, OSError): self.last_error = "Saved settings are invalid; review both connection fields"
         if not hasattr(self, "settings"):
             self.settings = dict(DEFAULTS)
+            default_pair = {"id": secrets.token_urlsafe(18), **self.settings}
             self.projects = [{"id": secrets.token_urlsafe(18), "name": DEFAULT_PROJECT_NAME,
-                              "auto_resume": False,
-                              "pairs": [{"id": secrets.token_urlsafe(18), **self.settings}]}]
+                              "auto_resume": False, "pairs": [default_pair],
+                              "detail": _synthesize_project_detail(default_pair)}]
             self.selected_project_id = self.projects[0]["id"]
             # A load failure must never clobber the operator's saved profiles:
             # run from defaults in memory and leave the existing file as evidence.
@@ -302,7 +347,7 @@ class App:
             model_allowlist = getattr(self, "model_allowlist", [])
         if history_retention_days is None:
             history_retention_days = getattr(self, "history_retention_days", None)
-        payload = {"schema": 3, "projects": projects, "selected_project_id": selected_id,
+        payload = {"schema": 4, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
                    "model_allowlist": model_allowlist,
@@ -460,7 +505,9 @@ class App:
             project = self._selected_project()
             pair = self._selected_pair()
             self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"))
+            self._check_gpt_continuity(project, settings)
             pair.update(settings)
+            detail = self._refresh_project_detail(project, settings)
             self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                  self.model_allowlist, self.history_retention_days)
             self.settings = settings
@@ -469,10 +516,10 @@ class App:
                 if not swapped.get("ok"):
                     raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
                 self.last_error = None
-                return {**dict(settings), "message": "Connection replaced live; relay re-baselined without stopping"}
+                return {**dict(settings), "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)})"}
             self.relay = self._make_relay()
             self.last_error = None
-            return dict(settings)
+            return {**dict(settings), "message": f"Connection replaced ({self._detail_summary(detail)})"}
 
     def _ensure_unlocked(self, check_busy=True):
         state = self.relay.status()
@@ -482,6 +529,63 @@ class App:
     def save_project(self, data):
         with self.lock:
             return self._save_project(data)
+
+    def _refresh_project_detail(self, project, settings):
+        """Best-effort identity refresh for a project connection.
+
+        Never raises: an unreachable worker session yields an incomplete
+        identity rather than blocking the save.
+        """
+        identity = None
+        lookup = getattr(self.adapters, "worker_session_identity", None)
+        if callable(lookup):
+            try:
+                identity = lookup(settings["worker_session"])
+            except Exception:
+                identity = None
+        worker = None
+        if isinstance(identity, dict):
+            directory = identity.get("directory")
+            worker = {"session_id": settings["worker_session"],
+                      "opencode_project_id": identity.get("opencode_project_id"),
+                      "directory": directory,
+                      "directory_available": os.path.isdir(directory) if directory else None}
+        previous = project.get("detail") if isinstance(project.get("detail"), dict) else {}
+        project["detail"] = _synthesize_project_detail(settings, {**previous, "worker": worker})
+        return project["detail"]
+
+    @staticmethod
+    def _detail_summary(detail):
+        detail = detail if isinstance(detail, dict) else {}
+        chatgpt = detail.get("chatgpt_project") or {}
+        worker = detail.get("worker") or {}
+        parts = []
+        if chatgpt.get("slug"): parts.append(f"GPT {chatgpt['slug']}")
+        if worker.get("directory"): parts.append(worker["directory"])
+        state = detail.get("identity_status") or "incomplete"
+        summary = ", ".join(parts) if parts else "no provider identities"
+        return f"{summary} · identity {state}"
+
+    def _check_gpt_continuity(self, project, settings):
+        """A connection replace must stay inside its ChatGPT project.
+
+        Rotating to a fresh conversation is normal; moving the connection
+        to a different GPT is a project switch in disguise and is refused
+        so history, totals, and bindings keep their meaning.
+        """
+        try:
+            previous_url = self._selected_pair().get("planner_url")
+        except ValueError:
+            previous_url = None
+        previous = ((project.get("detail") or {}).get("chatgpt_project")
+                    or _planner_project(previous_url))
+        new = _planner_project(settings["planner_url"])
+        if (previous and new
+                and str(previous.get("id") or "").lower() != str(new.get("id") or "").lower()):
+            raise PairValidationError({
+                "planner_url": f"Conversation belongs to ChatGPT project '{new.get('slug')}', "
+                               f"not this project's '{previous.get('slug')}'. Rotations must stay "
+                               f"inside one project; create a new project for a different GPT."})
 
     def _check_connection_duplicate(self, settings, exclude_pair_id=None, exclude_project_id=None, name=None):
         errors = {}
@@ -515,15 +619,19 @@ class App:
         existing_pair_id = (existing.get("pairs") or [{}])[0].get("id") if existing else None
         self._check_connection_duplicate(settings, exclude_pair_id=existing_pair_id,
                                          exclude_project_id=existing["id"] if existing else None, name=name)
+        if existing:
+            self._check_gpt_continuity(existing, settings)
         pair = {"id": existing_pair_id or secrets.token_urlsafe(18), **settings}
         if existing:
             existing["name"] = name
             existing["auto_resume"] = auto_resume
             existing["pairs"] = [pair]
+            self._refresh_project_detail(existing, settings)
             project = existing
         else:
             project = {"id": secrets.token_urlsafe(18), "name": name,
                        "auto_resume": auto_resume, "pairs": [pair]}
+            self._refresh_project_detail(project, settings)
             self.projects.append(project)
         selected = (project["id"] if not existing or project["id"] == self.selected_project_id
                     else self.selected_project_id)
@@ -556,6 +664,20 @@ class App:
             if result.get("ok") is not True: raise RuntimeError(result.get("error") or "Connection verification failed")
             self.last_error = None
             self.relay._event("verify", "Planner conversation and Worker session identities verified")
+            # Verifying the stored connection also refreshes its stored
+            # project detail; verifying anything else changes nothing.
+            try:
+                stored = self.settings
+                if (normalize_planner_url(settings["planner_url"]) == normalize_planner_url(stored["planner_url"])
+                        and settings["worker_session"].strip() == stored["worker_session"].strip()):
+                    project = self._selected_project()
+                    self._refresh_project_detail(project, stored)
+                    self._write_projects(self.projects, self.selected_project_id,
+                                         self.master_worker_session, self.model_allowlist,
+                                         self.history_retention_days)
+                    self.relay._event("verify", f"Project detail refreshed ({self._detail_summary(project['detail'])})")
+            except Exception:
+                pass  # Detail refresh must never fail a verification.
             return {"ok": True, **result}
         except Exception as exc:
             self.last_error = str(exc)
