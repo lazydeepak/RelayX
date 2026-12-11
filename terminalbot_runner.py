@@ -15,7 +15,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 
 class PlannerNotReady(RuntimeError):
@@ -32,6 +32,23 @@ class PlannerReadinessTimeout(RuntimeError):
     pass
 
 
+def _planner_cycle_key(url):
+    """Identity for the cumulative per-Planner-URL cycle counter.
+
+    The same conversation reached through a short ``/c/<id>`` URL or a
+    gizmo-prefixed URL is the same Planner session, so key by conversation
+    ID when one is present; fall back to the normalized URL otherwise.
+    """
+    parsed = urlparse(str(url or "").strip())
+    parts = [part for part in parsed.path.split("/") if part]
+    for index, part in enumerate(parts[:-1]):
+        if part == "c":
+            return f"conversation:{parts[index + 1]}"
+    normalized = urlunparse((parsed.scheme.lower(), parsed.netloc.lower(),
+                             parsed.path.rstrip("/").lower(), "", "", ""))
+    return f"url:{normalized}"
+
+
 def _empty_state(url, session):
     return {
         "planner_url": url, "worker_session": session,
@@ -43,7 +60,7 @@ def _empty_state(url, session):
         "prompt_recovery_source_id": None,
         "phase": "stopped", "planner_wait_deadline": None,
         "run_started_at": None, "paused_at": None, "paused_seconds": 0.0, "run_ended_at": None,
-        "cycle_count": 0, "turn_count": 0, "cycle_leg": None, "turn_started_at": None,
+        "cycle_count": 0, "total_cycle_count": 0, "turn_count": 0, "cycle_leg": None, "turn_started_at": None,
         "updated_at": time.time(), "activity": [],
     }
 
@@ -564,6 +581,7 @@ class RelayRunner:
         # Start performs slow browser/OpenCode preflight while holding the lock;
         # status() must stay responsive and report the explicit starting state.
         self._starting = False
+        self._cycle_ledger_error = None
         self._last_status = None
         self.master_stop_authorized = False
         self.emergency_stopped = False
@@ -605,6 +623,7 @@ class RelayRunner:
         self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
         self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
         self.state["prompt_recovery_source_id"] = recovery.get("source_id")
+        self._restore_total_cycle_count()
         self.recovery_requests = self._load_recovery_requests()
 
     def _pair_journal_path(self):
@@ -634,6 +653,153 @@ class RelayRunner:
         finally:
             if os.path.exists(temporary): os.unlink(temporary)
 
+    # --- Cumulative cycle counter, persisted per Planner URL -------------
+    # cycle_count is per running session and resets on every Start; the
+    # total below is keyed by Planner conversation (not by worker pair) so
+    # it survives restarts, Stop/Start, and worker-session changes. It is a
+    # presentation/operator counter only: failures here must never block a
+    # delivery confirmation.
+
+    def _cycle_ledger_path(self):
+        identity = hashlib.sha256(_planner_cycle_key(self.planner_url).encode()).hexdigest()
+        return self.runtime / f"planner-cycles-{identity}.json"
+
+    def _seed_cycle_totals(self):
+        """Reconstruct this URL's completed cycles from pair journals.
+
+        Used when no ledger exists yet (first run after this counter was
+        introduced, for conversations that already have history) and to
+        reconcile the ledger against journal history on restore. Simulates
+        the same Planner -> Worker -> Planner leg rule over each matching
+        journal's confirmed deliveries, independently per journal.
+        """
+        key = _planner_cycle_key(self.planner_url)
+        total = 0
+        counted = []
+        seen = set()
+        for path in sorted(self.runtime.glob("pair-*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict) or _planner_cycle_key(data.get("planner_url")) != key:
+                continue
+            leg = False
+            for confirmation in data.get("confirmed_deliveries") or []:
+                operation = confirmation.get("operation") if isinstance(confirmation, dict) else None
+                if not isinstance(operation, dict):
+                    continue
+                if operation.get("direction") == "planner_to_worker":
+                    leg = True
+                elif operation.get("direction") == "worker_to_planner" and leg:
+                    leg = False
+                    operation_id = operation.get("operation_id")
+                    if operation_id:
+                        if operation_id in seen:
+                            continue
+                        seen.add(operation_id)
+                        counted.append(operation_id)
+                    total += 1
+        return {"key": key, "planner_url": self.planner_url, "total_cycle_count": total,
+                "counted_operation_ids": counted[-1000:], "updated_at": time.time()}
+
+    def _read_cycle_ledger(self):
+        path = self._cycle_ledger_path()
+        if not path.exists():
+            return self._seed_cycle_totals()
+        data = json.loads(path.read_text(encoding="utf8"))
+        key = _planner_cycle_key(self.planner_url)
+        if not isinstance(data, dict) or data.get("key") != key:
+            raise RuntimeError("Planner cycle ledger binding mismatch; operator reconciliation required")
+        total = data.get("total_cycle_count")
+        if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+            raise RuntimeError("Planner cycle ledger total is invalid; operator reconciliation required")
+        counted = data.get("counted_operation_ids")
+        return {"key": key, "planner_url": data.get("planner_url") or self.planner_url,
+                "total_cycle_count": total,
+                "counted_operation_ids": [row for row in counted if isinstance(row, str)] if isinstance(counted, list) else [],
+                "updated_at": data.get("updated_at")}
+
+    def _write_cycle_ledger(self, data):
+        self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(prefix=".planner-cycles-", dir=self.runtime)
+        try:
+            with os.fdopen(fd, "w", encoding="utf8") as stream:
+                json.dump(data, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, self._cycle_ledger_path())
+        finally:
+            if os.path.exists(temporary): os.unlink(temporary)
+
+    def _restore_total_cycle_count(self):
+        """Load this URL's cumulative total into presentation state."""
+        try:
+            ledger = self._read_cycle_ledger()
+        except (OSError, ValueError, RuntimeError) as exc:
+            # A counter must not block dashboard/runner construction. Keep
+            # the unreadable file untouched for operator reconciliation.
+            self._cycle_ledger_error = str(exc)
+            if hasattr(self, "state"):
+                self.state["total_cycle_count"] = 0
+            return 0
+        self._cycle_ledger_error = None
+        # Reconcile against pair-journal history: completions recorded
+        # while an older build (or a failed ledger write) could not update
+        # this file are recovered here, at construction/Start only — never
+        # on the polling path.
+        seeded = self._seed_cycle_totals()
+        reconciled = seeded["total_cycle_count"] > ledger["total_cycle_count"]
+        if reconciled:
+            counted = list(dict.fromkeys(
+                seeded["counted_operation_ids"] + ledger["counted_operation_ids"]))[-1000:]
+            ledger = {**ledger, "total_cycle_count": seeded["total_cycle_count"],
+                      "counted_operation_ids": counted, "updated_at": time.time()}
+        total = ledger["total_cycle_count"]
+        if hasattr(self, "state"):
+            self.state["total_cycle_count"] = total
+        if total and (reconciled or not self._cycle_ledger_path().exists()):
+            # Persist a reconstructed history once; a fresh URL stays
+            # file-free until its first completed cycle is incremented.
+            try:
+                self._write_cycle_ledger(ledger)
+            except (OSError, ValueError):
+                pass  # In-memory total still applies; next increment retries.
+        return total
+
+    def _increment_total_cycle_count(self, operation_id):
+        """Persist one completed cycle for this Planner URL, once per operation."""
+        current = int(getattr(self, "state", {}).get("total_cycle_count") or 0) if hasattr(self, "state") else 0
+        try:
+            ledger = self._read_cycle_ledger()
+            counted = ledger["counted_operation_ids"]
+            if operation_id and operation_id in counted:
+                total = ledger["total_cycle_count"]
+            else:
+                total = ledger["total_cycle_count"] + 1
+                if operation_id:
+                    counted.append(operation_id)
+                ledger = {**ledger, "planner_url": self.planner_url, "total_cycle_count": total,
+                          "counted_operation_ids": counted[-1000:], "updated_at": time.time()}
+                self._write_cycle_ledger(ledger)
+        except Exception as exc:
+            # Delivery safety outranks this counter: keep the in-memory
+            # total moving, surface the failure, never fail the delivery.
+            self._cycle_ledger_error = str(exc)
+            total = current + 1
+            if hasattr(self, "state"):
+                self.state["total_cycle_count"] = total
+            try:
+                self._event("error", f"Per-URL cycle total could not be persisted ({exc}); delivery confirmation unaffected", "error")
+            except Exception:
+                pass
+            return total
+        self._cycle_ledger_error = None
+        if hasattr(self, "state"):
+            self.state["total_cycle_count"] = total
+        return total
+
     def _record_attempt(self, operation):
         with self.lock:
             journal = self._read_pair_journal()
@@ -659,10 +825,29 @@ class RelayRunner:
                 journal["awaiting_worker"] = None
             if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
                 journal["uncertain"] = None
+            # A Worker -> Planner confirmation completes a cycle only when a
+            # Planner -> Worker delivery precedes it in this pair's journal.
+            # Deriving the leg from the journal (not in-memory state) keeps
+            # the per-URL total correct across restarts and for receipts
+            # recorded by Start's read-only reconciliation path.
+            completes_cycle = False
+            if operation["direction"] == "worker_to_planner":
+                leg = False
+                for prior in journal.get("confirmed_deliveries") or []:
+                    prior_operation = prior.get("operation") if isinstance(prior, dict) else None
+                    if not isinstance(prior_operation, dict):
+                        continue
+                    if prior_operation.get("direction") == "planner_to_worker":
+                        leg = True
+                    elif prior_operation.get("direction") == "worker_to_planner":
+                        leg = False
+                completes_cycle = leg
             confirmation = {"operation": dict(operation), "receipt": receipt, "confirmed_at": time.time()}
             journal.setdefault("confirmed_deliveries", []).append(confirmation)
             journal["last_confirmed"] = confirmation
             self._write_pair_journal(journal)
+            if completes_cycle:
+                self._increment_total_cycle_count(operation.get("operation_id"))
 
     def _record_prompt_recovery(self, attempted, exhausted, source_id=None,
                                 content_sha256=None, content_length=None):
@@ -870,6 +1055,7 @@ class RelayRunner:
             self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
             self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
             self.state["prompt_recovery_source_id"] = recovery.get("source_id")
+            self._restore_total_cycle_count()
             self.planner_recovery_attempts = 0
             self.planner_recovery_requests = set()
             lock_path = self.runtime / "automation.lock"
@@ -919,6 +1105,7 @@ class RelayRunner:
                 self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
                 self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
                 self.state["prompt_recovery_source_id"] = recovery.get("source_id")
+                self._restore_total_cycle_count()
                 self.planner_recovery_attempts = 0
                 self.planner_recovery_requests = set()
                 self._kickoff_pending = False
@@ -2346,8 +2533,9 @@ Based on priorities and queue, prompt please."""
             "last_confirmed_delivery": None, "last_confirmed_turn": None,
             "last_planner_id": None, "last_worker_id": None,
             "counters": {"run_elapsed_seconds": None, "paused_seconds": 0.0,
-                         "paused": False, "cycle_count": 0, "turn_count": 0,
-                         "turn_elapsed_seconds": None},
+                         "paused": False, "cycle_count": 0,
+                         "total_cycle_count": int(self.state.get("total_cycle_count") or 0),
+                         "turn_count": 0, "turn_elapsed_seconds": None},
             "activity": []}
         if self._starting:
             return {**snapshot, "status": "starting", "phase": "starting"}
@@ -2366,6 +2554,18 @@ Based on priorities and queue, prompt please."""
                 unresolved = {"reason": f"Pair journal unreadable; operator reconciliation required: {exc}"}
                 emergency_stopped = self.emergency_stopped
                 operator_intent = "unknown"
+            try:
+                # Polling reads the ledger file only; journal-history
+                # reconciliation happens on restore (construction/Start).
+                # A missing file means a fresh URL whose restored in-memory
+                # total is authoritative until its first increment creates it.
+                total_cycle_count = int(self.state.get("total_cycle_count") or 0)
+                if self._cycle_ledger_path().exists():
+                    total_cycle_count = max(total_cycle_count,
+                                            self._read_cycle_ledger()["total_cycle_count"])
+                self.state["total_cycle_count"] = total_cycle_count
+            except (OSError, ValueError, TypeError, RuntimeError):
+                total_cycle_count = int(self.state.get("total_cycle_count") or 0)
             return {"status": "running" if self.running else "stopped",
                     "operator_intent": operator_intent,
                     "expected_speaker": self.state.get("expected_speaker"),
@@ -2381,6 +2581,7 @@ Based on priorities and queue, prompt please."""
                         "paused_seconds": float(self.state.get("paused_seconds") or 0.0),
                         "paused": bool(self.state.get("paused_at")),
                         "cycle_count": int(self.state.get("cycle_count") or 0),
+                        "total_cycle_count": total_cycle_count,
                         "turn_count": int(self.state.get("turn_count") or 0),
                         "turn_elapsed_seconds": self._turn_elapsed_seconds(),
                     },

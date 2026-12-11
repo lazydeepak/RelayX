@@ -47,7 +47,7 @@
     <div class="hero-main">
       <div class="hero-head">
         <div class="live-title-row"><h2 id="live-title">Live Automation</h2></div>
-        <div class="hero-timers"><span class="countdown countdown-muted" id="runtime">—</span><span class="countdown" id="cycle_count">Cycle 0</span><span class="countdown" id="turn_timer">Turn: —</span><span class="countdown" id="planner_countdown"></span></div>
+        <div class="hero-timers"><span class="countdown countdown-muted" id="runtime">—</span><span class="countdown" id="cycle_count" title="Cycles this run · total cycles for this Planner URL">Cycle 0 · Total 0</span><span class="countdown" id="turn_timer">Turn: —</span><span class="countdown" id="planner_countdown"></span></div>
       </div>
 
       <div class="operator-readout" aria-live="polite">
@@ -508,7 +508,7 @@ function render(data) {
     observedRunStartedAt = null;
     $('runtime').textContent = serverElapsed !== null ? `Elapsed: ${formatElapsed(serverElapsed)}` : 'Elapsed: —';
   }
-  $('cycle_count').textContent = `Cycle ${counters.cycle_count ?? 0}`;
+  $('cycle_count').textContent = `Cycle ${counters.cycle_count ?? 0} · Total ${counters.total_cycle_count ?? counters.cycle_count ?? 0}`;
   $('turn_timer').textContent = Number.isFinite(counters.turn_elapsed_seconds)
     ? `Turn: ${formatElapsed(Math.floor(counters.turn_elapsed_seconds))}` : 'Turn: —';
   $('turn').textContent = phaseLabel(phase);

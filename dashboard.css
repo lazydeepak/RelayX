@@ -349,7 +349,7 @@ main {
 }
 .hero-main { position: relative; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .hero-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-4); }
-.hero-timers { display: flex; align-items: center; gap: 14px; }
+.hero-timers { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .live-title-row { display: flex; align-items: center; gap: var(--space-3); }
 .live-title-row h2 { font-size: var(--text-2xl); letter-spacing: -0.01em; }
 .operator-readout {

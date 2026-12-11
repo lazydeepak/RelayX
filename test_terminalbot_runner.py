@@ -25,6 +25,15 @@ class RelayRunnerTests(unittest.TestCase):
         return RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", session, adapters,
                            interval=.01, watermark=False, **kwargs)
 
+    def complete_cycle(self, runner, tag):
+        prompt = runner._new_operation("planner_to_worker", f"planner-{tag}", f"prompt-{tag}")
+        runner._begin_operation(prompt)
+        runner.confirm_delivery(prompt, {"confirmed": True, "destination_message_id": f"worker-dest-{tag}"})
+        report = runner._new_operation("worker_to_planner", f"worker-{tag}", f"reply-{tag}")
+        runner._begin_operation(report)
+        runner.confirm_delivery(report, {"confirmed": True, "destination_message_id": f"planner-dest-{tag}"})
+        return prompt, report
+
     def test_complete_turn_fresh_baseline_and_ack_turn(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
@@ -39,12 +48,117 @@ class RelayRunnerTests(unittest.TestCase):
         # One full Planner → Worker → Planner round trip: two turns, one cycle.
         self.assertEqual(runner.state["turn_count"], 2)
         self.assertEqual(runner.state["cycle_count"], 1)
+        self.assertEqual(runner.state["total_cycle_count"], 1)
         adapters.planner = {"id": "planner-ack", "text": "Acknowledged", "role": "assistant", "completed": True}
         self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 2))
         self.assertEqual(adapters.sent_worker[1], ("ses_one", "Acknowledged"))
         self.assertEqual(runner.state["turn_count"], 3)
         self.assertEqual(runner.state["cycle_count"], 1)
+        self.assertEqual(runner.state["total_cycle_count"], 1)
         runner.stop()
+
+    def test_total_cycle_count_persists_per_planner_url_across_runners_and_workers(self):
+        adapters = FakeAdapters()
+        first = self.make(adapters, session="ses_one")
+        self.complete_cycle(first, "one")
+        self.assertEqual(first.state["cycle_count"], 1)
+        self.assertEqual(first.state["total_cycle_count"], 1)
+        self.assertEqual(first.status()["counters"]["total_cycle_count"], 1)
+
+        # A reconstructed runner (dashboard restart / pair reselection) with
+        # a different worker session still sees this URL's total, while its
+        # this-run cycle count starts at zero.
+        second = self.make(adapters, session="ses_two")
+        self.assertEqual(second.state["cycle_count"], 0)
+        self.assertEqual(second.state["total_cycle_count"], 1)
+        self.assertEqual(second.status()["counters"]["total_cycle_count"], 1)
+        self.complete_cycle(second, "two")
+        self.assertEqual(second.state["cycle_count"], 1)
+        self.assertEqual(second.state["total_cycle_count"], 2)
+
+        # A different Planner URL has its own total...
+        other = RelayRunner(self.tmp.name, "https://chatgpt.com/c/other-planner", "ses_one",
+                            adapters, interval=.01, watermark=False)
+        self.assertEqual(other.status()["counters"]["total_cycle_count"], 0)
+        # ...while the same conversation reached via a gizmo-prefixed URL shares it.
+        same_conversation = RelayRunner(
+            self.tmp.name, "https://chatgpt.com/g/g-p-abc123-bot/c/planner", "ses_three",
+            adapters, interval=.01, watermark=False)
+        self.assertEqual(same_conversation.status()["counters"]["total_cycle_count"], 2)
+
+    def test_total_cycle_count_seeds_from_existing_pair_journal_history(self):
+        adapters = FakeAdapters()
+        probe = self.make(adapters, session="ses_one")
+        probe._cycle_ledger_path().unlink(missing_ok=True)
+        journal = probe._read_pair_journal()
+        def confirmed(operation_id, direction):
+            return {"operation": {"operation_id": operation_id, "direction": direction}, "receipt": {}, "confirmed_at": 1}
+        journal["confirmed_deliveries"] = [
+            confirmed("op-unpaired-0", "worker_to_planner"),
+            confirmed("op-prompt-1", "planner_to_worker"),
+            confirmed("op-prompt-1b", "planner_to_worker"),
+            confirmed("op-report-1", "worker_to_planner"),
+            confirmed("op-kickoff", "terminalbot_to_planner"),
+            confirmed("op-prompt-2", "planner_to_worker"),
+            confirmed("op-report-2", "worker_to_planner"),
+            confirmed("op-unpaired-1", "worker_to_planner"),
+        ]
+        probe._write_pair_journal(journal)
+
+        seeded = self.make(adapters, session="ses_two")
+        self.assertEqual(seeded.state["total_cycle_count"], 2)
+        self.assertEqual(seeded.status()["counters"]["total_cycle_count"], 2)
+        ledger = json.loads(seeded._cycle_ledger_path().read_text(encoding="utf8"))
+        self.assertEqual(ledger["total_cycle_count"], 2)
+        self.assertEqual(ledger["counted_operation_ids"], ["op-report-1", "op-report-2"])
+
+    def test_total_cycle_count_does_not_double_count_same_operation(self):
+        adapters = FakeAdapters()
+        first = self.make(adapters, session="ses_one")
+        prompt, report = self.complete_cycle(first, "one")
+        self.assertEqual(first.state["total_cycle_count"], 1)
+
+        second = self.make(adapters, session="ses_two")
+        second._record_confirmed(
+            second._new_operation("planner_to_worker", prompt["source_id"], prompt["original_text"]),
+            {"confirmed": True, "destination_message_id": "worker-dest-one"})
+        duplicate_report = second._new_operation(
+            "worker_to_planner", report["source_id"], report["original_text"])
+        self.assertEqual(duplicate_report["operation_id"], report["operation_id"])
+        second._begin_operation(duplicate_report)
+        second.confirm_delivery(duplicate_report, {"confirmed": True, "destination_message_id": "planner-dest-one"})
+        self.assertEqual(second.state["total_cycle_count"], 1)
+        ledger = json.loads(second._cycle_ledger_path().read_text(encoding="utf8"))
+        self.assertEqual(ledger["total_cycle_count"], 1)
+
+    def test_total_cycle_count_reconciles_with_journal_history_on_restore(self):
+        adapters = FakeAdapters()
+        first = self.make(adapters, session="ses_one")
+        self.complete_cycle(first, "one")
+        self.assertEqual(first.state["total_cycle_count"], 1)
+        # Simulate a completion recorded in the pair journal while the
+        # ledger was not updated (e.g. by an older build): restore adopts it.
+        journal = first._read_pair_journal()
+        journal["confirmed_deliveries"] += [
+            {"operation": {"operation_id": "op-extra-prompt", "direction": "planner_to_worker"}, "receipt": {}, "confirmed_at": 2},
+            {"operation": {"operation_id": "op-extra-report", "direction": "worker_to_planner"}, "receipt": {}, "confirmed_at": 3},
+        ]
+        first._write_pair_journal(journal)
+
+        recovered = self.make(adapters, session="ses_two")
+        self.assertEqual(recovered.state["total_cycle_count"], 2)
+        ledger = json.loads(recovered._cycle_ledger_path().read_text(encoding="utf8"))
+        self.assertEqual(ledger["total_cycle_count"], 2)
+        self.assertIn("op-extra-report", ledger["counted_operation_ids"])
+
+    def test_unreadable_cycle_ledger_survives_and_is_preserved(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner._cycle_ledger_path().write_text("{not json", encoding="utf8")
+        recovered = self.make(adapters, session="ses_two")
+        self.assertEqual(recovered.state["total_cycle_count"], 0)
+        self.assertEqual(recovered.status()["counters"]["total_cycle_count"], 0)
+        self.assertEqual(recovered._cycle_ledger_path().read_text(encoding="utf8"), "{not json")
 
     def test_run_and_turn_elapsed_exclude_paused_time(self):
         runner = self.make(FakeAdapters())
