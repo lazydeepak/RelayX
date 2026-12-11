@@ -644,6 +644,8 @@ function newPreviewId() {
   return id;
 }
 // ---- Ground-zero project cards: one card per project, funnel inside the selected card.
+let devProjectNames = [];
+let devProjectsLoaded = false;
 let draftEdits = {};
 let sessionCache = {};
 let sessionQueries = {};
@@ -685,13 +687,19 @@ function relativeTime(epochSeconds) {
   if (delta < 86400 * 2) return `${Math.round(delta / 3600)}h ago`;
   return new Date(epochSeconds * 1000).toLocaleString();
 }
+function shortPlanner(project) {
+  if (project.pairTitle) return `Planner “${project.pairTitle}”`;
+  const url = project.planner || '';
+  const conv = (url.split('/c/')[1] || url).split(/[?#]/)[0];
+  return conv ? `Planner c/${conv.slice(0, 8)}…` : 'no planner';
+}
 function cardMetaText(project) {
   const detail = project.detail || {};
   const chatgpt = detail.chatgpt_project || {};
   const worker = detail.worker || {};
   const bits = [];
   bits.push(chatgpt.slug ? `GPT ${chatgpt.slug}` : 'no ChatGPT project');
-  bits.push(project.pairTitle ? `Planner “${project.pairTitle}”` : (project.planner ? project.planner : 'no planner'));
+  bits.push(shortPlanner(project));
   bits.push(project.worker ? `Worker ${shortId(project.worker)}…` : 'no worker');
   bits.push(worker.directory || 'no working directory');
   bits.push(detail.verified_at ? `verified ${new Date(detail.verified_at * 1000).toLocaleString()}` : 'not yet verified');
