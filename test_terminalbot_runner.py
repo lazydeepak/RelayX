@@ -52,7 +52,9 @@ class RelayRunnerTests(unittest.TestCase):
         adapters.planner = {"id": "planner-ack", "text": "Acknowledged", "role": "assistant", "completed": True}
         self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 2))
         self.assertEqual(adapters.sent_worker[1], ("ses_one", "Acknowledged"))
-        self.assertEqual(runner.state["turn_count"], 3)
+        # The send above lands before the receipt confirmation on the loop
+        # thread; wait for the confirmation instead of racing it.
+        self.assertTrue(self.wait_for(lambda: runner.state["turn_count"] == 3))
         self.assertEqual(runner.state["cycle_count"], 1)
         self.assertEqual(runner.state["total_cycle_count"], 1)
         runner.stop()
@@ -150,6 +152,40 @@ class RelayRunnerTests(unittest.TestCase):
         ledger = json.loads(recovered._cycle_ledger_path().read_text(encoding="utf8"))
         self.assertEqual(ledger["total_cycle_count"], 2)
         self.assertIn("op-extra-report", ledger["counted_operation_ids"])
+
+    def test_swap_connection_while_stopped_rebinds(self):
+        runner = self.make(FakeAdapters())
+        result = runner.swap_connection("https://chatgpt.com/c/fresh", "ses_fresh")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "swapped-idle")
+        self.assertEqual(runner.planner_url, "https://chatgpt.com/c/fresh")
+        self.assertEqual(runner.worker_session, "ses_fresh")
+        self.assertEqual(runner.state["cycle_count"], 0)
+        self.assertEqual(runner.state["total_cycle_count"], 0)
+
+    def test_swap_connection_same_destinations_is_noop(self):
+        runner = self.make(FakeAdapters())
+        result = runner.swap_connection("https://chatgpt.com/c/planner", "ses_one")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "unchanged")
+
+    def test_swap_connection_while_running_rebaselines_live(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        try:
+            # start() marks the relay running synchronously; no status
+            # polling here (tight status polls during kickoff are flaky).
+            self.assertEqual(runner.status()["status"], "running")
+            result = runner.swap_connection("https://chatgpt.com/c/fresh", "ses_fresh")
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["status"], "running")
+            self.assertEqual(runner.planner_url, "https://chatgpt.com/c/fresh")
+            self.assertEqual(runner.status()["counters"]["total_cycle_count"], 0)
+            self.assertTrue(runner.thread.is_alive())
+            self.assertEqual(runner.status()["status"], "running")
+        finally:
+            runner.stop()
 
     def test_unreadable_cycle_ledger_survives_and_is_preserved(self):
         adapters = FakeAdapters()

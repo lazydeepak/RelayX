@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 from terminalbot import App, DEFAULT_PORT, make_server, validate_settings
 from terminalbot_runner import LiveAdapters
-from terminalbot_dashboard import ARCHIVE, Handler, _patch_extractor_source
+from terminalbot_dashboard import ARCHIVE, Handler, PairValidationError, _patch_extractor_source
 
 
 class FakeAdapters:
@@ -172,35 +172,36 @@ class DashboardTests(unittest.TestCase):
         path = Path(self.tmp.name) / "settings.json"
         path.write_text(json.dumps({"planner_url":"https://chatgpt.com/c/legacy", "worker_session":"ses_legacy"}))
         app = self.app()
-        profile = app.status()["pairs"][0]
+        profile = app.status()["projects"][0]
         self.assertEqual(profile["name"], "Core plus plugin architecture")
-        self.assertEqual((profile["planner_url"], profile["worker_session"]), ("https://chatgpt.com/c/legacy", "ses_legacy"))
+        self.assertEqual((profile["pairs"][0]["planner_url"], profile["pairs"][0]["worker_session"]),
+                         ("https://chatgpt.com/c/legacy", "ses_legacy"))
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(App(self.tmp.name, adapters=self.adapters).pairs[0]["id"], profile["id"])
-        added = app.save_pair({"name":"Second", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_second"})["pair"]
-        app.select_pair(added["id"])
+        self.assertEqual(App(self.tmp.name, adapters=self.adapters).projects[0]["id"], profile["id"])
+        added = app.save_project({"name":"Second", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_second"})["project"]
+        app.select_project(added["id"])
         self.assertEqual(app.settings["worker_session"], "ses_second")
-        with self.assertRaises(ValueError): app.save_pair({"name":"Third", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_third"})
-        app.save_pair({"id":added["id"], "name":"Second", "planner_url":"https://chatgpt.com/c/second-edited", "worker_session":"ses_second"})
+        with self.assertRaises(ValueError): app.save_project({"name":"Third", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_third"})
+        app.save_project({"id":added["id"], "name":"Second", "planner_url":"https://chatgpt.com/c/second-edited", "worker_session":"ses_second"})
         self.assertEqual(app.settings["planner_url"], "https://chatgpt.com/c/second-edited")
         app.relay.state["pending"] = {"stage":"submitting"}
-        app.select_pair(profile["id"])
-        app.save_pair({"name":"Third", "planner_url":"https://chatgpt.com/c/third", "worker_session":"ses_third"})
+        app.select_project(profile["id"])
+        app.save_project({"name":"Third", "planner_url":"https://chatgpt.com/c/third", "worker_session":"ses_third"})
         self.assertEqual(json.loads(path.read_text())["planner_url"], "https://chatgpt.com/c/third")
 
     def test_empty_runtime_seeds_stable_default_profile(self):
         app = self.app()
-        first = app.status()["pairs"][0]
+        first = app.status()["projects"][0]
         self.assertEqual(first["name"], "Core plus plugin architecture")
-        self.assertEqual(app.status()["selected_pair_id"], first["id"])
-        self.assertEqual(App(self.tmp.name, adapters=self.adapters).pairs[0]["id"], first["id"])
+        self.assertEqual(app.status()["selected_project_id"], first["id"])
+        self.assertEqual(App(self.tmp.name, adapters=self.adapters).projects[0]["id"], first["id"])
 
     def test_invalid_saved_settings_are_not_overwritten_with_defaults(self):
         path = Path(self.tmp.name) / "settings.json"
         original = json.dumps({
             "pairs": [{"id": "kept", "name": "Kept profile", "planner_url": "not-a-url",
                        "worker_session": "ses_kept", "auto_resume": False}],
-            "selected_pair_id": "kept", "planner_url": "not-a-url", "worker_session": "ses_kept"})
+            "selected_project_id": "kept", "planner_url": "not-a-url", "worker_session": "ses_kept"})
         path.write_text(original)
         app = self.app()
         self.assertIsNotNone(app.last_error)
@@ -227,7 +228,7 @@ class DashboardTests(unittest.TestCase):
         finally:
             server.shutdown(); thread.join(); server.server_close()
 
-    def test_pair_http_payload_field_errors_and_legacy_duplicate_check(self):
+    def test_project_http_payload_field_errors_and_legacy_duplicate_check(self):
         app = self.app(); server = make_server(app, port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         try:
@@ -239,56 +240,56 @@ class DashboardTests(unittest.TestCase):
                 try: return json.loads(urlopen(request).read())
                 except Exception as error: return json.loads(error.read())
             payload = {"name":"Second", "planner_url":"https://chatgpt.com/c/second?x=1", "worker_session":" ses_second "}
-            created = post("/api/pairs/save", payload)
+            created = post("/api/projects/save", payload)
             self.assertTrue(created["ok"])
-            self.assertEqual(created["pair"]["worker_session"], "ses_second")
-            bad = post("/api/pairs/save", {"name":"Bad", "planner_url":"bad", "worker_session":""})
+            self.assertEqual(created["project"]["pairs"][0]["worker_session"], "ses_second")
+            bad = post("/api/projects/save", {"name":"Bad", "planner_url":"bad", "worker_session":""})
             self.assertEqual(set(bad["field_errors"]), {"planner_url", "worker_session"})
-            before = app.selected_pair_id
+            before = app.selected_project_id
             duplicate = post("/api/settings", {"planner_url":"https://CHATGPT.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/6ae4d33a-bee0-83ec-9308-7d48b781c915/?x=other#frag", "worker_session":"ses_legacy"})
             self.assertIn("planner_url", duplicate["field_errors"])
-            self.assertEqual(app.selected_pair_id, before)
+            self.assertEqual(app.selected_project_id, before)
         finally:
             server.shutdown(); thread.join(); server.server_close()
 
-    def test_pair_operations_only_lock_while_busy_or_running(self):
-        app = self.app(); original = app.relay; selected = app.selected_pair_id
+    def test_project_operations_only_lock_while_busy_or_running(self):
+        app = self.app(); original = app.relay; selected = app.selected_project_id
         app.operation_busy = True
-        with self.assertRaises(ValueError): app.select_pair(selected)
+        with self.assertRaises(ValueError): app.select_project(selected)
         app.operation_busy = False
         app.relay.state["unresolved"] = {"stage":"held"}
-        saved = app.save_pair({"name":"X", "planner_url":"https://chatgpt.com/c/x", "worker_session":"ses_x"})
+        saved = app.save_project({"name":"X", "planner_url":"https://chatgpt.com/c/x", "worker_session":"ses_x"})
         self.assertTrue(saved["ok"])
-        self.assertNotEqual(app.selected_pair_id, selected)
+        self.assertNotEqual(app.selected_project_id, selected)
         self.assertIsNone(app.relay.state["unresolved"])
         self.assertIsNot(app.relay, original)
         self.assertTrue(app.verify()["ok"])
 
-    def test_save_pair_rejects_unknown_and_nonselected_ids_without_mutation(self):
+    def test_save_project_rejects_unknown_and_nonselected_ids_without_mutation(self):
         app = self.app()
         original_relay = app.relay
-        original_selected = app.selected_pair_id
-        original_pairs = json.loads(json.dumps(app.pairs))
+        original_selected = app.selected_project_id
+        original_pairs = json.loads(json.dumps(app.projects))
         original_file = Path(self.tmp.name, "settings.json").read_bytes()
         payload = {"name":"Renamed", "planner_url":"https://chatgpt.com/c/changed", "worker_session":"ses_changed"}
-        for pair_id in ("missing-id", "not-selected"):
-            with self.subTest(pair_id=pair_id), self.assertRaises(ValueError):
-                app.save_pair({**payload, "id":pair_id})
+        for project_id in ("missing-id", "not-selected"):
+            with self.subTest(project_id=project_id), self.assertRaises(ValueError):
+                app.save_project({**payload, "id":project_id})
             self.assertIs(app.relay, original_relay)
-            self.assertEqual(app.selected_pair_id, original_selected)
-            self.assertEqual(app.pairs, original_pairs)
+            self.assertEqual(app.selected_project_id, original_selected)
+            self.assertEqual(app.projects, original_pairs)
             self.assertEqual(Path(self.tmp.name, "settings.json").read_bytes(), original_file)
 
-        added = app.save_pair({"name":"Second", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_second"})["pair"]
-        saved_pairs = json.loads(json.dumps(app.pairs))
+        added = app.save_project({"name":"Second", "planner_url":"https://chatgpt.com/c/second", "worker_session":"ses_second"})["project"]
+        saved_pairs = json.loads(json.dumps(app.projects))
         saved_file = Path(self.tmp.name, "settings.json").read_bytes()
         relay = app.relay
         with self.assertRaisesRegex(ValueError, "Only the selected"):
-            app.save_pair({**payload, "id":original_selected})
+            app.save_project({**payload, "id":original_selected})
         self.assertIs(app.relay, relay)
-        self.assertEqual(app.pairs, saved_pairs)
+        self.assertEqual(app.projects, saved_pairs)
         self.assertEqual(Path(self.tmp.name, "settings.json").read_bytes(), saved_file)
-        self.assertEqual(app.selected_pair_id, added["id"])
+        self.assertEqual(app.selected_project_id, added["id"])
 
     def test_start_verifies_the_current_connection_without_a_separate_ui_gate(self):
         app = self.app()
@@ -322,17 +323,17 @@ class DashboardTests(unittest.TestCase):
         app = self.app()
         result = app.save({"auto_resume": True})
         self.assertTrue(result["auto_resume"])
-        self.assertTrue(app.pairs[0]["auto_resume"])
+        self.assertTrue(app.projects[0]["auto_resume"])
         settings = json.loads(Path(self.tmp.name, "settings.json").read_text(encoding="utf8"))
-        self.assertTrue(settings["pairs"][0]["auto_resume"])
+        self.assertTrue(settings["projects"][0]["auto_resume"])
         result = app.save({"auto_resume": False})
         self.assertFalse(result["auto_resume"])
-        self.assertFalse(app.pairs[0]["auto_resume"])
+        self.assertFalse(app.projects[0]["auto_resume"])
 
     def test_auto_resume_restarts_automation_with_opt_in_and_clean_boundary(self):
         app = self.app()
-        app.pairs[0]["auto_resume"] = True
-        app._write_profiles(app.pairs, app.selected_pair_id, app.master_worker_session,
+        app.projects[0]["auto_resume"] = True
+        app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
                             app.model_allowlist, app.history_retention_days)
         restarted = App(self.tmp.name, adapters=FakeAdapters())
         try:
@@ -347,8 +348,8 @@ class DashboardTests(unittest.TestCase):
         journal = app.relay._read_pair_journal()
         journal["uncertain"] = {"direction": "planner_to_worker", "stage": "submitting", "operation_id": "op-test"}
         app.relay._pair_journal_path().write_text(json.dumps(journal))
-        app.pairs[0]["auto_resume"] = True
-        app._write_profiles(app.pairs, app.selected_pair_id, app.master_worker_session,
+        app.projects[0]["auto_resume"] = True
+        app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
                             app.model_allowlist, app.history_retention_days)
         restarted = App(self.tmp.name, adapters=FakeAdapters())
         self.assertEqual(restarted.relay.status()["status"], "stopped")
@@ -363,8 +364,8 @@ class DashboardTests(unittest.TestCase):
         journal = app.relay._read_pair_journal()
         journal["emergency_stopped"] = True
         app.relay._pair_journal_path().write_text(json.dumps(journal))
-        app.pairs[0]["auto_resume"] = True
-        app._write_profiles(app.pairs, app.selected_pair_id, app.master_worker_session,
+        app.projects[0]["auto_resume"] = True
+        app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
                             app.model_allowlist, app.history_retention_days)
         restarted = App(self.tmp.name, adapters=FakeAdapters())
         self.assertEqual(restarted.relay.status()["status"], "stopped")
@@ -425,25 +426,25 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown recovery request"):
             app.mutate("recovery_dismiss", {"id": "missing"})
 
-    def test_stop_disables_selected_pair_auto_resume_without_clearing_delivery_fence(self):
+    def test_stop_disables_selected_project_auto_resume_without_clearing_delivery_fence(self):
         app = self.app()
-        app.pairs[0]["auto_resume"] = True
+        app.projects[0]["auto_resume"] = True
         operation = app.relay._new_operation("planner_to_worker", "planner-stop", "task")
         operation.update({"destination_baseline_ids": [], "submission_attempted": True})
         app.relay._record_attempt(operation)
         result = app.mutate("stop")
         self.assertTrue(result["ok"])
-        self.assertFalse(app.pairs[0]["auto_resume"])
+        self.assertFalse(app.projects[0]["auto_resume"])
         self.assertEqual(app.relay._unsafe_operation()["operation_id"], operation["operation_id"])
 
     def test_pause_disables_selected_auto_resume(self):
         app = self.app()
-        app.pairs[0]["auto_resume"] = True
+        app.projects[0]["auto_resume"] = True
         result = app.mutate("pause")
         self.assertTrue(result["ok"])
-        self.assertFalse(app.pairs[0]["auto_resume"])
+        self.assertFalse(app.projects[0]["auto_resume"])
         settings = json.loads(Path(self.tmp.name, "settings.json").read_text(encoding="utf8"))
-        self.assertFalse(settings["pairs"][0]["auto_resume"])
+        self.assertFalse(settings["projects"][0]["auto_resume"])
 
     def test_status_exposes_live_worker_observation_and_unavailable_state(self):
         app = self.app()
@@ -466,6 +467,100 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(status["phase"], "stopped")
         self.assertIsNone(status["unresolved"])
         self.assertIsNone(status["error"])
+
+    def test_schema2_migration_becomes_projects_with_schema3(self):
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({
+            "schema": 2,
+            "pairs": [
+                {"id": "keep-a", "name": "Alpha", "planner_url": "https://chatgpt.com/c/alpha",
+                 "worker_session": "ses_alpha", "auto_resume": True},
+                {"id": "keep-b", "name": "Beta", "planner_url": "https://chatgpt.com/c/beta",
+                 "worker_session": "ses_beta"}],
+            "selected_pair_id": "keep-b",
+            "planner_url": "https://chatgpt.com/c/beta", "worker_session": "ses_beta"}))
+        app = self.app()
+        self.assertEqual(app.status()["selected_project_id"], "keep-b")
+        projects = app.status()["projects"]
+        self.assertEqual([p["id"] for p in projects], ["keep-a", "keep-b"])
+        self.assertTrue(projects[0]["auto_resume"])
+        self.assertFalse(projects[1]["auto_resume"])
+        self.assertEqual(len(projects[0]["pairs"]), 1)
+        self.assertEqual(projects[1]["pairs"][0]["planner_url"], "https://chatgpt.com/c/beta")
+        self.assertEqual(app.settings["worker_session"], "ses_beta")
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["schema"], 3)
+        self.assertEqual(saved["selected_project_id"], "keep-b")
+        self.assertEqual(saved["planner_url"], "https://chatgpt.com/c/beta")
+        self.assertEqual(App(self.tmp.name, adapters=self.adapters).status()["selected_project_id"], "keep-b")
+
+    def test_project_connection_must_be_unique_across_projects(self):
+        app = self.app()
+        app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/second",
+                          "worker_session": "ses_second"})
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save_project({"name": "Dupe", "planner_url": "https://CHATGPT.com/c/second?x=1",
+                              "worker_session": "ses_other"})
+        self.assertIn("planner_url", ctx.exception.errors)
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/other",
+                              "worker_session": "ses_other"})
+        self.assertIn("name", ctx.exception.errors)
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save_project({"name": "Other", "planner_url": "https://chatgpt.com/c/other",
+                              "worker_session": "ses_second"})
+        self.assertIn("worker_session", ctx.exception.errors)
+        with self.assertRaisesRegex(ValueError, "exactly one pair"):
+            app.save_project({"name": "Bad", "planner_url": "https://chatgpt.com/c/bad",
+                              "worker_session": "ses_bad",
+                              "pairs": [{"planner_url": "https://chatgpt.com/c/bad", "worker_session": "ses_bad"},
+                                        {"planner_url": "https://chatgpt.com/c/bad2", "worker_session": "ses_bad2"}]})
+
+    def test_connection_replace_while_stopped_rebuilds_relay(self):
+        app = self.app()
+        original = app.relay
+        result = app.save({"planner_url": "https://chatgpt.com/c/fresh", "worker_session": "ses_fresh"})
+        self.assertEqual(result["planner_url"], "https://chatgpt.com/c/fresh")
+        self.assertIsNot(app.relay, original)
+        self.assertEqual(app.settings["worker_session"], "ses_fresh")
+        self.assertEqual(app.status()["status"], "stopped")
+
+    def test_connection_replace_while_running_swaps_live(self):
+        app = self.app()
+        app.relay.interval = 0.01
+        self.assertTrue(app.mutate("start")["ok"])
+        try:
+            self.assertEqual(app.status()["status"], "running")
+            # Settle first: planting while the kickoff is still in flight
+            # would clobber its journal state mid-confirmation. Wait on the
+            # adapter side (no relay calls) until the kickoff is submitted,
+            # then give the receipt confirmation a beat to land.
+            deadline = time.time() + 5
+            while not self.adapters.sent_planner and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(self.adapters.sent_planner)
+            time.sleep(0.3)
+            self.assertEqual(app.status()["phase"], "waiting_for_planner")
+            journal = app.relay._read_pair_journal()
+            journal["uncertain"] = {"operation_id": "op-old", "direction": "planner_to_worker",
+                                    "source_id": "planner-old", "text": "old-payload-never-sent",
+                                    "stage": "submitting", "submission_attempted": True,
+                                    "destination_baseline_ids": []}
+            app.relay._write_pair_journal(journal)
+            old_journal_path = app.relay._pair_journal_path()
+            result = app.save({"planner_url": "https://chatgpt.com/c/fresh", "worker_session": "ses_fresh"})
+            self.assertIn("live", result["message"])
+            self.assertEqual(app.status()["status"], "running")
+            self.assertEqual(app.settings["planner_url"], "https://chatgpt.com/c/fresh")
+            self.assertEqual(app.relay.planner_url, "https://chatgpt.com/c/fresh")
+            counters = app.status()["counters"]
+            self.assertEqual(counters["cycle_count"], 0)
+            self.assertEqual(counters["total_cycle_count"], 0)
+            archived = json.loads(old_journal_path.read_text())["superseded_uncertain"]
+            self.assertEqual([row["operation_id"] for row in archived], ["op-old"])
+            self.assertFalse(any("old-payload-never-sent" in text for _, text in self.adapters.sent_worker))
+        finally:
+            app.mutate("stop")
 
     def test_dashboard_to_runner_integration_shows_real_fake_activity(self):
         app = self.app()

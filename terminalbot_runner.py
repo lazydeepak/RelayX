@@ -1067,16 +1067,33 @@ class RelayRunner:
                 os.close(self._lock_fd); self._lock_fd = None
                 raise RuntimeError("Another TerminalBot automation loop already owns this runtime")
             try:
-                self._starting = True
+                self._admit_fresh_run(kickoff=kickoff, heal=heal)
+            except Exception as exc:
+                self._starting = False
+                self._event("error", f"Automation did not start: {exc}", "error")
+                self._release_runtime_lock()
+                raise
+
+    def _admit_fresh_run(self, kickoff=False, heal=False):
+        """Verify both destinations, establish baselines, and launch the loop.
+
+        Caller must hold the relay lock and the runtime lock. Always begins
+        a fresh, disposable communication session: prior uncertain state is
+        archived as evidence, never re-sent. Shared by Start and live
+        connection swaps so both admit destinations identically.
+        """
+        with self.lock:
+            self._starting = True
+            try:
                 if heal:
                     # Pre-flight: heal what is safely openable (dedicated
-                    # browser, Planner tab, OpenCode app) so Start works from a
+                    # browser, Planner tab, OpenCode app) so admission works from a
                     # cold machine. Check-only for anything identity-bound.
                     preflight = getattr(self.adapters, "preflight", None)
                     if callable(preflight):
                         for action in (preflight(self.planner_url, self.worker_session) or []):
                             self._event("preflight", action)
-                # Start is always a new, disposable communication session. Observe
+                # Admission is always a new, disposable communication session. Observe
                 # both destinations before admission and never consume preexisting messages.
                 self.adapters.verify(self.planner_url, self.worker_session)
                 planner = self.adapters.planner_latest(self.planner_url)
@@ -1162,11 +1179,62 @@ class RelayRunner:
                 self._event("start", "New session started; Planner and Worker baselines established")
                 self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
                 self.thread.start()
-            except Exception as exc:
+            except Exception:
                 self._starting = False
-                self._event("error", f"Automation did not start: {exc}", "error")
+                raise
+
+    def swap_connection(self, planner_url, worker_session, kickoff=True, heal=True):
+        """Replace this relay's destinations, live if it is running.
+
+        Stopped: rebinds to the new destinations with fresh state (the
+        caller rebuilds or restarts as usual). Running: the loop thread is
+        stopped, in-flight state is archived as evidence and never re-sent,
+        and the new destinations are admitted exactly like a Start — the
+        relay stays `running` throughout, with a new run and a fresh
+        per-URL cycle total. A swap to the identical destinations is a no-op.
+        """
+        with self.lock:
+            if ((planner_url, worker_session) == (self.planner_url, self.worker_session)):
+                return {"ok": True, "status": "unchanged",
+                        "planner_url": self.planner_url, "worker_session": self.worker_session}
+            if not self.running:
+                self.planner_url, self.worker_session = planner_url, worker_session
+                self.state = _empty_state(self.planner_url, self.worker_session)
+                recovery = self._read_pair_journal().get("prompt_recovery") or {}
+                self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
+                self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
+                self.state["prompt_recovery_source_id"] = recovery.get("source_id")
+                self._restore_total_cycle_count()
+                return {"ok": True, "status": "swapped-idle",
+                        "planner_url": self.planner_url, "worker_session": self.worker_session}
+            # The loop only exits on stop_event plus manual_stop_requested (a
+            # bare set merely wakes it); _admit_fresh_run resets the flag.
+            self.manual_stop_requested = True
+            self.stop_event.set()
+            thread = self.thread
+        thread.join(10)
+        with self.lock:
+            if thread.is_alive():
+                self.manual_stop_requested = False
+                self.stop_event.clear()
+                self._event("error", "Connection swap refused: the relay loop did not stop; still on the old destinations", "error")
+                return {"ok": False, "status": "stopping",
+                        "warning": "Relay loop did not stop; still on the old destinations"}
+            # Operator-authoritative like Start: archive anything in flight,
+            # then admit the new destinations from a clean boundary.
+            self._supersede_stale_start_blockers()
+            self.planner_url, self.worker_session = planner_url, worker_session
+            try:
+                self._admit_fresh_run(kickoff=kickoff, heal=heal)
+            except Exception as exc:
+                self.running = False
+                self.state["run_ended_at"] = time.time()
+                self._event("error", f"Connection swap failed after rebinding ({exc}); relay is stopped, Start to recover", "error")
                 self._release_runtime_lock()
                 raise
+            self._event("swap", f"Destinations replaced live; re-baselined on the new Planner conversation and Worker session")
+            return {"ok": True, "status": "running",
+                    "planner_url": self.planner_url, "worker_session": self.worker_session}
 
     def _release_runtime_lock(self):
         if self._lock_fd is not None:

@@ -50,6 +50,57 @@ def normalize_planner_url(value):
     return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip("/").lower(), "", "", ""))
 
 
+DEFAULT_PROJECT_NAME = "Core plus plugin architecture"
+
+
+def _project_pair_entry(entry):
+    """Validate one project pair entry; each project holds exactly one pair for now."""
+    if not isinstance(entry, dict):
+        raise ValueError("Each project holds exactly one pair for now")
+    settings = validate_settings(entry)
+    pair_id = str(entry.get("id") or secrets.token_urlsafe(18))
+    return {"id": pair_id, "planner_url": settings["planner_url"],
+            "worker_session": settings["worker_session"]}
+
+
+def _coerce_project(entry):
+    if not isinstance(entry, dict):
+        raise ValueError("Project entries must be objects")
+    # Tolerate a missing name on load (older/hand-edited files); saving
+    # still requires one.
+    name = str(entry.get("name") or "").strip() or "Untitled project"
+    pairs = entry.get("pairs")
+    if not isinstance(pairs, list) or len(pairs) != 1:
+        raise ValueError("Each project holds exactly one pair for now")
+    return {"id": str(entry.get("id") or secrets.token_urlsafe(18)), "name": name,
+            "auto_resume": bool(entry.get("auto_resume")),
+            "pairs": [_project_pair_entry(pairs[0])]}
+
+
+def _migrate_pairs_to_projects(saved):
+    """Convert a schema-2 (or legacy flat) settings payload to schema-3 projects.
+
+    Old pair IDs are preserved as project IDs so the selected reference
+    survives migration; each pair becomes its project's single pair entry.
+    Raises ValueError when nothing valid can be recovered.
+    """
+    raw_pairs = list(saved.get("pairs") or [])
+    if not raw_pairs:
+        raw_pairs = [{**validate_settings(saved), "name": DEFAULT_PROJECT_NAME}]
+    projects = []
+    for pair in raw_pairs:
+        if not isinstance(pair, dict):
+            raise ValueError("Pair entries must be objects")
+        entry = _coerce_project({"id": pair.get("id"), "name": pair.get("name"),
+                                 "auto_resume": pair.get("auto_resume"),
+                                 "pairs": [pair]})
+        projects.append(entry)
+    selected = saved.get("selected_pair_id")
+    if not any(project["id"] == selected for project in projects):
+        selected = projects[0]["id"]
+    return projects, selected
+
+
 def _patch_extractor_source(text):
     text = text.replace("conversation_url: page.url(),", "conversation_url: page.url(),\n        conversation_id: convId,\n        latest_message_is_assistant: snap?.latest_message_is_assistant === true,")
     prompt_anchor = "        extracted_text: snap.text,"
@@ -162,41 +213,43 @@ class App:
         self._proc_runner = runner or subprocess.run
         self.adapter_dir = _prepare_runtime(self.runtime) if adapters is None else self.runtime / "adapters"
         self.adapters = adapters or LiveAdapters(self.adapter_dir, runner=self._proc_runner)
-        self.pairs = []
-        self.selected_pair_id = None
+        self.projects = []
+        self.selected_project_id = None
         self.model_allowlist = []
         self.history_retention_days = None
         settings_existed = self.settings_path.exists()
         try:
             saved = json.loads(self.settings_path.read_text(encoding="utf8"))
             if isinstance(saved, dict):
-                legacy = validate_settings(saved)
-                self.pairs = list(saved.get("pairs") or [])
                 if saved.get("master_worker_session"):
                     self.master_worker_session = str(saved.get("master_worker_session")).strip()
                 self.model_allowlist = [str(item).strip() for item in (saved.get("model_allowlist") or []) if str(item).strip()]
                 retention = saved.get("history_retention_days")
                 self.history_retention_days = int(retention) if retention not in (None, "") else None
-                selected = saved.get("selected_pair_id")
-                if not self.pairs:
-                    self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **legacy, "auto_resume": False}]
-                    selected = self.pairs[0]["id"]
-                    self._write_profiles(self.pairs, selected, self.master_worker_session, self.model_allowlist, self.history_retention_days)
-                for pair in self.pairs:
-                    pair.setdefault("auto_resume", False)
-                self.selected_pair_id = selected if any(p.get("id") == selected for p in self.pairs) else self.pairs[0]["id"]
-                selected_pair = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
-                self.settings = validate_settings(selected_pair)
+                if isinstance(saved.get("projects"), list) and saved.get("projects"):
+                    projects = [_coerce_project(entry) for entry in saved["projects"]]
+                    selected = saved.get("selected_project_id")
+                    self.selected_project_id = (selected if any(p["id"] == selected for p in projects)
+                                                else projects[0]["id"])
+                    self.projects = projects
+                else:
+                    self.projects, self.selected_project_id = _migrate_pairs_to_projects(saved)
+                    self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                         self.model_allowlist, self.history_retention_days)
+                self.settings = validate_settings(self._selected_pair())
         except FileNotFoundError: pass
         except (ValueError, TypeError, OSError): self.last_error = "Saved settings are invalid; review both connection fields"
         if not hasattr(self, "settings"):
             self.settings = dict(DEFAULTS)
-            self.pairs = [{"id": secrets.token_urlsafe(18), "name": "Core plus plugin architecture", **self.settings, "auto_resume": False}]
-            self.selected_pair_id = self.pairs[0]["id"]
+            self.projects = [{"id": secrets.token_urlsafe(18), "name": DEFAULT_PROJECT_NAME,
+                              "auto_resume": False,
+                              "pairs": [{"id": secrets.token_urlsafe(18), **self.settings}]}]
+            self.selected_project_id = self.projects[0]["id"]
             # A load failure must never clobber the operator's saved profiles:
             # run from defaults in memory and leave the existing file as evidence.
             if not settings_existed:
-                self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
+                self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                     self.model_allowlist, self.history_retention_days)
         self.relay = self._make_relay()
         self._maybe_auto_resume()
 
@@ -207,8 +260,8 @@ class App:
         Any doubt leaves the relay paused and records a warning; nothing is
         re-sent or retried. Stop/Pause remain the operator's escape hatch and
         continue to reset the opt-in, per the documented policy."""
-        pair = next((p for p in self.pairs if p.get("id") == self.selected_pair_id), None)
-        if not pair or not pair.get("auto_resume"):
+        project = next((p for p in self.projects if p.get("id") == self.selected_project_id), None)
+        if not project or not project.get("auto_resume"):
             return
         relay = self.relay
         try:
@@ -231,16 +284,26 @@ class App:
             return
         relay._event("auto_resume", "Auto-resume: automation restarted on dashboard startup (boundary verified clean)")
 
-    def _write_profiles(self, pairs, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None):
-        selected = next(p for p in pairs if p["id"] == selected_id)
+    def _selected_project(self):
+        return next(p for p in self.projects if p.get("id") == self.selected_project_id)
+
+    def _selected_pair(self):
+        pairs = self._selected_project().get("pairs") or []
+        if len(pairs) != 1 or not isinstance(pairs[0], dict):
+            raise ValueError("Each project holds exactly one pair for now")
+        return pairs[0]
+
+    def _write_projects(self, projects, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None):
+        selected = next(p for p in projects if p["id"] == selected_id)
+        pair = (selected.get("pairs") or [{}])[0]
         if master_worker_session is None:
             master_worker_session = getattr(self, "master_worker_session", None)
         if model_allowlist is None:
             model_allowlist = getattr(self, "model_allowlist", [])
         if history_retention_days is None:
             history_retention_days = getattr(self, "history_retention_days", None)
-        payload = {"schema": 2, "pairs": pairs, "selected_pair_id": selected_id,
-                   "planner_url": selected["planner_url"], "worker_session": selected["worker_session"],
+        payload = {"schema": 3, "projects": projects, "selected_project_id": selected_id,
+                   "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
                    "model_allowlist": model_allowlist,
                    "history_retention_days": history_retention_days}
@@ -344,7 +407,7 @@ class App:
                      "No pending delivery" if phase != "planner_timeout" else "Planner response timed out")),
                 # Errors and holds belong only to this process/session.
                 "error": self.last_error,
-                "timeline": relay["activity"], "pairs": self.pairs, "selected_pair_id": self.selected_pair_id,
+                "timeline": relay["activity"], "projects": self.projects, "selected_project_id": self.selected_project_id,
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
                 "history_retention_days": self.history_retention_days,
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
@@ -358,8 +421,6 @@ class App:
         global_only = (("model_allowlist" in data or "history_retention_days" in data or "auto_resume" in data)
                        and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
-            if not (master_only or global_only):
-                self._ensure_unlocked()
             if "master_worker_session" in data:
                 self.master_worker_session = str(data.get("master_worker_session") or "").strip()
             if "model_allowlist" in data:
@@ -375,84 +436,115 @@ class App:
                 else:
                     self.history_retention_days = int(value)
             if "auto_resume" in data:
-                current = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
-                current["auto_resume"] = bool(data.get("auto_resume"))
+                self._selected_project()["auto_resume"] = bool(data.get("auto_resume"))
             if master_only:
-                self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session,
+                self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days)
                 if self.relay is not None:
                     self.relay.master_worker_session = self.master_worker_session
                 self.last_error = None
                 return {"master_worker_session": self.master_worker_session}
             if global_only:
-                self._write_profiles(self.pairs, self.selected_pair_id, self.master_worker_session,
+                self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days)
                 self.last_error = None
                 message = ("Auto-resume for the next restart is now " +
                            ("ON" if bool(data.get("auto_resume")) else "OFF")) if "auto_resume" in data else "Settings saved"
                 return {"model_allowlist": self.model_allowlist,
                         "history_retention_days": self.history_retention_days,
-                        "auto_resume": next((p for p in self.pairs if p["id"] == self.selected_pair_id), {}).get("auto_resume", False),
+                        "auto_resume": self._selected_project().get("auto_resume", False),
                         "message": message}
+            # Connection replace: allowed stopped (plain update + rebuild) or
+            # running (live swap that re-baselines without stopping).
             settings = validate_settings(data)
-            current = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
-            candidate = {**current, **settings}
-            self._check_duplicate(candidate, current)
-            pairs = [candidate if p is current else p for p in self.pairs]
-            self._write_profiles(pairs, self.selected_pair_id, self.master_worker_session,
+            project = self._selected_project()
+            pair = self._selected_pair()
+            self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"))
+            pair.update(settings)
+            self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                  self.model_allowlist, self.history_retention_days)
-            self.pairs = pairs; self.settings = settings; self.relay = self._make_relay()
+            self.settings = settings
+            if self.relay.status()["status"] == "running":
+                swapped = self.relay.swap_connection(settings["planner_url"], settings["worker_session"])
+                if not swapped.get("ok"):
+                    raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
+                self.last_error = None
+                return {**dict(settings), "message": "Connection replaced live; relay re-baselined without stopping"}
+            self.relay = self._make_relay()
             self.last_error = None
             return dict(settings)
 
     def _ensure_unlocked(self, check_busy=True):
         state = self.relay.status()
         if (check_busy and self.operation_busy) or state["status"] != "stopped":
-            raise ValueError("Stop automation before changing pair profiles")
+            raise ValueError("Stop automation before switching or editing projects")
 
-    def save_pair(self, data):
+    def save_project(self, data):
         with self.lock:
-            return self._save_pair(data)
+            return self._save_project(data)
 
-    def _check_duplicate(self, profile, exclude=None):
+    def _check_connection_duplicate(self, settings, exclude_pair_id=None, exclude_project_id=None, name=None):
         errors = {}
-        for p in self.pairs:
-            if p is exclude: continue
-            if p["name"].strip().casefold() == profile["name"].strip().casefold(): errors["name"] = "Name is already used"
-            if normalize_planner_url(p["planner_url"]) == normalize_planner_url(profile["planner_url"]): errors["planner_url"] = "Planner URL is already used"
-            if p["worker_session"].strip() == profile["worker_session"].strip(): errors["worker_session"] = "Worker session ID is already used"
+        for project in self.projects:
+            if name is not None and project["id"] != exclude_project_id:
+                if project["name"].strip().casefold() == name.strip().casefold():
+                    errors["name"] = "Name is already used"
+            for pair in project.get("pairs") or []:
+                if pair.get("id") == exclude_pair_id:
+                    continue
+                if normalize_planner_url(pair["planner_url"]) == normalize_planner_url(settings["planner_url"]):
+                    errors["planner_url"] = "Planner URL is already used"
+                if pair["worker_session"].strip() == settings["worker_session"].strip():
+                    errors["worker_session"] = "Worker session ID is already used"
         if errors: raise PairValidationError(errors)
 
-    def _save_pair(self, data):
+    def _save_project(self, data):
         self._ensure_unlocked()
+        data = data or {}
+        if isinstance(data.get("pairs"), list) and len(data["pairs"]) != 1:
+            raise ValueError("Each project holds exactly one pair for now")
         name = str(data.get("name", "")).strip()
         settings = validate_settings(data)
-        pair_id = data.get("id")
-        existing = next((p for p in self.pairs if p["id"] == pair_id), None) if pair_id else None
-        if pair_id and not existing: raise ValueError("Unknown pair profile")
-        if existing and existing["id"] != self.selected_pair_id:
-            raise ValueError("Only the selected pair profile can be updated")
-        auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
-        profile = {"id": existing["id"] if existing else secrets.token_urlsafe(18), "name": name, **settings,
-                   "auto_resume": auto_resume}
+        project_id = data.get("id")
+        existing = next((p for p in self.projects if p["id"] == project_id), None) if project_id else None
+        if project_id and not existing: raise ValueError("Unknown project")
+        if existing and existing["id"] != self.selected_project_id:
+            raise ValueError("Only the selected project can be updated")
         if not name: raise PairValidationError({"name": "Name is required"})
-        self._check_duplicate(profile, existing)
-        pairs = [profile if p is existing else p for p in self.pairs]
-        if not existing: pairs.append(profile)
-        selected = profile["id"] if not existing or profile["id"] == self.selected_pair_id else self.selected_pair_id
-        self._write_profiles(pairs, selected, self.master_worker_session, self.model_allowlist, self.history_retention_days)
-        self.pairs, self.selected_pair_id = pairs, selected
-        self.settings = validate_settings(next(p for p in pairs if p["id"] == selected))
+        auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
+        existing_pair_id = (existing.get("pairs") or [{}])[0].get("id") if existing else None
+        self._check_connection_duplicate(settings, exclude_pair_id=existing_pair_id,
+                                         exclude_project_id=existing["id"] if existing else None, name=name)
+        pair = {"id": existing_pair_id or secrets.token_urlsafe(18), **settings}
+        if existing:
+            existing["name"] = name
+            existing["auto_resume"] = auto_resume
+            existing["pairs"] = [pair]
+            project = existing
+        else:
+            project = {"id": secrets.token_urlsafe(18), "name": name,
+                       "auto_resume": auto_resume, "pairs": [pair]}
+            self.projects.append(project)
+        selected = (project["id"] if not existing or project["id"] == self.selected_project_id
+                    else self.selected_project_id)
+        self._write_projects(self.projects, selected, self.master_worker_session,
+                             self.model_allowlist, self.history_retention_days)
+        self.selected_project_id = selected
+        self.settings = validate_settings(self._selected_pair())
         self.relay = self._make_relay()
-        return {"ok": True, "pair": profile}
+        return {"ok": True, "project": project}
 
-    def select_pair(self, pair_id):
+    def select_project(self, project_id):
         with self.lock:
             self._ensure_unlocked()
-            profile = next((p for p in self.pairs if p["id"] == pair_id), None)
-            if not profile: raise ValueError("Unknown pair profile")
-            self._write_profiles(self.pairs, pair_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
-            self.selected_pair_id = pair_id; self.settings = validate_settings(profile); self.relay = self._make_relay()
+            project = next((p for p in self.projects if p["id"] == project_id), None)
+            if not project: raise ValueError("Unknown project")
+            if len(project.get("pairs") or []) != 1:
+                raise ValueError("Each project holds exactly one pair for now")
+            self._write_projects(self.projects, project_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
+            self.selected_project_id = project_id
+            self.settings = validate_settings(project["pairs"][0])
+            self.relay = self._make_relay()
             return {"ok": True, "settings": self.settings}
 
 
@@ -527,12 +619,12 @@ class App:
             with self.lock: self.operation_busy = False
 
     def _disable_selected_auto_resume(self):
-        selected = next(p for p in self.pairs if p["id"] == self.selected_pair_id)
+        selected = next(p for p in self.projects if p["id"] == self.selected_project_id)
         if selected.get("auto_resume"):
-            pairs = [{**p, "auto_resume": False} if p["id"] == self.selected_pair_id else p
-                     for p in self.pairs]
-            self._write_profiles(pairs, self.selected_pair_id)
-            self.pairs = pairs
+            projects = [{**p, "auto_resume": False} if p["id"] == self.selected_project_id else p
+                        for p in self.projects]
+            self._write_projects(projects, self.selected_project_id)
+            self.projects = projects
 
 class PairValidationError(ValueError):
     def __init__(self, errors): self.errors = errors; super().__init__("Pair validation failed")
@@ -579,8 +671,8 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size) or b"{}")
             path = urlparse(self.path).path
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
-            elif path == "/api/pairs/save": result = self.app().save_pair(data)
-            elif path == "/api/pairs/select": result = self.app().select_pair(data.get("id"))
+            elif path == "/api/projects/save": result = self.app().save_project(data)
+            elif path == "/api/projects/select": result = self.app().select_project(data.get("id"))
             elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)

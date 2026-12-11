@@ -693,20 +693,20 @@ body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite
 .subpanel .sub { color: var(--muted); font-size: var(--text-base); margin-top: var(--space-1); overflow-wrap: anywhere; }
 
 .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 10px 0; }
-.form label, .pair-grid label { color: var(--muted); font-size: var(--text-sm); font-weight: 600; letter-spacing: .02em; min-width: 0; }
-.form input, .pair-grid input, .pair-grid select, .form textarea {
+.form label, .project-grid label { color: var(--muted); font-size: var(--text-sm); font-weight: 600; letter-spacing: .02em; min-width: 0; }
+.form input, .project-grid input, .project-grid select, .form textarea {
   display: block; width: 100%; margin-top: 5px; height: 36px;
   padding: var(--space-2) 10px; background: var(--panel-solid); border: var(--border-width) solid var(--hairline-strong);
   border-radius: 8px; color: var(--text); font: var(--text-md) var(--font-mono);
 }
-.form input:focus-visible, .pair-grid input:focus-visible, .pair-grid select:focus-visible, .form textarea:focus-visible { outline: 2px solid var(--focus); }
-.form input[aria-invalid="true"], .pair-grid input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
+.form input:focus-visible, .project-grid input:focus-visible, .project-grid select:focus-visible, .form textarea:focus-visible { outline: 2px solid var(--focus); }
+.form input[aria-invalid="true"], .project-grid input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
 .form textarea { height: auto; resize: vertical; }
 .textarea-resizable { resize: vertical; }
 .span-full { grid-column: 1 / -1; }
-.pair-grid-spaced { margin-top: 10px; }
-.pair-list { display: grid; gap: var(--space-2); margin-top: 10px; }
-.pair-list-item {
+.project-grid-spaced { margin-top: 10px; }
+.project-list { display: grid; gap: var(--space-2); margin-top: 10px; }
+.project-list-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-2) var(--space-3);
@@ -717,18 +717,18 @@ body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite
   border-radius: var(--radius-control);
   background: var(--panel-solid);
 }
-.pair-list-item.selected { border-left-color: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
-.pair-list-head { display: flex; align-items: center; gap: var(--space-2); grid-column: 1; }
-.pair-list-name { font-weight: 650; color: var(--text); font-size: var(--text-md); }
-.pair-list-meta { grid-column: 1; color: var(--muted); font-size: var(--text-xs); font-family: var(--font-mono); overflow-wrap: anywhere; }
-.pair-list-select { grid-column: 2; grid-row: 1 / span 2; align-self: center; flex: none; min-width: 76px; }
-.pair-list-meta { word-break: break-all; }
+.project-list-item.selected { border-left-color: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+.project-list-head { display: flex; align-items: center; gap: var(--space-2); grid-column: 1; }
+.project-list-name { font-weight: 650; color: var(--text); font-size: var(--text-md); }
+.project-list-meta { grid-column: 1; color: var(--muted); font-size: var(--text-xs); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.project-list-select { grid-column: 2; grid-row: 1 / span 2; align-self: center; flex: none; min-width: 76px; }
+.project-list-meta { word-break: break-all; }
 .form-status { color: var(--muted); font-size: var(--text-sm); margin-top: 6px; }
-.pair-errors, .pair-error { color: var(--bad); font-size: var(--text-xs); min-height: 13px; display: block; margin-top: 3px; }
+.project-errors { color: var(--bad); font-size: var(--text-xs); min-height: 13px; display: block; margin-top: 3px; }
 
-.pair-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px var(--space-3); margin-top: 6px; }
-.pair-actions { display: flex; gap: var(--space-2); align-items: center; margin-top: 10px; flex-wrap: wrap; }
-.pair-note { color: var(--muted); font-size: var(--text-sm); }
+.project-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px var(--space-3); margin-top: 6px; }
+.project-actions { display: flex; gap: var(--space-2); align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.project-note { color: var(--muted); font-size: var(--text-sm); }
 .toggle-field { display: flex; flex-direction: column; justify-content: end; gap: 6px; }
 .toggle {
   display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer;
@@ -740,13 +740,13 @@ body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite
 .toggle[aria-checked="true"] .toggle-knob { background: var(--ok); }
 .toggle-hint { color: var(--faint); font-size: var(--text-xs); line-height: 1.4; }
 
-.pair-id-value {
+.project-id-value {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
   height: 36px; margin-top: 5px; padding: 0 10px; border: var(--border-width) solid var(--hairline);
   border-radius: 8px; background: var(--panel-solid); color: var(--muted);
   font: var(--text-base) var(--font-mono); min-width: 0;
 }
-.pair-id-placeholder { overflow-x: auto; white-space: nowrap; scrollbar-width: thin; }
+.project-id-placeholder { overflow-x: auto; white-space: nowrap; scrollbar-width: thin; }
 .readonly-tag { font-size: var(--text-2xs); letter-spacing: .1em; border: var(--border-width) solid var(--hairline-strong); border-radius: 3px; padding: 2px var(--space-1); flex: none; }
 
 .runtime-heading { color: var(--warn); border-top: var(--border-width) solid var(--hairline); padding-top: 10px; margin-top: var(--space-3); font-size: var(--text-xs); letter-spacing: .14em; text-transform: uppercase; font-weight: 700; }
@@ -825,7 +825,7 @@ footer {
   .timeline li { grid-template-columns: 1fr; gap: 3px; padding: 10px 2px; }
   .timeline-cell-label { position: static; width: auto; height: auto; clip: auto; overflow: visible; white-space: normal; color: var(--faint); font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: .1em; }
   .timeline-outcome { text-align: left; }
-  .form, .pair-grid { grid-template-columns: minmax(0, 1fr); }
+  .form, .project-grid { grid-template-columns: minmax(0, 1fr); }
   .activity-tabs { padding-inline: 4px; }
   .activity-tab { flex: 1 1 0; padding-inline: 8px; }
 }

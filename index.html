@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Loopback-only dashboard for the single-pair TerminalBot Planner ↔ Worker relay.">
+<meta name="description" content="Loopback-only dashboard for the TerminalBot Planner ↔ Worker relay.">
 <meta name="theme-color" content="#070a12" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#e8f0fc" media="(prefers-color-scheme: light)">
 <title>TerminalBot — Planner ↔ Worker relay</title>
@@ -104,8 +104,8 @@
         <button id="journal_tab" class="activity-tab" type="button" role="tab" aria-label="Recent activity" aria-controls="journal_section" aria-selected="true" tabindex="0">
           <span class="panel-label">Journal</span><span id="timeline-title">Recent activity</span>
         </button>
-        <button id="pairs_tab" class="activity-tab" type="button" role="tab" aria-label="Pair list" aria-controls="pairs_section" aria-selected="false" tabindex="-1">
-          <span class="panel-label">Pairs</span><span>Pair list</span>
+        <button id="projects_tab" class="activity-tab" type="button" role="tab" aria-label="Project list" aria-controls="projects_section" aria-selected="false" tabindex="-1">
+          <span class="panel-label">Projects</span><span>Project list</span>
         </button>
         <button id="configuration_tab" class="activity-tab" type="button" role="tab" aria-label="Configuration" aria-controls="configuration_section" aria-selected="false" tabindex="-1">
           <span class="panel-label">Control</span><span>Configuration</span>
@@ -125,31 +125,32 @@
           <ol id="timeline"><li><span class="timestamp">—</span><b>Ready</b><span class="timeline-cell">Verify connections, then explicitly start automation.</span></li></ol>
         </div>
       </section>
-      <section class="tab-panel configuration-panel" id="pairs_section" role="tabpanel" aria-labelledby="pairs_tab" hidden>
-        <div class="tab-panel-heading"><span><span class="panel-label">Pairs</span><br><span class="summary-title">Pair list</span></span><span class="summary-state editable" id="pairs_state">Editable while stopped</span></div>
-        <div class="config-notice" id="pairs_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Pairs are saved locally and used by automation.</div>
+      <section class="tab-panel configuration-panel" id="projects_section" role="tabpanel" aria-labelledby="projects_tab" hidden>
+        <div class="tab-panel-heading"><span><span class="panel-label">Projects</span><br><span class="summary-title">Project list</span></span><span class="summary-state editable" id="projects_state">Editable while stopped</span></div>
+        <div class="config-notice" id="projects_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Projects are saved locally and used by automation.</div>
         <div class="config-grid">
-        <section class="subpanel span2" aria-labelledby="pair-title">
-          <div class="subpanel-title" id="pair-title">Connections · one active pair</div>
-          <div class="sub">The selected pair is used by Verify and Start. Saved locally; nothing leaves this machine.</div>
-          <div class="pair-list" id="pair_list" role="list" aria-label="Saved pairs"></div>
-          <div class="pair-grid pair-grid-spaced">
-            <label>Select pair<select id="profile_select" aria-label="Select pair"></select></label>
-            <label>Pair name<input id="profile_name" autocomplete="off" spellcheck="false"><span class="pair-errors" id="name_error" aria-live="polite"></span></label>
+        <section class="subpanel span2" aria-labelledby="project-title">
+          <div class="subpanel-title" id="project-title">Connections · one connection per project</div>
+          <div class="sub">The selected project is used by Verify and Start. Saved locally; nothing leaves this machine.</div>
+          <div class="pair-list" id="project_list" role="list" aria-label="Saved pairs"></div>
+          <div class="project-grid project-grid-spaced">
+            <label>Select pair<select id="project_select" aria-label="Select project"></select></label>
+            <label>Pair name<input id="project_name" autocomplete="off" spellcheck="false"><span class="project-errors" id="name_error" aria-live="polite"></span></label>
             <div class="toggle-field"><span class="toggle-label" id="auto_resume_label">Auto-resume after restart</span>
               <button class="toggle" id="auto_resume_toggle" type="button" role="switch" aria-checked="false" aria-labelledby="auto_resume_label" aria-describedby="auto_resume_hint"><span class="toggle-knob" aria-hidden="true"></span><span class="toggle-state" aria-hidden="true">Off</span></button>
-              <span class="toggle-hint" id="auto_resume_hint">Applies to the selected pair only · resumes it on the next restart (clean journal) · Stop/Pause resets it</span>
+              <span class="toggle-hint" id="auto_resume_hint">Applies to the selected project only · resumes it on the next restart (clean journal) · Stop/Pause resets it</span>
             </div>
-            <label>Pair ID<div class="pair-id-value" role="textbox" aria-readonly="true" aria-label="Pair ID"><span class="pair-id-placeholder" id="profile_id">Waiting for status…</span><span class="readonly-tag" aria-hidden="true">Read-only</span></div></label>
-            <label>Planner URL<input id="profile_planner" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"><span class="pair-errors" id="planner_error" aria-live="polite"></span></label>
-            <label>Worker session ID<input id="profile_worker" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="pair-errors" id="worker_error" aria-live="polite"></span></label>
+            <label>Project ID<div class="project-id-value" role="textbox" aria-readonly="true" aria-label="Project ID"><span class="project-id-placeholder" id="project_id">Waiting for status…</span><span class="readonly-tag" aria-hidden="true">Read-only</span></div></label>
+            <label>Planner URL<input id="project_planner" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"><span class="project-errors" id="planner_error" aria-live="polite"></span></label>
+            <label>Worker session ID<input id="project_worker" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="project-errors" id="worker_error" aria-live="polite"></span></label>
           </div>
-          <div class="pair-actions"><button class="btn ghost small-btn" id="add_pair" type="button">New pair</button><button class="btn ghost small-btn" id="save_pair" type="button">Save pair</button><button class="btn ghost small-btn" id="cancel_pair" type="button" hidden>Cancel draft</button><button class="btn ghost small-btn" id="discard_pair" type="button" hidden>Discard edits</button><span class="pair-note" id="pair_note">Saved locally.</span></div>
+          <div class="project-actions"><button class="btn ghost small-btn" id="add_project" type="button">New project</button><button class="btn ghost small-btn" id="save_project" type="button">Save project</button><button class="btn ghost small-btn" id="cancel_project" type="button" hidden>Cancel draft</button><button class="btn ghost small-btn" id="discard_project" type="button" hidden>Discard edits</button><span class="project-note" id="project_note">Saved locally.</span></div>
 
           <div class="runtime-heading">Current runtime connection</div>
+          <div class="sub">Replacing the connection re-baselines the relay on the new destinations — live, without stopping. The new conversation starts at Cycle 0 · Total 0; in-flight state is archived as evidence and never re-sent.</div>
           <div class="form"><label>Planner URL<input id="planner_url" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"></label><label>Worker session ID<input id="worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div>
           <div class="form-actions"><button class="btn small-btn" id="save" type="button">Save connections</button><button class="btn small-btn" id="verify" type="button">Verify connections</button></div>
-          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay.</div>
+          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Save replaces the connection, live if running.</div>
         </section>
         </div>
       </section>
@@ -181,7 +182,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this pair. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected pair. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Replacing it — stopped or live — re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -196,14 +197,14 @@ let dirty = false;
 let refreshing = false;
 let observedRunStartedAt = null;
 let observedRunKey = null;
-let previewProfiles = [];
-let selectedProfileId = null;
-let pairDraft = false;
+let previewProjects = [];
+let selectedProjectId = null;
+let projectDraft = false;
 let previewSeeded = false;
 let currentLockReason = '';
-let pairBusy = false;
+let requestBusy = false;
 let autoResumeBusy = false;
-let pairEditing = false;
+let projectEditing = false;
 let focusAfterPost = null;
 let activityTabInitialized = false;
 let activityTab = 'journal';
@@ -279,7 +280,7 @@ function updateText(id, value) {
   if (element && element.textContent !== value) element.textContent = value;
 }
 function selectActivityTab(tab, userSelected = false) {
-  const tabs = [['recovery', 'recovery_tab', 'recovery_section'], ['journal', 'journal_tab', 'journal_section'], ['pairs', 'pairs_tab', 'pairs_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
+  const tabs = [['recovery', 'recovery_tab', 'recovery_section'], ['journal', 'journal_tab', 'journal_section'], ['pairs', 'projects_tab', 'projects_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
   const selected = tabs.some(([name]) => name === tab) ? tab : 'journal';
   for (const [name, tabId, panelId] of tabs) {
     const isSelected = name === selected;
@@ -296,7 +297,7 @@ function selectActivityTab(tab, userSelected = false) {
 function storedActivityTab() {
   try {
     const value = window.localStorage.getItem(activityTabStorageKey);
-    return ['recovery', 'journal', 'pairs', 'configuration', 'help'].includes(value) ? value : null;
+    return ['recovery', 'journal', 'projects', 'configuration', 'help'].includes(value) ? value : null;
   } catch (error) { return null; }
 }
 
@@ -384,12 +385,15 @@ function render(data) {
   document.body.classList.toggle('relay-starting', starting);
   const turn = data.turn || {};
   const pending = data.pending;
-  currentLockReason = active ? 'Stop automation before changing profiles.' : '';
+  currentLockReason = active ? 'Stop automation before changing projects.' : '';
   if (data.settings) {
-    previewProfiles = (data.pairs || []).map((p) => ({id:p.id,name:p.name,planner:p.planner_url,worker:p.worker_session,auto_resume:!!p.auto_resume}));
-    selectedProfileId = data.selected_pair_id || null;
+    // Each project holds exactly one pair for now; the list shows that connection.
+    previewProjects = (data.projects || []).map((p) => ({id:p.id,name:p.name,
+      planner:((p.pairs || [])[0] || {}).planner_url, worker:((p.pairs || [])[0] || {}).worker_session,
+      auto_resume:!!p.auto_resume}));
+    selectedProjectId = data.selected_project_id || null;
     previewSeeded = true;
-    renderProfiles();
+    renderProjects();
   }
   const phase = inferPhase(data);
   const held = data.unresolved && typeof data.unresolved === 'object' ? data.unresolved : null;
@@ -559,20 +563,26 @@ function render(data) {
   // Historical unresolved evidence is an audit signal, not a configuration lock.
   // Only an actively running relay locks configuration controls.
   const locked = active;
-  $('start').disabled = active || starting || pairBusy;
-  $('refresh_planner_tab').disabled = pairBusy;
-  $('open_planner_tab').disabled = pairBusy;
-  $('recovery_verify').disabled = pairBusy;
-  $('stop').disabled = !active || pairBusy;
-  $('emergency_stop').disabled = pairBusy;
-  $('resume').disabled = active || pairBusy || data.phase !== 'paused';
-  $('save').disabled = locked || pairBusy;
-  $('verify').disabled = locked || pairDraft || pairBusy;
-  for (const id of ['planner_url','worker_session','history_retention_days','model_allowlist','master_worker_session']) {
-    $(id).disabled = locked || pairBusy;
+  $('start').disabled = active || starting || requestBusy;
+  $('refresh_planner_tab').disabled = requestBusy;
+  $('open_planner_tab').disabled = requestBusy;
+  $('recovery_verify').disabled = requestBusy;
+  $('stop').disabled = !active || requestBusy;
+  $('emergency_stop').disabled = requestBusy;
+  $('resume').disabled = active || requestBusy || data.phase !== 'paused';
+  // Replacing the connection is allowed live: it re-baselines without
+  // stopping. Verify still needs a stopped relay. Everything else stays locked.
+  $('save').disabled = requestBusy;
+  $('save').title = active ? 'Replace connection live; the relay re-baselines without stopping' : 'Save connection';
+  $('verify').disabled = locked || projectDraft || requestBusy;
+  for (const id of ['planner_url','worker_session']) {
+    $(id).disabled = requestBusy;
+  }
+  for (const id of ['history_retention_days','model_allowlist','master_worker_session']) {
+    $(id).disabled = locked || requestBusy;
   }
   for (const id of ['save_compliance','save_master']) {
-    $(id).disabled = locked || pairBusy;
+    $(id).disabled = locked || requestBusy;
   }
   if (!dirty && data.settings) {
     $('planner_url').value = data.settings.planner_url || '';
@@ -599,12 +609,12 @@ function render(data) {
   $('operator_mode').closest('.operator-readout').className = `operator-readout ${operatorMode.toLowerCase()}${held ? ' has-unresolved' : ''}`;
   updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
   $('configuration_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
-  if ($('pairs_state')) {
-    updateText('pairs_state', active ? 'Locked while running' : 'Editable while stopped');
-    $('pairs_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
+  if ($('projects_state')) {
+    updateText('projects_state', active ? 'Locked while running' : 'Editable while stopped');
+    $('projects_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
   }
   const configurationNotice = active
-    ? '<strong>Configuration is locked while running.</strong> Stop or pause automation before changing connections, pair profiles, or compliance settings.'
+    ? '<strong>Configuration is locked while running.</strong> Stop or pause automation before changing connections, projects, or compliance settings.'
     : '<strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.';
   if ($('configuration_notice').innerHTML !== configurationNotice) $('configuration_notice').innerHTML = configurationNotice;
   const timeline = $('timeline');
@@ -639,124 +649,124 @@ function render(data) {
 function newPreviewId() {
   let id;
   do { id = 'preview-' + (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`); }
-  while (previewProfiles.some((profile) => profile.id === id));
+  while (previewProjects.some((project) => project.id === id));
   return id;
 }
-function renderProfiles() {
-  const select = $('profile_select');
-  const options = previewProfiles.map((profile) => {
-    const option = document.createElement('option'); option.value = profile.id; option.textContent = profile.name || '(unnamed pair)'; return option;
+function renderProjects() {
+  const select = $('project_select');
+  const options = previewProjects.map((project) => {
+    const option = document.createElement('option'); option.value = project.id; option.textContent = project.name || '(unnamed project)'; return option;
   });
-  if (pairDraft) { const draftOption = document.createElement('option'); draftOption.value = '__draft__'; draftOption.textContent = 'New pair draft'; options.push(draftOption); }
+  if (projectDraft) { const draftOption = document.createElement('option'); draftOption.value = '__draft__'; draftOption.textContent = 'New project draft'; options.push(draftOption); }
   select.replaceChildren(...options);
-  select.disabled = pairDraft || !previewSeeded;
-  select.value = pairDraft ? '__draft__' : selectedProfileId || '';
-  const list = $('pair_list');
+  select.disabled = projectDraft || !previewSeeded;
+  select.value = projectDraft ? '__draft__' : selectedProjectId || '';
+  const list = $('project_list');
   if (list) {
-    const items = previewProfiles.map((profile) => {
+    const items = previewProjects.map((project) => {
       const item = document.createElement('div');
-      item.className = 'pair-list-item' + (profile.id === selectedProfileId && !pairDraft ? ' selected' : '');
+      item.className = 'project-list-item' + (project.id === selectedProjectId && !projectDraft ? ' selected' : '');
       item.setAttribute('role', 'listitem');
       const head = document.createElement('div');
-      head.className = 'pair-list-head';
+      head.className = 'project-list-head';
       const name = document.createElement('div');
-      name.className = 'pair-list-name';
-      name.textContent = profile.name || '(unnamed pair)';
+      name.className = 'project-list-name';
+      name.textContent = project.name || '(unnamed project)';
       const status = document.createElement('span');
-      status.className = `chip ${profile.id === selectedProfileId && !pairDraft ? 'live' : ''}`;
-      status.textContent = profile.id === selectedProfileId && !pairDraft ? 'Selected' : 'Inactive';
+      status.className = `chip ${project.id === selectedProjectId && !projectDraft ? 'live' : ''}`;
+      status.textContent = project.id === selectedProjectId && !projectDraft ? 'Selected' : 'Inactive';
       head.append(name, status);
       const meta = document.createElement('div');
-      meta.className = 'pair-list-meta';
-      meta.textContent = `${profile.id.slice(0, 12)}… · ${profile.planner || 'no planner'} · ${profile.worker || 'no worker'}${profile.auto_resume ? ' · auto-resume on' : ''}`;
+      meta.className = 'project-list-meta';
+      meta.textContent = `${project.id.slice(0, 12)}… · ${project.planner || 'no planner'} · ${project.worker || 'no worker'}${project.auto_resume ? ' · auto-resume on' : ''}`;
       const action = document.createElement('button');
       action.type = 'button';
-      action.className = 'btn ghost small-btn pair-list-select';
-      action.textContent = profile.id === selectedProfileId && !pairDraft ? 'Selected' : 'Select';
-      action.disabled = pairDraft || !previewSeeded || !!currentLockReason || pairBusy;
-      action.onclick = () => { if (pairDraft || currentLockReason) return; $('profile_select').value = profile.id; $('profile_select').dispatchEvent(new Event('change')); };
+      action.className = 'btn ghost small-btn project-list-select';
+      action.textContent = project.id === selectedProjectId && !projectDraft ? 'Selected' : 'Select';
+      action.disabled = projectDraft || !previewSeeded || !!currentLockReason || requestBusy;
+      action.onclick = () => { if (projectDraft || currentLockReason) return; $('project_select').value = project.id; $('project_select').dispatchEvent(new Event('change')); };
       item.append(head, meta, action);
       return item;
     });
-    if (pairDraft) {
+    if (projectDraft) {
       const draftItem = document.createElement('div');
-      draftItem.className = 'pair-list-item selected';
+      draftItem.className = 'project-list-item selected';
       draftItem.setAttribute('role', 'listitem');
-      const head = document.createElement('div'); head.className = 'pair-list-head';
-      const name = document.createElement('div'); name.className = 'pair-list-name'; name.textContent = 'New pair draft';
+      const head = document.createElement('div'); head.className = 'project-list-head';
+      const name = document.createElement('div'); name.className = 'project-list-name'; name.textContent = 'New project draft';
       const status = document.createElement('span'); status.className = 'chip live'; status.textContent = 'Draft';
       head.append(name, status);
-      const meta = document.createElement('div'); meta.className = 'pair-list-meta'; meta.textContent = 'Fill the fields below, then click Save Draft.';
+      const meta = document.createElement('div'); meta.className = 'project-list-meta'; meta.textContent = 'Fill the fields below, then click Save Draft.';
       draftItem.append(head, meta);
       items.push(draftItem);
     }
     if (!previewSeeded) {
-      list.replaceChildren(Object.assign(document.createElement('div'), {className:'sub', textContent:'Loading pairs…'}));
+      list.replaceChildren(Object.assign(document.createElement('div'), {className:'sub', textContent:'Loading projects…'}));
     } else if (items.length === 0) {
-      list.replaceChildren(Object.assign(document.createElement('div'), {className:'sub', textContent:'No pairs saved yet.'}));
+      list.replaceChildren(Object.assign(document.createElement('div'), {className:'sub', textContent:'No projects saved yet.'}));
     } else {
       list.replaceChildren(...items);
     }
   }
-  const profile = previewProfiles.find((item) => item.id === selectedProfileId);
-  if (!pairDraft && !pairEditing) {
-    $('profile_name').value = profile?.name || '';
-    $('profile_id').textContent = profile?.id || 'Waiting for status…';
-    $('profile_planner').value = profile?.planner || '';
-    $('profile_worker').value = profile?.worker || '';
+  const project = previewProjects.find((item) => item.id === selectedProjectId);
+  if (!projectDraft && !projectEditing) {
+    $('project_name').value = project?.name || '';
+    $('project_id').textContent = project?.id || 'Waiting for status…';
+    $('project_planner').value = project?.planner || '';
+    $('project_worker').value = project?.worker || '';
     if (!autoResumeBusy) {
-      const autoResumeOn = !!profile?.auto_resume;
+      const autoResumeOn = !!project?.auto_resume;
       $('auto_resume_toggle').setAttribute('aria-checked', String(autoResumeOn));
       $('auto_resume_toggle').querySelector('.toggle-state').textContent = autoResumeOn ? 'On' : 'Off';
     }
-    clearPairErrors();
+    clearProjectErrors();
   }
-  const idValue = pairDraft ? 'Assigned on save' : profile?.id || 'Waiting for status…';
-  if (pairDraft) $('profile_id').textContent = idValue;
-  $('profile_id').title = idValue;
-  $('profile_id').setAttribute('aria-label', `Pair ID: ${idValue}`);
-  $('save_pair').hidden = pairDraft;
-  $('cancel_pair').hidden = !pairDraft;
-  $('discard_pair').hidden = !pairEditing || pairDraft;
-  for (const id of ['profile_name','profile_planner','profile_worker']) $(id).disabled = !previewSeeded || !!currentLockReason || pairBusy;
-  select.disabled = pairDraft || !previewSeeded || !!currentLockReason || dirty || pairEditing || pairBusy;
-  $('add_pair').disabled = !previewSeeded || !!currentLockReason || pairBusy;
-  $('save_pair').disabled = !previewSeeded || pairDraft || !!currentLockReason || pairBusy;
-  $('cancel_pair').disabled = !previewSeeded || pairBusy || !!currentLockReason;
-  $('discard_pair').disabled = !previewSeeded || pairBusy || !!currentLockReason;
-  if (!previewSeeded) $('pair_note').textContent = 'Loading current pair from status…';
-  else $('pair_note').textContent = currentLockReason || 'Profiles are saved locally and used by automation.';
+  const idValue = projectDraft ? 'Assigned on save' : project?.id || 'Waiting for status…';
+  if (projectDraft) $('project_id').textContent = idValue;
+  $('project_id').title = idValue;
+  $('project_id').setAttribute('aria-label', `Project ID: ${idValue}`);
+  $('save_project').hidden = projectDraft;
+  $('cancel_project').hidden = !projectDraft;
+  $('discard_project').hidden = !projectEditing || projectDraft;
+  for (const id of ['project_name','project_planner','project_worker']) $(id).disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  select.disabled = projectDraft || !previewSeeded || !!currentLockReason || dirty || projectEditing || requestBusy;
+  $('add_project').disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  $('save_project').disabled = !previewSeeded || projectDraft || !!currentLockReason || requestBusy;
+  $('cancel_project').disabled = !previewSeeded || requestBusy || !!currentLockReason;
+  $('discard_project').disabled = !previewSeeded || requestBusy || !!currentLockReason;
+  if (!previewSeeded) $('project_note').textContent = 'Loading current project from status…';
+  else $('project_note').textContent = currentLockReason || 'Projects are saved locally and used by automation.';
 }
-function clearPairErrors() {
-  for (const [inputId, errorId] of [['profile_name','name_error'],['profile_planner','planner_error'],['profile_worker','worker_error']]) {
+function clearProjectErrors() {
+  for (const [inputId, errorId] of [['project_name','name_error'],['project_planner','planner_error'],['project_worker','worker_error']]) {
     $(errorId).textContent = '';
     $(inputId).removeAttribute('aria-invalid');
   }
 }
-function setPairError(inputId, errorId, message) {
+function setProjectError(inputId, errorId, message) {
   $(errorId).textContent = message;
   if (message) $(inputId).setAttribute('aria-invalid', 'true');
   else $(inputId).removeAttribute('aria-invalid');
 }
-async function commitProfile() {
-  const values = { name: $('profile_name').value.trim(), planner_url: $('profile_planner').value.trim(), worker_session: $('profile_worker').value.trim(), auto_resume: $('auto_resume_toggle').getAttribute('aria-checked') === 'true' };
+async function commitProject() {
+  const values = { name: $('project_name').value.trim(), planner_url: $('project_planner').value.trim(), worker_session: $('project_worker').value.trim(), auto_resume: $('auto_resume_toggle').getAttribute('aria-checked') === 'true' };
   const conflicts = { name:false, planner:false, worker:false };
   const normalizeUrl = (value) => { try { const url = new URL(value.trim()); return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${url.pathname.replace(/\/$/, '').toLowerCase()}`; } catch { return value.trim().toLowerCase(); } };
-  for (const profile of previewProfiles) {
-    if (!pairDraft && profile.id === selectedProfileId) continue;
-    conflicts.name ||= !!values.name && profile.name.trim().toLowerCase() === values.name.toLowerCase();
-    conflicts.planner ||= !!values.planner_url && normalizeUrl(profile.planner) === normalizeUrl(values.planner_url);
-    conflicts.worker ||= !!values.worker_session && profile.worker.trim() === values.worker_session;
+  for (const project of previewProjects) {
+    if (!projectDraft && project.id === selectedProjectId) continue;
+    conflicts.name ||= !!values.name && project.name.trim().toLowerCase() === values.name.toLowerCase();
+    conflicts.planner ||= !!values.planner_url && normalizeUrl(project.planner) === normalizeUrl(values.planner_url);
+    conflicts.worker ||= !!values.worker_session && project.worker.trim() === values.worker_session;
   }
   const required = !values.name || !values.planner_url || !values.worker_session;
-  setPairError('profile_name','name_error',conflicts.name ? 'Name is already used.' : !values.name ? 'Name is required.' : '');
-  setPairError('profile_planner','planner_error',conflicts.planner ? 'Planner URL is already used.' : !values.planner_url ? 'Planner URL is required.' : '');
-  setPairError('profile_worker','worker_error',conflicts.worker ? 'Worker session ID is already used.' : !values.worker_session ? 'Worker session ID is required.' : '');
+  setProjectError('project_name','name_error',conflicts.name ? 'Name is already used.' : !values.name ? 'Name is required.' : '');
+  setProjectError('project_planner','planner_error',conflicts.planner ? 'Planner URL is already used.' : !values.planner_url ? 'Planner URL is required.' : '');
+  setProjectError('project_worker','worker_error',conflicts.worker ? 'Worker session ID is already used.' : !values.worker_session ? 'Worker session ID is required.' : '');
   const bad = conflicts.name || conflicts.planner || conflicts.worker || required;
-  if (bad) { ($('name_error').textContent ? $('profile_name') : $('planner_error').textContent ? $('profile_planner') : $('profile_worker')).focus(); return; }
-  const result = await post('/api/pairs/save', {...values, ...(pairDraft ? {} : {id:selectedProfileId})});
+  if (bad) { ($('name_error').textContent ? $('project_name') : $('planner_error').textContent ? $('project_planner') : $('project_worker')).focus(); return; }
+  const result = await post('/api/projects/save', {...values, ...(projectDraft ? {} : {id:selectedProjectId})});
   if (!result) return;
-  pairDraft = false; pairEditing = false; dirty = false; await refresh();
+  projectDraft = false; projectEditing = false; dirty = false; await refresh();
 }
 
 async function refresh() {
@@ -789,7 +799,7 @@ function showResult(text, resultTarget, isError) {
 
 async function post(path, data = {}, resultTarget = null) {
   const buttons = [$('start'), $('stop'), $('resume'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')];
-  pairBusy = true; renderProfiles();
+  requestBusy = true; renderProjects();
   buttons.forEach((button) => { button.disabled = true; });
   $('message').textContent = 'Working…';
   try {
@@ -806,7 +816,7 @@ async function post(path, data = {}, resultTarget = null) {
     if (!response.ok && !result.error) result.error = `Request ${path} failed with HTTP ${response.status}`;
     showResult(result.error || result.warning || result.message || (result.ok ? 'Completed.' : 'Request completed.'),
                resultTarget, !!result.error);
-    if (result.field_errors) { const fields = {name:['profile_name','name_error'],planner_url:['profile_planner','planner_error'],worker_session:['profile_worker','worker_error']}; for (const [key,message] of Object.entries(result.field_errors)) { const [input,error] = fields[key] || []; if (input) { setPairError(input,error,message); focusAfterPost ||= input; } } }
+    if (result.field_errors) { const fields = {name:['project_name','name_error'],planner_url:['project_planner','planner_error'],worker_session:['project_worker','worker_error']}; for (const [key,message] of Object.entries(result.field_errors)) { const [input,error] = fields[key] || []; if (input) { setProjectError(input,error,message); focusAfterPost ||= input; } } }
     if (path === '/api/settings' && result.ok) dirty = false;
     return result.ok ? result : null;
   } catch (error) {
@@ -814,7 +824,7 @@ async function post(path, data = {}, resultTarget = null) {
       ? `Request ${path} failed before an HTTP response (${location.origin}${path}). The server may be stopped or unreachable. Browser detail: ${error.message}`
       : `Request ${path} failed: ${error.message || error}`, resultTarget, true);
   }
-  finally { pairBusy = false; await refresh(); if (focusAfterPost) { const input = $(focusAfterPost); if (!input.disabled) input.focus(); focusAfterPost = null; } }
+  finally { requestBusy = false; await refresh(); if (focusAfterPost) { const input = $(focusAfterPost); if (!input.disabled) input.focus(); focusAfterPost = null; } }
 }
 
 for (const id of ['planner_url', 'worker_session']) $(id).addEventListener('input', () => { dirty = true; });
@@ -838,30 +848,30 @@ $('start').onclick = () => post('/api/start');
 $('stop').onclick = () => post('/api/pause');
 $('emergency_stop').onclick = () => post('/api/stop');
 $('resume').onclick = () => post('/api/resume');
-$('profile_select').disabled = true;
-for (const id of ['profile_name','profile_planner','profile_worker','add_pair','save_pair']) $(id).disabled = true;
-$('pair_note').textContent = 'Loading current pair from status…';
-$('profile_select').addEventListener('change', async () => { const id = $('profile_select').value; if (dirty || currentLockReason) return; const result = await post('/api/pairs/select', {id}); if (result) { pairDraft = false; selectedProfileId=id; } });
-$('add_pair').onclick = () => {
-  if (pairDraft) { commitProfile(); return; }
-  pairDraft = true; pairEditing = true; dirty = false; renderProfiles(); $('pair_note').textContent = 'New pair draft — fill the fields, then click Save Draft.'; $('profile_name').focus();
+$('project_select').disabled = true;
+for (const id of ['project_name','project_planner','project_worker','add_project','save_project']) $(id).disabled = true;
+$('project_note').textContent = 'Loading current project from status…';
+$('project_select').addEventListener('change', async () => { const id = $('project_select').value; if (dirty || currentLockReason) return; const result = await post('/api/projects/select', {id}); if (result) { projectDraft = false; selectedProjectId=id; } });
+$('add_project').onclick = () => {
+  if (projectDraft) { commitProject(); return; }
+  projectDraft = true; projectEditing = true; dirty = false; renderProjects(); $('project_note').textContent = 'New project draft — fill the fields, then click Save Draft.'; $('project_name').focus();
 };
-const originalRenderProfiles = renderProfiles;
-renderProfiles = function() {
+const originalRenderProfiles = renderProjects;
+renderProjects = function() {
   originalRenderProfiles();
-  const addButton = $('add_pair');
-  if (addButton) addButton.textContent = pairDraft ? 'Save Draft' : 'New Pair';
+  const addButton = $('add_project');
+  if (addButton) addButton.textContent = projectDraft ? 'Save Draft' : 'New project';
 };
-$('save_pair').onclick = commitProfile;
-$('cancel_pair').onclick = () => { pairDraft = false; pairEditing = false; dirty = false; renderProfiles(); };
-$('discard_pair').onclick = () => { pairEditing = false; dirty = false; clearPairErrors(); renderProfiles(); };
-for (const [inputId, errorId, key] of [['profile_name','name_error','name'],['profile_planner','planner_error','planner'],['profile_worker','worker_error','worker']]) {
+$('save_project').onclick = commitProject;
+$('cancel_project').onclick = () => { projectDraft = false; projectEditing = false; dirty = false; renderProjects(); };
+$('discard_project').onclick = () => { projectEditing = false; dirty = false; clearProjectErrors(); renderProjects(); };
+for (const [inputId, errorId, key] of [['project_name','name_error','name'],['project_planner','planner_error','planner'],['project_worker','worker_error','worker']]) {
   $(inputId).setAttribute('aria-describedby', errorId);
-  $(inputId).addEventListener('input', () => { dirty = true; pairEditing = true; });
+  $(inputId).addEventListener('input', () => { dirty = true; projectEditing = true; });
   $(inputId).addEventListener('input', () => {
     const value = $(inputId).value.trim();
-    const profile = previewProfiles.find((item) => !pairDraft && item.id === selectedProfileId);
-    const candidates = previewProfiles.filter((item) => item !== profile);
+    const project = previewProjects.find((item) => !projectDraft && item.id === selectedProjectId);
+    const candidates = previewProjects.filter((item) => item !== project);
     let duplicate = false;
     if (value && key === 'name') duplicate = candidates.some((item) => item.name.trim().toLowerCase() === value.toLowerCase());
     if (value && key === 'planner') {
@@ -869,10 +879,10 @@ for (const [inputId, errorId, key] of [['profile_name','name_error','name'],['pr
       duplicate = candidates.some((item) => item.planner && normalize(item.planner) === normalize(value));
     }
     if (value && key === 'worker') duplicate = candidates.some((item) => item.worker.trim() === value);
-    setPairError(inputId, errorId, duplicate ? `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is already used.` : value ? '' : `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is required.`);
+    setProjectError(inputId, errorId, duplicate ? `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is already used.` : value ? '' : `${key === 'name' ? 'Name' : key === 'planner' ? 'Planner URL' : 'Worker session ID'} is required.`);
   });
 }
-const activityTabOrder = ['recovery', 'journal', 'pairs', 'configuration', 'help'];
+const activityTabOrder = ['recovery', 'journal', 'projects', 'configuration', 'help'];
 for (const [index, tabName] of activityTabOrder.entries()) {
   const tabId = `${tabName}_tab`;
   $(tabId).addEventListener('click', () => selectActivityTab(tabName, true));
