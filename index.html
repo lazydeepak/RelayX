@@ -651,6 +651,7 @@ let sessionCache = {};
 let sessionQueries = {};
 let sessionAllMode = {};
 let sessionLoading = {};
+let funnelCollapsed = {};
 let sessionTried = {};
 let projectNotes = {};
 let lastEditedProjectId = null;
@@ -742,8 +743,9 @@ function setCardError(card, key, message) {
 }
 async function selectProject(id) {
   if (projectDraft || currentLockReason || requestBusy) return;
+  if (projectEditing && dirty && !confirm('Switch projects and discard your unsaved edits?')) return;
   const result = await post('/api/projects/select', { id });
-  if (result) { projectDraft = false; projectEditing = false; dirty = false; selectedProjectId = id; lastEditedProjectId = null; await refresh(); }
+  if (result) { projectDraft = false; projectEditing = false; dirty = false; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
 }
 async function startProject(id) {
   if (requestBusy) return;
@@ -1180,6 +1182,15 @@ function renderProjects() {
     spacer.className = 'grow';
     head.append(spacer);
     if (selected) {
+      const detailsBtn = document.createElement('button');
+      detailsBtn.type = 'button';
+      detailsBtn.className = 'btn ghost small-btn';
+      const collapsed = !!funnelCollapsed[project.id];
+      detailsBtn.textContent = collapsed ? 'Show details' : 'Hide details';
+      detailsBtn.title = collapsed ? 'Expand this project’s setup funnel' : 'Fold this project’s setup funnel';
+      detailsBtn.disabled = !!currentLockReason || requestBusy;
+      detailsBtn.onclick = (e) => { e.stopPropagation(); funnelCollapsed[project.id] = !funnelCollapsed[project.id]; renderProjects(); };
+      head.append(detailsBtn);
       const start = document.createElement('button');
       start.type = 'button';
       start.className = 'btn small-btn primary project-list-start';
@@ -1205,7 +1216,7 @@ function renderProjects() {
     meta.className = 'project-list-meta';
     meta.textContent = cardMetaText(project);
     card.append(meta);
-    if (selected) {
+    if (selected && !funnelCollapsed[project.id]) {
       try {
         card.append(buildFunnel(project, false, card));
       } catch (err) {
@@ -1252,7 +1263,7 @@ function renderProjects() {
   // in the card note, never as a blank list.
   try {
     const expanded = projectDraft ? null : previewProjects.find((p) => p.id === selectedProjectId);
-    if (expanded) {
+    if (expanded && !funnelCollapsed[expanded.id]) {
       const key = expanded.id;
       if (!sessionCache[key] && !sessionLoading[key] && !sessionTried[key]) {
         sessionTried[key] = true;

@@ -954,6 +954,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('id="project_list"', html)
         self.assertIn('project-funnel', html)
         self.assertIn('session-list', html)
+        self.assertIn('Show details', html)
+        self.assertIn('Hide details', html)
         self.assertIn('Start · ', html)
         for gone in ('id="project_select"', 'id="project_planner"', 'id="project_worker"',
                      'id="project_name"', 'id="session_pick"', 'id="project_session_pick"',
