@@ -649,6 +649,7 @@ let sessionCache = {};
 let sessionQueries = {};
 let sessionAllMode = {};
 let sessionLoading = {};
+let sessionTried = {};
 let projectNotes = {};
 let lastEditedProjectId = null;
 let lastProjectsSig = '';
@@ -773,6 +774,7 @@ async function verifyProject(projectId, isDraft) {
 async function loadSessionsFor(projectId, isDraft, force) {
   const key = isDraft ? '__draft__' : projectId;
   if (sessionLoading[key]) return;
+  sessionTried[key] = true;
   const project = isDraft ? null : previewProjects.find((p) => p.id === projectId);
   const detail = (project && project.detail) || {};
   const directory = (!sessionAllMode[key] && detail.worker && detail.worker.directory) ? detail.worker.directory : '';
@@ -832,7 +834,7 @@ function buildSessionList(project, isDraft, card) {
   allBox.type = 'checkbox';
   allBox.checked = !!sessionAllMode[key];
   allBox.setAttribute('aria-label', 'Show all sessions');
-  allBox.onchange = () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; loadSessionsFor(project ? project.id : null, isDraft, true); };
+  allBox.onchange = () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; loadSessionsFor(project ? project.id : null, isDraft, true); };
   allLabel.append(allBox, document.createTextNode(' All sessions'));
   toolbar.append(allLabel);
   wrap.append(toolbar);
@@ -855,7 +857,7 @@ function buildSessionList(project, isDraft, card) {
     if (!rows) {
       const hint = document.createElement('div');
       hint.className = 'sub';
-      hint.textContent = 'Press Refresh to load recent worker sessions with titles.';
+      hint.textContent = sessionLoading[key] ? 'Loading worker sessions…' : 'No sessions loaded yet — press Refresh.';
       list.append(hint);
       return;
     }
@@ -943,7 +945,7 @@ function buildFunnel(project, isDraft, card) {
   empty.textContent = 'Pick a project folder…';
   folderSelect.append(empty, ...projectNameOptions(edit.name));
   folderSelect.value = edit.name || '';
-  folderSelect.onchange = () => { edit.name = folderSelect.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; delete sessionCache[key]; renderProjects(); };
+  folderSelect.onchange = () => { edit.name = folderSelect.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; delete sessionCache[key]; delete sessionTried[key]; renderProjects(); };
   const nameErr = document.createElement('span');
   nameErr.className = 'project-errors';
   nameErr.dataset.error = 'name';
@@ -1013,8 +1015,11 @@ function buildFunnel(project, isDraft, card) {
   s2.append(plannerLabel);
   const titleRow = document.createElement('div');
   titleRow.className = 'project-row';
+  const plannerChanged = (edit.planner_url || '').trim() !== (project && project.planner ? project.planner.trim() : '');
   const titleText = document.createElement('span');
-  titleText.textContent = (project && project.pairTitle) ? `“${project.pairTitle}”` : 'Title loads after Verify.';
+  titleText.textContent = plannerChanged
+    ? 'New URL — conversation title loads on Save.'
+    : ((project && project.pairTitle) ? `“${project.pairTitle}”` : 'Title loads after Verify.');
   const gptBadge = document.createElement('span');
   gptBadge.className = 'chip' + (((detail.chatgpt_project || {}).slug) ? ' live' : '');
   gptBadge.textContent = (detail.chatgpt_project || {}).slug ? `GPT ${detail.chatgpt_project.slug}` : 'GPT unknown';
@@ -1054,7 +1059,8 @@ function buildFunnel(project, isDraft, card) {
   const saveBtn = document.createElement('button');
   saveBtn.type = 'button';
   saveBtn.className = 'btn small-btn primary';
-  saveBtn.textContent = isDraft ? 'Save Draft' : 'Save project';
+  const isDirty = !isDraft && projectEditing && lastEditedProjectId === project.id;
+  saveBtn.textContent = isDraft ? 'Save Draft' : (isDirty ? 'Save changes' : 'Save project');
   saveBtn.disabled = !previewSeeded || !!currentLockReason || requestBusy;
   saveBtn.onclick = () => commitProject(project ? project.id : null, isDraft);
   const verifyBtn = document.createElement('button');
@@ -1224,6 +1230,26 @@ function renderProjects() {
   } else {
     list.replaceChildren(...items);
   }
+  // Changing the binding should be one glance: sessions fetch themselves
+  // the first time a card expands, so picking a worker is a single click.
+  // Silent the first time (Refresh stays as the retry); failures surface
+  // in the card note, never as a blank list.
+  try {
+    const expanded = projectDraft ? null : previewProjects.find((p) => p.id === selectedProjectId);
+    if (expanded) {
+      const key = expanded.id;
+      if (!sessionCache[key] && !sessionLoading[key] && !sessionTried[key]) {
+        sessionTried[key] = true;
+        loadSessionsFor(expanded.id, false, false);
+      }
+    } else if (projectDraft) {
+      const draftDir = (draftEdits['__draft__'] || {}).name;
+      if (draftDir && !sessionCache['__draft__'] && !sessionLoading['__draft__'] && !sessionTried['__draft__']) {
+        sessionTried['__draft__'] = true;
+        loadSessionsFor(null, true, false);
+      }
+    }
+  } catch (e) {}
   const addBtn = $('add_project');
   if (addBtn) {
     addBtn.textContent = projectDraft ? 'Save Draft' : 'New project';
