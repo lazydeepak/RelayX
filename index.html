@@ -130,31 +130,11 @@
         <div class="config-notice" id="projects_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Projects are saved locally and used by automation.</div>
         <div class="config-grid">
         <section class="subpanel span2" aria-labelledby="project-title">
-          <div class="subpanel-title" id="project-title">Connections · one connection per project</div>
-          <div class="sub">The selected project is used by Verify and Start. Saved locally; nothing leaves this machine.</div>
+          <div class="subpanel-title" id="project-title">Projects · one connection per project</div>
+          <div class="sub">Select a card to expand its setup funnel below. Selecting performs no live lookup — Verify refreshes detail on demand. Start acts on the selected project. Saved locally; nothing leaves this machine.</div>
           <div class="project-list" id="project_list" role="list" aria-label="Saved projects"></div>
-          <div class="project-grid project-grid-spaced">
-            <label>Select project<select id="project_select" aria-label="Select project"></select></label>
-            <label>Project name<select id="project_name" aria-label="Project name (pick a /dev folder)"><option value="">Select a project folder…</option></select><span class="project-errors" id="name_error" aria-live="polite"></span><span class="toggle-hint">Names are fixed to real /dev folders — pick, never type. Auto-filled from the working directory or ChatGPT project when known.</span></label>
-            <div class="toggle-field"><span class="toggle-label" id="auto_resume_label">Auto-resume after restart</span>
-              <button class="toggle" id="auto_resume_toggle" type="button" role="switch" aria-checked="false" aria-labelledby="auto_resume_label" aria-describedby="auto_resume_hint"><span class="toggle-knob" aria-hidden="true"></span><span class="toggle-state" aria-hidden="true">Off</span></button>
-              <span class="toggle-hint" id="auto_resume_hint">Applies to the selected project only · resumes it on the next restart (clean journal) · Stop/Pause resets it</span>
-            </div>
-            <label>Project ID<div class="project-id-value" role="textbox" aria-readonly="true" aria-label="Project ID"><span class="project-id-placeholder" id="project_id">Waiting for status…</span><span class="readonly-tag" aria-hidden="true">Read-only</span></div></label>
-            <label>Planner URL<input id="project_planner" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"><span class="project-errors" id="planner_error" aria-live="polite"></span></label>
-            <label>Worker session ID<input id="project_worker" autocomplete="off" spellcheck="false" autocapitalize="none"><span class="project-errors" id="worker_error" aria-live="polite"></span></label>
-          </div>
-          <div class="sub" id="project_detail" role="status">Project detail appears after the first status load.</div>
-          <div class="project-actions"><button class="btn ghost small-btn" id="add_project" type="button">New project</button><button class="btn ghost small-btn" id="save_project" type="button">Save project</button><button class="btn ghost small-btn" id="cancel_project" type="button" hidden>Cancel draft</button><button class="btn ghost small-btn" id="discard_project" type="button" hidden>Discard edits</button><span class="project-note" id="project_note">Saved locally.</span></div>
-          <div class="project-actions"><button class="btn ghost small-btn" id="load_project_sessions" type="button" title="List recent worker sessions to choose from">Choose worker session…</button><select id="project_session_pick" hidden aria-label="Available worker sessions"></select></div>
-          <div class="sub runtime-history" id="project_history" role="log" aria-label="Archived bindings">No archived bindings yet.</div>
-
-          <div class="runtime-heading">Current runtime connection</div>
-          <div class="sub">Replacing the connection re-baselines the relay on the new destinations — live, without stopping. The new conversation starts at Cycle 0 · Total 0; in-flight state is archived as evidence and never re-sent.</div>
-          <div class="form"><label>Planner URL<input id="planner_url" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"></label><label>Worker session ID<input id="worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div>
-          <div class="form-actions"><button class="btn small-btn" id="load_sessions" type="button" title="List recent worker sessions to choose from">Choose worker session…</button><select id="session_pick" hidden aria-label="Available worker sessions"></select></div>
-          <div class="form-actions"><button class="btn small-btn" id="save" type="button">Save connections</button><button class="btn small-btn" id="verify" type="button">Verify connections</button></div>
-          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Save replaces the connection, live if running.</div>
+          <div class="project-actions"><button class="btn ghost small-btn" id="add_project" type="button">New project</button><span class="project-note" id="project_note">Saved locally.</span></div>
+          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
         </section>
         </div>
       </section>
@@ -186,7 +166,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Project names come from real /dev folders (auto-derived from the working directory or ChatGPT project, or picked from the folder list) and are never typed. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. 2c. The operator chooses the worker for a new session: type a session ID or load recent sessions and pick one (worker 1/2 labels arrive later). Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -395,7 +375,7 @@ function render(data) {
     previewProjects = (data.projects || []).map((p) => ({id:p.id,name:p.name,
       planner:((p.pairs || [])[0] || {}).planner_url, worker:((p.pairs || [])[0] || {}).worker_session,
       auto_resume:!!p.auto_resume, detail:(p.detail || {}),
-      pairTitle:((p.pairs || [])[0] || {}).title || null,
+      pairTitle:((p.pairs || [])[0] || {}).title || null, pairs_raw:(p.pairs || []),
       archived_pairs:Array.isArray(p.archived_pairs) ? p.archived_pairs : []}));
     selectedProjectId = data.selected_project_id || null;
     previewSeeded = true;
@@ -576,25 +556,19 @@ function render(data) {
   $('stop').disabled = !active || requestBusy;
   $('emergency_stop').disabled = requestBusy;
   $('resume').disabled = active || requestBusy || data.phase !== 'paused';
-  // Replacing the connection is allowed live: it re-baselines without
-  // stopping. Verify still needs a stopped relay. Everything else stays locked.
-  $('save').disabled = requestBusy;
-  $('save').title = active ? 'Replace connection live; the relay re-baselines without stopping' : 'Save connection';
-  $('verify').disabled = locked || projectDraft || requestBusy;
-  for (const id of ['planner_url','worker_session']) {
-    $(id).disabled = requestBusy;
-  }
+  // Replacing a binding is allowed live via the card funnel; Verify still
+  // needs a stopped relay. Everything else stays locked.
   for (const id of ['history_retention_days','model_allowlist','master_worker_session']) {
-    $(id).disabled = locked || requestBusy;
+    const el = $(id);
+    if (el) el.disabled = locked || requestBusy;
   }
   for (const id of ['save_compliance','save_master']) {
-    $(id).disabled = locked || requestBusy;
+    const el = $(id);
+    if (el) el.disabled = locked || requestBusy;
   }
   if (!dirty && data.settings) {
-    $('planner_url').value = data.settings.planner_url || '';
-    $('worker_session').value = data.settings.worker_session || '';
-    $('history_retention_days').value = data.history_retention_days == null ? '' : data.history_retention_days;
-    $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\\n') : '';
+    if ($('history_retention_days')) $('history_retention_days').value = data.history_retention_days == null ? '' : data.history_retention_days;
+    if ($('model_allowlist')) $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\n') : '';
   }
   $('clock').textContent = data.now || '';
   const operatorMode = data.status === 'paused' || phase === 'paused' ? 'Paused' : starting ? 'Starting…' : active ? 'Running' : 'Stopped';
@@ -669,134 +643,60 @@ function newPreviewId() {
   while (previewProjects.some((project) => project.id === id));
   return id;
 }
-function renderProjects() {
-  const select = $('project_select');
-  const options = previewProjects.map((project) => {
-    const option = document.createElement('option'); option.value = project.id; option.textContent = project.name || '(unnamed project)'; return option;
-  });
-  if (projectDraft) { const draftOption = document.createElement('option'); draftOption.value = '__draft__'; draftOption.textContent = 'New project draft'; options.push(draftOption); }
-  select.replaceChildren(...options);
-  select.disabled = projectDraft || !previewSeeded;
-  select.value = projectDraft ? '__draft__' : selectedProjectId || '';
-  const list = $('project_list');
-  if (list) {
-    const items = previewProjects.map((project) => {
-      const item = document.createElement('div');
-      item.className = 'project-list-item' + (project.id === selectedProjectId && !projectDraft ? ' selected' : '');
-      item.setAttribute('role', 'listitem');
-      const head = document.createElement('div');
-      head.className = 'project-list-head';
-      const name = document.createElement('div');
-      name.className = 'project-list-name';
-      name.textContent = project.name || '(unnamed project)';
-      const status = document.createElement('span');
-      status.className = `chip ${project.id === selectedProjectId && !projectDraft ? 'live' : ''}`;
-      status.textContent = project.id === selectedProjectId && !projectDraft ? 'Selected' : 'Inactive';
-      head.append(name, status);
-      const meta = document.createElement('div');
-      meta.className = 'project-list-meta';
-      meta.textContent = `${project.id.slice(0, 12)}… · ${project.planner || 'no planner'} · ${project.worker || 'no worker'}${project.auto_resume ? ' · auto-resume on' : ''}`;
-      const detailLine = document.createElement('div');
-      detailLine.className = 'project-list-meta project-detail-line';
-      detailLine.textContent = projectDetailText(project.detail);
-      const action = document.createElement('button');
-      action.type = 'button';
-      action.className = 'btn ghost small-btn project-list-select';
-      action.textContent = project.id === selectedProjectId && !projectDraft ? 'Selected' : 'Select';
-      action.disabled = projectDraft || !previewSeeded || !!currentLockReason || requestBusy;
-      action.onclick = () => { if (projectDraft || currentLockReason) return; $('project_select').value = project.id; $('project_select').dispatchEvent(new Event('change')); };
-      item.append(head, meta, detailLine, action);
-      return item;
-    });
-    if (projectDraft) {
-      const draftItem = document.createElement('div');
-      draftItem.className = 'project-list-item selected';
-      draftItem.setAttribute('role', 'listitem');
-      const head = document.createElement('div'); head.className = 'project-list-head';
-      const name = document.createElement('div'); name.className = 'project-list-name'; name.textContent = 'New project draft';
-      const status = document.createElement('span'); status.className = 'chip live'; status.textContent = 'Draft';
-      head.append(name, status);
-      const meta = document.createElement('div'); meta.className = 'project-list-meta'; meta.textContent = 'Fill the fields below, then click Save Draft.';
-      draftItem.append(head, meta);
-      items.push(draftItem);
-    }
-    if (!previewSeeded) {
-      list.replaceChildren(Object.assign(document.createElement('div'), {className:'sub', textContent:'Loading projects…'}));
-    } else if (items.length === 0) {
-      list.replaceChildren(Object.assign(document.createElement('div'), {className:'sub', textContent:'No projects saved yet.'}));
-    } else {
-      list.replaceChildren(...items);
-    }
-  }
-  const project = previewProjects.find((item) => item.id === selectedProjectId);
-  // Project names are picked from real /dev folders, never typed.
-  if (document.activeElement !== $('project_name')) {
-    const current = projectDraft ? ($('project_name').value || '') : (project?.name || '');
-    const select = $('project_name');
-    const placeholder = document.createElement('option');
-    placeholder.value = '';
-    placeholder.textContent = 'Pick a project folder…';
-    select.replaceChildren(placeholder, ...projectNameOptions(current));
-    select.value = current;
-  }
-  if (!projectDraft && !projectEditing) {
-    $('project_id').textContent = project?.id || 'Waiting for status…';
-    $('project_planner').value = project?.planner || '';
-    $('project_worker').value = project?.worker || '';
-    if (!autoResumeBusy) {
-      const autoResumeOn = !!project?.auto_resume;
-      $('auto_resume_toggle').setAttribute('aria-checked', String(autoResumeOn));
-      $('auto_resume_toggle').querySelector('.toggle-state').textContent = autoResumeOn ? 'On' : 'Off';
-    }
-    clearProjectErrors();
-  }
-  const idValue = projectDraft ? 'Assigned on save' : project?.id || 'Waiting for status…';
-  if (projectDraft) $('project_id').textContent = idValue;
-  $('project_id').title = idValue;
-  $('project_id').setAttribute('aria-label', `Project ID: ${idValue}`);
-  $('save_project').hidden = projectDraft;
-  $('cancel_project').hidden = !projectDraft;
-  $('discard_project').hidden = !projectEditing || projectDraft;
-  // Project names are picked from real /dev folders, never typed.
-  $('project_name').disabled = !previewSeeded || !!currentLockReason || requestBusy;
-  $('project_name').title = 'Pick the real /dev folder for this project';
-  for (const id of ['project_planner','project_worker']) $(id).disabled = !previewSeeded || !!currentLockReason || requestBusy;
-  select.disabled = projectDraft || !previewSeeded || !!currentLockReason || dirty || projectEditing || requestBusy;
-  $('add_project').disabled = !previewSeeded || !!currentLockReason || requestBusy;
-  $('save_project').disabled = !previewSeeded || projectDraft || !!currentLockReason || requestBusy;
-  $('cancel_project').disabled = !previewSeeded || requestBusy || !!currentLockReason;
-  $('discard_project').disabled = !previewSeeded || requestBusy || !!currentLockReason;
-  if (!previewSeeded) $('project_note').textContent = 'Loading current project from status…';
-  else $('project_note').textContent = currentLockReason || 'Projects are saved locally and used by automation.';
-  const archived = projectDraft ? [] : (project?.archived_pairs || []);
-  $('project_history').replaceChildren(...(archived.length ? archived.slice().reverse().map((row) => {
-    const item = document.createElement('div');
-    item.className = 'history-row';
-    const when = row.archived_at ? new Date(row.archived_at * 1000).toLocaleString() : 'date unknown';
-    item.textContent = `Archived · ${row.title || row.planner_url || 'untitled binding'} · ${(row.worker_session || '').slice(0, 18)}… · ${when} · ${row.reason || 'archived'}`;
-    item.title = `${row.planner_url || ''}\n${row.worker_session || ''}`;
-    return item;
-  }) : [Object.assign(document.createElement('div'), { textContent: 'No archived bindings yet.' })]));
-  const detailProject = projectDraft ? null : project;
-  $('project_detail').textContent = !previewSeeded ? 'Project detail appears after the first status load.'
-    : !detailProject ? 'No project selected.'
-    : (detailProject.pairTitle ? `Binding "${detailProject.pairTitle}" · ` : '')
-      + projectDetailText(detailProject.detail) + (detailProject.detail?.verified_at
-      ? ` · verified ${new Date(detailProject.detail.verified_at * 1000).toLocaleString()}` : ' · not yet verified');
-}
-let devProjectNames = [];
-let devProjectsLoaded = false;
-async function loadDevProjects() {
-  if (devProjectsLoaded) return devProjectNames;
+// ---- Ground-zero project cards: one card per project, funnel inside the selected card.
+let draftEdits = {};
+let sessionCache = {};
+let sessionQueries = {};
+let sessionAllMode = {};
+let sessionLoading = {};
+let projectNotes = {};
+let lastEditedProjectId = null;
+let lastProjectsSig = '';
+function projectsSignature() {
   try {
-    const response = await fetch('/api/dev_projects', { cache: 'no-store' });
-    const data = await response.json();
-    if (data.ok && Array.isArray(data.projects)) {
-      devProjectNames = data.projects;
-      devProjectsLoaded = true;
-    }
-  } catch (error) {}
-  return devProjectNames;
+    return JSON.stringify([selectedProjectId, projectDraft, previewProjects.map((p) => [p.id, p.name, p.planner, p.worker, !!p.auto_resume, (p.detail && p.detail.verified_at) || 0, (p.archived_pairs || []).length, p.pairTitle || ''])]);
+  } catch (e) { return String(Date.now()); }
+}
+function getEdit(project, isDraft) {
+  const key = isDraft ? '__draft__' : project.id;
+  if (!draftEdits[key]) {
+    draftEdits[key] = isDraft
+      ? { name: '', planner_url: '', worker_session: '', auto_resume: false }
+      : { name: project.name || '', planner_url: project.planner || '', worker_session: project.worker || '', auto_resume: !!project.auto_resume };
+  }
+  return draftEdits[key];
+}
+function syncEditFromProject(project) {
+  const edit = getEdit(project, false);
+  if (!projectEditing || lastEditedProjectId !== project.id) {
+    edit.name = project.name || '';
+    edit.planner_url = project.planner || '';
+    edit.worker_session = project.worker || '';
+    edit.auto_resume = !!project.auto_resume;
+  }
+}
+function shortId(value) { return (value || '').slice(0, 12); }
+function relativeTime(epochSeconds) {
+  if (!epochSeconds) return '';
+  const delta = Math.max(0, Date.now() / 1000 - epochSeconds);
+  if (delta < 90) return 'just now';
+  if (delta < 5400) return `${Math.round(delta / 60)}m ago`;
+  if (delta < 86400 * 2) return `${Math.round(delta / 3600)}h ago`;
+  return new Date(epochSeconds * 1000).toLocaleString();
+}
+function cardMetaText(project) {
+  const detail = project.detail || {};
+  const chatgpt = detail.chatgpt_project || {};
+  const worker = detail.worker || {};
+  const bits = [];
+  bits.push(chatgpt.slug ? `GPT ${chatgpt.slug}` : 'no ChatGPT project');
+  bits.push(project.pairTitle ? `Planner “${project.pairTitle}”` : (project.planner ? project.planner : 'no planner'));
+  bits.push(project.worker ? `Worker ${shortId(project.worker)}…` : 'no worker');
+  bits.push(worker.directory || 'no working directory');
+  bits.push(detail.verified_at ? `verified ${new Date(detail.verified_at * 1000).toLocaleString()}` : 'not yet verified');
+  bits.push(`${(project.archived_pairs || []).length} archived`);
+  if (project.auto_resume) bits.push('auto-resume on');
+  return bits.join(' · ');
 }
 function projectNameOptions(current) {
   const seen = new Set();
@@ -811,38 +711,512 @@ function projectNameOptions(current) {
   }
   return options;
 }
-function clearProjectErrors() {
-  for (const [inputId, errorId] of [['project_planner','planner_error'],['project_worker','worker_error']]) {
-    $(errorId).textContent = '';
-    $(inputId).removeAttribute('aria-invalid');
-  }
-  $('name_error').textContent = '';
+async function loadDevProjects() {
+  if (devProjectsLoaded) return devProjectNames;
+  try {
+    const response = await fetch('/api/dev_projects', { cache: 'no-store' });
+    const data = await response.json();
+    if (data.ok && Array.isArray(data.projects)) {
+      devProjectNames = data.projects;
+      devProjectsLoaded = true;
+    }
+  } catch (error) {}
+  return devProjectNames;
 }
-function setProjectError(inputId, errorId, message) {
-  $(errorId).textContent = message;
-  if (message) $(inputId).setAttribute('aria-invalid', 'true');
-  else $(inputId).removeAttribute('aria-invalid');
+function setCardError(card, key, message) {
+  const el = card.querySelector(`[data-error="${key}"]`);
+  if (el) el.textContent = message || '';
+  const input = card.querySelector(`[data-field="${key}"]`);
+  if (input) { if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
 }
-async function commitProject() {
-  // The project name is picked from real /dev folders, never typed.
-  // A pick is required; duplicates are allowed (selection is by id).
-  const values = { name: $('project_name').value, planner_url: $('project_planner').value.trim(), worker_session: $('project_worker').value.trim(), auto_resume: $('auto_resume_toggle').getAttribute('aria-checked') === 'true' };
-  const conflicts = { planner:false, worker:false };
-  const normalizeUrl = (value) => { try { const url = new URL(value.trim()); return `${url.protocol.toLowerCase()}//${url.host.toLowerCase()}${url.pathname.replace(/\/$/, '').toLowerCase()}`; } catch { return value.trim().toLowerCase(); } };
-  for (const project of previewProjects) {
-    if (!projectDraft && project.id === selectedProjectId) continue;
-    conflicts.planner ||= !!values.planner_url && normalizeUrl(project.planner) === normalizeUrl(values.planner_url);
-    conflicts.worker ||= !!values.worker_session && project.worker.trim() === values.worker_session;
+async function selectProject(id) {
+  if (projectDraft || currentLockReason || requestBusy) return;
+  const result = await post('/api/projects/select', { id });
+  if (result) { projectDraft = false; projectEditing = false; dirty = false; selectedProjectId = id; lastEditedProjectId = null; await refresh(); }
+}
+async function startProject(id) {
+  if (requestBusy) return;
+  if (id !== selectedProjectId) {
+    const result = await post('/api/projects/select', { id });
+    if (!result) return;
+    selectedProjectId = id;
+    await refresh();
   }
-  const required = !values.name || !values.planner_url || !values.worker_session;
-  setProjectError('project_name','name_error',!values.name ? 'Pick a project folder from the list.' : '');
-  setProjectError('project_planner','planner_error',conflicts.planner ? 'Planner URL is already used.' : !values.planner_url ? 'Planner URL is required.' : '');
-  setProjectError('project_worker','worker_error',conflicts.worker ? 'Worker session ID is already used.' : !values.worker_session ? 'Worker session ID is required.' : '');
-  const bad = conflicts.planner || conflicts.worker || required;
-  if (bad) { ($('name_error').textContent ? $('project_name') : $('planner_error').textContent ? $('project_planner') : $('project_worker')).focus(); return; }
-  const result = await post('/api/projects/save', {...values, ...(projectDraft ? {} : {id:selectedProjectId})});
+  await post('/api/start');
+}
+async function commitProject(projectId, isDraft) {
+  const key = isDraft ? '__draft__' : projectId;
+  const edit = draftEdits[key] || { name: '', planner_url: '', worker_session: '', auto_resume: false };
+  lastEditedProjectId = isDraft ? null : projectId;
+  const values = { name: (edit.name || '').trim(), planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim(), auto_resume: !!edit.auto_resume };
+  if (!values.name || !values.planner_url || !values.worker_session) {
+    projectNotes[key] = 'Pick a project folder, then fill the Planner URL and Worker session.';
+    renderProjects();
+    return;
+  }
+  const payload = { ...values };
+  if (!isDraft) payload.id = projectId;
+  const result = await post('/api/projects/save', payload);
   if (!result) return;
-  projectDraft = false; projectEditing = false; dirty = false; await refresh();
+  delete draftEdits[key];
+  delete projectNotes[key];
+  projectDraft = false; projectEditing = false; dirty = false;
+  await refresh();
+}
+async function verifyProject(projectId, isDraft) {
+  const key = isDraft ? '__draft__' : projectId;
+  const edit = draftEdits[key] || {};
+  const result = await post('/api/verify', { planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim() }, null);
+  projectNotes[key] = result ? 'Verified — detail refreshed.' : ($('message').textContent || 'Verification failed.');
+  renderProjects();
+}
+async function loadSessionsFor(projectId, isDraft, force) {
+  const key = isDraft ? '__draft__' : projectId;
+  if (sessionLoading[key]) return;
+  const project = isDraft ? null : previewProjects.find((p) => p.id === projectId);
+  const detail = (project && project.detail) || {};
+  const directory = (!sessionAllMode[key] && detail.worker && detail.worker.directory) ? detail.worker.directory : '';
+  // New drafts without a folder derive scope from the picked folder instead.
+  const draftDir = isDraft && draftEdits[key] && draftEdits[key].name ? `/Users/lazydeepak/dev/${draftEdits[key].name}` : '';
+  const scope = directory || draftDir;
+  if (sessionCache[key] && !force) { renderProjects(); return; }
+  sessionLoading[key] = true;
+  renderProjects();
+  try {
+    const url = `/api/worker_sessions${(!sessionAllMode[key] && scope) ? `?directory=${encodeURIComponent(scope)}` : ''}`;
+    const response = await fetch(url, { cache: 'no-store' });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || 'session lookup failed');
+    const currentId = isDraft ? '' : (((project.pairs_raw || [])[0] || {}).worker_session || project.worker || '');
+    const rows = (data.sessions || []).slice();
+    rows.sort((a, b) => {
+      const ac = a.session_id === currentId ? 0 : 1;
+      const bc = b.session_id === currentId ? 0 : 1;
+      if (ac !== bc) return ac - bc;
+      return (b.updated || 0) - (a.updated || 0);
+    });
+    sessionCache[key] = rows;
+    projectNotes[key] = rows.length ? `${rows.length} session${rows.length === 1 ? '' : 's'} loaded${(!sessionAllMode[key] && scope) ? ` under ${scope}` : ''}.` : `No worker sessions found${(!sessionAllMode[key] && scope) ? ` under ${scope}` : ''}.`;
+  } catch (error) {
+    projectNotes[key] = `Worker session lookup failed: ${error.message || error}`;
+  } finally {
+    sessionLoading[key] = false;
+    renderProjects();
+  }
+}
+function buildSessionList(project, isDraft, card) {
+  const key = isDraft ? '__draft__' : project.id;
+  const wrap = document.createElement('div');
+  wrap.className = 'project-sessions';
+  const toolbar = document.createElement('div');
+  toolbar.className = 'project-row';
+  const scope = document.createElement('span');
+  scope.className = 'sub';
+  const detail = (project && project.detail) || {};
+  const dir = (detail.worker && detail.worker.directory) || (isDraft && draftEdits[key].name ? `/Users/lazydeepak/dev/${draftEdits[key].name}` : '');
+  scope.textContent = sessionAllMode[key] ? 'All recent sessions (any folder)' : (dir ? `Sessions in ${dir}` : 'All recent sessions (pick a folder to scope)');
+  toolbar.append(scope);
+  const spacer = document.createElement('span');
+  spacer.className = 'grow';
+  toolbar.append(spacer);
+  const refreshBtn = document.createElement('button');
+  refreshBtn.type = 'button';
+  refreshBtn.className = 'btn ghost small-btn';
+  refreshBtn.textContent = sessionLoading[key] ? 'Loading…' : 'Refresh';
+  refreshBtn.disabled = !!sessionLoading[key] || !previewSeeded || !!currentLockReason || requestBusy;
+  refreshBtn.onclick = () => loadSessionsFor(project ? project.id : null, isDraft, true);
+  toolbar.append(refreshBtn);
+  const allLabel = document.createElement('label');
+  allLabel.className = 'project-check';
+  const allBox = document.createElement('input');
+  allBox.type = 'checkbox';
+  allBox.checked = !!sessionAllMode[key];
+  allBox.setAttribute('aria-label', 'Show all sessions');
+  allBox.onchange = () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; loadSessionsFor(project ? project.id : null, isDraft, true); };
+  allLabel.append(allBox, document.createTextNode(' All sessions'));
+  toolbar.append(allLabel);
+  wrap.append(toolbar);
+  const search = document.createElement('input');
+  search.placeholder = 'Filter by title or ID';
+  search.setAttribute('aria-label', 'Search sessions');
+  search.value = sessionQueries[key] || '';
+  search.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  search.oninput = () => { sessionQueries[key] = search.value; paintSessionRows(); };
+  wrap.append(search);
+  const list = document.createElement('div');
+  list.className = 'session-list';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Worker sessions');
+  wrap.append(list);
+  const rows = sessionCache[key];
+  function paintSessionRows() {
+    const q = (sessionQueries[key] || '').toLowerCase();
+    list.replaceChildren();
+    if (!rows) {
+      const hint = document.createElement('div');
+      hint.className = 'sub';
+      hint.textContent = 'Press Refresh to load recent worker sessions with titles.';
+      list.append(hint);
+      return;
+    }
+    const currentId = isDraft ? '' : (project.worker || '');
+    const filtered = rows.filter((s) => !q || `${s.title || ''} ${s.session_id || ''}`.toLowerCase().includes(q));
+    if (!filtered.length) {
+      const hint = document.createElement('div');
+      hint.className = 'sub';
+      hint.textContent = 'No sessions match. Clear the search or press Refresh.';
+      list.append(hint);
+      return;
+    }
+    for (const s of filtered.slice(0, 30)) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'session-row' + (s.session_id === (draftEdits[key] || {}).worker_session ? ' picked' : '');
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(s.session_id === (draftEdits[key] || {}).worker_session));
+      const title = document.createElement('span');
+      title.className = 'session-title';
+      title.textContent = s.title || s.session_id;
+      const meta = document.createElement('span');
+      meta.className = 'session-meta';
+      meta.textContent = `${(s.session_id || '').slice(0, 12)}…${s.busy ? ' · busy' : ''}${s.updated ? ` · ${relativeTime(s.updated)}` : ''}${sessionAllMode[key] && s.directory ? ` · ${s.directory}` : ''}`;
+      row.append(title, meta);
+      if (s.session_id === currentId) {
+        const cur = document.createElement('span');
+        cur.className = 'chip live';
+        cur.textContent = 'current binding';
+        row.append(cur);
+      }
+      row.onclick = () => {
+        draftEdits[key] = { ...(draftEdits[key] || {}), worker_session: s.session_id };
+        // Picking a session on a folder-less draft suggests that folder.
+        if (isDraft && !draftEdits[key].name && s.directory) {
+          const base = String(s.directory).split('/').filter(Boolean).pop();
+          if (base && devProjectNames.includes(base)) draftEdits[key].name = base;
+        }
+        projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id;
+        renderProjects();
+      };
+      list.append(row);
+    }
+  }
+  paintSessionRows();
+  const manual = document.createElement('details');
+  manual.className = 'project-manual';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Enter a session ID manually';
+  const manualInput = document.createElement('input');
+  manualInput.placeholder = 'ses_…';
+  manualInput.setAttribute('aria-label', 'Worker session ID manually');
+  manualInput.value = '';
+  manualInput.oninput = () => {
+    draftEdits[key] = { ...(draftEdits[key] || {}), worker_session: manualInput.value.trim() };
+    projectEditing = true; dirty = true;
+  };
+  manual.append(summary, manualInput);
+  wrap.append(manual);
+  return wrap;
+}
+function buildFunnel(project, isDraft, card) {
+  const key = isDraft ? '__draft__' : project.id;
+  const edit = getEdit(project || {}, isDraft);
+  const funnel = document.createElement('div');
+  funnel.className = 'project-funnel';
+  // Step 1 — folder is the root: fixes directory, expected GPT, session scope.
+  const s1 = document.createElement('section');
+  s1.className = 'funnel-step';
+  const t1 = document.createElement('p');
+  t1.className = 'funnel-title';
+  t1.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '1' }), document.createTextNode('Project folder'));
+  s1.append(t1);
+  const folderLabel = document.createElement('label');
+  folderLabel.className = 'project-field';
+  const folderHint = document.createElement('span');
+  folderHint.className = 'project-errors';
+  folderHint.textContent = '/dev folder — picked, never typed';
+  const folderSelect = document.createElement('select');
+  folderSelect.setAttribute('aria-label', 'Project folder');
+  folderSelect.dataset.field = 'name';
+  folderSelect.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  const empty = document.createElement('option');
+  empty.value = '';
+  empty.textContent = 'Pick a project folder…';
+  folderSelect.append(empty, ...projectNameOptions(edit.name));
+  folderSelect.value = edit.name || '';
+  folderSelect.onchange = () => { edit.name = folderSelect.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; delete sessionCache[key]; renderProjects(); };
+  const nameErr = document.createElement('span');
+  nameErr.className = 'project-errors';
+  nameErr.dataset.error = 'name';
+  folderLabel.append(folderHint, folderSelect, nameErr);
+  s1.append(folderLabel);
+  const facts = document.createElement('div');
+  facts.className = 'project-facts';
+  const detail = (project && project.detail) || {};
+  const gpt = (detail.chatgpt_project || {}).slug || '—';
+  const dir = (detail.worker && detail.worker.directory) || (edit.name ? `/Users/lazydeepak/dev/${edit.name}` : '—');
+  const ocp = (detail.worker && detail.worker.opencode_project_id) || 'not yet';
+  facts.textContent = `GPT ${gpt} · ${dir} · OpenCode project ${ocp} · ${detail.verified_at ? `verified ${new Date(detail.verified_at * 1000).toLocaleString()}` : 'not yet verified'}`;
+  s1.append(facts);
+  const autoRow = document.createElement('div');
+  autoRow.className = 'project-row';
+  const autoBtn = document.createElement('button');
+  autoBtn.type = 'button';
+  autoBtn.className = 'toggle';
+  autoBtn.setAttribute('role', 'switch');
+  autoBtn.setAttribute('aria-checked', String(!!edit.auto_resume));
+  autoBtn.disabled = isDraft || !previewSeeded || !!currentLockReason || requestBusy;
+  const knob = document.createElement('span');
+  knob.className = 'toggle-knob';
+  const state = document.createElement('span');
+  state.className = 'toggle-state';
+  state.textContent = edit.auto_resume ? 'On' : 'Off';
+  autoBtn.append(knob, state);
+  autoBtn.onclick = async () => {
+    if (isDraft) return;
+    const next = !(draftEdits[key] || {}).auto_resume;
+    draftEdits[key].auto_resume = next;
+    await post('/api/settings', { auto_resume: next });
+    await refresh();
+  };
+  const autoLabel = document.createElement('span');
+  autoLabel.className = 'sub';
+  autoLabel.textContent = 'Auto-resume after restart (selected project only)';
+  autoRow.append(autoBtn, autoLabel);
+  s1.append(autoRow);
+  const idLine = document.createElement('div');
+  idLine.className = 'project-idline sub';
+  idLine.textContent = isDraft ? 'Project ID: assigned on save' : `Project ID: ${project.id}`;
+  s1.append(idLine);
+  funnel.append(s1);
+  // Step 2 — planner must live inside the folder's GPT.
+  const s2 = document.createElement('section');
+  s2.className = 'funnel-step';
+  const t2 = document.createElement('p');
+  t2.className = 'funnel-title';
+  t2.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '2' }), document.createTextNode('Planner conversation'));
+  s2.append(t2);
+  const plannerLabel = document.createElement('label');
+  plannerLabel.className = 'project-field';
+  const plannerHint = document.createElement('span');
+  plannerHint.className = 'project-errors';
+  plannerHint.textContent = 'Planner URL';
+  const plannerInput = document.createElement('input');
+  plannerInput.dataset.field = 'planner_url';
+  plannerInput.autocomplete = 'off'; plannerInput.spellcheck = false; plannerInput.autocapitalize = 'none'; plannerInput.inputMode = 'url';
+  plannerInput.value = edit.planner_url || '';
+  plannerInput.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  plannerInput.oninput = () => { edit.planner_url = plannerInput.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; };
+  const plannerErr = document.createElement('span');
+  plannerErr.className = 'project-errors';
+  plannerErr.dataset.error = 'planner_url';
+  plannerLabel.append(plannerHint, plannerInput, plannerErr);
+  s2.append(plannerLabel);
+  const titleRow = document.createElement('div');
+  titleRow.className = 'project-row';
+  const titleText = document.createElement('span');
+  titleText.textContent = (project && project.pairTitle) ? `“${project.pairTitle}”` : 'Title loads after Verify.';
+  const gptBadge = document.createElement('span');
+  gptBadge.className = 'chip' + (((detail.chatgpt_project || {}).slug) ? ' live' : '');
+  gptBadge.textContent = (detail.chatgpt_project || {}).slug ? `GPT ${detail.chatgpt_project.slug}` : 'GPT unknown';
+  titleRow.append(titleText, gptBadge);
+  s2.append(titleRow);
+  funnel.append(s2);
+  // Step 3 — worker sessions scoped by the folder directory (server-side).
+  const s3 = document.createElement('section');
+  s3.className = 'funnel-step';
+  const t3 = document.createElement('p');
+  t3.className = 'funnel-title';
+  t3.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '3' }), document.createTextNode('Worker session'));
+  s3.append(t3);
+  s3.append(buildSessionList(project, isDraft, card));
+  const workerErr = document.createElement('span');
+  workerErr.className = 'project-errors';
+  workerErr.dataset.error = 'worker_session';
+  const workerEcho = document.createElement('div');
+  workerEcho.className = 'sub';
+  workerEcho.textContent = edit.worker_session ? `Selected: ${edit.worker_session.slice(0, 18)}…` : 'No worker session selected yet.';
+  s3.append(workerErr, workerEcho);
+  funnel.append(s3);
+  // Step 4 — save (archives previous binding only on change) + verify + start.
+  const s4 = document.createElement('section');
+  s4.className = 'funnel-step';
+  const t4 = document.createElement('p');
+  t4.className = 'funnel-title';
+  t4.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '4' }), document.createTextNode('Binding'));
+  s4.append(t4);
+  const summary = document.createElement('div');
+  summary.className = 'binding-summary';
+  const wTitle = (sessionCache[key] || []).find((s) => s.session_id === edit.worker_session);
+  summary.textContent = `${edit.name || '(pick a folder)'} · Planner “${(project && project.pairTitle) || edit.planner_url || '—'}” · Worker “${(wTitle && wTitle.title) || edit.worker_session || '—'}” · /dev/${edit.name || '…'}`;
+  s4.append(summary);
+  const actions = document.createElement('div');
+  actions.className = 'project-actions';
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'btn small-btn primary';
+  saveBtn.textContent = isDraft ? 'Save Draft' : 'Save project';
+  saveBtn.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  saveBtn.onclick = () => commitProject(project ? project.id : null, isDraft);
+  const verifyBtn = document.createElement('button');
+  verifyBtn.type = 'button';
+  verifyBtn.className = 'btn ghost small-btn';
+  verifyBtn.textContent = 'Verify connections';
+  verifyBtn.disabled = isDraft || !previewSeeded || !!currentLockReason || requestBusy;
+  verifyBtn.onclick = () => verifyProject(project.id, false);
+  actions.append(saveBtn, verifyBtn);
+  if (!isDraft) {
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.className = 'btn small-btn primary';
+    startBtn.textContent = `Start · ${project.name || 'project'}`;
+    startBtn.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+    startBtn.onclick = () => startProject(project.id);
+    actions.append(startBtn);
+  }
+  if (isDraft) {
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn ghost small-btn';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.onclick = () => { projectDraft = false; delete draftEdits['__draft__']; delete projectNotes['__draft__']; renderProjects(); };
+    actions.append(cancelBtn);
+  } else if (projectEditing && lastEditedProjectId === project.id) {
+    const discardBtn = document.createElement('button');
+    discardBtn.type = 'button';
+    discardBtn.className = 'btn ghost small-btn';
+    discardBtn.textContent = 'Discard edits';
+    discardBtn.onclick = () => { delete draftEdits[project.id]; projectEditing = false; dirty = false; renderProjects(); };
+    actions.append(discardBtn);
+  }
+  const note = document.createElement('span');
+  note.className = 'project-note';
+  note.textContent = projectNotes[key] || 'Saving a changed binding archives the old one as history.';
+  actions.append(note);
+  s4.append(actions);
+  funnel.append(s4);
+  // Step 5 — history, read-only, last.
+  const s5 = document.createElement('section');
+  s5.className = 'funnel-step';
+  const archived = (project && project.archived_pairs) || [];
+  const det = document.createElement('details');
+  det.className = 'project-history';
+  if (!archived.length) det.open = false;
+  const sum = document.createElement('summary');
+  sum.textContent = `Archived bindings (${archived.length}) — read-only history`;
+  det.append(sum);
+  if (!archived.length) {
+    const empty = document.createElement('div');
+    empty.className = 'sub';
+    empty.textContent = 'No archived bindings yet. Replacing this binding archives the previous one here.';
+    det.append(empty);
+  } else {
+    for (const row of archived.slice().reverse()) {
+      const item = document.createElement('div');
+      item.className = 'history-row';
+      const when = row.archived_at ? new Date(row.archived_at * 1000).toLocaleString() : 'date unknown';
+      item.textContent = `Archived · ${row.title || row.planner_url || 'untitled binding'} · ${(row.worker_session || '').slice(0, 18)}… · ${when} · ${row.reason || 'archived'}`;
+      item.title = `${row.planner_url || ''}\n${row.worker_session || ''}`;
+      det.append(item);
+    }
+  }
+  s5.append(det);
+  funnel.append(s5);
+  return funnel;
+}
+function renderProjects() {
+  const list = $('project_list');
+  if (!list) return;
+  if (!previewSeeded) {
+    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'Loading projects…' }));
+    return;
+  }
+  // Preserve in-progress typing across the 2s status poll: when the
+  // signature is unchanged and focus sits inside the list, skip rebuild.
+  const sig = projectsSignature();
+  const active = document.activeElement;
+  if (sig === lastProjectsSig && active && list.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
+  lastProjectsSig = sig;
+  for (const p of previewProjects) syncEditFromProject(p);
+  const items = [];
+  for (const project of previewProjects) {
+    const selected = project.id === selectedProjectId && !projectDraft;
+    const card = document.createElement('div');
+    card.className = 'project-list-item' + (selected ? ' selected' : '');
+    card.setAttribute('role', 'listitem');
+    card.dataset.projectId = project.id;
+    const head = document.createElement('div');
+    head.className = 'project-list-head';
+    const name = document.createElement('div');
+    name.className = 'project-list-name';
+    name.textContent = project.name || '(unnamed project)';
+    const status = document.createElement('span');
+    status.className = `chip ${selected ? 'live' : ''}`;
+    status.textContent = selected ? 'Selected' : 'Inactive';
+    head.append(name, status);
+    const spacer = document.createElement('span');
+    spacer.className = 'grow';
+    head.append(spacer);
+    if (selected) {
+      const start = document.createElement('button');
+      start.type = 'button';
+      start.className = 'btn small-btn primary project-list-start';
+      start.textContent = `Start · ${project.name || 'project'}`;
+      start.disabled = !!currentLockReason || requestBusy;
+      start.onclick = (e) => { e.stopPropagation(); startProject(project.id); };
+      head.append(start);
+      const sel = document.createElement('span');
+      sel.className = 'chip live';
+      sel.textContent = 'Selected';
+      head.append(sel);
+    } else {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn ghost small-btn project-list-select';
+      btn.textContent = 'Select';
+      btn.disabled = projectDraft || !!currentLockReason || requestBusy;
+      btn.onclick = (e) => { e.stopPropagation(); selectProject(project.id); };
+      head.append(btn);
+    }
+    card.append(head);
+    const meta = document.createElement('div');
+    meta.className = 'project-list-meta';
+    meta.textContent = cardMetaText(project);
+    card.append(meta);
+    if (selected) card.append(buildFunnel(project, false, card));
+    else card.addEventListener('click', () => { if (!projectDraft && !currentLockReason && !requestBusy) selectProject(project.id); });
+    items.push(card);
+  }
+  if (projectDraft) {
+    const draft = document.createElement('div');
+    draft.className = 'project-list-item selected';
+    draft.setAttribute('role', 'listitem');
+    const head = document.createElement('div');
+    head.className = 'project-list-head';
+    head.append(Object.assign(document.createElement('div'), { className: 'project-list-name', textContent: 'New project draft' }));
+    const chip = document.createElement('span');
+    chip.className = 'chip live';
+    chip.textContent = 'Draft';
+    head.append(chip);
+    draft.append(head);
+    draft.append(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'Pick the /dev folder first — it scopes the Planner GPT and the Worker sessions below.' }));
+    draft.append(buildFunnel(null, true, draft));
+    items.push(draft);
+  }
+  if (!items.length) {
+    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No projects saved yet.' }));
+  } else {
+    list.replaceChildren(...items);
+  }
+  const addBtn = $('add_project');
+  if (addBtn) {
+    addBtn.textContent = projectDraft ? 'Save Draft' : 'New project';
+    addBtn.disabled = projectDraft || !previewSeeded || !!currentLockReason || requestBusy;
+  }
+  if ($('project_note')) $('project_note').textContent = currentLockReason || (projectDraft ? 'New project draft — pick the folder, planner, and worker, then Save Draft.' : 'Projects are saved locally and used by automation.');
+  const sel = previewProjects.find((p) => p.id === selectedProjectId);
+  const startBtn = $('start');
+  if (startBtn && sel) startBtn.textContent = `Start · ${sel.name || 'project'}`;
+  else if (startBtn) startBtn.textContent = 'Start';
 }
 
 async function refresh() {
@@ -864,56 +1238,20 @@ async function refresh() {
 }
 
 function showResult(text, resultTarget, isError) {
-  $('message').textContent = text;
+  if ($('message')) $('message').textContent = text;
   if (!resultTarget) return;
   const el = $(resultTarget);
   if (!el) return;
   el.textContent = text;
-  el.classList.toggle('error', isError);
+  el.classList.toggle('error', !!isError);
   el.classList.toggle('ok', !isError);
 }
 
-async function loadSessionChoices(buttonId, selectId, resultTarget) {
-  // Operator picks the worker for a new session from recent OpenCode
-  // sessions (scoped to the selected project's directory when known).
-  // Manual entry keeps working; worker 1/2 labels arrive later.
-  const button = $(buttonId), select = $(selectId);
-  const detail = (previewProjects.find((item) => item.id === selectedProjectId) || {}).detail || {};
-  const directory = (detail.worker || {}).directory || '';
-  button.disabled = true;
-  try {
-    const response = await fetch(`/api/worker_sessions${directory ? `?directory=${encodeURIComponent(directory)}` : ''}`, { cache: 'no-store' });
-    const data = await response.json();
-    if (!data.ok) throw new Error(data.error || 'session lookup failed');
-    if (!data.sessions.length) {
-      select.hidden = true;
-      showResult(`No worker sessions found${directory ? ` under ${directory}` : ''}.`, resultTarget, true);
-      return;
-    }
-    select.replaceChildren(...data.sessions.map((session) => {
-      const option = document.createElement('option');
-      option.value = session.session_id;
-      option.textContent = `${session.title || session.session_id} · ${session.session_id.slice(0, 12)}…${session.busy ? ' · busy' : ''}`;
-      return option;
-    }));
-    select.hidden = false;
-    showResult(`${data.sessions.length} worker session${data.sessions.length === 1 ? '' : 's'} available; pick one to fill the Worker session field.`, resultTarget, false);
-  } catch (error) {
-    showResult(`Worker session lookup failed: ${error.message || error}`, resultTarget, true);
-  } finally {
-    button.disabled = false;
-  }
-}
-$('load_sessions').onclick = () => loadSessionChoices('load_sessions', 'session_pick', 'message');
-$('load_project_sessions').onclick = () => loadSessionChoices('load_project_sessions', 'project_session_pick', 'planner_action_result');
-$('session_pick').addEventListener('change', () => { $('worker_session').value = $('session_pick').value; dirty = true; });
-$('project_session_pick').addEventListener('change', () => { $('project_worker').value = $('project_session_pick').value; dirty = true; projectEditing = true; });
-
 async function post(path, data = {}, resultTarget = null) {
-  const buttons = [$('start'), $('stop'), $('resume'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')];
+  const buttons = [$('start'), $('stop'), $('resume'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')].filter(Boolean);
   requestBusy = true; renderProjects();
   buttons.forEach((button) => { button.disabled = true; });
-  $('message').textContent = 'Working…';
+  if ($('message')) $('message').textContent = 'Working…';
   try {
     let response = await fetch(path, { method: 'POST', headers: {
       'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
@@ -928,73 +1266,28 @@ async function post(path, data = {}, resultTarget = null) {
     if (!response.ok && !result.error) result.error = `Request ${path} failed with HTTP ${response.status}`;
     showResult(result.error || result.warning || result.message || (result.ok ? 'Completed.' : 'Request completed.'),
                resultTarget, !!result.error);
-    if (result.field_errors) { const fields = {name:['project_name','name_error'],planner_url:['project_planner','planner_error'],worker_session:['project_worker','worker_error']}; for (const [key,message] of Object.entries(result.field_errors)) { const [input,error] = fields[key] || []; if (input) { setProjectError(input,error,message); focusAfterPost ||= input; } } }
+    if (result.field_errors) {
+      const card = lastEditedProjectId
+        ? document.querySelector(`[data-project-id="${lastEditedProjectId}"]`)
+        : document.querySelector('.project-list-item.selected');
+      for (const [key, message] of Object.entries(result.field_errors)) {
+        if (card && card.querySelector(`[data-error="${key}"]`)) {
+          setCardError(card, key, message);
+          if (!focusAfterPost) focusAfterPost = null;
+        }
+      }
+    }
     if (path === '/api/settings' && result.ok) dirty = false;
     return result.ok ? result : null;
   } catch (error) {
     showResult(error instanceof TypeError
       ? `Request ${path} failed before an HTTP response (${location.origin}${path}). The server may be stopped or unreachable. Browser detail: ${error.message}`
       : `Request ${path} failed: ${error.message || error}`, resultTarget, true);
+    return null;
   }
-  finally { requestBusy = false; await refresh(); if (focusAfterPost) { const input = $(focusAfterPost); if (!input.disabled) input.focus(); focusAfterPost = null; } }
+  finally { requestBusy = false; await refresh(); }
 }
 
-for (const id of ['planner_url', 'worker_session']) $(id).addEventListener('input', () => { dirty = true; });
-$('auto_resume_toggle').onclick = async () => {
-  const next = $('auto_resume_toggle').getAttribute('aria-checked') !== 'true';
-  if (autoResumeBusy) return;
-  autoResumeBusy = true;
-  $('auto_resume_toggle').disabled = true;
-  try { await post('/api/settings', { auto_resume: next }); }
-  finally { autoResumeBusy = false; $('auto_resume_toggle').disabled = false; }
-};
-$('save').onclick = () => post('/api/settings', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
-$('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
-$('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
-$('approve_stop').onclick = () => post('/api/approve_stop', {});
-$('verify').onclick = () => post('/api/verify', { planner_url: $('planner_url').value, worker_session: $('worker_session').value });
-$('refresh_planner_tab').onclick = () => post('/api/refresh_planner', {}, 'planner_action_result');
-$('open_planner_tab').onclick = () => post('/api/open_planner', {}, 'planner_action_result');
-$('recovery_verify').onclick = () => post('/api/verify', {planner_url: $('planner_url').value, worker_session: $('worker_session').value}, 'planner_action_result');
-$('start').onclick = () => post('/api/start');
-$('stop').onclick = () => post('/api/pause');
-$('emergency_stop').onclick = () => post('/api/stop');
-$('resume').onclick = () => post('/api/resume');
-$('project_select').disabled = true;
-for (const id of ['project_name','project_planner','project_worker','add_project','save_project']) $(id).disabled = true;
-$('project_note').textContent = 'Loading current project from status…';
-$('project_select').addEventListener('change', async () => { const id = $('project_select').value; if (dirty || currentLockReason) return; const result = await post('/api/projects/select', {id}); if (result) { projectDraft = false; selectedProjectId=id; } });
-$('add_project').onclick = () => {
-  if (projectDraft) { commitProject(); return; }
-  projectDraft = true; projectEditing = true; dirty = false; renderProjects(); $('project_note').textContent = 'New project draft — fill the fields, then click Save Draft.'; $('project_name').focus();
-};
-const originalRenderProfiles = renderProjects;
-renderProjects = function() {
-  originalRenderProfiles();
-  const addButton = $('add_project');
-  if (addButton) addButton.textContent = projectDraft ? 'Save Draft' : 'New project';
-};
-$('save_project').onclick = commitProject;
-$('cancel_project').onclick = () => { projectDraft = false; projectEditing = false; dirty = false; renderProjects(); };
-$('discard_project').onclick = () => { projectEditing = false; dirty = false; clearProjectErrors(); renderProjects(); };
-for (const [inputId, errorId, key] of [['project_planner','planner_error','planner'],['project_worker','worker_error','worker']]) {
-  $(inputId).setAttribute('aria-describedby', errorId);
-  $(inputId).addEventListener('input', () => { dirty = true; projectEditing = true; });
-  $(inputId).addEventListener('input', () => {
-    const value = $(inputId).value.trim();
-    const project = previewProjects.find((item) => !projectDraft && item.id === selectedProjectId);
-    const candidates = previewProjects.filter((item) => item !== project);
-    let duplicate = false;
-    if (value && key === 'planner') {
-      const normalize = (value) => { try { const parsed = new URL(value.trim()); return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${parsed.pathname.replace(/\/$/, '').toLowerCase()}`; } catch { return value.trim().toLowerCase(); } };
-      duplicate = candidates.some((item) => item.planner && normalize(item.planner) === normalize(value));
-    }
-    if (value && key === 'worker') duplicate = candidates.some((item) => item.worker.trim() === value);
-    setProjectError(inputId, errorId, duplicate ? `${key === 'planner' ? 'Planner URL' : 'Worker session ID'} is already used.` : value ? '' : `${key === 'planner' ? 'Planner URL' : 'Worker session ID'} is required.`);
-  });
-}
-$('project_name').setAttribute('aria-describedby', 'name_error');
-$('project_name').addEventListener('change', () => { dirty = true; projectEditing = true; });
 const activityTabOrder = ['recovery', 'journal', 'projects', 'configuration', 'help'];
 for (const [index, tabName] of activityTabOrder.entries()) {
   const tabId = `${tabName}_tab`;
@@ -1008,6 +1301,32 @@ for (const [index, tabName] of activityTabOrder.entries()) {
     $(`${next}_tab`).focus();
   });
 }
+$('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
+$('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
+$('approve_stop').onclick = () => post('/api/approve_stop', {});
+$('refresh_planner_tab').onclick = () => post('/api/refresh_planner', {}, 'planner_action_result');
+$('open_planner_tab').onclick = () => post('/api/open_planner', {}, 'planner_action_result');
+$('recovery_verify').onclick = () => {
+  const sel = previewProjects.find((p) => p.id === selectedProjectId);
+  const edit = sel ? (draftEdits[sel.id] || {}) : {};
+  const payload = (sel && edit.planner_url) ? { planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim() } : {};
+  return post('/api/verify', payload, 'planner_action_result');
+};
+$('start').onclick = () => post('/api/start');
+$('stop').onclick = () => post('/api/pause');
+$('emergency_stop').onclick = () => post('/api/stop');
+$('resume').onclick = () => post('/api/resume');
+if ($('add_project')) $('add_project').onclick = () => {
+  if (projectDraft) {
+    commitProject(null, true);
+    return;
+  }
+  projectDraft = true; projectEditing = true; dirty = false;
+  draftEdits['__draft__'] = { name: '', planner_url: '', worker_session: '', auto_resume: false };
+  delete sessionCache['__draft__'];
+  renderProjects();
+  if ($('project_note')) $('project_note').textContent = 'New project draft — pick the folder, planner, and worker, then Save Draft.';
+};
 (async () => {
   try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; }
   catch (error) { $('errors').textContent = String(error); }

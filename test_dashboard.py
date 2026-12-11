@@ -946,6 +946,21 @@ class DashboardTests(unittest.TestCase):
                 continue  # Created dynamically on first render.
             self.assertIn(target, ids, f"missing element id: {target}")
 
+    def test_project_cards_hold_a_single_dependency_funnel(self):
+        # Ground-zero layout: one card per project with the funnel inside
+        # the selected card; no dropdown selector and no duplicate
+        # runtime-connection editor.
+        html = (ROOT / "index.html").read_text(encoding="utf8")
+        self.assertIn('id="project_list"', html)
+        self.assertIn('project-funnel', html)
+        self.assertIn('session-list', html)
+        self.assertIn('Start · ', html)
+        for gone in ('id="project_select"', 'id="project_planner"', 'id="project_worker"',
+                     'id="project_name"', 'id="session_pick"', 'id="project_session_pick"',
+                     'id="planner_url"', 'id="worker_session"',
+                     'Current runtime connection'):
+            self.assertNotIn(gone, html, f"duplicate editor remnant: {gone}")
+
     def test_dashboard_to_runner_integration_shows_real_fake_activity(self):
         app = self.app()
         app.relay.interval = 0.01
