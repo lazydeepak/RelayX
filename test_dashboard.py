@@ -105,6 +105,20 @@ class FakeAdapters:
         return {"session_id": session, "opencode_project_id": "proj-test",
                 "directory": tempfile.gettempdir()}
 
+    def list_worker_sessions(self, directory=None, limit=50):
+        sessions = [
+            {"session_id": "ses_listed_1", "title": "Listed Worker 1",
+             "opencode_project_id": "proj-test", "busy": False, "updated": 3},
+            {"session_id": "ses_listed_2", "title": "Listed Worker 2",
+             "opencode_project_id": "proj-other", "busy": True, "updated": 2},
+        ]
+        return sessions[:limit]
+
+    conversation_title = "Fake Conversation Title"
+
+    def planner_conversation_title(self, url):
+        return self.conversation_title
+
 
 class DashboardTests(unittest.TestCase):
     def setUp(self):
@@ -473,7 +487,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(status["unresolved"])
         self.assertIsNone(status["error"])
 
-    def test_schema2_migration_becomes_projects_with_schema3(self):
+    def test_schema2_migration_becomes_projects_with_schema5(self):
         path = Path(self.tmp.name) / "settings.json"
         path.write_text(json.dumps({
             "schema": 2,
@@ -494,7 +508,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(projects[1]["pairs"][0]["planner_url"], "https://chatgpt.com/c/beta")
         self.assertEqual(app.settings["worker_session"], "ses_beta")
         saved = json.loads(path.read_text())
-        self.assertEqual(saved["schema"], 4)
+        self.assertEqual(saved["schema"], 5)
         self.assertEqual(saved["selected_project_id"], "keep-b")
         self.assertEqual(saved["planner_url"], "https://chatgpt.com/c/beta")
         self.assertEqual(App(self.tmp.name, adapters=self.adapters).status()["selected_project_id"], "keep-b")
@@ -520,7 +534,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(detail["chatgpt_project"]["slug"], "bot")
         self.assertIsNone(detail["worker"])
         self.assertEqual(detail["identity_status"], "incomplete")
-        self.assertEqual(json.loads(path.read_text())["schema"], 4)
+        self.assertEqual(json.loads(path.read_text())["schema"], 5)
 
     def test_connection_replace_refreshes_detail_and_reports_it(self):
         app = self.app()
@@ -560,6 +574,123 @@ class DashboardTests(unittest.TestCase):
         detail = app.status()["projects"][0]["detail"]
         self.assertEqual(detail["worker"]["opencode_project_id"], "proj-test")
         self.assertEqual(detail["identity_status"], "verified")
+
+    def test_connection_replace_archives_previous_binding(self):
+        app = self.app()
+        gizmo = "g-p-6ab749f725548191934d1e5c4da00f2a-bot"
+        first = app.save({"planner_url": f"https://chatgpt.com/g/{gizmo}/c/6af9c057-ba34-83ec-9420-9d16f81ee302",
+                          "worker_session": "ses_archived"})
+        self.assertIn("Fake Conversation", first["message"])
+        before = app.status()["projects"][0]
+        old_pair_id = before["pairs"][0]["id"]
+        result = app.save({"planner_url": f"https://chatgpt.com/g/{gizmo}/c/7bf9c057-ba34-83ec-9420-9d16f81ee303",
+                           "worker_session": "ses_replacement"})
+        self.assertIn("previous binding archived", result["message"])
+        project = app.status()["projects"][0]
+        self.assertEqual(project["pairs"][0]["worker_session"], "ses_replacement")
+        self.assertNotEqual(project["pairs"][0]["id"], old_pair_id)
+        self.assertEqual(len(project["archived_pairs"]), 2)
+        archived = project["archived_pairs"][-1]
+        self.assertEqual(archived["id"], old_pair_id)
+        self.assertEqual(archived["worker_session"], "ses_archived")
+        self.assertEqual(archived["title"], "Fake Conversation Title")
+        self.assertEqual(archived["reason"], "connection replaced")
+        self.assertIsNotNone(archived["archived_at"])
+        # The active pair carries the conversation title; project name is untouched.
+        self.assertEqual(project["pairs"][0]["title"], "Fake Conversation Title")
+        self.assertEqual(project["name"], "Core plus plugin architecture")
+
+    def test_connection_replace_identical_binding_archives_nothing(self):
+        app = self.app()
+        app.save({"planner_url": "https://chatgpt.com/c/fresh", "worker_session": "ses_fresh"})
+        before = app.status()["projects"][0]["archived_pairs"]
+        app.save({"planner_url": "https://chatgpt.com/c/fresh", "worker_session": "ses_fresh"})
+        self.assertEqual(app.status()["projects"][0]["archived_pairs"], before)
+
+    def test_archived_sessions_are_reusable_and_never_checked(self):
+        app = self.app()
+        app.save({"planner_url": "https://chatgpt.com/c/first", "worker_session": "ses_reused"})
+        app.save({"planner_url": "https://chatgpt.com/c/second", "worker_session": "ses_other"})
+        # The archived worker session passes duplicate checks for a new project.
+        added = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/third",
+                                  "worker_session": "ses_reused"})["project"]
+        self.assertEqual(added["pairs"][0]["worker_session"], "ses_reused")
+        # Archived entries are inert: no binding state derives from them.
+        archived = app.status()["projects"][0]["archived_pairs"]
+        self.assertEqual([row["worker_session"] for row in archived],
+                         ["ses_e68a35de3ffep9JYScN5236MsG", "ses_reused"])
+
+    def test_multi_pair_file_consolidates_newest_as_valid(self):
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({"schema": 5, "selected_project_id": "p1", "projects": [{
+            "id": "p1", "name": "Legacy", "auto_resume": False,
+            "pairs": [
+                {"id": "old-1", "planner_url": "https://chatgpt.com/c/aaaa", "worker_session": "ses_old1"},
+                {"id": "old-2", "planner_url": "https://chatgpt.com/c/bbbb", "worker_session": "ses_old2"}]}]}))
+        app = self.app()
+        project = app.status()["projects"][0]
+        self.assertEqual(project["pairs"][0]["id"], "old-2")
+        self.assertEqual(project["pairs"][0]["worker_session"], "ses_old2")
+        self.assertEqual([row["id"] for row in project["archived_pairs"]], ["old-1"])
+        self.assertEqual(project["archived_pairs"][0]["reason"], "consolidated from multi-pair record")
+
+    def test_archived_history_is_capped(self):
+        app = self.app()
+        project = app.projects[0]
+        project["archived_pairs"] = [
+            {"id": f"old-{i}", "title": None, "planner_url": "https://chatgpt.com/c/x",
+             "worker_session": f"ses_{i}", "archived_at": 1, "reason": "seeded"}
+            for i in range(55)]
+        app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
+                            app.model_allowlist, app.history_retention_days)
+        result = app.save({"planner_url": "https://chatgpt.com/c/capped", "worker_session": "ses_new"})
+        self.assertIn("previous binding archived", result["message"])
+        archived = app.status()["projects"][0]["archived_pairs"]
+        self.assertEqual(len(archived), 50)
+        self.assertEqual(archived[-1]["worker_session"], "ses_e68a35de3ffep9JYScN5236MsG")
+
+    def test_connection_replace_with_generic_title_leaves_pair_untitled(self):
+        class GenericTitleAdapters(FakeAdapters):
+            def planner_conversation_title(self, url):
+                return "New chat"
+        app = App(self.tmp.name, adapters=GenericTitleAdapters())
+        app.save({"planner_url": "https://chatgpt.com/c/untitled", "worker_session": "ses_x"})
+        self.assertIsNone(app.status()["projects"][0]["pairs"][0]["title"])
+
+    def test_verify_backfills_missing_pair_title(self):
+        app = self.app()
+        self.assertIsNone(app.status()["projects"][0]["pairs"][0].get("title"))
+        self.assertTrue(app.verify()["ok"])
+        self.assertEqual(app.status()["projects"][0]["pairs"][0]["title"], "Fake Conversation Title")
+
+    def test_worker_sessions_lists_newest_first(self):
+        app = self.app()
+        result = app.worker_sessions()
+        self.assertTrue(result["ok"])
+        self.assertEqual([s["session_id"] for s in result["sessions"]],
+                         ["ses_listed_1", "ses_listed_2"])
+
+    def test_worker_sessions_survives_adapter_failure(self):
+        class Broken(FakeAdapters):
+            def list_worker_sessions(self, directory=None, limit=50):
+                raise RuntimeError("boom")
+        app = App(self.tmp.name, adapters=Broken())
+        result = app.worker_sessions("/tmp")
+        self.assertFalse(result["ok"])
+        self.assertIn("boom", result["error"])
+
+    def test_worker_sessions_endpoint_serves_chooser(self):
+        import http.client
+        app = self.app(); server = make_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            data = json.loads(urlopen(base + "/api/worker_sessions?directory=/tmp").read())
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["sessions"][0]["session_id"], "ses_listed_1")
+            self.assertIn("title", data["sessions"][0])
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
 
     def test_project_connection_must_be_unique_across_projects(self):
         app = self.app()

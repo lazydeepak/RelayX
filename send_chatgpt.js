@@ -10,8 +10,8 @@ let browser;
 let submissionAttempted = false;
 
 try {
-  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open'].includes(operation) || !url) {
-    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open and a Planner conversation URL');
+  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title'].includes(operation) || !url) {
+    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title and a Planner conversation URL');
   }
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
@@ -54,6 +54,20 @@ try {
     // of the dedicated automation browser, and points at the Planner URL.
     await page.bringToFront();
     out({ ok: true, conversation_id: expectedId, opened: openedTab, url: page.url() });
+  } else if (operation === 'title') {
+    // Read-only: report the bound conversation's tab title (the real
+    // project name). A freshly opened tab may not have settled its title
+    // yet, so allow one short retry for an empty title; generic titles are
+    // returned as-is and left to the caller to reject.
+    let title = await page.title().catch(() => '');
+    if (!title) {
+      try {
+        await page.waitForFunction(() => document.title && document.title.length > 0,
+          null, { polling: 500, timeout: 10000 });
+      } catch {}
+      title = await page.title().catch(() => '');
+    }
+    out({ ok: true, conversation_id: expectedId, opened: openedTab, title });
   } else if (operation === 'readiness') {
     out({ ok: true, conversation_id: expectedId,
       ...await plannerReadiness(page, expectedId, { allowDraft: Boolean(text), expectedText: text }) });

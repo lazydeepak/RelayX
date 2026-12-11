@@ -722,6 +722,8 @@ body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite
 .project-list-name { font-weight: 650; color: var(--text); font-size: var(--text-md); }
 .project-list-meta { grid-column: 1; color: var(--muted); font-size: var(--text-xs); font-family: var(--font-mono); overflow-wrap: anywhere; }
 .project-detail-line { color: var(--faint); }
+.runtime-history { margin-top: 10px; display: grid; gap: 4px; }
+.history-row { overflow-wrap: anywhere; }
 .project-list-select { grid-column: 2; grid-row: 1 / span 2; align-self: center; flex: none; min-width: 76px; }
 .project-list-meta { word-break: break-all; }
 .form-status { color: var(--muted); font-size: var(--text-sm); margin-top: 6px; }
@@ -753,6 +755,11 @@ body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite
 .runtime-heading { color: var(--warn); border-top: var(--border-width) solid var(--hairline); padding-top: 10px; margin-top: var(--space-3); font-size: var(--text-xs); letter-spacing: .14em; text-transform: uppercase; font-weight: 700; }
 
 .form-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: 6px; }
+.form-actions select, .project-actions select {
+  flex: 1 1 220px; min-width: 0; height: 30px; padding: 0 10px;
+  background: var(--panel-solid); border: var(--border-width) solid var(--hairline-strong);
+  border-radius: 8px; color: var(--text); font: var(--text-base) var(--font-mono);
+}
 .small-btn { height: 30px; padding: 0 var(--space-3); font-size: var(--text-base); }
 
 /* ---------- Recovery Agent chat ---------- */

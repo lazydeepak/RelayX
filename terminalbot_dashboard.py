@@ -17,7 +17,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qsl, urlparse, urlunparse
 
 from terminalbot_runner import LiveAdapters, RelayRunner, _empty_state
 
@@ -77,6 +77,50 @@ def _planner_project(url):
     return {"id": gizmo_id, "slug": slug, "conversation_id": conversation_id}
 
 
+_GENERIC_CONVERSATION_TITLES = {"chatgpt", "new chat"}
+
+
+def _usable_conversation_title(title):
+    """Keep only real conversation titles for pair naming.
+
+    Drops empties and generic placeholders ("ChatGPT", "New chat") so a
+    pair never takes a non-name; strips a trailing site suffix.
+    """
+    text = " ".join(str(title or "").split())
+    lowered = text.lower()
+    for suffix in (" - chatgpt", " – chatgpt", " | chatgpt"):
+        if lowered.endswith(suffix) and len(text) > len(suffix):
+            text = text[: -len(suffix)].strip()
+            lowered = text.lower()
+            break
+    if not text or lowered in _GENERIC_CONVERSATION_TITLES:
+        return None
+    return text
+
+
+def _archive_pair_binding(project, reason):
+    """Move the active binding into read-only history.
+
+    Archived bindings are never restored, never validated, and never
+    consulted by duplicate checks: a worker session or planner URL may
+    freely be reused by a later binding. Each entry keeps its full
+    worker + planner snapshot so the record shape already fits
+    tomorrow's multi-worker projects.
+    """
+    pair = (project.get("pairs") or [{}])[0]
+    if not isinstance(pair, dict) or not pair.get("planner_url") or not pair.get("worker_session"):
+        return None
+    entry = {"id": pair.get("id") or secrets.token_urlsafe(18),
+             "title": pair.get("title"),
+             "planner_url": pair["planner_url"],
+             "worker_session": pair["worker_session"],
+             "archived_at": time.time(), "reason": reason}
+    history = [row for row in (project.get("archived_pairs") or []) if isinstance(row, dict)]
+    history.append(entry)
+    project["archived_pairs"] = history[-50:]
+    return entry
+
+
 def _synthesize_project_detail(pair, stored=None):
     """Build the stored project detail from a pair record.
 
@@ -108,13 +152,34 @@ def _coerce_project(entry):
     # still requires one.
     name = str(entry.get("name") or "").strip() or "Untitled project"
     pairs = entry.get("pairs")
-    if not isinstance(pairs, list) or len(pairs) != 1:
+    if not isinstance(pairs, list) or not pairs:
         raise ValueError("Each project holds exactly one pair for now")
-    pair = _project_pair_entry(pairs[0])
+    if any(not isinstance(item, dict) for item in pairs):
+        raise ValueError("Pair entries must be objects")
+    # The newest pair entry is the valid (active) binding; any older ones
+    # are consolidated into read-only history. There is no restore path.
+    *archived, latest = pairs
+    pair = _project_pair_entry(latest)
     stored_detail = entry.get("detail") if isinstance(entry.get("detail"), dict) else None
+    history = []
+    for stale in archived:
+        try:
+            old = _project_pair_entry(stale)
+        except ValueError:
+            continue
+        history.append({"id": old["id"], "title": stale.get("title"),
+                        "planner_url": old["planner_url"], "worker_session": old["worker_session"],
+                        "archived_at": None, "reason": "consolidated from multi-pair record"})
+    for stale in entry.get("archived_pairs") or []:
+        if isinstance(stale, dict) and stale.get("planner_url") and stale.get("worker_session"):
+            history.append({"id": str(stale.get("id") or secrets.token_urlsafe(18)),
+                            "title": stale.get("title"), "planner_url": stale["planner_url"],
+                            "worker_session": stale["worker_session"],
+                            "archived_at": stale.get("archived_at"), "reason": stale.get("reason") or "archived"})
     return {"id": str(entry.get("id") or secrets.token_urlsafe(18)), "name": name,
             "auto_resume": bool(entry.get("auto_resume")),
-            "pairs": [pair], "detail": _synthesize_project_detail(pair, stored_detail)}
+            "pairs": [pair], "archived_pairs": history[-50:],
+            "detail": _synthesize_project_detail(pair, stored_detail)}
 
 
 def _migrate_pairs_to_projects(saved):
@@ -272,7 +337,7 @@ class App:
                     self.selected_project_id = (selected if any(p["id"] == selected for p in projects)
                                                 else projects[0]["id"])
                     self.projects = projects
-                    if saved.get("schema") != 4:
+                    if saved.get("schema") != 5:
                         self._write_projects(self.projects, self.selected_project_id,
                                              self.master_worker_session, self.model_allowlist,
                                              self.history_retention_days)
@@ -287,7 +352,7 @@ class App:
             self.settings = dict(DEFAULTS)
             default_pair = {"id": secrets.token_urlsafe(18), **self.settings}
             self.projects = [{"id": secrets.token_urlsafe(18), "name": DEFAULT_PROJECT_NAME,
-                              "auto_resume": False, "pairs": [default_pair],
+                              "auto_resume": False, "pairs": [default_pair], "archived_pairs": [],
                               "detail": _synthesize_project_detail(default_pair)}]
             self.selected_project_id = self.projects[0]["id"]
             # A load failure must never clobber the operator's saved profiles:
@@ -347,7 +412,7 @@ class App:
             model_allowlist = getattr(self, "model_allowlist", [])
         if history_retention_days is None:
             history_retention_days = getattr(self, "history_retention_days", None)
-        payload = {"schema": 4, "projects": projects, "selected_project_id": selected_id,
+        payload = {"schema": 5, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
                    "model_allowlist": model_allowlist,
@@ -500,26 +565,32 @@ class App:
                         "auto_resume": self._selected_project().get("auto_resume", False),
                         "message": message}
             # Connection replace: allowed stopped (plain update + rebuild) or
-            # running (live swap that re-baselines without stopping).
+            # running (live swap that re-baselines without stopping). The
+            # previous binding archives as read-only history; the operator
+            # picks the worker (free entry or the session chooser).
             settings = validate_settings(data)
             project = self._selected_project()
             pair = self._selected_pair()
             self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"))
             self._check_gpt_continuity(project, settings)
-            pair.update(settings)
-            detail = self._refresh_project_detail(project, settings)
+            changed = self._apply_connection_replace(project, settings)
             self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                  self.model_allowlist, self.history_retention_days)
             self.settings = settings
+            detail = project.get("detail") or {}
+            title = (project.get("pairs") or [{}])[0].get("title")
+            note = "; previous binding archived" if changed else ""
+            if title:
+                note += f'; pair titled "{title}"'
             if self.relay.status()["status"] == "running":
                 swapped = self.relay.swap_connection(settings["planner_url"], settings["worker_session"])
                 if not swapped.get("ok"):
                     raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
                 self.last_error = None
-                return {**dict(settings), "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)})"}
+                return {**dict(settings), "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)}){note}"}
             self.relay = self._make_relay()
             self.last_error = None
-            return {**dict(settings), "message": f"Connection replaced ({self._detail_summary(detail)})"}
+            return {**dict(settings), "message": f"Connection replaced ({self._detail_summary(detail)}){note}"}
 
     def _ensure_unlocked(self, check_busy=True):
         state = self.relay.status()
@@ -587,7 +658,45 @@ class App:
                                f"not this project's '{previous.get('slug')}'. Rotations must stay "
                                f"inside one project; create a new project for a different GPT."})
 
+    def _read_conversation_title(self, url):
+        """Best-effort real title for a Planner conversation.
+
+        Returns None when the tab is unreachable or the title is generic.
+        Never raises.
+        """
+        lookup = getattr(self.adapters, "planner_conversation_title", None)
+        if not callable(lookup):
+            return None
+        try:
+            return _usable_conversation_title(lookup(url))
+        except Exception:
+            return None
+
+    def _apply_connection_replace(self, project, settings):
+        """Install a new worker + planner binding on the project.
+
+        The previous binding is archived as read-only history, but only
+        when it actually changes; identical saves are no-ops for history.
+        The new pair takes the conversation title when readable and a
+        fresh pair id, and the project detail is refreshed. Archived
+        bindings are exempt from every check, so old sessions and URLs
+        stay reusable for rotations back.
+        Returns True when the binding changed.
+        """
+        pair = (project.get("pairs") or [{}])[0]
+        changed = (normalize_planner_url(settings["planner_url"]) != normalize_planner_url(pair.get("planner_url") or "")
+                   or settings["worker_session"].strip() != (pair.get("worker_session") or "").strip())
+        if changed:
+            _archive_pair_binding(project, "connection replaced")
+            pair.update(settings)
+            pair["id"] = secrets.token_urlsafe(18)
+            pair["title"] = self._read_conversation_title(settings["planner_url"])
+        self._refresh_project_detail(project, settings)
+        return changed
+
     def _check_connection_duplicate(self, settings, exclude_pair_id=None, exclude_project_id=None, name=None):
+        # Only live bindings are checked. Archived pairs are history, not
+        # inventory: their sessions and URLs may be reused freely.
         errors = {}
         for project in self.projects:
             if name is not None and project["id"] != exclude_project_id:
@@ -621,16 +730,15 @@ class App:
                                          exclude_project_id=existing["id"] if existing else None, name=name)
         if existing:
             self._check_gpt_continuity(existing, settings)
-        pair = {"id": existing_pair_id or secrets.token_urlsafe(18), **settings}
-        if existing:
             existing["name"] = name
             existing["auto_resume"] = auto_resume
-            existing["pairs"] = [pair]
-            self._refresh_project_detail(existing, settings)
+            self._apply_connection_replace(existing, settings)
             project = existing
         else:
+            pair = {"id": secrets.token_urlsafe(18), **settings}
             project = {"id": secrets.token_urlsafe(18), "name": name,
-                       "auto_resume": auto_resume, "pairs": [pair]}
+                       "auto_resume": auto_resume, "pairs": [pair], "archived_pairs": []}
+            pair["title"] = self._read_conversation_title(settings["planner_url"])
             self._refresh_project_detail(project, settings)
             self.projects.append(project)
         selected = (project["id"] if not existing or project["id"] == self.selected_project_id
@@ -656,6 +764,23 @@ class App:
             return {"ok": True, "settings": self.settings}
 
 
+    def worker_sessions(self, directory=None):
+        """Read-only session catalogue for the worker chooser.
+
+        Scoped to one working directory when given; newest first.
+        Never raises: failures surface as an error payload, not an exception.
+        """
+        try:
+            listing = getattr(self.adapters, "list_worker_sessions", None)
+            if not callable(listing):
+                return {"ok": True, "sessions": []}
+            sessions = listing(directory or None) or []
+            rows = [row for row in sessions if isinstance(row, dict) and row.get("session_id")]
+            rows.sort(key=lambda row: row.get("updated") or 0, reverse=True)
+            return {"ok": True, "sessions": rows}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
     def verify(self, data=None):
         try:
             self._ensure_unlocked(check_busy=False)
@@ -665,13 +790,17 @@ class App:
             self.last_error = None
             self.relay._event("verify", "Planner conversation and Worker session identities verified")
             # Verifying the stored connection also refreshes its stored
-            # project detail; verifying anything else changes nothing.
+            # project detail and backfills a missing pair title;
+            # verifying anything else changes nothing.
             try:
                 stored = self.settings
                 if (normalize_planner_url(settings["planner_url"]) == normalize_planner_url(stored["planner_url"])
                         and settings["worker_session"].strip() == stored["worker_session"].strip()):
                     project = self._selected_project()
                     self._refresh_project_detail(project, stored)
+                    pair = (project.get("pairs") or [{}])[0]
+                    if isinstance(pair, dict) and not pair.get("title"):
+                        pair["title"] = self._read_conversation_title(stored["planner_url"])
                     self._write_projects(self.projects, self.selected_project_id,
                                          self.master_worker_session, self.model_allowlist,
                                          self.history_retention_days)
@@ -767,6 +896,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             if path == "/api/status": return self.json(200, self.app().status())
+            if path == "/api/worker_sessions":
+                query = dict(parse_qsl(urlparse(self.path).query))
+                return self.json(200, self.app().worker_sessions(query.get("directory") or None))
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
             if path == "/": path = "/index.html"
             if path == "/index.html" or path == "/dashboard.css":

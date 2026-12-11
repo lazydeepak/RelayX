@@ -146,10 +146,13 @@
           </div>
           <div class="sub" id="project_detail" role="status">Project detail appears after the first status load.</div>
           <div class="project-actions"><button class="btn ghost small-btn" id="add_project" type="button">New project</button><button class="btn ghost small-btn" id="save_project" type="button">Save project</button><button class="btn ghost small-btn" id="cancel_project" type="button" hidden>Cancel draft</button><button class="btn ghost small-btn" id="discard_project" type="button" hidden>Discard edits</button><span class="project-note" id="project_note">Saved locally.</span></div>
+          <div class="project-actions"><button class="btn ghost small-btn" id="load_project_sessions" type="button" title="List recent worker sessions to choose from">Choose worker session…</button><select id="project_session_pick" hidden aria-label="Available worker sessions"></select></div>
+          <div class="sub runtime-history" id="project_history" role="log" aria-label="Archived bindings">No archived bindings yet.</div>
 
           <div class="runtime-heading">Current runtime connection</div>
           <div class="sub">Replacing the connection re-baselines the relay on the new destinations — live, without stopping. The new conversation starts at Cycle 0 · Total 0; in-flight state is archived as evidence and never re-sent.</div>
           <div class="form"><label>Planner URL<input id="planner_url" autocomplete="off" spellcheck="false" autocapitalize="none" inputmode="url"></label><label>Worker session ID<input id="worker_session" autocomplete="off" spellcheck="false" autocapitalize="none"></label></div>
+          <div class="form-actions"><button class="btn small-btn" id="load_sessions" type="button" title="List recent worker sessions to choose from">Choose worker session…</button><select id="session_pick" hidden aria-label="Available worker sessions"></select></div>
           <div class="form-actions"><button class="btn small-btn" id="save" type="button">Save connections</button><button class="btn small-btn" id="verify" type="button">Verify connections</button></div>
           <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Save replaces the connection, live if running.</div>
         </section>
@@ -183,7 +186,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Replacing it — stopped or live — re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. Replacements must stay inside the project's ChatGPT GPT. Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Replacing it — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. 2c. The operator chooses the worker for a new session: type a session ID or load recent sessions and pick one (worker 1/2 labels arrive later). Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -391,7 +394,9 @@ function render(data) {
     // Each project holds exactly one pair for now; the list shows that connection.
     previewProjects = (data.projects || []).map((p) => ({id:p.id,name:p.name,
       planner:((p.pairs || [])[0] || {}).planner_url, worker:((p.pairs || [])[0] || {}).worker_session,
-      auto_resume:!!p.auto_resume, detail:(p.detail || {})}));
+      auto_resume:!!p.auto_resume, detail:(p.detail || {}),
+      pairTitle:((p.pairs || [])[0] || {}).title || null,
+      archived_pairs:Array.isArray(p.archived_pairs) ? p.archived_pairs : []}));
     selectedProjectId = data.selected_project_id || null;
     previewSeeded = true;
     renderProjects();
@@ -751,10 +756,20 @@ function renderProjects() {
   $('discard_project').disabled = !previewSeeded || requestBusy || !!currentLockReason;
   if (!previewSeeded) $('project_note').textContent = 'Loading current project from status…';
   else $('project_note').textContent = currentLockReason || 'Projects are saved locally and used by automation.';
+  const archived = projectDraft ? [] : (project?.archived_pairs || []);
+  $('project_history').replaceChildren(...(archived.length ? archived.slice().reverse().map((row) => {
+    const item = document.createElement('div');
+    item.className = 'history-row';
+    const when = row.archived_at ? new Date(row.archived_at * 1000).toLocaleString() : 'date unknown';
+    item.textContent = `Archived · ${row.title || row.planner_url || 'untitled binding'} · ${(row.worker_session || '').slice(0, 18)}… · ${when} · ${row.reason || 'archived'}`;
+    item.title = `${row.planner_url || ''}\n${row.worker_session || ''}`;
+    return item;
+  }) : [Object.assign(document.createElement('div'), { textContent: 'No archived bindings yet.' })]));
   const detailProject = projectDraft ? null : project;
   $('project_detail').textContent = !previewSeeded ? 'Project detail appears after the first status load.'
     : !detailProject ? 'No project selected.'
-    : projectDetailText(detailProject.detail) + (detailProject.detail?.verified_at
+    : (detailProject.pairTitle ? `Binding "${detailProject.pairTitle}" · ` : '')
+      + projectDetailText(detailProject.detail) + (detailProject.detail?.verified_at
       ? ` · verified ${new Date(detailProject.detail.verified_at * 1000).toLocaleString()}` : ' · not yet verified');
 }
 function clearProjectErrors() {
@@ -816,6 +831,42 @@ function showResult(text, resultTarget, isError) {
   el.classList.toggle('error', isError);
   el.classList.toggle('ok', !isError);
 }
+
+async function loadSessionChoices(buttonId, selectId, resultTarget) {
+  // Operator picks the worker for a new session from recent OpenCode
+  // sessions (scoped to the selected project's directory when known).
+  // Manual entry keeps working; worker 1/2 labels arrive later.
+  const button = $(buttonId), select = $(selectId);
+  const detail = (previewProjects.find((item) => item.id === selectedProjectId) || {}).detail || {};
+  const directory = (detail.worker || {}).directory || '';
+  button.disabled = true;
+  try {
+    const response = await fetch(`/api/worker_sessions${directory ? `?directory=${encodeURIComponent(directory)}` : ''}`, { cache: 'no-store' });
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || 'session lookup failed');
+    if (!data.sessions.length) {
+      select.hidden = true;
+      showResult(`No worker sessions found${directory ? ` under ${directory}` : ''}.`, resultTarget, true);
+      return;
+    }
+    select.replaceChildren(...data.sessions.map((session) => {
+      const option = document.createElement('option');
+      option.value = session.session_id;
+      option.textContent = `${session.title || session.session_id} · ${session.session_id.slice(0, 12)}…${session.busy ? ' · busy' : ''}`;
+      return option;
+    }));
+    select.hidden = false;
+    showResult(`${data.sessions.length} worker session${data.sessions.length === 1 ? '' : 's'} available; pick one to fill the Worker session field.`, resultTarget, false);
+  } catch (error) {
+    showResult(`Worker session lookup failed: ${error.message || error}`, resultTarget, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+$('load_sessions').onclick = () => loadSessionChoices('load_sessions', 'session_pick', 'message');
+$('load_project_sessions').onclick = () => loadSessionChoices('load_project_sessions', 'project_session_pick', 'planner_action_result');
+$('session_pick').addEventListener('change', () => { $('worker_session').value = $('session_pick').value; dirty = true; });
+$('project_session_pick').addEventListener('change', () => { $('project_worker').value = $('project_session_pick').value; dirty = true; projectEditing = true; });
 
 async function post(path, data = {}, resultTarget = null) {
   const buttons = [$('start'), $('stop'), $('resume'), $('save'), $('verify'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')];

@@ -174,6 +174,42 @@ class LiveAdapters:
             raise RuntimeError("OpenCode returned a different Worker session")
         return payload
 
+    def list_worker_sessions(self, directory=None, limit=50):
+        """Read-only: recent OpenCode sessions, optionally scoped to one
+        working directory (server-side filter). Lets the operator choose
+        a worker instead of pasting a session id blind."""
+        cmd = [self.opencode_bin, "api", "session.list"]
+        if directory:
+            cmd += ["--param", "directory=" + directory]
+        result = self.runner(cmd, capture_output=True, text=True, timeout=30, env=os.environ.copy())
+        if result.returncode:
+            raise RuntimeError((result.stderr or result.stdout or "Worker session list failed")[-1000:])
+        data = self._json(result).get("data", [])
+        rows = []
+        for item in data if isinstance(data, list) else []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            timing = item.get("time") if isinstance(item.get("time"), dict) else {}
+            busy = bool(timing.get("busy", 0) > timing.get("idle", 0))
+            rows.append({"session_id": item["id"], "title": item.get("title") or "",
+                         "opencode_project_id": item.get("projectID"),
+                         "busy": busy, "updated": timing.get("updated")})
+            if len(rows) >= limit:
+                break
+        return rows
+
+    def planner_conversation_title(self, url):
+        """Read-only: the bound conversation's tab title, or None.
+
+        Never submits, reloads, or edits anything; opens the owned tab when
+        it is not already open, exactly like the read-only verify path.
+        """
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "title", url],
+                             capture_output=True, text=True, timeout=60, env=os.environ.copy())
+        if result.returncode:
+            return None
+        return (self._json(result).get("title") or "").strip() or None
+
     def worker_session_identity(self, session):
         """Project-grade identity for one Worker session: the OpenCode
         project it belongs to and the working directory it runs in.
