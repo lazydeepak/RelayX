@@ -193,6 +193,7 @@ class LiveAdapters:
             busy = bool(timing.get("busy", 0) > timing.get("idle", 0))
             rows.append({"session_id": item["id"], "title": item.get("title") or "",
                          "opencode_project_id": item.get("projectID"),
+                         "directory": item.get("directory") or "",
                          "busy": busy, "updated": timing.get("updated")})
             if len(rows) >= limit:
                 break

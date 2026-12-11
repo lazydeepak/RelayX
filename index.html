@@ -872,7 +872,13 @@ function buildSessionList(project, isDraft, card) {
       return;
     }
     const currentId = isDraft ? '' : (project.worker || '');
-    const filtered = rows.filter((s) => !q || `${s.title || ''} ${s.session_id || ''}`.toLowerCase().includes(q));
+    const ordered = rows.slice().sort((a, b) => {
+      const ac = a.session_id === currentId ? 0 : 1;
+      const bc = b.session_id === currentId ? 0 : 1;
+      if (ac !== bc) return ac - bc;
+      return (b.updated || 0) - (a.updated || 0);
+    });
+    const filtered = ordered.filter((s) => !q || `${s.title || ''} ${s.session_id || ''}`.toLowerCase().includes(q));
     if (!filtered.length) {
       const hint = document.createElement('div');
       hint.className = 'sub';
