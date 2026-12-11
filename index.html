@@ -818,6 +818,17 @@ async function loadSessionsFor(projectId, isDraft, force) {
     renderProjects();
   }
 }
+function markCardDirty(card, isDraft) {
+  // The status poll skips re-rendering while the operator types, so flip
+  // the Save label and reveal Discard immediately without a rebuild.
+  if (!card) return;
+  if (!isDraft) {
+    const save = card.querySelector('.binding-save');
+    if (save) save.textContent = 'Save changes';
+    const discard = card.querySelector('.binding-discard');
+    if (discard) discard.hidden = false;
+  }
+}
 function buildSessionList(project, isDraft, card) {
   const key = isDraft ? '__draft__' : project.id;
   const wrap = document.createElement('div');
@@ -931,7 +942,7 @@ function buildSessionList(project, isDraft, card) {
   manualInput.value = '';
   manualInput.oninput = () => {
     draftEdits[key] = { ...(draftEdits[key] || {}), worker_session: manualInput.value.trim() };
-    projectEditing = true; dirty = true;
+    projectEditing = true; dirty = true; markCardDirty(card, isDraft);
   };
   manual.append(summary, manualInput);
   wrap.append(manual);
@@ -1025,7 +1036,7 @@ function buildFunnel(project, isDraft, card) {
   plannerInput.autocomplete = 'off'; plannerInput.spellcheck = false; plannerInput.autocapitalize = 'none'; plannerInput.inputMode = 'url';
   plannerInput.value = edit.planner_url || '';
   plannerInput.disabled = !previewSeeded || !!currentLockReason || requestBusy;
-  plannerInput.oninput = () => { edit.planner_url = plannerInput.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; };
+  plannerInput.oninput = () => { edit.planner_url = plannerInput.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; markCardDirty(card, isDraft); };
   const plannerErr = document.createElement('span');
   plannerErr.className = 'project-errors';
   plannerErr.dataset.error = 'planner_url';
@@ -1076,7 +1087,7 @@ function buildFunnel(project, isDraft, card) {
   actions.className = 'project-actions';
   const saveBtn = document.createElement('button');
   saveBtn.type = 'button';
-  saveBtn.className = 'btn small-btn primary';
+  saveBtn.className = 'btn small-btn primary binding-save';
   const isDirty = !isDraft && projectEditing && lastEditedProjectId === project.id;
   saveBtn.textContent = isDraft ? 'Save Draft' : (isDirty ? 'Save changes' : 'Save project');
   saveBtn.disabled = !previewSeeded || !!currentLockReason || requestBusy;
@@ -1104,11 +1115,12 @@ function buildFunnel(project, isDraft, card) {
     cancelBtn.textContent = 'Cancel';
     cancelBtn.onclick = () => { projectDraft = false; delete draftEdits['__draft__']; delete projectNotes['__draft__']; renderProjects(); };
     actions.append(cancelBtn);
-  } else if (projectEditing && lastEditedProjectId === project.id) {
+  } else if (!isDraft) {
     const discardBtn = document.createElement('button');
     discardBtn.type = 'button';
-    discardBtn.className = 'btn ghost small-btn';
+    discardBtn.className = 'btn ghost small-btn binding-discard';
     discardBtn.textContent = 'Discard edits';
+    discardBtn.hidden = !(projectEditing && lastEditedProjectId === project.id);
     discardBtn.onclick = () => { delete draftEdits[project.id]; projectEditing = false; dirty = false; renderProjects(); };
     actions.append(discardBtn);
   }
