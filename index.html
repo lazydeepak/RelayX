@@ -848,7 +848,7 @@ function buildSessionList(project, isDraft, card) {
   refreshBtn.type = 'button';
   refreshBtn.className = 'btn ghost small-btn';
   refreshBtn.textContent = sessionLoading[key] ? 'Loading…' : 'Refresh';
-  refreshBtn.disabled = !!sessionLoading[key] || !previewSeeded || !!currentLockReason || requestBusy;
+  refreshBtn.disabled = !!sessionLoading[key] || !previewSeeded || requestBusy;
   refreshBtn.onclick = () => loadSessionsFor(project ? project.id : null, isDraft, true);
   toolbar.append(refreshBtn);
   const allLabel = document.createElement('label');
@@ -865,7 +865,7 @@ function buildSessionList(project, isDraft, card) {
   search.placeholder = 'Filter by title or ID';
   search.setAttribute('aria-label', 'Search sessions');
   search.value = sessionQueries[key] || '';
-  search.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  search.disabled = !previewSeeded || requestBusy;
   search.oninput = () => { sessionQueries[key] = search.value; paintSessionRows(); };
   wrap.append(search);
   const list = document.createElement('div');
@@ -1035,7 +1035,10 @@ function buildFunnel(project, isDraft, card) {
   plannerInput.dataset.field = 'planner_url';
   plannerInput.autocomplete = 'off'; plannerInput.spellcheck = false; plannerInput.autocapitalize = 'none'; plannerInput.inputMode = 'url';
   plannerInput.value = edit.planner_url || '';
-  plannerInput.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  // Live replacement: the selected card's Planner/Worker stay editable
+  // while running (Save swaps without stopping). Everything structural —
+  // folder, new projects, switching, Verify — stays stopped-only.
+  plannerInput.disabled = !previewSeeded || requestBusy;
   plannerInput.oninput = () => { edit.planner_url = plannerInput.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; markCardDirty(card, isDraft); };
   const plannerErr = document.createElement('span');
   plannerErr.className = 'project-errors';
@@ -1090,7 +1093,7 @@ function buildFunnel(project, isDraft, card) {
   saveBtn.className = 'btn small-btn primary binding-save';
   const isDirty = !isDraft && projectEditing && lastEditedProjectId === project.id;
   saveBtn.textContent = isDraft ? 'Save Draft' : (isDirty ? 'Save changes' : 'Save project');
-  saveBtn.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  saveBtn.disabled = !previewSeeded || requestBusy || (isDraft && !!currentLockReason);
   saveBtn.onclick = () => commitProject(project ? project.id : null, isDraft);
   const verifyBtn = document.createElement('button');
   verifyBtn.type = 'button';
@@ -1200,7 +1203,7 @@ function renderProjects() {
       const collapsed = !!funnelCollapsed[project.id];
       detailsBtn.textContent = collapsed ? 'Show details' : 'Hide details';
       detailsBtn.title = collapsed ? 'Expand this project’s setup funnel' : 'Fold this project’s setup funnel';
-      detailsBtn.disabled = !!currentLockReason || requestBusy;
+      detailsBtn.disabled = requestBusy;
       detailsBtn.onclick = (e) => { e.stopPropagation(); funnelCollapsed[project.id] = !funnelCollapsed[project.id]; renderProjects(); };
       head.append(detailsBtn);
       const start = document.createElement('button');
@@ -1294,7 +1297,9 @@ function renderProjects() {
     addBtn.textContent = projectDraft ? 'Save Draft' : 'New project';
     addBtn.disabled = projectDraft || !previewSeeded || !!currentLockReason || requestBusy;
   }
-  if ($('project_note')) $('project_note').textContent = currentLockReason || (projectDraft ? 'New project draft — pick the folder, planner, and worker, then Save Draft.' : 'Projects are saved locally and used by automation.');
+  if ($('project_note')) $('project_note').textContent = currentLockReason
+    ? 'Running — the selected project’s Planner URL and Worker session can still be replaced live (old binding archived, relay re-baselines without stopping).'
+    : (projectDraft ? 'New project draft — pick the folder, planner, and worker, then Save Draft.' : 'Projects are saved locally and used by automation.');
   const sel = previewProjects.find((p) => p.id === selectedProjectId);
   const startBtn = $('start');
   if (startBtn && sel) startBtn.textContent = `Start · ${sel.name || 'project'}`;

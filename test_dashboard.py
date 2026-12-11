@@ -295,6 +295,44 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNot(app.relay, original)
         self.assertTrue(app.verify()["ok"])
 
+    def test_save_project_replaces_live_connection_without_rebuild(self):
+        app = self.app()
+        selected = app.selected_project_id
+        original_relay = app.relay
+        name = next(p["name"] for p in app.status()["projects"] if p["id"] == selected)
+        app.relay.running = True
+        calls = []
+        def fake_swap(planner_url, worker_session, kickoff=True, heal=True):
+            calls.append((planner_url, worker_session))
+            return {"ok": True, "status": "swapped"}
+        app.relay.swap_connection = fake_swap
+        try:
+            result = app.save_project({"id": selected, "name": name,
+                                       "planner_url": "https://chatgpt.com/c/live-new",
+                                       "worker_session": "ses_live_new"})
+        finally:
+            app.relay.running = False
+        self.assertTrue(result["ok"])
+        self.assertIn("live", result["message"])
+        self.assertIs(app.relay, original_relay)
+        self.assertEqual(app.selected_project_id, selected)
+        self.assertEqual(calls, [("https://chatgpt.com/c/live-new", "ses_live_new")])
+        project = next(p for p in app.projects if p["id"] == selected)
+        self.assertEqual(project["pairs"][0]["planner_url"], "https://chatgpt.com/c/live-new")
+        self.assertEqual(project["pairs"][0]["worker_session"], "ses_live_new")
+        self.assertEqual(len(project["archived_pairs"]), 1)
+
+    def test_save_project_create_stays_stopped_only(self):
+        app = self.app()
+        app.relay.running = True
+        try:
+            with self.assertRaises(ValueError):
+                app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/x",
+                                  "worker_session": "ses_x"})
+        finally:
+            app.relay.running = False
+        self.assertEqual(len(app.projects), 1)
+
     def test_save_project_rejects_unknown_and_nonselected_ids_without_mutation(self):
         app = self.app()
         original_relay = app.relay

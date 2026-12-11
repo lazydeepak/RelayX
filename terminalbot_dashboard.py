@@ -874,7 +874,6 @@ class App:
         return (parsed.get("id", "").lower() if parsed else "")
 
     def _save_project(self, data):
-        self._ensure_unlocked()
         data = data or {}
         if isinstance(data.get("pairs"), list) and len(data["pairs"]) != 1:
             raise ValueError("Each project holds exactly one pair for now")
@@ -889,6 +888,16 @@ class App:
         if project_id and not existing: raise ValueError("Unknown project")
         if existing and existing["id"] != self.selected_project_id:
             raise ValueError("Only the selected project can be updated")
+        # Live replacement (stopped or running) is allowed only for the
+        # selected project's own connection — the same live swap the old
+        # runtime editor performed. Creating a project or touching anything
+        # else still needs a stopped relay, since that path rebuilds it.
+        live = bool(existing) and self.relay.status()["status"] == "running"
+        if live:
+            if self.operation_busy:
+                raise ValueError("Another dashboard operation is already in progress")
+        else:
+            self._ensure_unlocked()
         auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
         existing_pair_id = (existing.get("pairs") or [{}])[0].get("id") if existing else None
         self._check_connection_duplicate(settings, exclude_pair_id=existing_pair_id,
@@ -896,7 +905,7 @@ class App:
         if existing:
             self._check_gpt_continuity(existing, settings)
             existing["auto_resume"] = auto_resume
-            self._apply_connection_replace(existing, settings)
+            changed = self._apply_connection_replace(existing, settings)
             if typed_name and typed_name != existing.get("name"):
                 if not self._valid_dev_name(typed_name):
                     raise PairValidationError({"name": "Pick a project folder from the list."})
@@ -913,6 +922,24 @@ class App:
             pair["title"] = self._read_conversation_title(settings["planner_url"])
             self._refresh_project_detail(project, settings)
             self.projects.append(project)
+        if live:
+            # Running: swap the relay onto the new destinations without
+            # rebuilding it or touching the selection — identical to the
+            # old live runtime-editor path.
+            self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                 self.model_allowlist, self.history_retention_days)
+            self.settings = validate_settings(self._selected_pair())
+            detail = project.get("detail") or {}
+            title = (project.get("pairs") or [{}])[0].get("title")
+            note = "; previous binding archived" if changed else ""
+            if title:
+                note += f'; pair titled "{title}"'
+            swapped = self.relay.swap_connection(self.settings["planner_url"], self.settings["worker_session"])
+            if not swapped.get("ok"):
+                raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
+            self.last_error = None
+            return {"ok": True, "project": project,
+                    "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)}){note}"}
         selected = (project["id"] if not existing or project["id"] == self.selected_project_id
                     else self.selected_project_id)
         self._write_projects(self.projects, selected, self.master_worker_session,
