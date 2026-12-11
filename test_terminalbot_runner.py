@@ -187,6 +187,55 @@ class RelayRunnerTests(unittest.TestCase):
         finally:
             runner.stop()
 
+    def test_record_confirmed_trims_history_and_tracks_leg_incrementally(self):
+        probe = self.make(FakeAdapters())
+        journal = probe._read_pair_journal()
+        journal["confirmed_deliveries"] = [
+            {"operation": {"operation_id": f"op-old-{i}",
+                           "direction": "planner_to_worker" if i % 2 == 0 else "worker_to_planner"},
+             "receipt": {}, "confirmed_at": 1}
+            for i in range(60)]
+        probe._write_pair_journal(journal)
+        # Construction seeds the ledger from the full pre-trim history.
+        runner = self.make(FakeAdapters())
+        self.assertEqual(runner.state["total_cycle_count"], 30)
+        self.complete_cycle(runner, "new")
+        journal = runner._read_pair_journal()
+        self.assertEqual(len(journal["confirmed_deliveries"]), 50)
+        self.assertEqual(journal["last_cycle_direction"], "worker_to_planner")
+        self.assertEqual(runner.state["total_cycle_count"], 31)
+
+    def test_kickoff_confirmation_does_not_disturb_cycle_leg(self):
+        runner = self.make(FakeAdapters())
+        prompt = runner._new_operation("planner_to_worker", "p-1", "prompt-1")
+        runner._begin_operation(prompt)
+        runner.confirm_delivery(prompt, {"confirmed": True, "destination_message_id": "dest-p1"})
+        kickoff = runner._new_operation("terminalbot_to_planner", "kick-1", "kickoff?")
+        runner._begin_operation(kickoff)
+        runner.confirm_delivery(kickoff, {"confirmed": True, "destination_message_id": "dest-k1"})
+        self.assertEqual(runner.state["total_cycle_count"], 0)
+        report = runner._new_operation("worker_to_planner", "w-1", "reply-1")
+        runner._begin_operation(report)
+        runner.confirm_delivery(report, {"confirmed": True, "destination_message_id": "dest-w1"})
+        self.assertEqual(runner.state["total_cycle_count"], 1)
+
+    def test_missing_leg_marker_recovers_via_journal_reconciliation(self):
+        first = self.make(FakeAdapters())
+        journal = first._read_pair_journal()
+        journal["confirmed_deliveries"] = [
+            {"operation": {"operation_id": "op-legacy-prompt", "direction": "planner_to_worker"},
+             "receipt": {}, "confirmed_at": 1}]
+        first._write_pair_journal(journal)
+        # A pre-upgrade journal has no leg marker, so this completion is
+        # missed in memory...
+        report = first._new_operation("worker_to_planner", "w-legacy", "reply")
+        first._begin_operation(report)
+        first.confirm_delivery(report, {"confirmed": True, "destination_message_id": "dest-w"})
+        self.assertEqual(first.state["total_cycle_count"], 0)
+        # ...but the next restore re-seeds from the full journal history.
+        recovered = self.make(FakeAdapters())
+        self.assertEqual(recovered.state["total_cycle_count"], 1)
+
     def test_unreadable_cycle_ledger_survives_and_is_preserved(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)

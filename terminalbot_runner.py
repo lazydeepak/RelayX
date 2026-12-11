@@ -827,23 +827,22 @@ class RelayRunner:
                 journal["uncertain"] = None
             # A Worker -> Planner confirmation completes a cycle only when a
             # Planner -> Worker delivery precedes it in this pair's journal.
-            # Deriving the leg from the journal (not in-memory state) keeps
-            # the per-URL total correct across restarts and for receipts
-            # recorded by Start's read-only reconciliation path.
-            completes_cycle = False
-            if operation["direction"] == "worker_to_planner":
-                leg = False
-                for prior in journal.get("confirmed_deliveries") or []:
-                    prior_operation = prior.get("operation") if isinstance(prior, dict) else None
-                    if not isinstance(prior_operation, dict):
-                        continue
-                    if prior_operation.get("direction") == "planner_to_worker":
-                        leg = True
-                    elif prior_operation.get("direction") == "worker_to_planner":
-                        leg = False
-                completes_cycle = leg
+            # The open/closed leg is tracked incrementally (not scanned and
+            # not in-memory) so it stays correct across restarts, for
+            # receipts recorded by Start's read-only reconciliation path,
+            # and in constant time no matter how long the history grows.
+            # Kickoff/prompt directions never touch the leg.
+            completes_cycle = (operation["direction"] == "worker_to_planner"
+                               and journal.get("last_cycle_direction") == "planner_to_worker")
+            if operation["direction"] in ("planner_to_worker", "worker_to_planner"):
+                journal["last_cycle_direction"] = operation["direction"]
             confirmation = {"operation": dict(operation), "receipt": receipt, "confirmed_at": time.time()}
             journal.setdefault("confirmed_deliveries", []).append(confirmation)
+            # Bound the audit trail (same convention as the superseded
+            # lists): the ledger holds the cumulative total, last_confirmed
+            # holds the latest receipt, and seeding runs before the first
+            # trim, so no count is ever lost.
+            journal["confirmed_deliveries"] = journal["confirmed_deliveries"][-50:]
             journal["last_confirmed"] = confirmation
             self._write_pair_journal(journal)
             if completes_cycle:
