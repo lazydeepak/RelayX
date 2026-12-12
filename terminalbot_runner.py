@@ -610,8 +610,12 @@ class RelayRunner:
                  master_opencode_bin="opencode", master_runner=subprocess.run,
                  worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
-                 idle_ramp_after=120.0, idle_max_interval=120.0):
+                 idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None):
         self.runtime = Path(runtime)
+        # Per-project lock file when the dashboard runs parallel project
+        # engines; defaults to the legacy global lock so standalone use
+        # (and all existing tests) behave exactly as before.
+        self._lock_path = Path(lock_path) if lock_path is not None else self.runtime / "automation.lock"
         self.planner_url, self.worker_session = planner_url, worker_session
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
         self.planner_wait_timeout = planner_wait_timeout
@@ -1104,7 +1108,7 @@ class RelayRunner:
             self._restore_total_cycle_count()
             self.planner_recovery_attempts = 0
             self.planner_recovery_requests = set()
-            lock_path = self.runtime / "automation.lock"
+            lock_path = self._lock_path
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
             try:
@@ -1337,7 +1341,7 @@ class RelayRunner:
                 return {"ok": False, "status": "not_paused"}
             if self.state.get("pending") or self.state.get("unresolved") or self._unsafe_operation():
                 return {"ok": False, "status": "reconciliation_required"}
-            lock_path = self.runtime / "automation.lock"
+            lock_path = self._lock_path
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
             try:

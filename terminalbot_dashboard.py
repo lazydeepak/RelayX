@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -386,6 +387,15 @@ class App:
         self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
         self.lock = threading.RLock()
         self.operation_busy = False
+        # MP-02A: project-keyed engine registry. self.relay always mirrors
+        # engines[selected_project_id]; single-project call sites are untouched.
+        self.engines = {}
+        # Process-level runtime ownership (the legacy automation.lock file).
+        # Held while any engine runs or an admission is in flight; released
+        # only when every engine is quiesced, so a competing process can
+        # never overlap this one on the same runtime.
+        self._host_lock_fd = None
+        self._host_admissions = 0
         self.csrf = secrets.token_urlsafe(32)
         self.last_error = None
         self.master_worker_session = "ses_e34da61ecffe4PcKzQQtuYp64P"
@@ -472,7 +482,11 @@ class App:
                          "warning")
             return
         try:
-            relay.start()
+            self._host_begin_admission()
+            try:
+                relay.start()
+            finally:
+                self._host_end_admission()
         except Exception as exc:
             relay._event("auto_resume", f"Auto-resume could not start automation; staying paused: {exc}", "error")
             return
@@ -511,10 +525,83 @@ class App:
             except FileNotFoundError: pass
 
     def _make_relay(self):
-        return RelayRunner(self.runtime, self.settings["planner_url"], self.settings["worker_session"],
-                           self.adapters, on_event=self._record_event,
-                           master_worker_session=self.master_worker_session,
-                           approved_worker_models=self.model_allowlist)
+        # All engines are built through the project registry so every relay
+        # carries its project's lock file and is reachable by project id.
+        return self._engine_for(self.selected_project_id, rebuild=True)
+
+    def _project_lock_path(self, project_id):
+        return self.runtime / f"automation-{project_id}.lock"
+
+    def _engine_for(self, project_id, rebuild=False):
+        """Locked get-or-create of a project's engine (MP-02A).
+
+        Creation only reads local journal/ledger files — no provider I/O —
+        so holding App.lock here is safe. Revalidates the pair before
+        registering; refuses to rebuild a running engine (use swap).
+        """
+        with self.lock:
+            project = next((p for p in self.projects if p.get("id") == project_id), None)
+            if project is None:
+                raise ValueError("Unknown project")
+            if len(project.get("pairs") or []) != 1:
+                raise ValueError("Each project holds exactly one pair for now")
+            pair = (project.get("pairs") or [{}])[0]
+            settings = validate_settings(pair)
+            engine = self.engines.get(project_id)
+            if (engine is not None and not rebuild
+                    and (engine.planner_url, engine.worker_session)
+                    == (settings["planner_url"], settings["worker_session"])):
+                return engine
+            if engine is not None and engine.running:
+                raise ValueError("Project engine is running; replace the binding instead of rebuilding")
+            engine = RelayRunner(self.runtime, settings["planner_url"], settings["worker_session"],
+                                 self.adapters, on_event=self._record_event,
+                                 master_worker_session=self.master_worker_session,
+                                 approved_worker_models=self.model_allowlist,
+                                 lock_path=self._project_lock_path(project_id))
+            self.engines[project_id] = engine
+            return engine
+
+    def _host_lock_path(self):
+        return self.runtime / "automation.lock"
+
+    def _host_begin_admission(self):
+        """Claim process-level runtime ownership for an execution admission.
+
+        Short critical section (non-blocking flock only): safe under
+        App.lock. Raises if another TerminalBot process owns the runtime,
+        including a legacy single-pair process holding the same file.
+        """
+        with self.lock:
+            if self._host_lock_fd is None:
+                fd = os.open(self._host_lock_path(), os.O_CREAT | os.O_RDWR, 0o600)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    os.close(fd)
+                    raise ValueError("Another TerminalBot automation loop already owns this runtime")
+                self._host_lock_fd = fd
+            self._host_admissions += 1
+
+    def _host_end_admission(self):
+        with self.lock:
+            if self._host_admissions > 0:
+                self._host_admissions -= 1
+            self._host_release_if_idle()
+
+    def _host_release_if_idle(self):
+        """Release process ownership, but only when no engine runs and no
+        admission is in flight. Stuck or timed-out stops keep the hold."""
+        with self.lock:
+            if (self._host_lock_fd is not None and self._host_admissions <= 0
+                    and not any(e.running for e in self.engines.values())):
+                try:
+                    fcntl.flock(self._host_lock_fd, fcntl.LOCK_UN)
+                finally:
+                    try:
+                        os.close(self._host_lock_fd)
+                    finally:
+                        self._host_lock_fd = None
 
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
@@ -652,30 +739,56 @@ class App:
             # running (live swap that re-baselines without stopping). The
             # previous binding archives as read-only history; the operator
             # picks the worker (free entry or the session chooser).
-            settings = validate_settings(data)
+            #
+            # Lock discipline (MP-02A): validate and reserve under App.lock,
+            # run provider reads and the swap outside it, then commit under
+            # App.lock again — so a blocked provider call never holds the
+            # global mutex. Admission revalidates before mutating.
+        settings = validate_settings(data)
+        with self.lock:
             project = self._selected_project()
             pair = self._selected_pair()
             self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"),
                                              exclude_project_id=project.get("id"))
             self._check_gpt_continuity(project, settings)
-            changed = self._apply_connection_replace(project, settings)
-            self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
-                                 self.model_allowlist, self.history_retention_days)
-            self.settings = settings
-            detail = project.get("detail") or {}
-            title = (project.get("pairs") or [{}])[0].get("title")
-            note = "; previous binding archived" if changed else ""
-            if title:
-                note += f'; pair titled "{title}"'
-            if self.relay.status()["status"] == "running":
+            live = self.relay.status()["status"] == "running"
+            baseline = (pair.get("id"), pair.get("planner_url"), pair.get("worker_session"))
+        staged_title = self._read_conversation_title(settings["planner_url"])
+        staged_detail = self._fetch_replace_detail(project.get("detail"), settings)
+        if live:
+            self._host_begin_admission()
+        try:
+            with self.lock:
+                project = self._selected_project()
+                pair = self._selected_pair()
+                if ((pair.get("id"), pair.get("planner_url"), pair.get("worker_session")) != baseline):
+                    raise ValueError("Connection changed during save; retry")
+                self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"),
+                                                 exclude_project_id=project.get("id"))
+                self._check_gpt_continuity(project, settings)
+                changed = self._apply_connection_replace(project, settings,
+                                                         title=staged_title, detail=staged_detail)
+                self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                     self.model_allowlist, self.history_retention_days)
+                self.settings = settings
+                if not live:
+                    self.relay = self._make_relay()
+            if live:
                 swapped = self.relay.swap_connection(settings["planner_url"], settings["worker_session"])
                 if not swapped.get("ok"):
                     raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
-                self.last_error = None
-                return {**dict(settings), "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)}){note}"}
-            self.relay = self._make_relay()
-            self.last_error = None
-            return {**dict(settings), "message": f"Connection replaced ({self._detail_summary(detail)}){note}"}
+        finally:
+            if live:
+                self._host_end_admission()
+        self.last_error = None
+        detail = project.get("detail") or {}
+        title = (project.get("pairs") or [{}])[0].get("title")
+        note = "; previous binding archived" if changed else ""
+        if title:
+            note += f'; pair titled "{title}"'
+        if live:
+            return {**dict(settings), "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)}){note}"}
+        return {**dict(settings), "message": f"Connection replaced ({self._detail_summary(detail)}){note}"}
 
     def _ensure_unlocked(self, check_busy=True):
         state = self.relay.status()
@@ -683,14 +796,16 @@ class App:
             raise ValueError("Stop automation before switching or editing projects")
 
     def save_project(self, data):
-        with self.lock:
-            return self._save_project(data)
+        # Locking is managed in phases inside _save_project (short critical
+        # sections only); no blanket lock here, or provider reads in Phase B
+        # would monopolize the global mutex.
+        return self._save_project(data)
 
-    def _refresh_project_detail(self, project, settings):
-        """Best-effort identity refresh for a project connection.
+    def _fetch_replace_detail(self, previous_detail, settings):
+        """Provider reads for a binding replace without touching shared state.
 
-        Never raises: an unreachable worker session yields an incomplete
-        identity rather than blocking the save.
+        Runs outside App.lock: only local variables are touched, so a
+        blocked Worker lookup can never monopolize the global mutex.
         """
         identity = None
         lookup = getattr(self.adapters, "worker_session_identity", None)
@@ -706,8 +821,16 @@ class App:
                       "opencode_project_id": identity.get("opencode_project_id"),
                       "directory": directory,
                       "directory_available": os.path.isdir(directory) if directory else None}
-        previous = project.get("detail") if isinstance(project.get("detail"), dict) else {}
-        project["detail"] = _synthesize_project_detail(settings, {**previous, "worker": worker})
+        previous = previous_detail if isinstance(previous_detail, dict) else {}
+        return _synthesize_project_detail(settings, {**previous, "worker": worker})
+
+    def _refresh_project_detail(self, project, settings):
+        """Best-effort identity refresh for a project connection.
+
+        Never raises: an unreachable worker session yields an incomplete
+        identity rather than blocking the save.
+        """
+        project["detail"] = self._fetch_replace_detail(project.get("detail"), settings)
         return project["detail"]
 
     @staticmethod
@@ -818,7 +941,9 @@ class App:
         except Exception:
             return None
 
-    def _apply_connection_replace(self, project, settings):
+    _MISSING = object()
+
+    def _apply_connection_replace(self, project, settings, title=_MISSING, detail=_MISSING):
         """Install a new worker + planner binding on the project.
 
         The previous binding is archived as read-only history, but only
@@ -827,6 +952,8 @@ class App:
         fresh pair id, and the project detail is refreshed. Archived
         bindings are exempt from every check, so old sessions and URLs
         stay reusable for rotations back.
+        Title/detail may be staged by the caller (fetched outside App.lock);
+        when omitted they are read here for backward compatibility.
         Returns True when the binding changed.
         """
         pair = (project.get("pairs") or [{}])[0]
@@ -836,8 +963,10 @@ class App:
             _archive_pair_binding(project, "connection replaced")
             pair.update(settings)
             pair["id"] = secrets.token_urlsafe(18)
-            pair["title"] = self._read_conversation_title(settings["planner_url"])
-        self._refresh_project_detail(project, settings)
+            pair["title"] = (self._read_conversation_title(settings["planner_url"])
+                             if title is self._MISSING else title)
+        project["detail"] = (detail if detail is not self._MISSING
+                             else self._fetch_replace_detail(project.get("detail"), settings))
         self._ensure_real_name(project)
         return changed
 
@@ -892,64 +1021,107 @@ class App:
         # selected project's own connection — the same live swap the old
         # runtime editor performed. Creating a project or touching anything
         # else still needs a stopped relay, since that path rebuilds it.
-        live = bool(existing) and self.relay.status()["status"] == "running"
-        if live:
-            if self.operation_busy:
-                raise ValueError("Another dashboard operation is already in progress")
-        else:
-            self._ensure_unlocked()
-        auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
-        existing_pair_id = (existing.get("pairs") or [{}])[0].get("id") if existing else None
-        self._check_connection_duplicate(settings, exclude_pair_id=existing_pair_id,
-                                         exclude_project_id=existing["id"] if existing else None)
-        if existing:
-            self._check_gpt_continuity(existing, settings)
-            existing["auto_resume"] = auto_resume
-            changed = self._apply_connection_replace(existing, settings)
-            if typed_name and typed_name != existing.get("name"):
+        #
+        # Lock discipline (MP-02A): validate and reserve under App.lock,
+        # run provider reads outside it, then revalidate and commit under
+        # App.lock again — so a blocked provider call never holds the
+        # global mutex. The live swap runs outside the lock, bracketed by
+        # host-runtime admission.
+        with self.lock:
+            live = bool(existing) and self.relay.status()["status"] == "running"
+            if live:
+                if self.operation_busy:
+                    raise ValueError("Another dashboard operation is already in progress")
+            else:
+                self._ensure_unlocked()
+            auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
+            existing_pair_id = (existing.get("pairs") or [{}])[0].get("id") if existing else None
+            self._check_connection_duplicate(settings, exclude_pair_id=existing_pair_id,
+                                             exclude_project_id=existing["id"] if existing else None)
+            if existing:
+                self._check_gpt_continuity(existing, settings)
+            else:
+                if not typed_name:
+                    raise PairValidationError({"name": "Pick a project folder from the list."})
                 if not self._valid_dev_name(typed_name):
                     raise PairValidationError({"name": "Pick a project folder from the list."})
-                existing["name"] = typed_name
-            project = existing
-        else:
-            if not typed_name:
-                raise PairValidationError({"name": "Pick a project folder from the list."})
-            if not self._valid_dev_name(typed_name):
-                raise PairValidationError({"name": "Pick a project folder from the list."})
-            pair = {"id": secrets.token_urlsafe(18), **settings}
-            project = {"id": secrets.token_urlsafe(18), "name": typed_name,
-                       "auto_resume": auto_resume, "pairs": [pair], "archived_pairs": []}
-            pair["title"] = self._read_conversation_title(settings["planner_url"])
-            self._refresh_project_detail(project, settings)
-            self.projects.append(project)
+            baseline = (((existing.get("pairs") or [{}])[0].get("id"),
+                         (existing.get("pairs") or [{}])[0].get("planner_url"),
+                         (existing.get("pairs") or [{}])[0].get("worker_session"))
+                        if existing else None)
+            previous_detail = existing.get("detail") if existing else {}
+        staged_title = self._read_conversation_title(settings["planner_url"])
+        staged_detail = self._fetch_replace_detail(previous_detail, settings)
         if live:
-            # Running: swap the relay onto the new destinations without
-            # rebuilding it or touching the selection — identical to the
-            # old live runtime-editor path.
-            self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
-                                 self.model_allowlist, self.history_retention_days)
-            self.settings = validate_settings(self._selected_pair())
-            detail = project.get("detail") or {}
-            title = (project.get("pairs") or [{}])[0].get("title")
-            note = "; previous binding archived" if changed else ""
-            if title:
-                note += f'; pair titled "{title}"'
-            swapped = self.relay.swap_connection(self.settings["planner_url"], self.settings["worker_session"])
-            if not swapped.get("ok"):
-                raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
-            self.last_error = None
-            return {"ok": True, "project": project,
-                    "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)}){note}"}
-        selected = (project["id"] if not existing or project["id"] == self.selected_project_id
-                    else self.selected_project_id)
-        self._write_projects(self.projects, selected, self.master_worker_session,
-                             self.model_allowlist, self.history_retention_days)
-        self.selected_project_id = selected
-        self.settings = validate_settings(self._selected_pair())
-        self.relay = self._make_relay()
-        return {"ok": True, "project": project}
+            self._host_begin_admission()
+        try:
+            with self.lock:
+                current = next((p for p in self.projects if p["id"] == project_id), None) if project_id else None
+                if project_id and not current:
+                    raise ValueError("Unknown project")
+                if current is not None and current["id"] != self.selected_project_id:
+                    raise ValueError("Only the selected project can be updated")
+                if current is not None:
+                    current_pair = (current.get("pairs") or [{}])[0]
+                    if ((current_pair.get("id"), current_pair.get("planner_url"),
+                         current_pair.get("worker_session")) != baseline):
+                        raise ValueError("Project changed during save; retry")
+                current_pair_id = (current.get("pairs") or [{}])[0].get("id") if current is not None else None
+                self._check_connection_duplicate(settings, exclude_pair_id=current_pair_id,
+                                                 exclude_project_id=current["id"] if current is not None else None)
+                if current is not None:
+                    self._check_gpt_continuity(current, settings)
+                    current["auto_resume"] = auto_resume
+                    changed = self._apply_connection_replace(current, settings,
+                                                              title=staged_title, detail=staged_detail)
+                    if typed_name and typed_name != current.get("name"):
+                        if not self._valid_dev_name(typed_name):
+                            raise PairValidationError({"name": "Pick a project folder from the list."})
+                        current["name"] = typed_name
+                    project = current
+                else:
+                    pair = {"id": secrets.token_urlsafe(18), **settings}
+                    pair["title"] = staged_title
+                    project = {"id": secrets.token_urlsafe(18), "name": typed_name,
+                               "auto_resume": auto_resume, "pairs": [pair], "archived_pairs": [],
+                               "detail": staged_detail}
+                    self._ensure_real_name(project)
+                    self.projects.append(project)
+                if not live:
+                    selected = (project["id"] if current is None or project["id"] == self.selected_project_id
+                                else self.selected_project_id)
+                    self._write_projects(self.projects, selected, self.master_worker_session,
+                                         self.model_allowlist, self.history_retention_days)
+                    self.selected_project_id = selected
+                    self.settings = validate_settings(self._selected_pair())
+                    self.relay = self._make_relay()
+                else:
+                    self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                         self.model_allowlist, self.history_retention_days)
+                    self.settings = validate_settings(self._selected_pair())
+            if live:
+                # Running: swap the relay onto the new destinations without
+                # rebuilding it or touching the selection — identical to the
+                # old live runtime-editor path.
+                detail = project.get("detail") or {}
+                title = (project.get("pairs") or [{}])[0].get("title")
+                note = "; previous binding archived" if changed else ""
+                if title:
+                    note += f'; pair titled "{title}"'
+                swapped = self.relay.swap_connection(self.settings["planner_url"], self.settings["worker_session"])
+                if not swapped.get("ok"):
+                    raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
+                self.last_error = None
+                return {"ok": True, "project": project,
+                        "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)}){note}"}
+            return {"ok": True, "project": project}
+        finally:
+            if live:
+                self._host_end_admission()
 
     def select_project(self, project_id):
+        # Selection is pointer-only for the UI; provider reads run outside
+        # App.lock and the commit revalidates before mutating.
         with self.lock:
             self._ensure_unlocked()
             project = next((p for p in self.projects if p["id"] == project_id), None)
@@ -957,7 +1129,18 @@ class App:
             if len(project.get("pairs") or []) != 1:
                 raise ValueError("Each project holds exactly one pair for now")
             target_settings = validate_settings(project["pairs"][0])
-            self._refresh_project_detail(project, target_settings)
+            baseline = ((project.get("pairs") or [{}])[0].get("id"),
+                        target_settings["planner_url"], target_settings["worker_session"])
+        staged_detail = self._fetch_replace_detail(project.get("detail"), target_settings)
+        with self.lock:
+            self._ensure_unlocked()
+            project = next((p for p in self.projects if p["id"] == project_id), None)
+            if not project: raise ValueError("Unknown project")
+            current_pair = (project.get("pairs") or [{}])[0]
+            if ((current_pair.get("id"), current_pair.get("planner_url"),
+                 current_pair.get("worker_session")) != baseline):
+                raise ValueError("Project changed during select; retry")
+            project["detail"] = staged_detail
             self._ensure_real_name(project)
             self._write_projects(self.projects, project_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
             self.selected_project_id = project_id
@@ -1048,7 +1231,11 @@ class App:
                            else "Planner tab was already open in TerminalBot's browser; brought to the front")
                 return {"ok": True, **result, "message": message}
             if action == "start":
-                self.relay.start(kickoff=True, heal=True)
+                self._host_begin_admission()
+                try:
+                    self.relay.start(kickoff=True, heal=True)
+                finally:
+                    self._host_end_admission()
                 self.last_error = None
                 return {"ok": True, "status": "running", "warning": "Live ChatGPT/OpenCode messaging is enabled"}
             if action == "stop":
@@ -1065,7 +1252,11 @@ class App:
                 self._disable_selected_auto_resume()
                 return result
             if action == "resume":
-                result = self.relay.resume()
+                self._host_begin_admission()
+                try:
+                    result = self.relay.resume()
+                finally:
+                    self._host_end_admission()
                 if not result["ok"]: self.last_error = result.get("error") or result.get("status")
                 return result
             if action == "approve_stop":
@@ -1081,6 +1272,9 @@ class App:
             raise
         finally:
             with self.lock: self.operation_busy = False
+            # Quiescing paths (stop/pause/emergency, failed admissions) drop
+            # process ownership when no engine runs; live engines retain it.
+            self._host_release_if_idle()
 
     def _disable_selected_auto_resume(self):
         selected = next(p for p in self.projects if p["id"] == self.selected_project_id)
