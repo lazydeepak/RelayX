@@ -390,12 +390,18 @@ class App:
         # MP-02A: project-keyed engine registry. self.relay always mirrors
         # engines[selected_project_id]; single-project call sites are untouched.
         self.engines = {}
+        # MP-02B: per-project operation state. operation_busy is retained
+        # for structural guards; lifecycle concurrency is tracked per
+        # project so one project's operation never blocks another's.
+        self._busy_projects = set()
+        self._project_errors = {}
         # Process-level runtime ownership (the legacy automation.lock file).
         # Held while any engine runs or an admission is in flight; released
         # only when every engine is quiesced, so a competing process can
-        # never overlap this one on the same runtime.
+        # never overlap this one on the same runtime. Admissions are tracked
+        # per project so one project's admission never blocks another's.
         self._host_lock_fd = None
-        self._host_admissions = 0
+        self._host_admissions = set()
         self.csrf = secrets.token_urlsafe(32)
         self.last_error = None
         self.master_worker_session = "ses_e34da61ecffe4PcKzQQtuYp64P"
@@ -459,38 +465,43 @@ class App:
 
     def _maybe_auto_resume(self):
         """Resume automation after a dashboard restart, but only with the
-        operator's per-pair opt-in AND a verified clean boundary.
+        operator's per-project opt-in AND a verified clean boundary.
 
-        Any doubt leaves the relay paused and records a warning; nothing is
-        re-sent or retried. Stop/Pause remain the operator's escape hatch and
-        continue to reset the opt-in, per the documented policy."""
-        project = next((p for p in self.projects if p.get("id") == self.selected_project_id), None)
-        if not project or not project.get("auto_resume"):
-            return
-        relay = self.relay
-        try:
-            journal = relay._read_pair_journal()
-        except Exception as exc:
-            relay._event("auto_resume", f"Auto-resume skipped; staying paused: pair journal unreadable ({exc})", "warning")
-            return
-        if bool(journal.get("emergency_stopped")) or relay.emergency_stopped:
-            relay._event("auto_resume", "Auto-resume skipped; staying paused: an Emergency Stop hold is in place", "warning")
-            return
-        if relay._unsafe_operation() or relay.state.get("pending") or relay.state.get("unresolved"):
-            relay._event("auto_resume",
-                         "Auto-resume skipped; staying paused: an operation or delivery is unreconciled",
-                         "warning")
-            return
-        try:
-            self._host_begin_admission()
+        Each configured project is evaluated independently: one project's
+        doubt never blocks another's resume. Any doubt leaves that relay
+        paused and records a warning; nothing is re-sent or retried.
+        Stop/Pause remain the operator's escape hatch and continue to reset
+        the opt-in, per the documented policy."""
+        for project in [p for p in self.projects if p.get("auto_resume")]:
+            relay = None
             try:
-                relay.start()
-            finally:
-                self._host_end_admission()
-        except Exception as exc:
-            relay._event("auto_resume", f"Auto-resume could not start automation; staying paused: {exc}", "error")
-            return
-        relay._event("auto_resume", "Auto-resume: automation restarted on dashboard startup (boundary verified clean)")
+                relay = self._engine_for(project["id"])
+            except Exception as exc:
+                self.last_error = f"Auto-resume skipped; staying paused: pair engine unavailable ({exc})"
+                continue
+            try:
+                journal = relay._read_pair_journal()
+            except Exception as exc:
+                relay._event("auto_resume", f"Auto-resume skipped; staying paused: pair journal unreadable ({exc})", "warning")
+                continue
+            if bool(journal.get("emergency_stopped")) or relay.emergency_stopped:
+                relay._event("auto_resume", "Auto-resume skipped; staying paused: an Emergency Stop hold is in place", "warning")
+                continue
+            if relay._unsafe_operation() or relay.state.get("pending") or relay.state.get("unresolved"):
+                relay._event("auto_resume",
+                             "Auto-resume skipped; staying paused: an operation or delivery is unreconciled",
+                             "warning")
+                continue
+            try:
+                self._host_begin_admission(project["id"])
+                try:
+                    relay.start()
+                finally:
+                    self._host_end_admission(project["id"])
+            except Exception as exc:
+                relay._event("auto_resume", f"Auto-resume could not start automation; staying paused: {exc}", "error")
+                continue
+            relay._event("auto_resume", "Auto-resume: automation restarted on dashboard startup (boundary verified clean)")
 
     def _selected_project(self):
         return next(p for p in self.projects if p.get("id") == self.selected_project_id)
@@ -552,6 +563,8 @@ class App:
                     and (engine.planner_url, engine.worker_session)
                     == (settings["planner_url"], settings["worker_session"])):
                 return engine
+            if rebuild and engine is not None and project_id in self._host_admissions:
+                raise ValueError("Admission in progress for this project; retry")
             if engine is not None and engine.running:
                 raise ValueError("Project engine is running; replace the binding instead of rebuilding")
             engine = RelayRunner(self.runtime, settings["planner_url"], settings["worker_session"],
@@ -565,13 +578,14 @@ class App:
     def _host_lock_path(self):
         return self.runtime / "automation.lock"
 
-    def _host_begin_admission(self):
+    def _host_begin_admission(self, project_id):
         """Claim process-level runtime ownership for an execution admission.
 
         Short critical section (non-blocking flock only): safe under
         App.lock. Raises if another TerminalBot process owns the runtime,
         including a legacy single-pair process holding the same file.
-        """
+        Admissions are tracked per project so concurrent projects each
+        hold their own admission."""
         with self.lock:
             if self._host_lock_fd is None:
                 fd = os.open(self._host_lock_path(), os.O_CREAT | os.O_RDWR, 0o600)
@@ -581,20 +595,32 @@ class App:
                     os.close(fd)
                     raise ValueError("Another TerminalBot automation loop already owns this runtime")
                 self._host_lock_fd = fd
-            self._host_admissions += 1
+            self._host_admissions.add(project_id)
 
-    def _host_end_admission(self):
+    def _host_end_admission(self, project_id):
         with self.lock:
-            if self._host_admissions > 0:
-                self._host_admissions -= 1
+            self._host_admissions.discard(project_id)
             self._host_release_if_idle()
+
+    def _engine_quiesced(self, engine):
+        """True only when the loop thread is gone AND the running flag is
+        clear. A set flag with a dead thread (or vice versa) still holds
+        host ownership: quiescence means no execution anywhere, not merely
+        a cleared flag (MP-02B carry-forward)."""
+        try:
+            thread = engine.thread
+            alive = thread is not None and thread.is_alive()
+        except Exception:
+            alive = True
+        return not bool(getattr(engine, "running", False)) and not alive
 
     def _host_release_if_idle(self):
         """Release process ownership, but only when no engine runs and no
-        admission is in flight. Stuck or timed-out stops keep the hold."""
+        admission is in flight. A live thread, a set running flag, a stuck
+        or timed-out stop, and in-flight admissions all retain the hold."""
         with self.lock:
-            if (self._host_lock_fd is not None and self._host_admissions <= 0
-                    and not any(e.running for e in self.engines.values())):
+            if (self._host_lock_fd is not None and not self._host_admissions
+                    and all(self._engine_quiesced(e) for e in self.engines.values())):
                 try:
                     fcntl.flock(self._host_lock_fd, fcntl.LOCK_UN)
                 finally:
@@ -605,6 +631,31 @@ class App:
 
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
+
+    def _engine_summary(self, project_id):
+        """Compact per-project lifecycle snapshot for the status fan-out
+        (MP-02B). Never raises: one broken engine must not break status."""
+        try:
+            engine = self.engines.get(project_id)
+            if engine is None:
+                return {"project_id": project_id, "status": "stopped", "phase": "stopped",
+                        "busy": project_id in self._busy_projects, "pending": None,
+                        "unresolved": False, "recovery_open": 0,
+                        "error": self._project_errors.get(project_id)}
+            reported = engine.status()
+            pending = reported.get("pending") or {}
+            open_recovery = [r for r in (engine.recovery_requests or [])
+                             if isinstance(r, dict) and r.get("status") == "open"]
+            return {"project_id": project_id, "status": reported.get("status"),
+                    "phase": reported.get("phase"),
+                    "busy": project_id in self._busy_projects,
+                    "pending": pending.get("direction"),
+                    "unresolved": bool(reported.get("unresolved")),
+                    "recovery_open": len(open_recovery),
+                    "error": self._project_errors.get(project_id)}
+        except Exception as exc:
+            return {"project_id": project_id, "status": "unknown",
+                    "error": self._project_errors.get(project_id) or str(exc)}
 
     def timeline(self):
         return self.relay.status()["activity"]
@@ -689,6 +740,7 @@ class App:
                 # Errors and holds belong only to this process/session.
                 "error": self.last_error,
                 "timeline": relay["activity"], "projects": self.projects, "selected_project_id": self.selected_project_id,
+                "engines": {p["id"]: self._engine_summary(p["id"]) for p in self.projects},
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
                 "history_retention_days": self.history_retention_days,
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
@@ -746,30 +798,46 @@ class App:
             # global mutex. Admission revalidates before mutating.
         settings = validate_settings(data)
         with self.lock:
-            project = self._selected_project()
-            pair = self._selected_pair()
+            pid = self.selected_project_id
+            project = next((p for p in self.projects if p["id"] == pid), None)
+            if project is None:
+                raise ValueError("Unknown project")
+            pair = (project.get("pairs") or [{}])[0]
             self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"),
                                              exclude_project_id=project.get("id"))
             self._check_gpt_continuity(project, settings)
             live = self.relay.status()["status"] == "running"
+            if pid in self._busy_projects or self.operation_busy:
+                raise ValueError("Another dashboard operation is already in progress on this project")
             baseline = (pair.get("id"), pair.get("planner_url"), pair.get("worker_session"))
+            self._busy_projects.add(pid)
         staged_title = self._read_conversation_title(settings["planner_url"])
         staged_detail = self._fetch_replace_detail(project.get("detail"), settings)
         if live:
-            self._host_begin_admission()
+            self._host_begin_admission(pid)
         try:
             with self.lock:
-                project = self._selected_project()
-                pair = self._selected_pair()
+                if self.selected_project_id != pid:
+                    raise ValueError("Selection changed during save; retry")
+                project = next((p for p in self.projects if p["id"] == pid), None)
+                if project is None:
+                    raise ValueError("Unknown project")
+                pair = (project.get("pairs") or [{}])[0]
                 if ((pair.get("id"), pair.get("planner_url"), pair.get("worker_session")) != baseline):
                     raise ValueError("Connection changed during save; retry")
                 self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"),
                                                  exclude_project_id=project.get("id"))
                 self._check_gpt_continuity(project, settings)
-                changed = self._apply_connection_replace(project, settings,
-                                                         title=staged_title, detail=staged_detail)
-                self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
-                                     self.model_allowlist, self.history_retention_days)
+                snapshot = json.loads(json.dumps(project))
+                try:
+                    changed = self._apply_connection_replace(project, settings,
+                                                             title=staged_title, detail=staged_detail)
+                    self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                         self.model_allowlist, self.history_retention_days)
+                except Exception:
+                    project.clear()
+                    project.update(snapshot)
+                    raise
                 self.settings = settings
                 if not live:
                     self.relay = self._make_relay()
@@ -778,8 +846,10 @@ class App:
                 if not swapped.get("ok"):
                     raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
         finally:
+            with self.lock:
+                self._busy_projects.discard(pid)
             if live:
-                self._host_end_admission()
+                self._host_end_admission(pid)
         self.last_error = None
         detail = project.get("detail") or {}
         title = (project.get("pairs") or [{}])[0].get("title")
@@ -1030,8 +1100,8 @@ class App:
         with self.lock:
             live = bool(existing) and self.relay.status()["status"] == "running"
             if live:
-                if self.operation_busy:
-                    raise ValueError("Another dashboard operation is already in progress")
+                if project_id in self._busy_projects or self.operation_busy:
+                    raise ValueError("Another dashboard operation is already in progress on this project")
             else:
                 self._ensure_unlocked()
             auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
@@ -1050,15 +1120,22 @@ class App:
                          (existing.get("pairs") or [{}])[0].get("worker_session"))
                         if existing else None)
             previous_detail = existing.get("detail") if existing else {}
+            busy_pid = existing["id"] if existing else None
+            if busy_pid is not None:
+                if busy_pid in self._busy_projects or self.operation_busy:
+                    raise ValueError("Another dashboard operation is already in progress on this project")
+                self._busy_projects.add(busy_pid)
         staged_title = self._read_conversation_title(settings["planner_url"])
         staged_detail = self._fetch_replace_detail(previous_detail, settings)
         if live:
-            self._host_begin_admission()
+            self._host_begin_admission(project_id)
         try:
             with self.lock:
                 current = next((p for p in self.projects if p["id"] == project_id), None) if project_id else None
                 if project_id and not current:
                     raise ValueError("Unknown project")
+                if self.selected_project_id != (project_id or self.selected_project_id):
+                    raise ValueError("Selection changed during save; retry")
                 if current is not None and current["id"] != self.selected_project_id:
                     raise ValueError("Only the selected project can be updated")
                 if current is not None:
@@ -1071,14 +1148,20 @@ class App:
                                                  exclude_project_id=current["id"] if current is not None else None)
                 if current is not None:
                     self._check_gpt_continuity(current, settings)
-                    current["auto_resume"] = auto_resume
-                    changed = self._apply_connection_replace(current, settings,
-                                                              title=staged_title, detail=staged_detail)
-                    if typed_name and typed_name != current.get("name"):
-                        if not self._valid_dev_name(typed_name):
-                            raise PairValidationError({"name": "Pick a project folder from the list."})
-                        current["name"] = typed_name
-                    project = current
+                    snapshot = json.loads(json.dumps(current))
+                    try:
+                        current["auto_resume"] = auto_resume
+                        changed = self._apply_connection_replace(current, settings,
+                                                                  title=staged_title, detail=staged_detail)
+                        if typed_name and typed_name != current.get("name"):
+                            if not self._valid_dev_name(typed_name):
+                                raise PairValidationError({"name": "Pick a project folder from the list."})
+                            current["name"] = typed_name
+                        project = current
+                    except Exception:
+                        current.clear()
+                        current.update(snapshot)
+                        raise
                 else:
                     pair = {"id": secrets.token_urlsafe(18), **settings}
                     pair["title"] = staged_title
@@ -1090,14 +1173,27 @@ class App:
                 if not live:
                     selected = (project["id"] if current is None or project["id"] == self.selected_project_id
                                 else self.selected_project_id)
-                    self._write_projects(self.projects, selected, self.master_worker_session,
-                                         self.model_allowlist, self.history_retention_days)
+                    try:
+                        self._write_projects(self.projects, selected, self.master_worker_session,
+                                             self.model_allowlist, self.history_retention_days)
+                    except Exception:
+                        if current is None:
+                            self.projects.remove(project)
+                        else:
+                            current.clear()
+                            current.update(snapshot)
+                        raise
                     self.selected_project_id = selected
                     self.settings = validate_settings(self._selected_pair())
                     self.relay = self._make_relay()
                 else:
-                    self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
-                                         self.model_allowlist, self.history_retention_days)
+                    try:
+                        self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                             self.model_allowlist, self.history_retention_days)
+                    except Exception:
+                        current.clear()
+                        current.update(snapshot)
+                        raise
                     self.settings = validate_settings(self._selected_pair())
             if live:
                 # Running: swap the relay onto the new destinations without
@@ -1116,14 +1212,21 @@ class App:
                         "message": f"Connection replaced live; relay re-baselined without stopping ({self._detail_summary(detail)}){note}"}
             return {"ok": True, "project": project}
         finally:
+            with self.lock:
+                if busy_pid is not None:
+                    self._busy_projects.discard(busy_pid)
             if live:
-                self._host_end_admission()
+                self._host_end_admission(project_id)
 
     def select_project(self, project_id):
-        # Selection is pointer-only for the UI; provider reads run outside
-        # App.lock and the commit revalidates before mutating.
+        # Selection is a UI pointer only (MP-02B): it never stops, pauses,
+        # rebuilds, or otherwise touches any engine — running or not.
+        # The structural busy guard is retained for compatibility; the
+        # stopped-relay requirement is gone. Provider reads run outside
+        # App.lock; the commit revalidates before mutating.
         with self.lock:
-            self._ensure_unlocked()
+            if self.operation_busy:
+                raise ValueError("Another dashboard operation is already in progress")
             project = next((p for p in self.projects if p["id"] == project_id), None)
             if not project: raise ValueError("Unknown project")
             if len(project.get("pairs") or []) != 1:
@@ -1133,7 +1236,6 @@ class App:
                         target_settings["planner_url"], target_settings["worker_session"])
         staged_detail = self._fetch_replace_detail(project.get("detail"), target_settings)
         with self.lock:
-            self._ensure_unlocked()
             project = next((p for p in self.projects if p["id"] == project_id), None)
             if not project: raise ValueError("Unknown project")
             current_pair = (project.get("pairs") or [{}])[0]
@@ -1145,7 +1247,9 @@ class App:
             self._write_projects(self.projects, project_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
             self.selected_project_id = project_id
             self.settings = validate_settings(project["pairs"][0])
-            self.relay = self._make_relay()
+            # Mirror, never rebuild: the engine for this project keeps whatever
+            # lifecycle state it has (or is created idle if never built).
+            self.relay = self._engine_for(project_id)
             return {"ok": True, "settings": self.settings}
 
 
@@ -1176,113 +1280,145 @@ class App:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
-    def verify(self, data=None):
+    def verify(self, data=None, project_id=None):
+        target_id = project_id or (data or {}).get("project_id") or self.selected_project_id
+        target = next((p for p in self.projects if p.get("id") == target_id), None)
+        if target is None:
+            return {"ok": False, "error": "Unknown project"}
         try:
-            self._ensure_unlocked(check_busy=False)
-            settings = validate_settings(data or self.settings)
+            engine = self._engine_for(target_id)
+            if engine.status()["status"] != "stopped":
+                raise ValueError("Stop automation before verifying this project")
+            explicit = bool(data and (data.get("planner_url") or data.get("worker_session")))
+            settings = validate_settings(data) if explicit else validate_settings((target.get("pairs") or [{}])[0])
             result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
             if result.get("ok") is not True: raise RuntimeError(result.get("error") or "Connection verification failed")
             self.last_error = None
-            self.relay._event("verify", "Planner conversation and Worker session identities verified")
+            engine._event("verify", "Planner conversation and Worker session identities verified")
             # Verifying the stored connection also refreshes its stored
             # project detail and backfills a missing pair title;
-            # verifying anything else changes nothing.
+            # verifying anything else changes nothing. Provider reads run
+            # outside App.lock; the file write revalidates under it.
+            stored = (target.get("pairs") or [{}])[0]
+            staged_detail = self._fetch_replace_detail(stored.get("detail"), stored)
+            staged_title = self._read_conversation_title(stored["planner_url"])
             try:
-                stored = self.settings
-                if (normalize_planner_url(settings["planner_url"]) == normalize_planner_url(stored["planner_url"])
-                        and settings["worker_session"].strip() == stored["worker_session"].strip()):
-                    project = self._selected_project()
-                    self._refresh_project_detail(project, stored)
-                    self._ensure_real_name(project)
-                    pair = (project.get("pairs") or [{}])[0]
-                    if isinstance(pair, dict) and not pair.get("title"):
-                        pair["title"] = self._read_conversation_title(stored["planner_url"])
+                with self.lock:
+                    current = next((p for p in self.projects if p["id"] == target_id), None)
+                    if current is None:
+                        return {"ok": True, **result}
+                    current_pair = (current.get("pairs") or [{}])[0]
+                    if (normalize_planner_url(settings["planner_url"]) != normalize_planner_url(current_pair.get("planner_url") or "")
+                            or settings["worker_session"].strip() != (current_pair.get("worker_session") or "").strip()):
+                        return {"ok": True, **result}
+                    current["detail"] = staged_detail
+                    self._ensure_real_name(current)
+                    if isinstance(current_pair, dict) and not current_pair.get("title"):
+                        current_pair["title"] = staged_title
                     self._write_projects(self.projects, self.selected_project_id,
                                          self.master_worker_session, self.model_allowlist,
                                          self.history_retention_days)
-                    self.relay._event("verify", f"Project detail refreshed ({self._detail_summary(project['detail'])})")
+                    engine._event("verify", f"Project detail refreshed ({self._detail_summary(current['detail'])})")
             except Exception:
                 pass  # Detail refresh must never fail a verification.
             return {"ok": True, **result}
         except Exception as exc:
             self.last_error = str(exc)
-            self.relay._event("verify", str(exc), "error")
+            try:
+                self._engine_for(target_id)._event("verify", str(exc), "error")
+            except Exception:
+                pass
             return {"ok": False, "error": str(exc)}
 
     def mutate(self, action, data=None):
+        # Every mutating dashboard action targets one explicit project,
+        # pinned at entry: later selection changes cannot redirect it.
+        # Lifecycle concurrency is tracked per project so one project's
+        # operation never blocks another's (MP-02B).
+        data = data or {}
+        project_id = data.get("project_id") or self.selected_project_id
+        project = next((p for p in self.projects if p.get("id") == project_id), None)
+        if project is None:
+            raise ValueError("Unknown project")
         with self.lock:
-            if self.operation_busy: raise RuntimeError("Another dashboard operation is already in progress")
-            self.operation_busy = True
+            if project_id in self._busy_projects:
+                raise ValueError("Another dashboard operation is already in progress on this project")
+            self._busy_projects.add(project_id)
+        self._project_errors.pop(project_id, None)
         try:
+            engine = self._engine_for(project_id)
             if action == "verify":
-                result = self.verify(data)
+                result = self.verify(data, project_id=project_id)
                 if not result.get("ok"):
                     raise ValueError(result.get("error") or "Connection verification failed")
                 return {"message": "Planner conversation and Worker session identities verified", **result}
             if action == "refresh_planner":
-                self.adapters.refresh_planner(self.settings["planner_url"])
-                self.relay._event("verify", "Planner tab refreshed by operator")
+                self.adapters.refresh_planner(engine.planner_url)
+                engine._event("verify", "Planner tab refreshed by operator")
                 return {"ok": True, "planner_refreshed": True,
                         "message": "Planner tab reloaded; conversation identity re-verified"}
             if action == "open_planner":
-                result = self.adapters.open_planner(self.settings["planner_url"])
-                self.relay._event("open", "Planner tab opened by operator")
+                result = self.adapters.open_planner(engine.planner_url)
+                engine._event("open", "Planner tab opened by operator")
                 message = ("Planner tab opened in TerminalBot's browser and brought to the front" if result.get("opened")
                            else "Planner tab was already open in TerminalBot's browser; brought to the front")
                 return {"ok": True, **result, "message": message}
             if action == "start":
-                self._host_begin_admission()
+                self._host_begin_admission(project_id)
                 try:
-                    self.relay.start(kickoff=True, heal=True)
+                    engine.start(kickoff=True, heal=True)
                 finally:
-                    self._host_end_admission()
+                    self._host_end_admission(project_id)
                 self.last_error = None
                 return {"ok": True, "status": "running", "warning": "Live ChatGPT/OpenCode messaging is enabled"}
             if action == "stop":
-                result = self.relay.stop()
-                self._disable_selected_auto_resume()
+                result = engine.stop()
+                self._disable_project_auto_resume(project_id)
                 if not result["ok"]: self.last_error = result.get("warning")
                 return result
             if action == "pause":
-                result = self.relay.graceful_pause()
-                self._disable_selected_auto_resume()
+                result = engine.graceful_pause()
+                self._disable_project_auto_resume(project_id)
                 return result
             if action == "emergency_stop":
-                result = self.relay.stop()
-                self._disable_selected_auto_resume()
+                result = engine.stop()
+                self._disable_project_auto_resume(project_id)
                 return result
             if action == "resume":
-                self._host_begin_admission()
+                self._host_begin_admission(project_id)
                 try:
-                    result = self.relay.resume()
+                    result = engine.resume()
                 finally:
-                    self._host_end_admission()
+                    self._host_end_admission(project_id)
                 if not result["ok"]: self.last_error = result.get("error") or result.get("status")
                 return result
             if action == "approve_stop":
-                result = self.relay.approve_stop()
+                result = engine.approve_stop()
                 return result
             if action == "recovery_dismiss":
-                data = data or {}
-                result = self.relay.dismiss_recovery(data.get("id"), data.get("note"))
+                result = engine.dismiss_recovery(data.get("id"), data.get("note"))
                 return {**result, "message": "Recovery request marked handled; delivery state was not changed"}
             raise ValueError("Unsupported operation")
         except Exception as exc:
             self.last_error = str(exc)
+            self._project_errors[project_id] = str(exc)
             raise
         finally:
-            with self.lock: self.operation_busy = False
+            with self.lock:
+                self._busy_projects.discard(project_id)
             # Quiescing paths (stop/pause/emergency, failed admissions) drop
             # process ownership when no engine runs; live engines retain it.
             self._host_release_if_idle()
 
+    def _disable_project_auto_resume(self, project_id):
+        projects = [{**p, "auto_resume": False} if p["id"] == project_id else p
+                    for p in self.projects]
+        self._write_projects(projects, self.selected_project_id,
+                             self.master_worker_session, self.model_allowlist, self.history_retention_days)
+        self.projects = projects
+
     def _disable_selected_auto_resume(self):
-        selected = next(p for p in self.projects if p["id"] == self.selected_project_id)
-        if selected.get("auto_resume"):
-            projects = [{**p, "auto_resume": False} if p["id"] == self.selected_project_id else p
-                        for p in self.projects]
-            self._write_projects(projects, self.selected_project_id)
-            self.projects = projects
+        self._disable_project_auto_resume(self.selected_project_id)
 
 class PairValidationError(ValueError):
     def __init__(self, errors): self.errors = errors; super().__init__("Pair validation failed")
