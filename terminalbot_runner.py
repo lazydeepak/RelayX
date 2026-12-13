@@ -72,34 +72,20 @@ _master_session_states_guard = threading.Lock()
 def _master_session_state(session):
     """Coordination slot for one shared Recovery Agent session (MP-02D).
 
-    Serializes delegations that share a master session and holds the set of
-    already-consumed decision lines, so concurrent projects can neither
-    interleave invocations nor consume each other's responses. In-process
-    only; competing OS processes remain excluded by the runtime lock.
+    Serializes delegations that share a master session so concurrent
+    projects can never interleave invocations: the value a delegation
+    attributes is always the return value of its own synchronous
+    subprocess call, made while holding this lock. In-process only;
+    competing OS processes remain excluded by the runtime lock.
+    No response content is retained here.
     """
     key = session or ""
     with _master_session_states_guard:
         entry = _master_session_states.get(key)
         if entry is None:
-            entry = {"lock": threading.Lock(), "consumed": []}
+            entry = {"lock": threading.Lock()}
             _master_session_states[key] = entry
         return entry
-
-
-def _master_transcript_text(result):
-    """Raw Master transcript text for replay comparison.
-
-    The full stripped text is the replay token: a byte-identical transcript
-    means no new content was produced for this invocation, so acting on it
-    would consume another delegation's decision. Subsumed transcripts
-    (old lines inside genuinely new output) are not detectable without
-    invocation-bound responses; that residual is documented, not guessed at.
-    """
-    try:
-        text = result.stdout or ""
-    except Exception:
-        return ""
-    return text.strip() if isinstance(text, str) else ""
 
 
 class LiveAdapters:
@@ -701,6 +687,25 @@ class RelayRunner:
         self._kickoff_pending = False
         self._prompt_scan_id = None
         self._prompt_scan_deadline = None
+        # MP-02D correction: invocation-identity attribution for Master
+        # delegations. _master_epoch is the execution generation: every
+        # operator lifecycle transition (Start, Stop, Pause, Resume, swap,
+        # Emergency Stop) advances it, so a Pause followed by Resume can
+        # never make an obsolete delegation current again. Each delegation
+        # mints an attempt id; _master_active_attempts tracks the newest
+        # live attempt per recovery request (a newer attempt for the same
+        # request supersedes the earlier one), _master_attempt_frozen
+        # holds only in-flight attempts' frozen context, and
+        # _master_completed_attempts is the bounded record of applied
+        # attempt ids (reconsumption of the same attempt is rejected;
+        # independent invocations always mint fresh ids, so identical text
+        # from two verified invocations is accepted). No response content
+        # is retained for attribution.
+        self._master_epoch = 0
+        self._master_attempt_seq = 0
+        self._master_active_attempts = {}
+        self._master_attempt_frozen = {}
+        self._master_completed_attempts = []
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.thread = None
@@ -1129,6 +1134,7 @@ class RelayRunner:
             self.master_stop_authorized = False
             self.manual_stop_requested = False
             self.pause_requested = False
+            self._master_epoch += 1  # MP-02D: new execution generation.
             self.worker_wait_started_at = None
             self.worker_progress_marker = None
             self.worker_recovery_attempted = False
@@ -1304,6 +1310,7 @@ class RelayRunner:
                 self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
                 self.state["prompt_recovery_source_id"] = recovery.get("source_id")
                 self._restore_total_cycle_count()
+                self._master_epoch += 1  # MP-02D: rebinding starts a new generation.
                 return {"ok": True, "status": "swapped-idle",
                         "planner_url": self.planner_url, "worker_session": self.worker_session}
             # The loop only exits on stop_event plus manual_stop_requested (a
@@ -1332,6 +1339,7 @@ class RelayRunner:
                 self._release_runtime_lock()
                 raise
             self._event("swap", f"Destinations replaced live; re-baselined on the new Planner conversation and Worker session")
+            self._master_epoch += 1  # MP-02D: rebinding starts a new generation.
             return {"ok": True, "status": "running",
                     "planner_url": self.planner_url, "worker_session": self.worker_session}
 
@@ -1362,6 +1370,7 @@ class RelayRunner:
                 return {"ok": False, "status": "stopping", "warning": "Current adapter call has not returned; state is retained"}
             self.running = False
             self.state["run_ended_at"] = time.time()
+            self._master_epoch += 1  # MP-02D: stopping ends this generation.
             self._event("stop", "Operator stopped relay transport; Worker execution was not forcibly terminated")
             return {"ok": intent_error is None, "status": "stopped", **(
                 {"warning": f"Relay stopped, but Stop intent could not be persisted: {intent_error}"} if intent_error else {})}
@@ -1371,6 +1380,7 @@ class RelayRunner:
         with self.lock:
             if not self.running: return {"ok": True, "status": "stopped"}
             self.pause_requested = True
+            self._master_epoch += 1  # MP-02D: pausing ends this generation.
             try:
                 self._record_operator_intent("paused")
             except Exception as exc:
@@ -1450,6 +1460,7 @@ class RelayRunner:
                 self.state["run_ended_at"] = None
                 self._record_operator_intent("running")
                 self.running = True
+                self._master_epoch += 1  # MP-02D: resuming starts a new generation.
                 self._event("resume", "Operator resumed after session identity and activity checks")
                 self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
                 self.thread.start()
@@ -1465,6 +1476,7 @@ class RelayRunner:
             self.manual_stop_requested = True
             self.emergency_stopped = True
             self.stop_event.set()
+            self._master_epoch += 1  # MP-02D: emergency stop ends this generation.
             journal = self._read_pair_journal()
             journal["emergency_stopped"] = True
             self._write_pair_journal(journal)
@@ -2490,42 +2502,60 @@ Based on priorities and queue, prompt please."""
             self._save()
             return {"ok": True, "id": issue_id, "request": request}
 
-    def _attribute_master_decision(self, decision, result, request_id, frozen, consumed):
-        """Decide whether a parsed Master decision may be acted on (MP-02D).
+    def _master_attempt_current(self, attempt_id, request_id, frozen):
+        """Check whether a Master delegation attempt is still current (MP-02D).
 
-        Returns ``(decision, None)`` when the response is attributable to
-        this delegation, otherwise ``(None, reason)`` — which the caller
-        treats exactly like an unverified response. Checks, in order: an
-        exact transcript replay (no new content was produced for this
-        invocation, so acting on it would consume another delegation's
-        response); a missing or closed request; a changed binding, relay
-        run, or owner interrupt flag. Inspects only in-memory state plus
-        the shared consumed set; the caller holds the per-session
-        coordination lock, and no engine lock is taken here.
+        Ownership is by invocation identity, never by response content:
+        each delegation mints a fresh attempt id, so identical text from
+        two independent invocations is accepted, while re-presenting an
+        already-applied attempt is rejected. Checks, in order: the attempt
+        must not already be applied; it must still be the newest attempt
+        for its request (a newer delegation for the same request
+        supersedes it); the recovery request must still be open; the pair
+        binding must be unchanged; the execution generation and
+        running/owner-interrupt flags must match the invocation moment
+        (a Pause followed by Resume advances the generation, so an
+        obsolete delegation can never become current again).
+
+        Read-only. Authoritative only when the caller holds the engine
+        lock; the pre-invocation recheck under the session lock is
+        best-effort, with the atomic apply under the engine lock as the
+        final authority.
         """
-        if decision is None:
-            return None, None
-        # Replay detection only applies when the caller supplies the shared
-        # consumed set (gate phase, under the session lock). The apply-phase
-        # recheck passes None and re-verifies context only.
-        if consumed is not None and decision in ("RESOLVED", "STOP_AUTOMATION"):
-            transcript = _master_transcript_text(result)
-            if transcript and transcript in consumed:
-                return None, ("Duplicate Master response ignored: the identical response "
-                               "was already consumed for this Recovery Agent session.")
+        if attempt_id in self._master_completed_attempts:
+            return False, ("Master response already applied for this delegation attempt; "
+                            "reconsumption rejected as unverified.")
+        if self._master_active_attempts.get(request_id) != attempt_id:
+            return False, ("A newer delegation superseded this attempt; "
+                            "stale Master response recorded as unverified.")
         current = next((r for r in self.recovery_requests
                         if isinstance(r, dict) and r.get("id") == request_id), None)
         if current is None or current.get("status") != "open":
-            return None, "Recovery request is no longer open; stale Master response recorded as unverified."
+            return False, "Recovery request is no longer open; stale Master response recorded as unverified."
         if ((self.planner_url, self.worker_session)
                 != (frozen["planner_url"], frozen["worker_session"])):
-            return None, "Pair binding changed during delegation; stale Master response recorded as unverified."
-        if (self.state.get("run_started_at"), bool(self.running),
+            return False, "Pair binding changed during delegation; stale Master response recorded as unverified."
+        if (self._master_epoch, self.state.get("run_started_at"), bool(self.running),
                 bool(self.manual_stop_requested), bool(self.pause_requested)) != (
-                frozen["run_started_at"], frozen["running"],
+                frozen["epoch"], frozen["run_started_at"], frozen["running"],
                 frozen["manual_stop_requested"], frozen["pause_requested"]):
-            return None, "Execution context changed during delegation; stale Master response recorded as unverified."
-        return decision, None
+            return False, "Execution context changed during delegation; stale Master response recorded as unverified."
+        return True, None
+
+    def _complete_master_attempt_locked(self, attempt_id, request_id):
+        """Retire one delegation attempt (caller holds the engine lock).
+
+        Drops the frozen context, clears the active slot when it is still
+        ours, and records the id in the bounded completed set so the same
+        attempt can never authorize anything again. Only fixed-size
+        identity evidence is retained — never response content.
+        """
+        self._master_attempt_frozen.pop(attempt_id, None)
+        if self._master_active_attempts.get(request_id) == attempt_id:
+            self._master_active_attempts.pop(request_id, None)
+        if attempt_id not in self._master_completed_attempts:
+            self._master_completed_attempts.append(attempt_id)
+            del self._master_completed_attempts[:-64]
 
     def _delegate_to_master(self, issue_text, source="issue-escalation", dedup_key=None):
         if not self.master_worker_session:
@@ -2606,87 +2636,135 @@ Based on priorities and queue, prompt please."""
             "Do not claim RESOLVED without verification.\n\n"
             + str(issue_text)
         )
+        # Begin the delegation attempt under the engine lock: create the
+        # recovery request, mint a fresh attempt id, and freeze the
+        # attribution context. A newer attempt for the same request
+        # supersedes any earlier live attempt for it.
+        attempt_id = uuid.uuid4().hex
+        with self.lock:
+            frozen = {
+                "planner_url": self.planner_url,
+                "worker_session": self.worker_session,
+                "epoch": self._master_epoch,
+                "run_started_at": self.state.get("run_started_at"),
+                "running": bool(self.running),
+                "manual_stop_requested": bool(self.manual_stop_requested),
+                "pause_requested": bool(self.pause_requested),
+            }
+            previous = self._master_active_attempts.get(request_id)
+            if previous is not None and previous != attempt_id:
+                self._master_attempt_frozen.pop(previous, None)
+            self._master_active_attempts[request_id] = attempt_id
+            self._master_attempt_frozen[attempt_id] = frozen
         self._record_master_chat("outgoing", payload, "sent")
-        frozen = {
-            "planner_url": self.planner_url,
-            "worker_session": self.worker_session,
-            "run_started_at": self.state.get("run_started_at"),
-            "running": bool(self.running),
-            "manual_stop_requested": bool(self.manual_stop_requested),
-            "pause_requested": bool(self.pause_requested),
-        }
         coordination = _master_session_state(self.master_worker_session)
         stale_note = None
+        result = None
+        run_error = None
+        decision = None
+        invoked = False
         with coordination["lock"]:
-            try:
-                result = self.master_runner(
-                    [self.master_opencode_bin, "run", "--session", self.master_worker_session,
-                     "--format", "json", payload],
-                    capture_output=True, text=True, timeout=600, env=os.environ.copy())
-            except Exception as exc:
-                run_error = exc
-                decision = None
+            # Pre-invocation gate (best-effort; no engine lock is taken
+            # here): a queued delegation invalidated while waiting for the
+            # session lock — by an owner Stop/Pause, dismissal, rebinding,
+            # a new execution generation, or a superseding attempt — must
+            # not launch a Master invocation at all. The atomic apply under
+            # the engine lock remains the final authority.
+            current, pre_note = self._master_attempt_current(attempt_id, request_id, frozen)
+            if not current:
+                stale_note = pre_note
             else:
-                run_error = None
-                decision = self._master_decision(result)
-                if decision is not None:
-                    decision, stale_note = self._attribute_master_decision(
-                        decision, result, request_id, frozen, coordination["consumed"])
-                    # Only actionable decisions populate the consumed set: an
-                    # UNRESOLVED verdict carries no authority, so replaying it
-                    # is harmless and must never block a fresh verdict.
-                    if decision is not None and decision in ("RESOLVED", "STOP_AUTOMATION"):
-                        transcript = _master_transcript_text(result)
-                        if transcript and transcript not in coordination["consumed"]:
-                            coordination["consumed"].append(transcript)
-                            del coordination["consumed"][:-64]
-        if run_error is None and decision is not None:
-            # Re-verify attribution after releasing the session lock: an
-            # operator action (dismiss/resolve/Stop) may have landed while
-            # the subprocess ran. Replay is not rechecked here — only
-            # context freshness, so a legitimately repeated decision is
-            # never blocked by its own earlier application.
-            with self.lock:
-                decision, restale = self._attribute_master_decision(
-                    decision, result, request_id, frozen, None)
-                if restale is not None and stale_note is None:
-                    stale_note = restale
-        if run_error is not None:
-            exc = run_error
-            self._record_master_chat("incoming", str(exc), "failed")
-            self._update_recovery_request(request_id, agent_status="failed", assignee="operator",
-                                          status="open", note=str(exc))
-            self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
-            return exc
-        try:
-            if stale_note is not None:
-                # Attributable parse, but the response is stale or a
-                # duplicate: record it auditably without touching lifecycle
-                # state, the armed flag, or the request's open/closed standing.
-                # Callers receive None and treat the turn as unverified.
-                self._record_master_chat("incoming", (result.stdout or result.stderr or "").strip() or "(no response)", "unverified")
-                self._update_recovery_request(request_id, agent_status="unverified", note=stale_note)
-                self._event("master", stale_note, "warning")
+                try:
+                    result = self.master_runner(
+                        [self.master_opencode_bin, "run", "--session", self.master_worker_session,
+                         "--format", "json", payload],
+                        capture_output=True, text=True, timeout=600, env=os.environ.copy())
+                    invoked = True
+                except Exception as exc:
+                    run_error = exc
+                    decision = None
+                else:
+                    run_error = None
+                    # Ownership is by invocation identity: this result object
+                    # is this invocation's own synchronous return value,
+                    # produced while holding the session lock. It is parsed
+                    # as-is and never compared to any other invocation's
+                    # content, so identical text from two independent
+                    # invocations is accepted as two independent decisions.
+                    decision = self._master_decision(result)
+        return self._apply_master_attempt(attempt_id, request_id, frozen, result,
+                                          run_error, decision, stale_note, invoked)
+
+    def _apply_master_attempt(self, attempt_id, request_id, frozen, result,
+                              run_error, decision, stale_note, invoked):
+        """Atomically verify and apply one Master delegation attempt (MP-02D).
+
+        Verification and every state mutation happen inside a single
+        engine-lock hold, so no owner action, dismissal, rebinding, or
+        generation change can land between the check and the mutation.
+        Returns the historical contract: the result object on an applied
+        decision (including UNRESOLVED or an unparseable transcript, which
+        callers treat as unverified), the exception on transport failure,
+        and None on stale, superseded, or already-applied attempts.
+        """
+        with self.lock:
+            if attempt_id in self._master_completed_attempts:
+                # Reconsumption of the same attempt is rejected without
+                # touching any state: an applied attempt can never
+                # authorize anything again.
                 return None
-            if decision == "STOP_AUTOMATION":
-                self.master_stop_authorized = True
-            self._record_master_chat("incoming", (result.stdout or result.stderr or "").strip() or "(no response)",
-                                     decision or "unverified")
-            closed = decision in ("RESOLVED", "STOP_AUTOMATION")
-            self._update_recovery_request(request_id,
-                                          agent_status=(decision.lower() if decision else "unverified"),
-                                          assignee=(None if closed else "operator"),
-                                          status=("closed" if closed else "open"),
-                                          decision=decision, actor="recovery_agent" if decision else None)
-            if not decision:
-                self._event("master", "Recovery Agent response unverified; operator intervention required", "error")
-            return result
-        except Exception as exc:
-            self._record_master_chat("incoming", str(exc), "failed")
-            self._update_recovery_request(request_id, agent_status="failed", assignee="operator",
-                                          status="open", note=str(exc))
-            self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
-            return exc
+            if stale_note is None:
+                current, note = self._master_attempt_current(attempt_id, request_id, frozen)
+                if not current:
+                    stale_note = note
+            self._complete_master_attempt_locked(attempt_id, request_id)
+            try:
+                if run_error is not None:
+                    exc = run_error
+                    self._record_master_chat("incoming", str(exc), "failed")
+                    self._update_recovery_request(request_id, agent_status="failed", assignee="operator",
+                                                  status="open", note=str(exc))
+                    self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
+                    return exc
+                if stale_note is not None:
+                    # Stale, superseded, already-applied, or never-launched:
+                    # record auditably without touching lifecycle state, the
+                    # armed flag, or the request's open/closed standing.
+                    # Callers receive None and treat the turn as unverified.
+                    if not invoked:
+                        detail = "Master invocation skipped: " + stale_note
+                    else:
+                        try:
+                            detail = ((result.stdout if result is not None else "") or
+                                      (result.stderr if result is not None else "") or "").strip() or "(no response)"
+                        except Exception:
+                            detail = "(no response)"
+                    self._record_master_chat("incoming", detail, "unverified")
+                    self._update_recovery_request(request_id, agent_status="unverified", note=stale_note)
+                    self._event("master", stale_note, "warning")
+                    return None
+                if decision == "STOP_AUTOMATION":
+                    self.master_stop_authorized = True
+                try:
+                    incoming = ((result.stdout or result.stderr or "").strip() or "(no response)")
+                except Exception:
+                    incoming = "(no response)"
+                self._record_master_chat("incoming", incoming, decision or "unverified")
+                closed = decision in ("RESOLVED", "STOP_AUTOMATION")
+                self._update_recovery_request(request_id,
+                                              agent_status=(decision.lower() if decision else "unverified"),
+                                              assignee=(None if closed else "operator"),
+                                              status=("closed" if closed else "open"),
+                                              decision=decision, actor="recovery_agent" if decision else None)
+                if not decision:
+                    self._event("master", "Recovery Agent response unverified; operator intervention required", "error")
+                return result
+            except Exception as exc:
+                self._record_master_chat("incoming", str(exc), "failed")
+                self._update_recovery_request(request_id, agent_status="failed", assignee="operator",
+                                              status="open", note=str(exc))
+                self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
+                return exc
 
     def _record_master_chat(self, direction, text, status):
         with self.lock:
