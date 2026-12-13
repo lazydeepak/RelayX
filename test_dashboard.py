@@ -1407,11 +1407,18 @@ class MultiProjectHttpTests(unittest.TestCase):
         # Every engine-mutating request carries an explicit project id;
         # selection-bound requests carry the explicit selection or pair id.
         for present in ('project_id: id', 'project_id: selectedProjectId',
-                        'payload.project_id = projectId', 'payload.project_id = selectedProjectId',
+                        'payload.project_id = projectId', 'connectionAction(',
                         "post('/api/projects/select', { id })", 'payload.id = projectId'):
             self.assertIn(present, html, f"missing explicit-target wiring: {present}")
         # Already-running maps to a no-op success instead of an error state.
         self.assertIn('already running', html.lower())
+        # UI-02B: the single-project hero and global lifecycle duplicates are
+        # gone; project cards own every control with explicit targets.
+        self.assertNotIn('id="live-title"', html)
+        self.assertNotIn("$('start').onclick", html)
+        self.assertNotIn("event.key === 'p'", html)
+        self.assertIn('id="active_overview_list"', html)
+        self.assertIn('id="transport_panel"', html)
         # No global automation lock remains in the UI.
         self.assertNotIn('currentLockReason', html)
 

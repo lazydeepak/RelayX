@@ -729,6 +729,7 @@ class App:
                     "pending_detail": None, "expected_speaker": None,
                     "last_planner_id": None, "last_worker_id": None,
                     "last_confirmed_delivery": None,
+                    "planner_wait_seconds_remaining": None,
                     "extraction": "Idle", "delivery": "No pending delivery"}
         reported = reported or {}
         pending = reported.get("pending") if isinstance(reported.get("pending"), dict) else None
@@ -744,7 +745,11 @@ class App:
                 "destination_message_id": receipt.get("destination_message_id"),
                 "confirmed_at": confirmed.get("confirmed_at"),
             }
+        wait_deadline = reported.get("planner_wait_deadline")
+        wait_remaining = (max(0, int(wait_deadline - time.time()))
+                          if isinstance(wait_deadline, (int, float)) else None)
         return {
+            "planner_wait_seconds_remaining": wait_remaining,
             "worker_observation": self._worker_observation(getattr(engine, "worker_session", None)),
             "pending_detail": ({"direction": pending.get("direction"),
                                 "stage": pending.get("stage"),

@@ -30,10 +30,6 @@
     <div class="clock" id="clock">Local time</div>
   </div>
   <div class="actions">
-    <button class="btn primary" id="start" type="button" title="Begin live relay messaging">Start</button>
-    <button class="btn ghost" id="stop" type="button" disabled title="Graceful pause: finish the current turn, then pause (P)">Pause</button>
-    <button class="btn" id="resume" type="button" disabled title="Resume the paused relay after identity checks">Resume</button>
-    <button class="btn danger" id="emergency_stop" type="button" title="Stop relay transport now (S)">Stop</button>
     <div class="theme-seg" id="theme_seg" role="group" aria-label="Theme">
       <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
       <button type="button" data-theme="light" aria-pressed="false">Light</button>
@@ -49,63 +45,17 @@
       <h2 class="panel-title" id="active-overview-title">Active automation</h2>
       <span class="sub" id="active_overview_summary">No project is active.</span>
     </div>
-    <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
-    <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
-      <div class="transport-head"><span class="panel-label">Browser transport</span><strong id="transport_owner_line">Unknown</strong></div>
-      <div class="transport-queue" id="transport_queue_list"><span class="sub">Transport status unknown.</span></div>
-      <div class="sub" id="transport_outcome_line"></div>
-    </div>
-  </section>
-
-  <!-- HERO · Live automation (selected project) -->
-  <section class="panel hero" aria-labelledby="live-title">
-    <div class="hero-main">
-      <div class="hero-head">
-        <div class="live-title-row"><h2 id="live-title">Live Automation</h2></div>
-        <div class="hero-timers"><span class="countdown countdown-muted" id="runtime">—</span><span class="countdown" id="cycle_count" title="Cycle = completed round trips this run (resets on Start); Total = cumulative completed round trips for this Planner URL (persists across restarts)">Cycle 0 · Total 0</span><span class="countdown" id="turn_timer">Turn: —</span><span class="countdown" id="planner_countdown" hidden></span></div>
-      </div>
-
-      <div class="operator-readout" aria-live="polite">
-        <div class="operator-readout-item"><span class="readout-label">Automation</span><strong id="operator_mode">Stopped</strong></div>
-        <div class="operator-readout-item"><span class="readout-label">Active now</span><strong id="operator_active">Unknown</strong></div>
-        <div class="operator-readout-item"><span class="readout-label">Expected next</span><strong id="operator_expected">Planner</strong></div>
-        <div class="operator-readout-item"><span class="readout-label">Phase</span><strong id="operator_phase">Stopped</strong></div>
-        <div class="operator-readout-item"><span class="readout-label">Stage</span><strong id="operator_stage">Idle</strong></div>
-        <div class="operator-readout-item"><span class="readout-label">Delivery confidence</span><strong id="operator_confidence">No active delivery</strong></div>
-        <p id="operator_explanation">Transport is idle. Verify connections, then explicitly start automation.</p>
-      </div>
       <div class="errors-strip relay-health" id="errors_strip" data-clear="true">
         <span class="label">Relay health</span>
         <strong class="health-state" id="health_state">Unknown</strong>
         <div class="value" id="errors" role="alert" aria-live="assertive">No current runtime error</div>
       </div>
 
-      <div class="track" role="group" aria-label="Planner to Worker to Planner handoff track">
-        <span class="node" id="planner_node">Planner<span class="expected-tag" id="planner_expected" hidden>Expected</span></span>
-        <div class="track-segment"><div class="track-line" id="track_out"><i class="arrow" id="arrow_out" aria-hidden="true">→</i></div><div class="track-badge" id="out_badge">Idle</div></div>
-        <span class="node" id="worker_node">Worker<span class="expected-tag" id="worker_expected" hidden>Expected</span></span>
-        <div class="track-segment"><div class="track-line" id="track_back"><i class="arrow" id="arrow_back" aria-hidden="true">→</i></div><div class="track-badge" id="back_badge">Idle</div></div>
-        <span class="node" id="planner_return">Planner</span>
-      </div>
-      <div class="track-legend" role="list" aria-label="Handoff state legend"><span class="legend-item active" role="listitem">Active</span><span class="legend-item queued" role="listitem">Queued</span><span class="legend-item confirmed" role="listitem">Confirmed</span><span class="legend-item unresolved" role="listitem">Unresolved</span></div>
-      <div class="track-note" id="handoff_note" role="status">Transport idle; no confirmed handoff observed.</div>
-      <div class="sub hero-project-controls" id="hero_project_controls">Project controls</div>
-      <div class="hero-actions" aria-label="Primary connection actions">
-        <button class="btn small-btn" id="open_planner_tab" type="button">Open Planner tab</button>
-        <button class="btn small-btn" id="refresh_planner_tab" type="button">Refresh Planner tab</button>
-        <button class="btn small-btn" id="recovery_verify" type="button">Verify connections</button>
-        <span class="planner-action-result" id="planner_action_result" role="status" aria-live="polite"></span>
-      </div>
-      <div class="hero-evidence" aria-label="Observed destination evidence">
-        <div><span class="evidence-label">Planner</span><span id="planner_detail">Planner state is not exposed.</span><span id="lastplanner">No message consumed yet.</span></div>
-        <div><span class="evidence-label">Worker</span><span id="worker_detail">Worker readiness is not exposed.</span><span id="lastworker">No confirmed turn yet.</span></div>
-        <div><span class="evidence-label">Message evidence</span><span id="extraction">Idle</span><span id="delivery">No pending delivery</span></div>
-      </div>
-      <span id="extract_state" hidden></span>
-      <span id="planner_state" hidden></span><span id="planner_estimate" hidden></span><span id="planner_context" hidden></span>
-      <span id="worker_state" hidden></span><span id="worker_estimate" hidden></span><span id="worker_context" hidden></span>
-      <span id="extract_estimate" hidden></span><span id="turn" hidden></span><span id="turnsub" hidden></span>
-      <span id="transport_state" hidden></span><span id="transport_estimate" hidden></span>
+    <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
+    <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
+      <div class="transport-head"><span class="panel-label">Browser transport</span><strong id="transport_owner_line">Unknown</strong></div>
+      <div class="transport-queue" id="transport_queue_list"><span class="sub">Transport status unknown.</span></div>
+      <div class="sub" id="transport_outcome_line"></div>
     </div>
   </section>
 
@@ -234,9 +184,6 @@ function projectError(id) { const s = engineState[id]; return (s && s.error) || 
 let activityTabInitialized = false;
 let activityTab = 'journal';
 const activityTabStorageKey = 'tb-activity-tab';
-const observedActions = { extraction:{key:null,since:null}, transport:{key:null,since:null}, planner:{key:null,since:null}, worker:{key:null,since:null} };
-const observedTransitions = [];
-let lastObservedPhase = null;
 const $ = (id) => document.getElementById(id);
 
 function localTimestamp(value) {
@@ -326,13 +273,6 @@ function transportQueueRows(transport, projectsById) {
       ? Math.max(0, transport.snapshot_at - entry.enqueued_at) : null,
   }));
   return { owner, pending };
-}
-
-function observedDuration(name, key, target) {
-  const state = observedActions[name];
-  if (!key) { state.key = null; state.since = null; $(target).textContent = 'UI-observed estimate: —'; return; }
-  if (state.key !== key) { state.key = key; state.since = Date.now(); }
-  $(target).textContent = `UI-observed estimate · waiting since first seen ${formatElapsed(Math.floor((Date.now() - state.since) / 1000))} (resets on reload)`;
 }
 
 function inferPhase(data) {
@@ -527,142 +467,10 @@ function render(data) {
   renderTransportPanel();
   const phase = inferPhase(data);
   const held = data.unresolved && typeof data.unresolved === 'object' ? data.unresolved : null;
-  const queuedForPlanner = !!pending && pending.direction === 'worker_to_planner' && !pending.submission_attempted && ['waiting_for_planner_ready','waiting_for_planner_completion','planner_ready_timeout','planner_readiness_error'].includes(phase);
-  const extractionSide = phase === 'extracting' && pending ? (pending.direction === 'planner_to_worker' ? 'Planner' : pending.direction === 'worker_to_planner' ? 'Worker' : null) : null;
-  const transportActive = !!pending && phase !== 'extracting' && (pending.direction === 'terminalbot_to_planner' || /deliver|submit|receipt|verif/i.test(`${phase} ${pending.stage || ''}`));
   const directionLabel = (direction) => direction === 'planner_to_worker' ? 'Planner → Worker' : direction === 'worker_to_planner' ? 'Worker → Planner' : direction === 'terminalbot_to_planner' ? 'TerminalBot → Planner' : 'Unknown';
-   const workerObservation = data.worker_observation || {};
-   const workerState = workerObservation.state;
-   const workerProcessingDelivery = !!pending && pending.direction === 'planner_to_worker'
-     && workerState === 'busy' && !held;
-   const transportLabel = held ? `Unresolved · ${directionLabel(held.direction)}` : workerProcessingDelivery ? 'Worker working' : queuedForPlanner ? (phase === 'planner_ready_timeout' ? 'Queued · readiness timed out' : phase === 'planner_readiness_error' ? 'Queued · readiness check failed' : 'Queued · waiting for Planner') : transportActive ? directionLabel(pending.direction) : 'Idle';
-   const plannerWorking = phase === 'waiting_for_planner_completion';
-   const plannerReady = phase === 'waiting_for_worker';
-   const plannerWaiting = ['waiting_for_planner','waiting_for_planner_completion','waiting_for_planner_ready'].includes(phase);
-   const plannerObservedWorking = plannerWorking || phase === 'processing_planner';
-   const activeNow = workerState === 'busy'
-     ? 'Worker · Busy'
-     : plannerObservedWorking
-       ? 'Planner · Working'
-       : workerState === 'idle'
-         ? 'Worker · Idle'
-         : plannerReady
-           ? 'Planner · Idle'
-           : 'Unknown';
-   const operatorExpectedValue = workerProcessingDelivery
-     ? 'planner'
-     : data.expected_turn || turn.expected_speaker || 'planner';
-   const operatorPhase = workerProcessingDelivery ? 'Worker working' : phaseLabel(phase);
-   const operatorStage = workerProcessingDelivery
-     ? 'Receipt confirmation pending'
-     : queuedForPlanner
-       ? 'Queued · not sent'
-       : held
-         ? 'Reconciliation required'
-         : pending?.stage
-           ? stageLabel(pending.stage)
-           : data.delivery
-             ? stageLabel(data.delivery)
-             : 'Idle';
-   const operatorConfidence = held
-     ? 'Unresolved'
-     : queuedForPlanner
-       ? 'Queued · not sent'
-       : pending || transportActive || workerProcessingDelivery
-         ? 'Pending confirmation'
-         : data.last_confirmed_delivery
-           ? 'Confirmed'
-           : 'No active delivery';
-   $('planner_state').textContent = plannerWorking ? 'Working' : plannerReady ? 'Ready / Idle' : 'Unknown';
-  $('planner_detail').textContent = queuedForPlanner && plannerWorking ? 'Planner is generating; the Worker report is queued and has not been sent.' : queuedForPlanner && phase === 'planner_ready_timeout' ? 'Planner readiness wait timed out; the Worker report remains queued and was not sent.' : queuedForPlanner && phase === 'planner_readiness_error' ? 'Planner readiness could not be confirmed; the Worker report remains queued and was not sent.' : queuedForPlanner ? 'Worker report is queued; waiting for the Planner composer to be ready. No send attempted.' : plannerWorking ? 'Planner response is explicitly generating.' : plannerReady ? 'Planner turn is complete; Worker is expected.' : 'Planner state is not exposed for this phase.';
-  $('worker_state').textContent = workerState === 'busy' ? 'Busy' : workerState === 'idle' ? 'Idle' : 'Unknown';
-  $('worker_detail').textContent = workerState === 'busy'
-    ? `OpenCode reports Worker activity${workerObservation.latest_completed_id ? `; last completed message ${workerObservation.latest_completed_id}` : ''}.`
-    : workerState === 'idle'
-      ? `OpenCode reports Worker idle${workerObservation.latest_completed_id ? `; last completed message ${workerObservation.latest_completed_id}` : ''}.`
-      : 'Worker state could not be observed from OpenCode.';
-  $('extract_state').textContent = extractionSide || 'Idle'; $('transport_state').textContent = transportLabel;
-  const outActive = transportActive && pending.direction === 'planner_to_worker', backActive = transportActive && pending.direction === 'worker_to_planner'; $('arrow_out').classList.toggle('active', outActive); $('arrow_back').classList.toggle('active', backActive); $('out_badge').textContent = outActive ? 'Active · Planner → Worker' : 'Idle'; $('back_badge').textContent = backActive ? 'Active · Worker → Planner' : transportActive && pending.direction === 'terminalbot_to_planner' ? 'Requesting prompt · Planner' : 'Idle'; $('out_badge').classList.toggle('active', outActive); $('back_badge').classList.toggle('active', backActive);
-  const unresolvedTarget = held?.direction === 'planner_to_worker' ? 'worker' : held?.direction === 'worker_to_planner' ? 'planner' : null;
-  const displayExpected = held ? null : transportActive ? (pending.direction === 'planner_to_worker' ? 'worker' : pending.direction === 'worker_to_planner' || pending.direction === 'terminalbot_to_planner' ? 'planner' : null) : (['waiting_for_planner','waiting_for_worker'].includes(phase) ? data.expected_turn : null);
-  $('worker_node').classList.toggle('expected', displayExpected === 'worker'); $('planner_node').classList.toggle('expected', displayExpected === 'planner');
-  $('worker_node').classList.toggle('unresolved-target', unresolvedTarget === 'worker'); $('planner_return').classList.toggle('unresolved-target', unresolvedTarget === 'planner');
-  let returnTag = $('planner_return_tag');
-  if (!returnTag) { returnTag = document.createElement('span'); returnTag.id = 'planner_return_tag'; returnTag.className = 'expected-tag'; returnTag.textContent = 'Unconfirmed target'; $('planner_return').append(returnTag); }
-  returnTag.hidden = unresolvedTarget !== 'planner';
-   $('worker_expected').textContent = held ? 'Unconfirmed target' : workerProcessingDelivery ? 'Working on payload' : transportActive ? 'Delivery target' : 'Expected'; $('planner_expected').textContent = 'Expected';
-  $('worker_expected').hidden = displayExpected !== 'worker' && unresolvedTarget !== 'worker'; $('planner_expected').hidden = displayExpected !== 'planner';
-  $('planner_return').classList.toggle('queued-target', queuedForPlanner);
-  returnTag.textContent = unresolvedTarget === 'planner' ? 'Unconfirmed target' : phase === 'planner_ready_timeout' || phase === 'planner_readiness_error' ? 'Queued · not sent' : 'Queued · waiting';
-  returnTag.hidden = unresolvedTarget !== 'planner' && !queuedForPlanner;
-  const confirmed = data.last_confirmed_delivery;
-  const confirmedOut = confirmed?.direction === 'planner_to_worker', confirmedBack = confirmed?.direction === 'worker_to_planner';
-  const unresolvedOut = held?.direction === 'planner_to_worker', unresolvedBack = held?.direction === 'worker_to_planner';
-   $('out_badge').textContent = `${unresolvedOut ? 'Unresolved · Planner → Worker' : workerProcessingDelivery ? 'Worker working · Planner → Worker' : outActive ? 'Active · Planner → Worker' : 'Idle'}${confirmedOut ? '\n✓ Last confirmed receipt' : ''}`;
-  $('back_badge').textContent = `${unresolvedBack ? 'Unresolved · Worker → Planner' : backActive ? 'Active · Worker → Planner' : 'Idle'}${confirmedBack ? '\n✓ Last confirmed receipt' : ''}`;
-  if (queuedForPlanner) $('back_badge').textContent = `Queued · Worker → Planner\nNot sent`;
-   $('out_badge').classList.toggle('active', outActive); $('out_badge').classList.toggle('working', workerProcessingDelivery); $('back_badge').classList.toggle('active', backActive);
-   $('out_badge').classList.toggle('confirmed', confirmedOut); $('back_badge').classList.toggle('confirmed', confirmedBack);
-   $('out_badge').classList.toggle('unresolved', unresolvedOut); $('back_badge').classList.toggle('unresolved', unresolvedBack);
-   $('back_badge').classList.toggle('queued', queuedForPlanner);
-   $('track_out').classList.toggle('confirmed', confirmedOut); $('track_back').classList.toggle('confirmed', confirmedBack);
-   $('track_out').classList.toggle('unresolved', unresolvedOut); $('track_back').classList.toggle('unresolved', unresolvedBack);
-   $('track_out').classList.toggle('queued', false); $('track_back').classList.toggle('queued', queuedForPlanner);
-   $('handoff_note').classList.toggle('unresolved', !!held); $('handoff_note').classList.toggle('queued', queuedForPlanner); $('handoff_note').classList.toggle('working', workerProcessingDelivery);
-  const queuedDetail = phase === 'planner_ready_timeout' ? 'Planner readiness timed out; Worker report remains queued and was not sent.' : phase === 'planner_readiness_error' ? 'Planner readiness could not be checked; Worker report remains queued and was not sent.' : 'Worker report is queued while Planner generation finishes and the composer becomes ready. No send has been attempted.';
-   const expectation = held ? `${held.reason || 'Delivery is unresolved; no unique destination receipt was confirmed'}; automation status: ${data.status || 'unknown'}` : workerProcessingDelivery ? `Worker activity observed for the delivered payload; API expected turn remains ${data.expected_turn || 'unknown'} until receipt confirmation` : queuedForPlanner ? queuedDetail : transportActive ? `delivery target: ${directionLabel(pending.direction) === 'Planner → Worker' ? 'Worker' : directionLabel(pending.direction) === 'Worker → Planner' ? 'Planner' : 'unknown'}; API expected turn: ${data.expected_turn || 'unknown'} (advances after confirmation)` : `expected next speaker: ${data.expected_turn || 'unknown'}`;
-   $('handoff_note').textContent = `${held ? `Delivery unresolved—not active: ${directionLabel(held.direction)}` : workerProcessingDelivery ? 'Worker is working on the delivered payload; destination receipt confirmation is still pending' : queuedForPlanner ? `Worker → Planner queued—not active (${transportLabel})` : `Transport ${transportLabel === 'Idle' ? 'idle' : `active: ${transportLabel}`}`}; ${expectation}; ${confirmed ? `last confirmed handoff: ${confirmed.direction} · ${confirmed.receipt?.destination_message_id || 'receipt recorded'}` : 'no confirmed handoff observed'}.`;
-  const countdownText = turn.planner_wait_seconds_remaining != null ? `API-reported Planner countdown: ${Math.floor(turn.planner_wait_seconds_remaining / 60)}:${String(turn.planner_wait_seconds_remaining % 60).padStart(2,'0')} remaining` : '';
-  $('planner_countdown').textContent = countdownText;
-  $('planner_countdown').hidden = !countdownText;
-  const workerWaiting = phase === 'waiting_for_worker';
-  observedDuration('extraction', extractionSide ? `${phase}:${pending.direction}:${pending.stage || ''}` : null, 'extract_estimate');
-  observedDuration('transport', transportActive ? `${phase}:${pending.direction}:${pending.stage || ''}` : null, 'transport_estimate');
-  observedDuration('planner', plannerWaiting ? `planner:${phase}` : null, 'planner_estimate');
-  observedDuration('worker', workerWaiting ? `worker:${phase}` : null, 'worker_estimate');
-  // Client-clock observations (reset on reload) are labeled as such so they
-  // are never mistaken for server-timeline rows when the two are merged.
-  if (lastObservedPhase !== null && lastObservedPhase !== phase) observedTransitions.unshift({time:data.now || new Date().toLocaleString(), phase, previous:lastObservedPhase, direction:pending?.direction || '', duration:'— (client clock)'});
-  lastObservedPhase = phase; observedTransitions.splice(30);
   $('status').textContent = starting ? 'Starting…' : active ? 'Running' : 'Stopped';
   $('status').className = 'value ' + (starting ? 'state' : active ? 'ok' : 'state');
   $('health').textContent = starting ? 'Start is in progress: verifying the Planner tab and Worker session before the relay loop begins.' : active ? 'Live ChatGPT/OpenCode messaging is enabled.' : 'Automation does not start automatically.';
-  const counters = data.counters || {};
-  const serverElapsed = Number.isFinite(counters.run_elapsed_seconds) ? Math.floor(counters.run_elapsed_seconds) : null;
-  if (active) {
-    const startEvent = (data.timeline || []).find((item) => item.kind === 'start');
-    if (startEvent && startEvent.time !== observedRunKey) {
-      observedRunKey = startEvent.time;
-      observedRunStartedAt = localTimestamp(startEvent.time);
-    } else if (!startEvent && observedRunStartedAt === null) {
-      observedRunKey = 'observed-running';
-      observedRunStartedAt = Date.now();
-    }
-    const elapsed = serverElapsed !== null ? serverElapsed
-      : observedRunStartedAt === null ? 0 : Math.max(0, Math.floor((Date.now() - observedRunStartedAt) / 1000));
-    $('runtime').textContent = `Elapsed: ${formatElapsed(elapsed)}`;
-  } else {
-    observedRunKey = null;
-    observedRunStartedAt = null;
-    $('runtime').textContent = serverElapsed !== null ? `Elapsed: ${formatElapsed(serverElapsed)}` : 'Elapsed: —';
-  }
-  $('cycle_count').textContent = `Cycle ${counters.cycle_count ?? 0} · Total ${counters.total_cycle_count ?? counters.cycle_count ?? 0}`;
-  $('turn_timer').textContent = Number.isFinite(counters.turn_elapsed_seconds)
-    ? `Turn: ${formatElapsed(Math.floor(counters.turn_elapsed_seconds))}` : 'Turn: —';
-  $('turn').textContent = phaseLabel(phase);
-  const wait = turn.planner_wait_seconds_remaining;
-  let detail = pending ? `${pending.direction} · ${pending.stage} · source ${pending.source_id}` :
-    `Expected next speaker: ${turn.expected_speaker || data.expected_turn || 'planner'}`;
-  if (wait !== null && wait !== undefined && (phase === 'waiting_for_planner' || phase === 'waiting_for_planner_completion')) {
-    detail += ` · Planner wait ${Math.floor(wait / 60)}:${String(wait % 60).padStart(2, '0')} remaining`;
-  }
-  $('turnsub').textContent = detail;
-  $('extraction').textContent = data.extraction || 'Idle';
-  $('delivery').textContent = data.delivery || 'No pending delivery';
-  $('lastplanner').textContent = data.last_planner_id ? `Last consumed Planner ID: ${data.last_planner_id}` : 'No Planner message consumed yet.';
-  $('lastworker').textContent = data.last_confirmed_delivery
-    ? `Last receipt: ${data.last_confirmed_delivery.direction} · ${data.last_confirmed_delivery.receipt?.destination_message_id || 'recorded'}`
-    : 'No confirmed delivery yet.';
   const aggregateNow = aggregateProjectCounts(engineState);
   const healthAttention = aggregateNow.attention > 0 || !!held;
   $('health_state').textContent = data.error ? 'Error' : healthAttention ? 'Connected · attention required' : 'Connected';
@@ -695,13 +503,6 @@ function render(data) {
   // Historical unresolved evidence is an audit signal, not a configuration lock.
   // Only an actively running relay locks configuration controls.
   const locked = active;
-  $('start').disabled = active || starting || requestBusy;
-  $('refresh_planner_tab').disabled = requestBusy;
-  $('open_planner_tab').disabled = requestBusy;
-  $('recovery_verify').disabled = requestBusy;
-  $('stop').disabled = !active || requestBusy;
-  $('emergency_stop').disabled = requestBusy;
-  $('resume').disabled = active || requestBusy || data.phase !== 'paused';
   // Replacing a binding is allowed live via the card funnel; Verify still
   // needs a stopped relay. Everything else stays locked.
   for (const id of ['history_retention_days','model_allowlist','master_worker_session']) {
@@ -717,22 +518,6 @@ function render(data) {
     if ($('model_allowlist')) $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\n') : '';
   }
   $('clock').textContent = data.now || '';
-  const operatorMode = data.status === 'paused' || phase === 'paused' ? 'Paused' : starting ? 'Starting…' : active ? 'Running' : 'Stopped';
-  const operatorExpected = String(operatorExpectedValue).replace(/^./, (character) => character.toUpperCase());
-  updateText('operator_mode', operatorMode);
-  updateText('operator_active', activeNow);
-  updateText('operator_phase', operatorPhase);
-  updateText('operator_expected', operatorExpected);
-  updateText('operator_stage', operatorStage);
-  updateText('operator_confidence', operatorConfidence);
-  updateText('operator_explanation', held
-    ? 'A delivery is unresolved and retained as evidence; no automatic resend is in progress.'
-    : queuedForPlanner
-      ? 'The Worker report is queued for Planner readiness; it has not been sent.'
-      : active
-        ? `Relay is active. ${phaseLabel(phase)}.`
-        : 'Transport is idle. Verify connections, then explicitly start automation.');
-  $('operator_mode').closest('.operator-readout').className = `operator-readout ${operatorMode.toLowerCase()}${held ? ' has-unresolved' : ''}`;
   updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
   $('configuration_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
   // projects_state is owned by renderProjects (per-project status).
@@ -753,8 +538,7 @@ function render(data) {
     const waiting = /\b(waiting|pending)\b/i.test(kindText + ' ' + text);
     return {time:item.time || '', stamp:localTimestamp(item.time), event:`${item.kind || 'Event'} · ${item.message || ''}`,direction,duration:item.duration || '—',outcome:unresolved?'Unresolved':confirmed?'Confirmed':waiting?'Waiting':'Observed',kind:unresolved?'unresolved':confirmed?'confirmed':waiting?'waiting':'observed',source:0,index};
   });
-  observedTransitions.forEach((item,index) => rows.push({time:item.time||'',stamp:localTimestamp(item.time),event:`UI-observed phase (client clock): ${item.previous} → ${item.phase}`,direction:item.direction==='planner_to_worker'?'Planner → Worker':item.direction==='worker_to_planner'?'Worker → Planner':'—',duration:item.duration || '—',outcome:'Observed · UI-observed',kind:'observed',source:1,index}));
-  rows.sort((a,b) => (b.stamp ?? -Infinity) - (a.stamp ?? -Infinity) || a.source-b.source || a.index-b.index);
+  rows.sort((a,b) => (b.stamp ?? -Infinity) - (a.stamp ?? -Infinity) || a.index-b.index);
   for (const item of rows) {
     const row=document.createElement('li'); row.className=item.kind;
     for (const [label,value,className] of [['Timestamp',item.time,'timestamp'],['Event',item.event,'event'],['Inferred direction',item.direction,'direction'],['Duration',item.duration,'duration'],['Outcome',item.outcome,'outcome']]) {
@@ -1534,16 +1318,8 @@ function renderActiveOverview() {
   if (summary) summary.textContent = `${counts.running} running · ${counts.paused} paused · ${counts.attention} attention-required`;
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
   const selName = sel ? (sel.name || '') : '';
-  const title = $('live-title');
-  if (title) title.textContent = selName ? `Live Automation — ${selName}` : 'Live Automation';
-  const controls = $('hero_project_controls');
-  if (controls) controls.textContent = selName ? `Project controls — ${selName}` : 'Project controls';
   const journal = $('journal_project');
   if (journal) journal.textContent = selName ? `Activity — ${selName}` : 'Activity — selected project';
-  for (const [id, label] of [['start', 'Start'], ['stop', 'Pause'], ['resume', 'Resume'], ['emergency_stop', 'Stop']]) {
-    const btn = $(id);
-    if (btn && selName) { btn.title = `${label} · ${selName}`; btn.setAttribute('aria-label', `${label} ${selName}`); }
-  }
   const list = $('active_overview_list');
   if (!list) return;
   const rows = activeOverviewProjects(previewProjects, engineState);
@@ -1615,7 +1391,7 @@ function renderActiveOverview() {
     const readout = document.createElement('div');
     readout.className = 'sub';
     const pendingStage = eng.pending_detail ? eng.pending_detail.stage : null;
-    readout.textContent = `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Confidence: ${projectConfidence(eng)}`;
+    readout.textContent = `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Confidence: ${projectConfidence(eng)}${eng.planner_wait_seconds_remaining != null ? ` · Planner wait ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining` : ''}`;
     // --- evidence ---
     const evidence = document.createElement('div');
     evidence.className = 'sub';
@@ -1905,10 +1681,6 @@ function renderProjects() {
   if ($('project_note')) $('project_note').textContent = anyRunning
     ? 'Projects run independently — selecting a card never interrupts another. Per-card Start/Stop act on that project only.'
     : (projectDraft ? 'New project draft — pick the folder, planner, and worker, then Save Draft.' : 'Projects are saved locally and used by automation.');
-  const sel = previewProjects.find((p) => p.id === selectedProjectId);
-  const startBtn = $('start');
-  if (startBtn && sel) startBtn.textContent = `Start · ${sel.name || 'project'}`;
-  else if (startBtn) startBtn.textContent = 'Start';
   updateStartSelectedBar();
   } catch (err) {
     list.replaceChildren(Object.assign(document.createElement('div'), {
@@ -1955,7 +1727,7 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
   // (Start Selected fan-out) otherwise race on the shared lastPostError
   // and misattribute per-project failures. Single-call flows keep using
   // the global exactly as before.
-  const buttons = [$('start'), $('stop'), $('resume'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')].filter(Boolean);
+  const buttons = [];
   if (!quiet) { requestBusy = true; renderProjects(); }
   buttons.forEach((button) => { button.disabled = true; });
   if (!quiet && $('message')) $('message').textContent = 'Working…';
@@ -2017,19 +1789,6 @@ for (const [index, tabName] of activityTabOrder.entries()) {
 $('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
-$('refresh_planner_tab').onclick = () => post('/api/refresh_planner', { project_id: selectedProjectId }, 'planner_action_result');
-$('open_planner_tab').onclick = () => post('/api/open_planner', { project_id: selectedProjectId }, 'planner_action_result');
-$('recovery_verify').onclick = () => {
-  const sel = previewProjects.find((p) => p.id === selectedProjectId);
-  const edit = sel ? (draftEdits[sel.id] || {}) : {};
-  const payload = (sel && edit.planner_url) ? { planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim() } : {};
-  if (selectedProjectId) payload.project_id = selectedProjectId;
-  return post('/api/verify', payload, 'planner_action_result');
-};
-$('start').onclick = () => startProject(selectedProjectId);
-$('stop').onclick = () => pauseProject(selectedProjectId);
-$('emergency_stop').onclick = () => stopProject(selectedProjectId);
-$('resume').onclick = () => resumeProject(selectedProjectId);
 if ($('start_selected')) $('start_selected').onclick = () => startSelected();
 if ($('clear_selected')) $('clear_selected').onclick = () => { selectedForStart.clear(); updateStartSelectedBar(); renderProjects(); };
 if ($('add_project')) $('add_project').onclick = () => {
@@ -2066,15 +1825,6 @@ if ($('add_project')) $('add_project').onclick = () => {
   await poll();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 })();
-document.addEventListener('keydown', (event) => {
-  const tag = (event.target && event.target.tagName) || '';
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-  if (event.key === 'p' || event.key === 'P') {
-    if (!$('stop').disabled) { event.preventDefault(); $('stop').click(); }
-  } else if (event.key === 's' || event.key === 'S') {
-    if (!$('emergency_stop').disabled) { event.preventDefault(); $('emergency_stop').click(); }
-  }
-});
 </script><script>
 (function () {
   var seg = document.getElementById('theme_seg');
@@ -2116,8 +1866,7 @@ document.addEventListener('keydown', (event) => {
     pill.classList.toggle('paused', modeText === 'Paused');
     pill.classList.toggle('idle', modeText === 'Stopped');
     pillText.textContent = modeText;
-    var phaseEl = document.getElementById('operator_phase');
-    var displayPhase = (phaseEl && phaseEl.textContent.trim()) || '';
+    var displayPhase = (data && data.phase) || '';
     pillPhase.textContent = `Phase: ${displayPhase && displayPhase !== modeText ? displayPhase : 'Idle'}`;
     pillPhase.title = displayPhase && displayPhase !== modeText ? displayPhase : 'No active phase';
     if (strip) strip.dataset.clear = (!data || !data.error || data.error === 'None reported') ? 'true' : 'false';

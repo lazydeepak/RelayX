@@ -425,8 +425,7 @@ assert.match(texts.join(" "), /Cycle 12/);
 assert.match(texts.join(" "), /01:24:10/);
 assert.match(texts.join(" "), /Waiting for transport/);
 assert.match(texts.join(" "), /Recovery: 1/);
-assert.equal($("live-title").textContent, "Live Automation — OdareHub");
-assert.match($("hero_project_controls").textContent, /OdareHub/);
+assert.match($("journal_project").textContent, /Activity — OdareHub/);
 assert.match($("aggregate_status").textContent, /2 running/);
 assert.match($("aggregate_status").textContent, /2 attention-required/);
 // Start is disabled on the running Bot row; Pause enabled.
@@ -483,4 +482,31 @@ console.log("overview + transport render verified");
         self.assertIn('id="transport_panel"', self.source)
         self.assertIn("Not selected", self.source)
         self.assertNotIn("selected ? 'Selected' : 'Inactive'", self.source)
-        self.assertIn("Project controls —", self.source.replace("\\u2014", "—"))
+        # UI-02B consolidation: no hero, no global lifecycle duplicates,
+        # no ambiguous global shortcuts remain.
+        self.assertNotIn('id="live-title"', self.source)
+        self.assertNotIn("$('start').onclick", self.source)
+        self.assertNotIn("event.key === 'p'", self.source)
+        self.assertNotIn("event.key === 's'", self.source)
+
+    def test_connection_action_targets_captured_project_not_selection(self):
+        funcs = extract_functions(self.source, ["connectionAction"])
+        script = r'''
+let calls = [];
+async function post(path, data) { calls.push([path, data]); return { ok: true }; }
+function renderProjects() {}
+let renderActiveOverview = () => {};
+let projectDraft = false; let requestBusy = false;
+let cardBusy = {}; let projectNotes = {}; let lastPostError = null;
+let selectedProjectId = "proj-a";
+''' + "\n" + funcs["connectionAction"] + r'''
+import assert from "node:assert/strict";
+// Selection says proj-a; the card action was captured for proj-b.
+await connectionAction("refresh_planner", "proj-b", "Planner tab refreshed");
+assert.equal(calls.length, 1);
+assert.equal(calls[0][0], "/api/refresh_planner");
+assert.equal(calls[0][1].project_id, "proj-b");
+assert.match(projectNotes["proj-b"], /refreshed/);
+console.log("connection action targeted captured project");
+'''
+        self.assertIn("connection action targeted", run_node(script))
