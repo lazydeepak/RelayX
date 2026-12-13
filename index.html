@@ -51,7 +51,7 @@
       </div>
 
     <div class="project-nav-row">
-      <div class="project-nav-tabs" id="project_nav_tabs" role="tablist" aria-label="Project views"></div>
+      <div class="project-nav-tabs" id="project_nav_tabs" role="group" aria-label="Project views"></div>
       <button class="btn small-btn primary" id="nav_add_project" type="button">+ Add project</button>
     </div>
     <div class="project-display-controls">
@@ -313,8 +313,8 @@ function renderProjectNav() {
     btn.type = 'button';
     btn.className = 'project-tab' + (active ? ' active' : '') + (attention ? ' has-attention' : '');
     btn.textContent = label;
-    btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', String(active));
+    btn.setAttribute('aria-pressed', String(active));
+    if (active) btn.setAttribute('aria-current', 'true');
     btn.onclick = () => {
       navView = key;
       persistUi03('tb-ui03-nav', key);
@@ -584,6 +584,7 @@ let sessionTried = {};
 let projectNotes = {};
 let lastEditedProjectId = null;
 let editingPairId = null;
+let addProjectReturnFocus = null;
 function pairConfigured(pair) { return !!(pair && pair.planner_url && pair.worker_session); }
 function getEdit(project, isDraft) {
   const key = isDraft ? '__draft__' : project.id;
@@ -917,6 +918,7 @@ function buildSessionList(project, isDraft, card) {
       row.className = 'session-row' + (s.session_id === (draftEdits[key] || {}).worker_session ? ' picked' : '');
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(s.session_id === (draftEdits[key] || {}).worker_session));
+      row.tabIndex = -1;
       const title = document.createElement('span');
       title.className = 'session-title';
       title.textContent = s.title || s.session_id;
@@ -944,6 +946,22 @@ function buildSessionList(project, isDraft, card) {
       };
       list.append(row);
     }
+    const visibleRows = [...list.children].filter((node) => (node.tagName || '').toLowerCase() === 'button');
+    if (visibleRows.length) {
+      const preferred = visibleRows.find((node) => (node.className || '').includes('picked')) || visibleRows[0];
+      preferred.tabIndex = 0;
+    }
+    list.onkeydown = (event) => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      const rowsNow = [...list.children].filter((node) => (node.tagName || '').toLowerCase() === 'button');
+      if (!rowsNow.length) return;
+      event.preventDefault();
+      let index = rowsNow.indexOf(document.activeElement);
+      index = event.key === 'Home' ? 0 : event.key === 'End' ? rowsNow.length - 1
+        : Math.max(0, Math.min(rowsNow.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+      rowsNow.forEach((node, i) => { node.tabIndex = i === index ? 0 : -1; });
+      rowsNow[index].focus();
+    };
   }
   paintSessionRows();
   const manual = document.createElement('details');
@@ -972,7 +990,7 @@ function buildFunnel(project, isDraft, card) {
   // Step 1 — folder is the root: fixes directory, expected GPT, session scope.
   const s1 = document.createElement('section');
   s1.className = 'funnel-step';
-  const t1 = document.createElement('p');
+  const t1 = document.createElement('h3');
   t1.className = 'funnel-title';
   t1.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '1' }), document.createTextNode('Project folder'));
   s1.append(t1);
@@ -994,6 +1012,8 @@ function buildFunnel(project, isDraft, card) {
   const nameErr = document.createElement('span');
   nameErr.className = 'project-errors';
   nameErr.dataset.error = 'name';
+  nameErr.id = `funnel-name-error-${key}`;
+  folderSelect.setAttribute('aria-describedby', nameErr.id);
   folderLabel.append(folderHint, folderSelect, nameErr);
   s1.append(folderLabel);
   const facts = document.createElement('div');
@@ -1038,7 +1058,7 @@ function buildFunnel(project, isDraft, card) {
   // Step 2 — planner must live inside the folder's GPT.
   const s2 = document.createElement('section');
   s2.className = 'funnel-step';
-  const t2 = document.createElement('p');
+  const t2 = document.createElement('h3');
   t2.className = 'funnel-title';
   t2.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '2' }), document.createTextNode('Planner conversation'));
   s2.append(t2);
@@ -1066,6 +1086,8 @@ function buildFunnel(project, isDraft, card) {
   const plannerErr = document.createElement('span');
   plannerErr.className = 'project-errors';
   plannerErr.dataset.error = 'planner_url';
+  plannerErr.id = `funnel-planner-error-${key}`;
+  plannerInput.setAttribute('aria-describedby', plannerErr.id);
   const plannerRow = document.createElement('div');
   plannerRow.className = 'planner-url-row';
   const verifyUrlBtn = document.createElement('button');
@@ -1123,7 +1145,7 @@ function buildFunnel(project, isDraft, card) {
   // Step 3 — worker sessions scoped by the folder directory (server-side).
   const s3 = document.createElement('section');
   s3.className = 'funnel-step';
-  const t3 = document.createElement('p');
+  const t3 = document.createElement('h3');
   t3.className = 'funnel-title';
   t3.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '3' }), document.createTextNode('Worker session'));
   s3.append(t3);
@@ -1131,6 +1153,10 @@ function buildFunnel(project, isDraft, card) {
   const workerErr = document.createElement('span');
   workerErr.className = 'project-errors';
   workerErr.dataset.error = 'worker_session';
+  workerErr.id = `funnel-worker-error-${key}`;
+  const manualSessionInput = card && typeof card.querySelector === 'function'
+    ? card.querySelector('input[aria-label="Worker session ID manually"]') : null;
+  if (manualSessionInput) manualSessionInput.setAttribute('aria-describedby', workerErr.id);
   const workerEcho = document.createElement('div');
   workerEcho.className = 'sub worker-echo';
   workerEcho.textContent = edit.worker_session ? `Selected: ${edit.worker_session.slice(0, 18)}…` : 'No worker session selected yet.';
@@ -1139,7 +1165,7 @@ function buildFunnel(project, isDraft, card) {
   // Step 4 — save (archives previous binding only on change) + verify + start.
   const s4 = document.createElement('section');
   s4.className = 'funnel-step';
-  const t4 = document.createElement('p');
+  const t4 = document.createElement('h3');
   t4.className = 'funnel-title';
   t4.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '4' }), document.createTextNode('Binding'));
   s4.append(t4);
@@ -1171,32 +1197,6 @@ function buildFunnel(project, isDraft, card) {
   verifyBtn.title = isDraft ? 'Save the project before verifying' : (projectRunning(project.id) ? 'Stop this project before verifying' : 'Verify connections');
   verifyBtn.onclick = () => verifyProject(project ? project.id : null, isDraft);
   actions.append(saveBtn, verifyBtn);
-  if (!isDraft) {
-    const startBtn = document.createElement('button');
-    startBtn.type = 'button';
-    startBtn.className = 'btn small-btn primary';
-    startBtn.textContent = `Start · ${project.name || 'project'}`;
-    startBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[project.id];
-    startBtn.title = projectRunning(project.id) ? 'Already running (Start is a no-op)' : `Start ${project.name || 'project'}`;
-    startBtn.onclick = () => startProject(project.id);
-    actions.append(startBtn);
-    const pauseBtn = document.createElement('button');
-    pauseBtn.type = 'button';
-    pauseBtn.className = 'btn ghost small-btn';
-    pauseBtn.textContent = 'Pause';
-    pauseBtn.title = `Pause ${project.name || 'project'} only`;
-    pauseBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[project.id];
-    pauseBtn.onclick = () => pauseProject(project.id);
-    actions.append(pauseBtn);
-    const resumeBtn = document.createElement('button');
-    resumeBtn.type = 'button';
-    resumeBtn.className = 'btn ghost small-btn';
-    resumeBtn.textContent = 'Resume';
-    resumeBtn.title = `Resume ${project.name || 'project'} only`;
-    resumeBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[project.id];
-    resumeBtn.onclick = () => resumeProject(project.id);
-    actions.append(resumeBtn);
-  }
   if (isDraft) {
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
@@ -1359,6 +1359,38 @@ async function loadProjectActivity(id) {
     }
   } catch (e) { /* bounded recent preview remains visible */ }
 }
+function focusSignature(node) {
+  return [node.tagName || '', node.id || '', (node.dataset && node.dataset.field) || '',
+    node.getAttribute && node.getAttribute('aria-label') || '',
+    (node.textContent || '').trim().slice(0, 40)].join('|');
+}
+function captureListFocus(list) {
+  const el = document.activeElement;
+  if (!el || el === document.body || !list || typeof list.contains !== 'function' || !list.contains(el)) return null;
+  const row = el.closest ? el.closest('[data-project-id]') : null;
+  const scope = row || list;
+  const signature = focusSignature(el);
+  const candidates = [...scope.querySelectorAll('button, input, select, textarea, [tabindex]')]
+    .filter((node) => focusSignature(node) === signature);
+  const selection = (typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number')
+    ? { start: el.selectionStart, end: el.selectionEnd } : null;
+  return { projectId: row ? row.getAttribute('data-project-id') : null,
+           signature, occurrence: Math.max(0, candidates.indexOf(el)), selection };
+}
+function restoreListFocus(list, capture) {
+  if (!capture || !list) return;
+  const scope = capture.projectId
+    ? (list.querySelector(`[data-project-id="${capture.projectId}"]`) || list) : list;
+  if (!scope || typeof scope.querySelectorAll !== 'function') return;
+  const candidates = [...scope.querySelectorAll('button, input, select, textarea, [tabindex]')]
+    .filter((node) => focusSignature(node) === capture.signature);
+  const target = candidates[capture.occurrence] || candidates[0];
+  if (!target || typeof target.focus !== 'function') return;
+  target.focus({ preventScroll: true });
+  if (capture.selection && typeof target.setSelectionRange === 'function') {
+    try { target.setSelectionRange(capture.selection.start, capture.selection.end); } catch (e) {}
+  }
+}
 function renderActiveOverview() {
   const counts = aggregateProjectCounts(engineState);
   const summary = $('active_overview_summary');
@@ -1376,11 +1408,13 @@ function renderActiveOverview() {
   }
   const list = $('active_overview_list');
   if (!list) return;
+  const focusCapture = captureListFocus(list);
   const visible = applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
   const rows = sortProjectsForDisplay(visible, engineState, sortMode, pinnedProjects);
   list.className = 'active-overview-list mode-' + displayMode;
   if (!rows.length) {
     list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No projects in this view.' }));
+    restoreListFocus(list, focusCapture);
     return;
   }
   const items = rows.map((project) => {
@@ -1389,9 +1423,11 @@ function renderActiveOverview() {
     const expanded = project.id in cardExpandedPrefs ? cardExpandedPrefs[project.id] : cardDefaultExpanded(eng);
     const row = document.createElement('div');
     row.className = 'active-row' + (project.id === selectedProjectId ? ' selected' : '');
+    row.setAttribute('data-project-id', project.id);
     const main = document.createElement('div');
     main.className = 'active-row-main';
-    const name = document.createElement('strong');
+    const name = document.createElement('h3');
+    name.className = 'active-row-title';
     name.textContent = displayName(project);
     name.title = cardMetaText(project);
     const chip = document.createElement('span');
@@ -1506,13 +1542,33 @@ function renderActiveOverview() {
     subtabBar.className = 'active-subtabs';
     subtabBar.setAttribute('role', 'tablist');
     subtabBar.setAttribute('aria-label', `${pname} detail sections`);
-    for (const [key, label] of [['overview', 'Overview'], ['activity', 'Activity'], ['recovery', `Recovery (${eng.recovery_open || 0})`], ['configuration', 'Configuration']]) {
+    for (const [key, label] of [['overview', 'Overview'], ['pairs', `Pairs (${(project.pairs_raw || []).length})`], ['activity', 'Activity'], ['recovery', `Recovery (${eng.recovery_open || 0})`], ['configuration', 'Configuration']]) {
       const tabBtn = document.createElement('button');
       tabBtn.type = 'button';
       tabBtn.className = 'project-tab' + (subtab === key ? ' active' : '');
       tabBtn.textContent = label;
       tabBtn.setAttribute('role', 'tab');
       tabBtn.setAttribute('aria-selected', String(subtab === key));
+      tabBtn.id = `subtab-${project.id}-${key}`;
+      tabBtn.setAttribute('aria-controls', `subtab-panel-${project.id}`);
+      tabBtn.tabIndex = subtab === key ? 0 : -1;
+      tabBtn.onkeydown = (event) => {
+        const keys = ['overview', 'pairs', 'activity', 'recovery', 'configuration'];
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        let index = keys.indexOf(key);
+        index = event.key === 'Home' ? 0 : event.key === 'End' ? keys.length - 1
+          : Math.max(0, Math.min(keys.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
+        const nextKey = keys[index];
+        cardSubtabPrefs[project.id] = nextKey;
+        persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+        if (nextKey === 'configuration') selectProject(project.id);
+        renderActiveOverview();
+        const nextBtn = typeof document.getElementById === 'function'
+          ? document.getElementById(`subtab-${project.id}-${nextKey}`) : null;
+        if (nextBtn && typeof nextBtn.focus === 'function') nextBtn.focus();
+      };
       tabBtn.onclick = (event) => {
         event.stopPropagation();
         cardSubtabPrefs[project.id] = key;
@@ -1524,6 +1580,9 @@ function renderActiveOverview() {
     }
     const panel = document.createElement('div');
     panel.className = 'active-subtab-panel';
+    panel.id = `subtab-panel-${project.id}`;
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', `subtab-${project.id}-${subtab}`);
     if (subtab === 'overview') {
       const lastReceipt = eng.last_confirmed_delivery;
       const lines = [
@@ -1669,7 +1728,8 @@ function renderActiveOverview() {
         slotRow.className = 'pair-slot-row' + (isCurrent ? ' current' : '');
         const slotHead = document.createElement('div');
         slotHead.className = 'pair-slot-head';
-        const slotName = document.createElement('strong');
+        const slotName = document.createElement('h4');
+        slotName.className = 'pair-slot-title';
         slotName.textContent = pair.name || pair.slot || 'Pair';
         const stateChip = document.createElement('span');
         stateChip.className = 'chip' + (isCurrent ? ' live' : '');
@@ -1729,9 +1789,8 @@ function renderActiveOverview() {
         pairsSection.append(slotRow);
       }
     }
-    const bodyKids = [flow, readout, health, lifecycle, connection];
-    if (pairsSection.children && pairsSection.children.length) bodyKids.push(pairsSection);
-    bodyKids.push(subtabBar, panel);
+    if (subtab === 'pairs' && pairsSection.children && pairsSection.children.length) panel.append(pairsSection);
+    const bodyKids = [flow, readout, health, lifecycle, connection, subtabBar, panel];
     body.append(...bodyKids);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
@@ -1764,6 +1823,7 @@ function renderActiveOverview() {
       }
     }
   }
+  restoreListFocus(list, focusCapture);
 }
 function renderTransportPanel() {
   const ownerLine = $('transport_owner_line');
@@ -1808,6 +1868,8 @@ function renderTransportPanel() {
   }
 }
 function closeAddProjectModal() {
+  const returnFocus = addProjectReturnFocus;
+  addProjectReturnFocus = null;
   projectDraft = false; projectEditing = false; dirty = false;
   delete draftEdits['__draft__'];
   delete configMounts['__draft__'];
@@ -1817,12 +1879,15 @@ function closeAddProjectModal() {
   const mount = $('add_project_mount');
   if (mount) mount.replaceChildren();
   renderActiveOverview();
+  if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();
 }
 function startAddProject() {
   if (projectDraft) {
     commitProject(null, true);
     return;
   }
+  addProjectReturnFocus = (document.activeElement && document.activeElement !== document.body)
+    ? document.activeElement : $('nav_add_project');
   projectDraft = true; projectEditing = true; dirty = false;
   navView = 'all';
   persistUi03('tb-ui03-nav', navView);
@@ -1957,6 +2022,17 @@ if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject()
 if ($('add_project_close')) $('add_project_close').onclick = () => closeAddProjectModal();
 if ($('add_project_modal')) $('add_project_modal').addEventListener('click', (event) => {
   if (event.target && event.target.id === 'add_project_modal') closeAddProjectModal();
+});
+if ($('add_project_modal')) $('add_project_modal').addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab') return;
+  const modalCard = $('add_project_modal').querySelector('.modal-card') || $('add_project_modal');
+  const focusable = [...modalCard.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
+    .filter((node) => node.offsetParent !== null || node === document.activeElement);
+  if (!focusable.length) { event.preventDefault(); return; }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && projectDraft) closeAddProjectModal();

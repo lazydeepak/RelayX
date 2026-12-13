@@ -286,6 +286,7 @@ console.log("transport helpers verified against corpus");
             "visibleProjectsForNav", "projectLifecycleRank", "sortProjectsForDisplay",
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
+            "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
@@ -483,6 +484,7 @@ console.log("connection action targeted captured project");
             "projectAttention", "visibleProjectsForNav", "projectLifecycleRank",
             "sortProjectsForDisplay", "applyProjectSearch", "dynamicProjectTabs",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
+            "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
         ])
         script = "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -585,6 +587,7 @@ const els = {
 function $(id) { return els[id] || null; }
 let projectDraft = true, projectEditing = true, dirty = true;
 let draftEdits = { __draft__: { name: "X" } };
+let addProjectReturnFocus = null;
 let configMounts = { __draft__: { tag: "funnel" } };
 let configMountStamps = { __draft__: "s" };
 let rendered = 0;
@@ -711,6 +714,46 @@ console.log("parallel pair names distinct and searchable");
 '''
         self.assertIn("parallel pair names distinct", run_node(script))
 
+    def test_focus_capture_restore_round_trip(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["focusSignature", "captureListFocus", "restoreListFocus"])
+        script = r"""
+class FakeNode {
+  constructor(tag, text) { this.tagName = tag; this.textContent = text || "";
+    this.id = ""; this.dataset = {}; this.attrs = {}; this.focused = false; this.children = []; }
+  getAttribute(name) { return this.attrs[name] || null; }
+  setAttribute(name, value) { this.attrs[name] = value; }
+  contains(node) { return this.children.includes(node); }
+  closest() { return this.rowEl || null; }
+  querySelectorAll() { return this.all || []; }
+  focus() { this.focused = true; document.activeElement = this; }
+}
+const document = { activeElement: null, body: { tagName: "BODY" } };
+""" + "\n" + "\n".join(funcs.values()) + r"""
+import assert from "node:assert/strict";
+const row = new FakeNode("DIV", "");
+row.setAttribute("data-project-id", "proj-1");
+const pinBtn = new FakeNode("BUTTON", "Pin");
+const expandBtn = new FakeNode("BUTTON", "Expand");
+row.children = [pinBtn, expandBtn];
+row.all = [pinBtn, expandBtn];
+pinBtn.rowEl = row; expandBtn.rowEl = row;
+const list = new FakeNode("DIV", "");
+list.children = [row];
+list.querySelector = () => row;
+list.contains = (node) => row.children.includes(node) || node === row;
+document.activeElement = expandBtn;
+const capture = captureListFocus(list);
+assert.equal(capture.projectId, "proj-1");
+assert.equal(capture.occurrence, 0);
+document.activeElement = document.body;
+restoreListFocus(list, capture);
+assert.equal(expandBtn.focused, true);
+assert.equal(pinBtn.focused, false);
+console.log("focus restored after rebuild");
+"""
+        self.assertIn("focus restored after rebuild", run_node(script))
+
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")
         self.assertIn("name.textContent = displayName(project)", source)
@@ -718,3 +761,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("Pairs in this project", source)
         self.assertIn("/api/projects/pair/activate", source)
         self.assertIn("Make current", source)
+        self.assertIn("restoreListFocus(list, focusCapture)", source)
+        self.assertIn("aria-describedby', plannerErr.id", source)
+        self.assertIn("add_project_modal').addEventListener('keydown'", source)
+        self.assertIn("'pairs', `Pairs (${(project.pairs_raw || []).length})`", source)
