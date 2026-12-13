@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -72,6 +72,17 @@ try {
     out({ ok: true, conversation_id: expectedId,
       ...await plannerReadiness(page, expectedId, { allowDraft: Boolean(text), expectedText: text }) });
   } else {
+    // Focus the target tab before doing anything else: refresh, composer
+    // focus checks and send-button visibility all evaluate the front tab, so
+    // an unfocused target would make healthy states look broken. The shared
+    // transport lock (held by the caller) guarantees no other project is
+    // mid-transaction while this runs.
+    try {
+      await page.bringToFront();
+    } catch {
+      throw new Error('Planner tab could not be brought to front; no send attempted');
+    }
+    if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation changed before refresh');
     // Refresh before feeding: the owner may have talked to Planner from
     // another device, invisible to this tab until reload. Reload first so
     // the readiness guard sees the newest state (including any owner turn
@@ -104,10 +115,45 @@ try {
         return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
           reason: afterFill.reason || 'Planner became busy before send; no send was attempted' };
       }
+      // Re-verify the complete composer content immediately before arming
+      // the click: the fill → click window admits concurrent modification
+      // (owner typing, render churn). Never send on mismatch.
+      const verified = await verifyComposerBeforeSend(composer, page, text);
+      if (!verified.ok) {
+        return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
+          reason: verified.reason };
+      }
       // From this point on a click may have reached the page even if Playwright
       // reports an error, so the caller must treat the outcome as uncertain.
       submissionAttempted = true;
-      await send.click({ timeout: 15000 });
+      try {
+        await send.click({ timeout: 15000 });
+      } catch (clickError) {
+        // A failed click is the ambiguous case: distinguish a clean
+        // pre-submission failure from an uncertain one with observed
+        // evidence (target identity, composer state, button state, thread
+        // snapshot). Never silently retry: the caller treats this as
+        // uncertain, never as proof of non-delivery.
+        let clickEvidence = null;
+        try {
+          const composerText = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+          const bubbles = await readUserMessages(page).catch(() => null);
+          const described = describeSendEvidence({
+            conversationId: expectedId,
+            composerText, expectedText: text,
+            buttonVisible: await send.isVisible().catch(() => null),
+            buttonEnabled: await send.isEnabled().catch(() => null),
+            userMessages: bubbles, error: clickError,
+          });
+          clickEvidence = described.evidence;
+          const failure = new Error(described.summary);
+          failure.cause = clickError;
+          failure.evidence = described.evidence;
+          throw failure;
+        } catch (evidenceError) {
+          throw (evidenceError && evidenceError.cause === clickError) ? evidenceError : clickError;
+        }
+      }
       return { ok: true, submitted: true, submission_attempted: true, conversation_id: expectedId };
       }});
       if (receipt.not_ready) out(receipt, 1);
@@ -116,7 +162,10 @@ try {
   }
 } catch (error) {
   out({ ok: false, submitted: submissionAttempted, submission_attempted: submissionAttempted,
-    reason: String(error?.message || error) }, 1);
+    reason: String(error?.message || error),
+    // Forward observed send evidence when the click path supplied it, so a
+    // timeout is never mistaken downstream for a clean pre-submit failure.
+    ...(error && typeof error === 'object' && error.evidence ? { evidence: error.evidence } : {}) }, 1);
 } finally {
   await browser?.close().catch(() => {});
 }

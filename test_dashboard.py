@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from terminalbot import App, DEFAULT_PORT, make_server, validate_settings
-from terminalbot_runner import LiveAdapters, RelayRunner
+from terminalbot_runner import LiveAdapters, RelayRunner, _BrowserTransport
 from terminalbot_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch_extractor_source
 
 
@@ -34,6 +34,19 @@ class FakeAdapters:
         self.worker_receipt_polls = 0
         self.n = 0
         self.verified = []
+        # Shared-browser transport coordination (Concern 1): mirrors the
+        # LiveAdapters ownership contract so multi-engine tests exercise
+        # the same acquire/release discipline as production.
+        self._transport = _BrowserTransport()
+
+    def acquire_transport(self, owner, valid=None):
+        return self._transport.acquire(owner, valid)
+
+    def release_transport(self):
+        return self._transport.release()
+
+    def transport_status(self):
+        return self._transport.status()
 
     def verify(self, url, session):
         self.verified.append((url, session))
@@ -42,11 +55,21 @@ class FakeAdapters:
 
     def refresh_planner(self, url):
         self.refreshed_planner = (url,)
-        return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1]}
+        # Same ownership discipline as LiveAdapters: refresh touches the
+        # shared browser, so it serializes; reentrant inside an owned span.
+        self.acquire_transport({"planner_url": url, "operation": "refresh"})
+        try:
+            return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1]}
+        finally:
+            self.release_transport()
 
     def open_planner(self, url):
         self.opened_planner = (url,)
-        return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1], "opened": True, "url": url}
+        self.acquire_transport({"planner_url": url, "operation": "open"})
+        try:
+            return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1], "opened": True, "url": url}
+        finally:
+            self.release_transport()
 
     def planner_latest(self, url):
         value = dict(self.planner)
@@ -89,18 +112,25 @@ class FakeAdapters:
         return {"confirmed": True, "destination_message_id": f"worker-user-{self.n}"}
 
     def submit_message(self, url, text):
-        self.sent_planner.append((url, text))
-        self.n += 1
-        receipt = {"id": f"planner-user-{self.n}", "text": text}
-        self.pending_planner_receipt = receipt
-        if not self.delay_receipt_polls:
-            self.planner_messages.append(receipt)
-            self.pending_planner_receipt = None
-        if self.auto_ack and self.n == 2:
-            self.planner = {"id": "planner-ack", "text": "Acknowledged", "role": "assistant", "completed": True}
-        if self.fail_after_submit:
-            raise RuntimeError("synthetic provider timeout after submission")
-        return {"submitted": True}
+        # Same ownership discipline as LiveAdapters: the engine normally
+        # holds the transport across the submit, and this nested acquisition
+        # is a no-op for the owning thread; standalone calls serialize here.
+        self.acquire_transport({"planner_url": url, "operation": "submit"})
+        try:
+            self.sent_planner.append((url, text))
+            self.n += 1
+            receipt = {"id": f"planner-user-{self.n}", "text": text}
+            self.pending_planner_receipt = receipt
+            if not self.delay_receipt_polls:
+                self.planner_messages.append(receipt)
+                self.pending_planner_receipt = None
+            if self.auto_ack and self.n == 2:
+                self.planner = {"id": "planner-ack", "text": "Acknowledged", "role": "assistant", "completed": True}
+            if self.fail_after_submit:
+                raise RuntimeError("synthetic provider timeout after submission")
+            return {"submitted": True}
+        finally:
+            self.release_transport()
 
     def worker_session_identity(self, session):
         return {"session_id": session, "opencode_project_id": "proj-test",

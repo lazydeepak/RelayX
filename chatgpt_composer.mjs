@@ -86,7 +86,89 @@ export async function focusComposer(composer, page) {
   throw new Error('Planner composer could not be focused; no text entered');
 }
 
-/** Fill once and invoke an injected submit transport; useful for fake-path tests. */
+/** Classify composer content against the intended payload (all normalized).
+ * 'empty' needs no action; 'full'/'partial' is our own content (a complete
+ * fill or an interrupted one); anything else is foreign and must never be
+ * cleared or sent over. plannerTextMatches is safe for this test: exact
+ * normalized equality first, and for texts >= 512 chars whitespace-only
+ * insensitive comparison — truncation of non-whitespace content always
+ * mismatches, so incomplete content can never classify as 'full'. */
+export function composerOwnership(current, text) {
+  const seen = normalizePlannerText(current);
+  const want = normalizePlannerText(text);
+  if (!seen) return 'empty';
+  if (plannerTextMatches(current, text)) return 'full';
+  if (want.startsWith(seen) && seen.length > 0) return 'partial';
+  return 'foreign';
+}
+
+/** Clear the composer only when its content is attributable to our own
+ * fill (complete or an interrupted prefix). Returns true when the composer
+ * is empty afterwards without touching foreign content; false when foreign
+ * content was left intact or the DOM could not be read. */
+export async function clearComposerIfOurs(composer, page, text) {
+  const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+  if (current === null) return false;
+  const ownership = composerOwnership(current, text);
+  if (ownership === 'empty') return true;
+  if (ownership === 'foreign') return false;
+  await focusComposer(composer, page);
+  await page.keyboard.press('ControlOrMeta+a').catch(() => {});
+  await page.keyboard.press('Backspace').catch(() => {});
+  return true;
+}
+
+/** Re-verify complete composer content immediately before arming Send.
+ * Guards the fill → click window against concurrent modification (owner
+ * typing, render churn). Never sends on mismatch; clears only our own
+ * content and leaves foreign drafts untouched. */
+export async function verifyComposerBeforeSend(composer, page, text) {
+  const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+  if (current !== null && plannerTextMatches(current, text)) return { ok: true };
+  const cleared = current === null ? false : await clearComposerIfOurs(composer, page, text).catch(() => false);
+  return {
+    ok: false,
+    cleared,
+    reason: current === null
+      ? 'Planner composer content unreadable before send; send withheld'
+      : 'Planner composer content changed after fill; send withheld',
+  };
+}
+
+/** Build a compact, log-safe account of a failed Send click. Pure (no DOM
+ * beyond the provided values) so it is unit-testable; the caller gathers
+ * the inputs defensively. Never includes full payload text — a 120-char
+ * preview plus lengths and a boolean verdict suffice for triage. */
+export function describeSendEvidence({ conversationId, composerText, expectedText, buttonVisible, buttonEnabled, userMessages, error }) {
+  const current = String(composerText || '');
+  const expected = String(expectedText || '');
+  const complete = plannerTextMatches(current, expected);
+  const bubbles = Array.isArray(userMessages) ? userMessages : null;
+  const last = bubbles && bubbles.length ? bubbles[bubbles.length - 1] : null;
+  const evidence = {
+    conversation_id: conversationId || null,
+    composer_chars: current.length,
+    expected_chars: expected.length,
+    composer_complete: complete,
+    composer_preview: current.slice(0, 120),
+    send_visible: buttonVisible === true,
+    send_enabled: buttonEnabled === true,
+    observed_user_messages: bubbles === null ? null : bubbles.length,
+    last_user_message_id: (last && (last.id || null)) || null,
+    error: String((error && error.message) || error || 'unknown send failure'),
+  };
+  return {
+    evidence,
+    summary: `Send click ${complete ? 'failed after a complete fill' : 'withheld: composer INCOMPLETE'} ` +
+      `(composer ${current.length}/${expected.length} chars, ` +
+      `send button visible=${evidence.send_visible} enabled=${evidence.send_enabled}, ` +
+      `user bubbles observed=${evidence.observed_user_messages === null ? 'unknown' : evidence.observed_user_messages}): ` +
+      evidence.error,
+  };
+}
+
+/** Fill once and invoke a transport callback; throws before any send when
+ * the composer cannot be verified to hold the complete payload. */
 export async function fillPlannerComposer({ page, conversationId, text, transport }) {
   if (typeof text !== 'string' || !text.length) throw new Error('Planner payload must be non-empty text');
   if (typeof transport !== 'function') throw new Error('Planner submit transport is required');
@@ -97,16 +179,23 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Backspace');
   await page.keyboard.insertText(text);
-  // Large payloads need time for ProseMirror to parse and render the text.
-  // Poll until the composer retains at least a prefix of the inserted text.
-  const normalize = (v) => String(v || '').normalize('NFC').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\\n').replace(/\s+/g, ' ').trim();
-  const prefix = normalize(text).slice(0, 80);
-  // Large reports need proportionally longer for ProseMirror to parse and render.
+  // Wait until the composer holds the complete payload, not just a prefix:
+  // a truncated send would still act on the Planner. Bounded like before.
   const deadline = Date.now() + Math.min(60000, 10000 + text.length * 2);
-  while (Date.now() < deadline) {
+  let current = '';
+  for (;;) {
     await page.waitForTimeout(250);
-    const current = normalize(await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => ''));
-    if (current.includes(prefix)) break;
+    current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => '');
+    if (plannerTextMatches(current, text)) break;
+    if (Date.now() >= deadline) break;
+  }
+  if (!plannerTextMatches(current, text)) {
+    // Our own incomplete fill must not linger: clear it when attributable
+    // (foreign drafts are left intact), then fail without sending so the
+    // engine retries from a clean composer instead of wedging on a
+    // draft-mismatch.
+    await clearComposerIfOurs(composer, page, text).catch(() => {});
+    throw new Error('Planner composer content incomplete after fill; no send attempted');
   }
   return transport(composer);
 }

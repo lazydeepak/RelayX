@@ -125,5 +125,185 @@ assert.deepEqual(calls,[['scroll',2000],['click',2000],['scroll-blocked',2000]])
 '''
         self.run_node(script)
 
+    def test_truncated_composer_blocks_send_and_clears_own_partial(self):
+        script = r'''import assert from 'node:assert/strict';
+import {fillPlannerComposer} from './chatgpt_composer.mjs';
+const id='probe-truncated';
+// Virtual clock: fill waits with 250ms polls up to a 10s+ deadline.
+let now=1000000; Date.now=()=>now;
+const full='Report line one.\n'+('detailed finding number holds steady.\n'.repeat(60));
+assert.ok(full.length > 512);
+const shown=full.slice(0,80); // ProseMirror never catches up: prefix only.
+const calls=[];
+const composer={
+  count:async()=>1,
+  waitFor:async()=>{},
+  isEditable:async()=>true,
+  evaluate:async(fn)=>{
+    if (String(fn).includes('activeElement')) return true;
+    return shown;
+  },
+  click:async()=>{throw Error('must not click');},
+};
+const page={
+  locator:()=>composer,
+  keyboard:{press:async x=>{calls.push(['press',x])},insertText:async x=>{calls.push(['insertText',x])}},
+  waitForTimeout:async ms=>{now+=ms;},
+  bringToFront:async()=>{calls.push('bringToFront');},
+};
+let transported=0;
+await assert.rejects(
+  fillPlannerComposer({page,conversationId:id,text:full,transport:async()=>{transported++}}),
+  /incomplete/);
+assert.equal(transported,0);
+assert.ok(calls.filter(c=>c[0]==='insertText').length>=1,'fill must attempt insertion');
+// Own partial content is cleared so the next attempt starts clean.
+assert.ok(calls.includes('bringToFront') || calls.some(c=>c[0]==='press'),'composer cleanup attempted');
+console.log('truncated fill blocked');'''
+        self.assertIn("truncated fill blocked", self.run_node(script))
+
+    def test_complete_long_multiline_payload_passes_once(self):
+        script = r'''import assert from 'node:assert/strict';
+import {fillPlannerComposer} from './chatgpt_composer.mjs';
+const id='probe-complete';
+let now=2000000; Date.now=()=>now;
+const full='# Status\n\n'+('Row 0${i}: all systems nominal with trailing context.\n'.replace('0${i}','0'))+('Row %d: detail line with unicode \u2014 ok.\n'.replace('%d','1').repeat(30));
+const calls=[];let current='';
+const composer={
+  count:async()=>1,waitFor:async()=>{},isEditable:async()=>true,
+  evaluate:async(fn)=>{
+    if (String(fn).includes('activeElement')) return true;
+    return current;
+  },
+};
+const page={
+  locator:()=>composer,
+  keyboard:{press:async x=>{calls.push(['press',x]);if(x==='Backspace')current='';},insertText:async x=>{calls.push(['insertText',x]);current=x;}},
+  waitForTimeout:async ms=>{now+=ms;},
+  bringToFront:async()=>{},
+};
+let transported=0;
+await fillPlannerComposer({page,conversationId:id,text:full,transport:async()=>{transported++;return {ok:true}}});
+assert.equal(transported,1);
+assert.equal(calls.filter(c=>c[0]==='insertText').length,1);
+console.log('complete fill passed');'''
+        self.assertIn("complete fill passed", self.run_node(script))
+
+    def test_verify_before_send_blocks_changed_and_foreign_content(self):
+        script = r'''import assert from 'node:assert/strict';
+import {verifyComposerBeforeSend} from './chatgpt_composer.mjs';
+const keys={press:[],brought:0};
+const composerFor=(text)=>({
+  evaluate:async(fn)=>{
+    if (String(fn).includes('activeElement')) return true;
+    return text;
+  },
+});
+const pageFor=(sink)=>({
+  bringToFront:async()=>{sink.brought++},
+  keyboard:{press:async x=>{sink.press.push(x)},insertText:async()=>{}},
+  waitForTimeout:async()=>{},
+});
+// Matching content passes without touching the composer.
+let k={press:[],brought:0};
+let r=await verifyComposerBeforeSend(composerFor('Ship the report now.'),pageFor(k),'Ship the report now.');
+assert.deepEqual(r,{ok:true});
+assert.deepEqual(k.press,[]);
+// Changed content (own interrupted fill) blocks and is cleared.
+const long='Begin the quarterly summary with all section headers intact.\n'+'Body line.\n'.repeat(20);
+k={press:[],brought:0};
+const shown=long.slice(0,200);
+r=await verifyComposerBeforeSend(composerFor(shown),pageFor(k),long);
+assert.equal(r.ok,false);
+assert.match(r.reason,/changed after fill/);
+assert.ok(k.press.includes('ControlOrMeta+a')&&k.press.includes('Backspace'),'own partial must be cleared');
+// Foreign drafts block without being cleared.
+k={press:[],brought:0};
+r=await verifyComposerBeforeSend(composerFor('Operator typed a different draft here.'),pageFor(k),long);
+assert.equal(r.ok,false);
+assert.deepEqual(k.press,[],'foreign draft must be left intact');
+console.log('pre-click verify passed');'''
+        self.assertIn("pre-click verify passed", self.run_node(script))
+
+    def test_focus_failure_never_types_or_transports(self):
+        script = r'''import assert from 'node:assert/strict';
+import {fillPlannerComposer} from './chatgpt_composer.mjs';
+let now=3000000; Date.now=()=>now;
+const calls=[];
+const composer={
+  count:async()=>1,waitFor:async()=>{},isEditable:async()=>true,
+  evaluate:async()=>false,
+  click:async()=>{throw Error('locator.click: Timeout');},
+};
+const page={
+  locator:()=>composer,
+  keyboard:{press:async x=>{calls.push(['press',x])},insertText:async x=>{calls.push(['insertText',x])}},
+  waitForTimeout:async ms=>{now+=ms;},
+  bringToFront:async()=>{calls.push('bringToFront');},
+};
+let transported=0;
+await assert.rejects(
+  fillPlannerComposer({page,conversationId:'c-focus',text:'do not type this',transport:async()=>{transported++}}),
+  /could not be focused/);
+assert.deepEqual(calls.filter(c=>c[0]==='insertText'),[]);
+assert.equal(transported,0);
+console.log('focus failure never types');'''
+        self.assertIn("focus failure never types", self.run_node(script))
+
+    def test_composer_ownership_classification(self):
+        script = r'''import assert from 'node:assert/strict';
+import {composerOwnership} from './chatgpt_composer.mjs';
+assert.equal(composerOwnership('','anything'),'empty');
+assert.equal(composerOwnership('  \n ','anything'),'empty');
+assert.equal(composerOwnership('Ship it.','Ship it.'),'full');
+assert.equal(composerOwnership('Ship   it.','Ship it.'),'full');
+const long='Section A: all systems nominal and verified in staging.\n'+'Detail line holds.\n'.repeat(30);
+assert.equal(composerOwnership(long.slice(0,120),long),'partial');
+assert.equal(composerOwnership(long.slice(0,long.length-50),long),'partial');
+assert.equal(composerOwnership('Operator wrote something else entirely.',long),'foreign');
+// Whitespace-only differences are cosmetic, never truncation.
+assert.equal(composerOwnership(long.replace(/\n/g,'  \n\n '),long),'full');
+console.log('ownership classification passed');'''
+        self.assertIn("ownership classification passed", self.run_node(script))
+
+    def test_describe_send_evidence_is_bounded_and_honest(self):
+        script = r'''import assert from 'node:assert/strict';
+import {describeSendEvidence} from './chatgpt_composer.mjs';
+const text='Alpha line one.\n'+'x'.repeat(500);
+const r1=describeSendEvidence({conversationId:'c-1',composerText:text,expectedText:text,
+  buttonVisible:true,buttonEnabled:true,userMessages:[{id:'m-1'}],error:new Error('locator.click: Timeout 15000ms exceeded.')});
+assert.equal(r1.evidence.composer_complete,true);
+assert.ok(r1.summary.includes('failed after a complete fill'));
+assert.ok(r1.evidence.composer_preview.length<=120);
+const truncated=text.slice(0,80);
+const r2=describeSendEvidence({conversationId:'c-1',composerText:truncated,expectedText:text,
+  buttonVisible:true,buttonEnabled:false,userMessages:[],error:'boom'});
+assert.equal(r2.evidence.composer_complete,false);
+assert.ok(r2.summary.includes('INCOMPLETE'));
+assert.ok(!r2.evidence.composer_preview.includes('x'.repeat(200)));
+console.log('evidence bounded');'''
+        self.assertIn("evidence bounded", self.run_node(script))
+
+
+    def test_submit_path_wiring_is_ordered_and_evidenced(self):
+        # send_chatgpt.js needs a live browser + chatgpt_dom and cannot run
+        # here; this pins the wiring contract instead: focus before refresh,
+        # full-text re-verify before click, evidence on click failure.
+        source = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
+        focus_section = source.index("Focus the target tab before doing anything else")
+        bring = source.index("await page.bringToFront()", focus_section)
+        reload = source.index("await page.reload(", focus_section)
+        assert focus_section < bring < reload, "focus must precede refresh in submit"
+        assert "verifyComposerBeforeSend(composer, page, text)" in source
+        assert "describeSendEvidence({" in source
+        assert "submissionAttempted = true" in source
+        click = source.index("await send.click(")
+        verify = source.index("verifyComposerBeforeSend(composer, page, text)")
+        assert verify < click, "re-verification must precede the click"
+        # Click failure carries observed evidence to the outer handler.
+        assert "failure.evidence = described.evidence" in source
+        assert "error.evidence" in source
+        print("submit wiring pinned")
+
 
 if __name__ == "__main__": unittest.main()

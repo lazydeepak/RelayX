@@ -90,6 +90,108 @@ def _master_session_state(session):
         return entry
 
 
+class _BrowserTransport:
+    """Exclusive ownership of the shared Planner browser transport.
+
+    Independent RelayRunner projects share one automation browser (one CDP
+    session, one focused tab at a time). A per-project lock cannot protect
+    a focus → refresh → feed → submit → verify sequence, so ownership is
+    coordinated here, on the shared adapters object, and held across the
+    whole delivery transaction by the delegating engine thread.
+
+    Locking discipline (deadlock audit): the internal condition variable
+    is only ever held transiently for queue bookkeeping — never across a
+    subprocess call, never across engine-lock acquisition. Ownership while
+    a subprocess runs is tracked state, not a held mutex. Callers must
+    never invoke acquire/release while holding the engine lock; validity
+    callbacks therefore use lock-free reads only.
+    """
+
+    def __init__(self):
+        self._cond = threading.Condition(threading.Lock())
+        self._owner_ident = None
+        self._owner = None
+        self._depth = 0
+        self._waiters = []
+
+    def acquire(self, owner, valid=None):
+        """Block until this thread owns the transport, or return False.
+
+        ``owner`` identifies the binding/operation for status. ``valid`` is
+        a zero-arg callable re-checked while queued: a falsy result aborts
+        the attempt (returns False) instead of launching a stale transport.
+        Reentrant for the owning thread (nested adapter calls during an
+        owned sequence must not self-deadlock).
+        """
+        ident = threading.get_ident()
+        with self._cond:
+            if self._owner_ident == ident:
+                self._depth += 1
+                return True
+            entry = {"owner": dict(owner), "enqueued_at": time.time(),
+                     "valid": valid, "granted": False}
+            self._waiters.append(entry)
+        try:
+            while True:
+                with self._cond:
+                    check = entry.get("valid")
+                    if check is not None:
+                        try:
+                            current = bool(check())
+                        except Exception:
+                            current = False
+                        if not current:
+                            self._withdraw(entry)
+                            return False
+                    if (self._owner_ident is None and self._waiters
+                            and self._waiters[0] is entry):
+                        self._waiters.pop(0)
+                        self._owner_ident = ident
+                        self._owner = {**entry["owner"], "started_at": time.time()}
+                        self._depth = 1
+                        entry["granted"] = True
+                        return True
+                    self._cond.wait(timeout=1.0)
+        finally:
+            with self._cond:
+                if not entry["granted"] and entry in self._waiters:
+                    try:
+                        self._waiters.remove(entry)
+                    except ValueError:
+                        pass
+
+    def _withdraw(self, entry):
+        try:
+            self._waiters.remove(entry)
+        except ValueError:
+            pass
+
+    def release(self):
+        """Release one ownership level; only the owning thread may release."""
+        ident = threading.get_ident()
+        with self._cond:
+            if self._owner_ident != ident:
+                raise RuntimeError("Browser transport released by a non-owner thread")
+            self._depth -= 1
+            if self._depth == 0:
+                self._owner_ident = None
+                self._owner = None
+                self._cond.notify_all()
+
+    def status(self):
+        """Point-in-time ownership snapshot for diagnostics and tests."""
+        with self._cond:
+            return {
+                "owner": dict(self._owner) if self._owner is not None else None,
+                "queued": [
+                    {"planner_url": entry["owner"].get("planner_url"),
+                     "operation": entry["owner"].get("operation"),
+                     "enqueued_at": entry["enqueued_at"]}
+                    for entry in self._waiters
+                ],
+            }
+
+
 class LiveAdapters:
     """Real destinations. No call is made until the operator starts the relay."""
     WORKER_EXPORT_CACHE_SECONDS = 3.0
@@ -102,6 +204,29 @@ class LiveAdapters:
         self._call_lock = threading.Lock()
         self._call_cache = {}
         self._call_inflight = {}
+        # Shared-browser transport ownership (Concern 1): every mutating
+        # Planner-browser call below runs under this coordinator so
+        # independent projects cannot interleave focus/refresh/feed/submit.
+        # Reads (verify_delivery, readiness, title) stay unlocked: they are
+        # focus-free and receipt matching fences transient observations.
+        self._transport = _BrowserTransport()
+
+    def acquire_transport(self, owner, valid=None):
+        """Hold exclusive browser transport ownership (see _BrowserTransport).
+
+        The caller must invoke this outside any engine-lock hold and must
+        pair every True return with release_transport(), preferably in a
+        finally block so failures always release ownership.
+        """
+        return self._transport.acquire(owner, valid)
+
+    def release_transport(self):
+        """Release one ownership level; raises unless the caller owns it."""
+        return self._transport.release()
+
+    def transport_status(self):
+        """Point-in-time ownership snapshot for diagnostics and tests."""
+        return self._transport.status()
 
     def _singleflight(self, key, ttl, fn):
         """Run fn at most once per `ttl` seconds per key. Concurrent callers
@@ -504,19 +629,35 @@ class LiveAdapters:
         return self._planner_snapshot(url, "verify", require_complete)
 
     def refresh_planner(self, url):
-        """Refresh the Planner page, then take a read-only receipt snapshot."""
-        return self._planner_snapshot(url, "verify-refresh", False)
+        """Refresh the Planner page, then take a read-only receipt snapshot.
+
+        Page reloads are focus-affecting browser work, so they run under
+        shared transport ownership like every other mutation.
+        """
+        self.acquire_transport({"planner_url": url, "operation": "refresh"})
+        try:
+            return self._planner_snapshot(url, "verify-refresh", False)
+        finally:
+            self.release_transport()
 
     def open_planner(self, url):
         """Open (claim or create) the owned Planner tab in the dedicated browser
-        and bring it to the front. Read-only apart from bringToFront/goto."""
+        and bring it to the front. Read-only apart from bringToFront/goto.
+
+        Bringing a tab to the front steals focus from whatever the browser is
+        doing, so even this operator path takes shared transport ownership.
+        """
         # Open Planner is also an operator recovery path. Unlike Start, it
         # must heal a stopped dedicated browser before invoking the CDP-backed
         # adapter.
         if not self.cdp_port_reachable():
             self.launch_dedicated_browser()
-        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "open", url],
-                             capture_output=True, text=True, timeout=60, env=os.environ.copy())
+        self.acquire_transport({"planner_url": url, "operation": "open"})
+        try:
+            result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "open", url],
+                                 capture_output=True, text=True, timeout=60, env=os.environ.copy())
+        finally:
+            self.release_transport()
         payload = self._json(result)
         if result.returncode or payload.get("ok") is not True:
             raise RuntimeError(payload.get("reason") or payload.get("error") or "Planner tab could not be opened")
@@ -526,8 +667,16 @@ class LiveAdapters:
         return payload
 
     def reopen_planner(self, url):
-        """Close and reopen the owned Planner tab, then take a read-only snapshot."""
-        return self._planner_snapshot(url, "verify-reopen", False)
+        """Close and reopen the owned Planner tab, then take a read-only snapshot.
+
+        Tab close/create activates tabs, so this runs under shared transport
+        ownership like the other focus-affecting operations.
+        """
+        self.acquire_transport({"planner_url": url, "operation": "reopen"})
+        try:
+            return self._planner_snapshot(url, "verify-reopen", False)
+        finally:
+            self.release_transport()
 
     def planner_readiness(self, url, expected_text=None):
         """Read Planner generation/composer readiness without changing the page."""
@@ -620,19 +769,44 @@ class LiveAdapters:
                 "observed_text_bytes": len(matches[0].get("text", "").encode("utf-8"))}
 
     def submit_message(self, url, text):
-        """Attempt one Planner submission after a final busy/composer guard."""
+        """Attempt one Planner submission after a final busy/composer guard.
+
+        Takes shared transport ownership for this call (nested-safe: the
+        engine holds ownership across submit plus bounded receipt
+        verification and re-enters here without deadlock). Send-time
+        evidence reported by the adapter is preserved in the raised error
+        so a failed or ambiguous click stays diagnosable.
+        """
+        self.acquire_transport({"planner_url": url, "operation": "submit"})
         try:
             result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text],
                                  capture_output=True, text=True, timeout=600, env=os.environ.copy())
         except subprocess.TimeoutExpired as exc:
             raise PlannerSubmissionError("Planner submit process timed out; send outcome is uncertain", True) from exc
+        finally:
+            # Only releases this call's nesting level; an engine-held outer
+            # span stays owned until the engine releases it.
+            self.release_transport()
         payload = self._json(result)
         if payload.get("not_ready"):
             raise PlannerNotReady(payload.get("reason") or "Planner became busy before send; no send was attempted")
         if result.returncode or payload.get("submitted") is not True:
-            raise PlannerSubmissionError(payload.get("reason") or "Planner submission outcome is uncertain",
+            raise PlannerSubmissionError(self._submission_reason(payload),
                                          payload.get("submission_attempted", payload.get("submitted") is True))
         return payload
+
+    @staticmethod
+    def _submission_reason(payload):
+        reason = payload.get("reason") or "Planner submission outcome is uncertain"
+        evidence = payload.get("evidence")
+        if isinstance(evidence, dict) and evidence:
+            try:
+                detail = json.dumps(evidence, sort_keys=True)[:800]
+            except (TypeError, ValueError):
+                detail = None
+            if detail:
+                reason = "%s | Send evidence: %s" % (reason, detail)
+        return reason
 
 
 class RelayRunner:
@@ -2057,53 +2231,90 @@ class RelayRunner:
                     probe_snapshot = snapshot
                     last_change = time.monotonic()
                 if readiness.get("ready") is True:
-                    # Capture the baseline only after Planner is ready, so manual
-                    # Planner activity during the wait cannot look like our receipt.
-                    baseline = self.adapters.verify_delivery(self.planner_url, require_complete=True)
-                    operation["destination_baseline_ids"] = self._stable_ids(baseline)
-                    operation["stage"] = "prepared"
-                    self._set_operation(operation, "verifying")
-                    receipt = self._planner_receipt(operation)
-                    if receipt is not None:
-                        self.confirm_delivery(operation, receipt)
-                        return
-                    operation["stage"] = "submitting"
-                    # Once control enters the adapter submit boundary, an
-                    # unclassified adapter failure must be held as an attempted
-                    # delivery. The adapter may explicitly prove that no click
-                    # occurred with PlannerNotReady below.
-                    operation["submission_attempted"] = True
-                    self._mark_prompt_recovery_sent(operation)
-                    self._set_operation(operation, "submitting")
-                    self._record_attempt(operation)
-                    try:
-                        self.adapters.submit_message(self.planner_url, operation["text"])
-                    except PlannerNotReady:
-                        # The final DOM guard caught a race after the read-only
-                        # readiness poll. No click occurred, so wait and retry only
-                        # the readiness check; never repeat an attempted send.
-                        operation["submission_attempted"] = False
-                        self._clear_prompt_recovery_sent(operation)
-                        operation["stage"] = "waiting_for_planner_ready"
-                        self._set_operation(operation, "waiting_for_planner_ready")
-                        journal = self._read_pair_journal()
-                        if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
-                            journal["uncertain"] = None
-                            self._write_pair_journal(journal)
-                        last_wait_phase = None
-                        if self.stop_event.wait(self.planner_ready_poll_interval):
+                    # Hold shared browser transport ownership across the whole
+                    # delivery transaction: baseline, submit, bounded receipt
+                    # verification, confirmation. Readiness waits above stay
+                    # unlocked so generation never blocks other projects.
+                    frozen = {
+                        "planner_url": self.planner_url,
+                        "worker_session": self.worker_session,
+                        "run_started_at": self.state.get("run_started_at"),
+                    }
+                    def _transport_valid():
+                        # Lock-free snapshot read (see _BrowserTransport
+                        # discipline): the join protocol guarantees bindings
+                        # cannot change mid-transaction, and in-submit
+                        # identity checks fail closed regardless.
+                        if self.manual_stop_requested:
+                            return False
+                        if ((self.planner_url, self.worker_session)
+                                != (frozen["planner_url"], frozen["worker_session"])):
+                            return False
+                        if self.state.get("run_started_at") != frozen["run_started_at"]:
+                            return False
+                        return True
+                    if not self.adapters.acquire_transport(
+                            {"planner_url": self.planner_url, "operation": "submit"},
+                            _transport_valid):
+                        # Invalidated while queued (stop / binding replacement /
+                        # new run): never launch a stale submission. The loop
+                        # re-evaluates below; a set stop event ends it.
+                        if self.stop_event.wait(min(1.0, self.interval)):
                             return
                         continue
-                    except PlannerSubmissionError as exc:
-                        operation["submission_attempted"] = exc.submission_attempted
-                        if not exc.submission_attempted:
+                    try:
+                        # Capture the baseline only after Planner is ready, so manual
+                        # Planner activity during the wait cannot look like our receipt.
+                        baseline = self.adapters.verify_delivery(self.planner_url, require_complete=True)
+                        operation["destination_baseline_ids"] = self._stable_ids(baseline)
+                        operation["stage"] = "prepared"
+                        self._set_operation(operation, "verifying")
+                        receipt = self._planner_receipt(operation)
+                        if receipt is not None:
+                            self.confirm_delivery(operation, receipt)
+                            return
+                        operation["stage"] = "submitting"
+                        # Once control enters the adapter submit boundary, an
+                        # unclassified adapter failure must be held as an attempted
+                        # delivery. The adapter may explicitly prove that no click
+                        # occurred with PlannerNotReady below.
+                        operation["submission_attempted"] = True
+                        self._mark_prompt_recovery_sent(operation)
+                        self._set_operation(operation, "submitting")
+                        self._record_attempt(operation)
+                        try:
+                            self.adapters.submit_message(self.planner_url, operation["text"])
+                        except PlannerNotReady:
+                            # The final DOM guard caught a race after the read-only
+                            # readiness poll. No click occurred, so wait and retry only
+                            # the readiness check; never repeat an attempted send.
+                            operation["submission_attempted"] = False
                             self._clear_prompt_recovery_sent(operation)
-                        raise
-                    operation["stage"] = "verifying"
-                    self._set_operation(operation, "verifying")
-                    receipt = self._wait_for_planner_receipt(operation)
-                    self.confirm_delivery(operation, receipt)
-                    return
+                            operation["stage"] = "waiting_for_planner_ready"
+                            self._set_operation(operation, "waiting_for_planner_ready")
+                            journal = self._read_pair_journal()
+                            if (journal.get("uncertain") or {}).get("operation_id") == operation["operation_id"]:
+                                journal["uncertain"] = None
+                                self._write_pair_journal(journal)
+                            last_wait_phase = None
+                            if self.stop_event.wait(self.planner_ready_poll_interval):
+                                return
+                            continue
+                        except PlannerSubmissionError as exc:
+                            operation["submission_attempted"] = exc.submission_attempted
+                            if not exc.submission_attempted:
+                                self._clear_prompt_recovery_sent(operation)
+                            raise
+                        operation["stage"] = "verifying"
+                        self._set_operation(operation, "verifying")
+                        receipt = self._wait_for_planner_receipt(operation)
+                        self.confirm_delivery(operation, receipt)
+                        return
+                    finally:
+                        # Release on every exit path — success, uncertain,
+                        # timeout, or stop — so a failure never wedges the
+                        # shared transport for other projects.
+                        self.adapters.release_transport()
 
                 busy = bool(readiness.get("busy"))
                 if busy:
