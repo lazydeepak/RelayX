@@ -534,6 +534,19 @@ class DashboardTransportContractTests(unittest.TestCase):
             expected = hashlib.sha256(
                 (pair["planner_url"] + "\0" + pair["worker_session"]).encode()).hexdigest()
             self.assertEqual(summary["binding_id"], expected)
+            # UI-02A detail fields (additive; pending direction preserved).
+            self.assertIn("worker_observation", summary)
+            self.assertIn(summary["worker_observation"]["state"],
+                          {"busy", "idle", "unknown"})
+            self.assertIn("pending_detail", summary)
+            self.assertEqual(summary["pending_detail"] is None,
+                             summary["pending"] is None)
+            self.assertIn("expected_speaker", summary)
+            self.assertIn("last_planner_id", summary)
+            self.assertIn("last_worker_id", summary)
+            self.assertIn("last_confirmed_delivery", summary)
+            self.assertIsInstance(summary["extraction"], str)
+            self.assertIsInstance(summary["delivery"], str)
         # An owned transport attributes to the exact project in status.
         pair = next(p for p in app.projects if p["id"] == selected)["pairs"][0]
         record = app.adapters.acquire_transport({
@@ -564,6 +577,20 @@ class DashboardTransportContractTests(unittest.TestCase):
         self.assertTrue(first["error"])
         second = app.status()["transport"]
         self.assertGreater(second["snapshot_seq"], first["snapshot_seq"])
+
+    def test_worker_observation_uses_five_second_cache_window(self):
+        calls = []
+
+        class CachingFake(FakeAdapters):
+            def worker_state(self, session, cache_seconds=0):
+                calls.append(cache_seconds)
+                return super().worker_state(session)
+
+        app, _selected, _other = self.two_project_app(CachingFake())
+        calls.clear()
+        app.status()
+        self.assertTrue(calls)
+        self.assertTrue(all(value == 5.0 for value in calls), calls)
 
     def test_checked_in_fixture_corpus_matches_agreed_hash_and_shape(self):
         path = Path(__file__).resolve().parent / "transport_fixtures_rev_t2b.json"

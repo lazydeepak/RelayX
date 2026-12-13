@@ -379,6 +379,44 @@ def _prepare_runtime(runtime):
     return adapter_dir
 
 
+def _delivery_texts(pending, unresolved, phase):
+    """Extraction/delivery summaries shared by selected and per-engine status."""
+    if unresolved:
+        extraction = "Delivery unresolved — held"
+    elif pending and pending.get("direction") == "worker_to_planner" and pending.get("stage") in (
+            "waiting_for_planner_ready", "planner_ready_timeout", "planner_readiness_error"):
+        extraction = "Worker report queued; Planner delivery was not attempted"
+    elif pending and pending.get("direction") == "planner_to_worker":
+        extraction = "Planner message extracted"
+    elif pending and pending.get("direction") == "worker_to_planner":
+        extraction = "Worker response extracted"
+    elif pending and pending.get("direction") == "terminalbot_to_planner":
+        extraction = "Requesting a Worker prompt from Planner"
+    elif phase == "worker_prompt_unavailable":
+        extraction = "Worker prompt not available"
+    elif phase == "waiting_for_worker":
+        extraction = "Waiting for Worker completion"
+    elif phase == "waiting_for_planner_completion":
+        extraction = "Planner response is still generating"
+    elif phase == "waiting_for_planner":
+        extraction = "Waiting for a new completed Planner message"
+    elif phase == "planner_timeout":
+        extraction = "Planner response window expired"
+    else:
+        extraction = "Idle"
+    if unresolved:
+        delivery = unresolved.get("stage") or "Delivery unresolved — held"
+    elif pending:
+        delivery = pending.get("stage") or "No pending delivery"
+    elif phase == "worker_prompt_unavailable":
+        delivery = "Worker prompt not available"
+    elif phase == "planner_timeout":
+        delivery = "Planner response timed out"
+    else:
+        delivery = "No pending delivery"
+    return extraction, delivery
+
+
 class App:
     def __init__(self, runtime=None, runner=None, adapters=None, dev_root=None):
         self.runtime = Path(runtime or DEFAULT_RUNTIME).expanduser().resolve()
@@ -658,6 +696,68 @@ class App:
                 "worker_session": worker_session,
                 "binding_id": _binding_id(planner_url, worker_session)}
 
+    def _worker_observation(self, worker_session):
+        """Cached per-session Worker observation for summaries.
+
+        Reuses the adapter singleflight cache (5s freshness): dashboard
+        polling must not multiply live provider reads by project count, and
+        a stale observation is reported as unknown rather than current.
+        """
+        unknown = {"state": "unknown", "busy": None, "latest_completed_id": None}
+        fn = getattr(self.adapters, "worker_state", None)
+        if not callable(fn) or not worker_session:
+            return unknown
+        try:
+            try:
+                observed = fn(worker_session, cache_seconds=5.0)
+            except TypeError:
+                observed = fn(worker_session)
+        except Exception:
+            return unknown
+        if not isinstance(observed, dict):
+            return unknown
+        latest = observed.get("latest_completed") or observed.get("latest")
+        return {"state": "busy" if observed.get("busy") else "idle",
+                "busy": bool(observed.get("busy")),
+                "latest_completed_id": latest.get("id") if isinstance(latest, dict) else None}
+
+    def _engine_detail_fields(self, engine, reported=None):
+        """Per-engine detail for project cards (UI-02A); additive only."""
+        if engine is None:
+            return {"worker_observation": {"state": "unknown", "busy": None,
+                                            "latest_completed_id": None},
+                    "pending_detail": None, "expected_speaker": None,
+                    "last_planner_id": None, "last_worker_id": None,
+                    "last_confirmed_delivery": None,
+                    "extraction": "Idle", "delivery": "No pending delivery"}
+        reported = reported or {}
+        pending = reported.get("pending") if isinstance(reported.get("pending"), dict) else None
+        unresolved = reported.get("unresolved")
+        phase = "unresolved" if unresolved else (reported.get("phase") or "stopped")
+        extraction, delivery = _delivery_texts(pending, unresolved, phase)
+        confirmed = reported.get("last_confirmed_delivery")
+        receipt_ref = None
+        if isinstance(confirmed, dict):
+            receipt = confirmed.get("receipt") if isinstance(confirmed.get("receipt"), dict) else {}
+            receipt_ref = {
+                "direction": confirmed.get("direction"),
+                "destination_message_id": receipt.get("destination_message_id"),
+                "confirmed_at": confirmed.get("confirmed_at"),
+            }
+        return {
+            "worker_observation": self._worker_observation(getattr(engine, "worker_session", None)),
+            "pending_detail": ({"direction": pending.get("direction"),
+                                "stage": pending.get("stage"),
+                                "submission_attempted": bool(pending.get("submission_attempted"))}
+                               if pending else None),
+            "expected_speaker": reported.get("expected_speaker"),
+            "last_planner_id": reported.get("last_planner_id"),
+            "last_worker_id": reported.get("last_worker_id"),
+            "last_confirmed_delivery": receipt_ref,
+            "extraction": extraction,
+            "delivery": delivery,
+        }
+
     def _engine_summary(self, project_id):
         """Compact per-project lifecycle snapshot for the status fan-out
         (MP-02B). Never raises: one broken engine must not break status."""
@@ -673,7 +773,8 @@ class App:
                                      "turn_elapsed_seconds": None},
                         "recovery_requests": [],
                         "error": self._project_errors.get(project_id),
-                        **self._binding_fields(project_id)}
+                        **self._binding_fields(project_id),
+                        **self._engine_detail_fields(None)}
             reported = engine.status()
             pending = reported.get("pending") or {}
             open_recovery = [r for r in (engine.recovery_requests or [])
@@ -696,12 +797,14 @@ class App:
                     },
                     "recovery_requests": [dict(r) for r in open_recovery],
                     "error": self._project_errors.get(project_id),
-                    **self._binding_fields(project_id, engine)}
+                    **self._binding_fields(project_id, engine),
+                    **self._engine_detail_fields(engine, reported)}
         except Exception as exc:
             engine = self.engines.get(project_id)
             return {"project_id": project_id, "status": "unknown",
                     "error": self._project_errors.get(project_id) or str(exc),
-                    **self._binding_fields(project_id, engine)}
+                    **self._binding_fields(project_id, engine),
+                    **self._engine_detail_fields(engine)}
 
     def _transport_snapshot(self):
         """t2b transport snapshot; never raises, never fakes availability."""
@@ -726,48 +829,13 @@ class App:
 
     def status(self):
         relay = self.relay.status()
-        worker_observation = {"state": "unknown", "busy": None, "latest_completed_id": None}
-        try:
-            observed_worker = self.adapters.worker_state(self.settings["worker_session"])
-            busy = bool(observed_worker.get("busy"))
-            latest = observed_worker.get("latest_completed") or observed_worker.get("latest")
-            worker_observation = {
-                "state": "busy" if busy else "idle",
-                "busy": busy,
-                "latest_completed_id": latest.get("id") if isinstance(latest, dict) else None,
-            }
-        except Exception:
-            # Status rendering must remain available when OpenCode cannot be
-            # queried; the UI can distinguish unavailable from observed idle.
-            pass
+        worker_observation = self._worker_observation(self.settings["worker_session"])
         pending = relay["pending"]
         if isinstance(pending, dict) and isinstance(pending.get("text"), str) and len(pending["text"]) > 256:
             pending = {**pending, "text": pending["text"][:256] + "…"}
         unresolved = relay["unresolved"]
         phase = "unresolved" if unresolved else (relay.get("phase") or "stopped")
-        if phase == "unresolved":
-            extraction = "Delivery unresolved — held"
-        elif pending and pending.get("direction") == "worker_to_planner" and pending.get("stage") in (
-                "waiting_for_planner_ready", "planner_ready_timeout", "planner_readiness_error"):
-            extraction = "Worker report queued; Planner delivery was not attempted"
-        elif pending and pending.get("direction") == "planner_to_worker":
-            extraction = "Planner message extracted"
-        elif pending and pending.get("direction") == "worker_to_planner":
-            extraction = "Worker response extracted"
-        elif pending and pending.get("direction") == "terminalbot_to_planner":
-            extraction = "Requesting a Worker prompt from Planner"
-        elif phase == "worker_prompt_unavailable":
-            extraction = "Worker prompt not available"
-        elif phase == "waiting_for_worker":
-            extraction = "Waiting for Worker completion"
-        elif phase == "waiting_for_planner_completion":
-            extraction = "Planner response is still generating"
-        elif phase == "waiting_for_planner":
-            extraction = "Waiting for a new completed Planner message"
-        elif phase == "planner_timeout":
-            extraction = "Planner response window expired"
-        else:
-            extraction = "Idle"
+        extraction, delivery = _delivery_texts(pending, unresolved, phase)
         deadline = relay.get("planner_wait_deadline")
         wait_remaining = max(0, int(deadline - time.time())) if deadline else None
         turn = {
@@ -798,9 +866,7 @@ class App:
                 "master_chat": relay.get("master_chat", []),
                 "recovery_requests": relay.get("recovery_requests", []),
                 "extraction": extraction,
-                "delivery": (unresolved.get("stage") or "Delivery unresolved — held") if unresolved else
-                    (pending["stage"] if pending else ("Worker prompt not available" if phase == "worker_prompt_unavailable" else
-                     "No pending delivery" if phase != "planner_timeout" else "Planner response timed out")),
+                "delivery": delivery,
                 # Errors and holds belong only to this process/session.
                 "error": self.last_error,
                 "timeline": relay["activity"], "projects": self.projects, "selected_project_id": self.selected_project_id,

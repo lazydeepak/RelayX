@@ -869,3 +869,12 @@ footer {
   .active-row { flex-direction: column; align-items: stretch; }
   .active-row-actions { justify-content: flex-start; }
 }
+.active-row-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); width: 100%; }
+.active-row { flex-direction: column; align-items: stretch; }
+.active-row-body { display: grid; gap: var(--space-2); border-top: var(--border-width) solid var(--hairline); padding-top: var(--space-2); }
+.active-flow { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.active-flow-node { display: grid; gap: 0; padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md); background: var(--panel-solid); text-align: center; }
+.active-flow-arrow { color: var(--muted); }
+@media (max-width: 740px) {
+  .active-flow { justify-content: flex-start; }
+}

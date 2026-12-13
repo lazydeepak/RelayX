@@ -353,7 +353,9 @@ console.log("transport helpers verified against corpus");
             "formatDurationHMS", "projectAttention", "aggregateProjectCounts",
             "activeOverviewProjects", "transportLabel", "acceptTransportSnapshot",
             "transportIsStale", "isHistoricalOutcome", "transportQueueRows",
-            "phaseLabel", "currentActivityText", "renderActiveOverview",
+            "phaseLabel", "stageLabel", "projectFlowStates", "projectActiveSpeaker",
+            "projectConfidence", "cardDefaultExpanded", "currentActivityText",
+            "connectionAction", "gotoProjectSection", "renderActiveOverview",
             "renderTransportPanel",
         ])
         consts = "\n".join([
@@ -364,7 +366,7 @@ console.log("transport helpers verified against corpus");
         script = r'''
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
-    this.className = ""; this.disabled = false; this.title = ""; this.attrs = {}; this.onclick = null; }
+    this.className = ""; this.disabled = false; this.title = ""; this.attrs = {}; this.onclick = null; this.style = {}; }
   append(...kids) { this.children.push(...kids); }
   replaceChildren(...kids) { this.children = kids; }
   setAttribute(k, v) { this.attrs[k] = v; }
@@ -380,9 +382,19 @@ let previewProjects = [
 let selectedProjectId = "proj-od";
 let engineState = {
   "proj-bot": { status: "running", phase: "waiting_for_worker", busy: false,
-    counters: { cycle_count: 12, total_cycle_count: 232, run_elapsed_seconds: 5050 } },
+    pending_detail: { direction: "worker_to_planner", stage: "verifying", submission_attempted: true },
+    worker_observation: { state: "busy", busy: true, latest_completed_id: "w-9" },
+    expected_speaker: "planner", last_planner_id: "p-7", last_worker_id: "w-9",
+    last_confirmed_delivery: { direction: "planner_to_worker", destination_message_id: "wd-3" },
+    extraction: "Worker response extracted", delivery: "verifying",
+    counters: { cycle_count: 12, total_cycle_count: 232, run_elapsed_seconds: 5050, turn_elapsed_seconds: 125 } },
   "proj-od": { status: "running", phase: "waiting_for_planner", busy: false, recovery_open: 1,
-    counters: { cycle_count: 8, total_cycle_count: 41, run_elapsed_seconds: 1938 } },
+    pending_detail: { direction: "worker_to_planner", stage: "waiting_for_planner_ready", submission_attempted: false },
+    worker_observation: { state: "idle", busy: false, latest_completed_id: "w-2" },
+    expected_speaker: "planner", last_planner_id: "p-5", last_worker_id: "w-2",
+    last_confirmed_delivery: null, extraction: "Worker report queued; Planner delivery was not attempted",
+    delivery: "waiting_for_planner_ready",
+    counters: { cycle_count: 8, total_cycle_count: 41, run_elapsed_seconds: 1938, turn_elapsed_seconds: null } },
   "proj-attn": { status: "stopped", phase: "stopped", error: "boom",
     counters: { cycle_count: 1, total_cycle_count: 9, run_elapsed_seconds: null } },
   "proj-idle": { status: "stopped", phase: "stopped",
@@ -391,6 +403,9 @@ let engineState = {
 let cardBusy = {}; let requestBusy = false; let projectDraft = false;
 let transportSnapshot = null; let transportBootId = null;
 let transportSnapshotSeq = null; let transportAcceptedAtMs = 0;
+let cardExpandedPrefs = {};
+function selectActivityTab() {}
+async function post() { return { ok: true }; }
 function selectProject() {} function startProject() {}
 function pauseProject() {} function resumeProject() {} function stopProject() {}
 ''' + consts + "\n" + "\n".join(funcs.values()) + r'''
@@ -409,17 +424,40 @@ assert.match(texts.join(" "), /Bot/);
 assert.match(texts.join(" "), /Cycle 12/);
 assert.match(texts.join(" "), /01:24:10/);
 assert.match(texts.join(" "), /Waiting for transport/);
-assert.match(texts.join(" "), /Recovery 1/);
+assert.match(texts.join(" "), /Recovery: 1/);
 assert.equal($("live-title").textContent, "Live Automation — OdareHub");
 assert.match($("hero_project_controls").textContent, /OdareHub/);
 assert.match($("aggregate_status").textContent, /2 running/);
 assert.match($("aggregate_status").textContent, /2 attention-required/);
 // Start is disabled on the running Bot row; Pause enabled.
 const botRow = list.children[0];
-const startBtn = botRow.children[1].children.find((b) => b.textContent === "Start");
-const pauseBtn = botRow.children[1].children.find((b) => b.textContent === "Pause");
+const findBtn = (root, label) => { let found = null; const walk = (el) => { if (found) return; if (el.tag === "button" && el.textContent === label) { found = el; return; } (el.children || []).forEach(walk); }; walk(root); return found; };
+const startBtn = findBtn(botRow, "Start");
+const pauseBtn = findBtn(botRow, "Pause");
 assert.equal(startBtn.disabled, true);
 assert.equal(pauseBtn.disabled, false);
+// Full card interface: flow, readout, evidence, health, connection controls.
+assert.match(texts.join(" "), /Executing/);
+assert.match(texts.join(" "), /Verifying/);
+assert.match(texts.join(" "), /Worker response extracted/);
+assert.match(texts.join(" "), /Last receipt: planner_to_worker/);
+assert.match(texts.join(" "), /Relay health: Attention required/);
+const botButtons = [];
+const collectBtns = (el) => { if (el.tag === "button") botButtons.push(el); (el.children || []).forEach(collectBtns); };
+collectBtns(botRow);
+const labels = botButtons.map((b) => b.textContent);
+for (const expected of ["Verify connection", "Open Planner", "Refresh Planner", "Activity", "Recovery (0)", "Configuration"]) {
+  assert.ok(labels.includes(expected), `missing control ${expected}: ${labels}`);
+}
+// Running cards default expanded; manual collapse persists across re-render.
+assert.equal(botRow.children[1].style.display, "");
+const toggle = botRow.children[0].children.find((el) => el.textContent === "Collapse");
+assert.ok(toggle, "collapse toggle present");
+toggle.onclick({ stopPropagation() {} });
+renderActiveOverview();
+const collapsedRow = $("active_overview_list").children[0];
+assert.equal(collapsedRow.children[1].style.display, "none");
+assert.equal(cardExpandedPrefs["proj-bot"], false);
 renderTransportPanel();
 assert.match($("transport_owner_line").textContent, /Current owner: Bot/);
 assert.match($("transport_owner_line").textContent, /Verifying receipt/);
