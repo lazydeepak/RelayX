@@ -780,6 +780,40 @@ class DashboardTests(unittest.TestCase):
         app.save({"planner_url": "https://chatgpt.com/c/untitled", "worker_session": "ses_x"})
         self.assertIsNone(app.status()["projects"][0]["pairs"][0]["title"])
 
+    def test_mutate_candidate_verify_never_targets_selected_project(self):
+        app = self.app()
+        selected_id = app.selected_project_id
+        before = json.loads(json.dumps(app.projects))
+        result = app.mutate("verify", {"planner_url": "https://chatgpt.com/c/cand-1",
+                                       "worker_session": "ses_cand"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["conversation_title"], "Fake Conversation Title")
+        # The entered URL is verified; the selected project is untouched.
+        self.assertEqual(self.adapters.verified,
+                         [("https://chatgpt.com/c/cand-1", "ses_cand")])
+        self.assertEqual(app.selected_project_id, selected_id)
+        self.assertEqual(app.projects, before)
+
+    def test_mutate_candidate_matching_selected_is_not_stored_splice(self):
+        # Even a candidate equal to the selected pair must not run the
+        # stored backfill (which would open the selected project's URL
+        # and write its title) when no project_id was targeted.
+        app = self.app()
+        pair = app.projects[0]["pairs"][0]
+        result = app.mutate("verify", {"planner_url": pair["planner_url"],
+                                       "worker_session": pair["worker_session"]})
+        self.assertTrue(result["ok"], result)
+        self.assertIsNone(app.projects[0]["pairs"][0].get("title"))
+        self.assertEqual(self.adapters.verified,
+                         [(pair["planner_url"], pair["worker_session"])])
+
+    def test_mutate_title_only_verify_without_project(self):
+        app = self.app()
+        result = app.mutate("verify", {"planner_url": "https://chatgpt.com/c/title-only-1"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["conversation_title"], "Fake Conversation Title")
+        self.assertEqual(self.adapters.verified, [])
+
     def test_verify_backfills_missing_pair_title(self):
         app = self.app()
         self.assertIsNone(app.status()["projects"][0]["pairs"][0].get("title"))

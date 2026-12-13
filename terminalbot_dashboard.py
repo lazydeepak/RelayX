@@ -1481,7 +1481,8 @@ class App:
             conversation_id = explicit_url.rstrip("/").rsplit("/", 1)[-1] or None
             return {"ok": True, "conversation_title": title,
                     "planner_conversation_id": conversation_id}
-        target_id = project_id or (data or {}).get("project_id") or self.selected_project_id
+        explicit_project_id = project_id or (data or {}).get("project_id") or None
+        target_id = explicit_project_id or self.selected_project_id
         target = next((p for p in self.projects if p.get("id") == target_id), None)
         if target is None:
             return {"ok": False, "error": "Unknown project"}
@@ -1489,7 +1490,11 @@ class App:
             explicit = bool(data and (data.get("planner_url") or data.get("worker_session")))
             settings = validate_settings(data) if explicit else validate_settings((target.get("pairs") or [{}])[0])
             stored_pair = (target.get("pairs") or [{}])[0]
-            matches_stored = (
+            # Stored-match (and its title backfill, which opens the stored
+            # URL) applies only to an explicitly targeted project. A draft
+            # candidate has no project_id and must never be compared
+            # against — or spliced into — whichever project is selected.
+            matches_stored = bool(explicit_project_id) and (
                 normalize_planner_url(settings["planner_url"]) == normalize_planner_url(stored_pair.get("planner_url") or "")
                 and settings["worker_session"].strip() == (stored_pair.get("worker_session") or "").strip())
             if explicit and not matches_stored:
@@ -1549,6 +1554,14 @@ class App:
         # Lifecycle concurrency is tracked per project so one project's
         # operation never blocks another's (MP-02B).
         data = data or {}
+        if action == "verify" and str(data.get("planner_url") or "").strip() and not data.get("project_id"):
+            # Draft/candidate verify (Add-project funnel Verify button):
+            # the entered URL is the target — never the selected project.
+            # No stored read/write and no busy-pin on the selected project.
+            result = self.verify(data, project_id=None)
+            if not result.get("ok"):
+                raise ValueError(result.get("error") or "Connection verification failed")
+            return {"message": "Planner conversation and Worker session identities verified", **result}
         project_id = data.get("project_id") or self.selected_project_id
         project = next((p for p in self.projects if p.get("id") == project_id), None)
         if project is None:
