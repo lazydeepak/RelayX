@@ -278,16 +278,19 @@ function sortProjectsForDisplay(list, engines, mode, pinned) {
       const aa = projectAttention(ea); const ab = projectAttention(eb);
       if (aa !== ab) return aa ? -1 : 1;
     }
-    if (mode === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+    if (mode === 'name') return displayName(a).localeCompare(displayName(b));
     const rank = projectLifecycleRank(ea.status) - projectLifecycleRank(eb.status);
     if (rank) return rank;
-    return String(a.name || '').localeCompare(String(b.name || ''));
+    return displayName(a).localeCompare(displayName(b));
   });
 }
 function applyProjectSearch(list, query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return (list || []).slice();
-  return (list || []).filter((project) => String(project.name || '').toLowerCase().includes(q));
+  return (list || []).filter((project) => {
+    const haystack = `${project.name || ''} ${project.pairTitle || ''} ${project.planner || ''} ${project.worker || ''}`.toLowerCase();
+    return haystack.includes(q);
+  });
 }
 function dynamicProjectTabs(projects, engines, currentNav) {
   const dyn = (projects || []).filter((project) => {
@@ -326,7 +329,7 @@ function renderProjectNav() {
     ...dyn.map((project) => {
       const eng = engineState[project.id] || {};
       const status = eng.status === 'starting' ? 'Starting' : (eng.status ? eng.status[0].toUpperCase() + eng.status.slice(1) : 'Unknown');
-      return mkTab('project:' + project.id, `${project.name || 'Project'} · ${status}`, navView === 'project:' + project.id, projectAttention(eng));
+      return mkTab('project:' + project.id, `${displayName(project)} · ${status}`, navView === 'project:' + project.id, projectAttention(eng));
     }),
     mkTab('inactive', 'Inactive', navView === 'inactive', false),
     mkTab('attention', counts.attention ? `Attention (${counts.attention})` : 'Attention', navView === 'attention', counts.attention > 0),
@@ -607,6 +610,21 @@ function shortPlanner(project) {
   const url = project.planner || '';
   const conv = (url.split('/c/')[1] || url).split(/[?#]/)[0];
   return conv ? `Planner c/${conv.slice(0, 8)}…` : 'no planner';
+}
+function pairLabel(project) {
+  if (!project) return '';
+  if (project.pairTitle) return `“${project.pairTitle}”`;
+  const url = project.planner || '';
+  const conv = (url.split('/c/')[1] || url).split(/[?#]/)[0];
+  const bits = [];
+  if (conv) bits.push(`c/${conv.slice(0, 8)}…`);
+  if (project.worker) bits.push(`Worker ${shortId(project.worker)}…`);
+  return bits.join(' · ');
+}
+function displayName(project) {
+  const base = (project && project.name) || 'project';
+  const label = pairLabel(project);
+  return label ? `${base} · ${label}` : base;
 }
 function cardMetaText(project) {
   const detail = project.detail || {};
@@ -1353,7 +1371,8 @@ function renderActiveOverview() {
     const main = document.createElement('div');
     main.className = 'active-row-main';
     const name = document.createElement('strong');
-    name.textContent = project.name || '(unnamed project)';
+    name.textContent = displayName(project);
+    name.title = cardMetaText(project);
     const chip = document.createElement('span');
     chip.className = 'chip ' + (eng.status === 'running' ? 'live' : eng.status === 'paused' ? 'warn' : projectAttention(eng) ? 'bad' : '');
     chip.textContent = eng.status === 'starting' ? 'Starting' : (eng.status ? eng.status[0].toUpperCase() + eng.status.slice(1) : 'Unknown');
@@ -1367,7 +1386,7 @@ function renderActiveOverview() {
     activity.className = 'sub';
     activity.textContent = currentActivityText(project, eng);
     main.append(name, chip, selChip, meta, activity);
-    const pname = project.name || 'project';
+    const pname = displayName(project);
     const busy = !!cardBusy[project.id] || requestBusy;
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -1682,7 +1701,8 @@ function renderTransportPanel() {
     if (outcome) {
       const eng = engineState[outcome.project_id];
       const hist = isHistoricalOutcome(outcome, eng);
-      const pname = (byId[outcome.project_id] || {}).name || 'Unknown project';
+      const outcomeProject = byId[outcome.project_id] || {};
+      const pname = outcomeProject.name ? displayName(outcomeProject) : 'Unknown project';
       outcomeLine.textContent = `Last outcome: ${transportLabel(outcome.outcome, TRANSPORT_OUTCOME_LABELS)} \u00b7 ${pname}${hist ? ' \u00b7 historical (previous generation)' : ''}${outcome.detail ? ` \u00b7 ${outcome.detail}` : ''}`;
     } else {
       outcomeLine.textContent = '';

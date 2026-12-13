@@ -283,6 +283,7 @@ console.log("transport helpers verified against corpus");
             "projectConfidence", "cardDefaultExpanded", "currentActivityText",
             "visibleProjectsForNav", "projectLifecycleRank", "sortProjectsForDisplay",
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
+            "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
@@ -479,6 +480,7 @@ console.log("connection action targeted captured project");
         funcs = extract_functions(self.source, [
             "projectAttention", "visibleProjectsForNav", "projectLifecycleRank",
             "sortProjectsForDisplay", "applyProjectSearch", "dynamicProjectTabs",
+            "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
         ])
         script = "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -679,3 +681,31 @@ assert.match(errEl.textContent, /Pair validation failed/);
 console.log("save errors surfaced visibly");
 '''
         self.assertIn("save errors surfaced visibly", run_node(script))
+
+
+class PairNamingTests(unittest.TestCase):
+    def test_display_name_distinguishes_parallel_pairs(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["shortId", "pairLabel", "displayName", "applyProjectSearch"])
+        script = r'''
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+const titled = { name: "Bot", pairTitle: "Bot-worker 2-1",
+  planner: "https://chatgpt.com/g/g-p-x-bot/c/6b1d66bd-68b4-83ee-9f1f-5903222f4e6d",
+  worker: "ses_f664db4bfffeBbiNJg6veYEMIP" };
+const untitled = { name: "Bot", pairTitle: null,
+  planner: "https://chatgpt.com/g/g-p-x-bot/c/6b1e1e16-f090-83ee-9fd7-96061fa74109",
+  worker: "ses_dbefa6994ffer4sv6skT0cGXIx" };
+assert.equal(displayName(titled), "Bot · “Bot-worker 2-1”");
+assert.equal(displayName(untitled), "Bot · c/6b1e1e16… · Worker ses_dbefa699…");
+assert.notEqual(displayName(titled), displayName(untitled));
+assert.deepEqual(applyProjectSearch([titled, untitled], "bot-worker 2"), [titled]);
+assert.deepEqual(applyProjectSearch([titled, untitled], "ses_f664"), [titled]);
+console.log("parallel pair names distinct and searchable");
+'''
+        self.assertIn("parallel pair names distinct", run_node(script))
+
+    def test_cards_and_tabs_use_display_name(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("name.textContent = displayName(project)", source)
+        self.assertIn("`${displayName(project)} · ${status}`", source)
