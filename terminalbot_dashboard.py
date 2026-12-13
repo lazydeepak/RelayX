@@ -1342,7 +1342,13 @@ class App:
             raise ValueError("Unknown project")
         with self.lock:
             if project_id in self._busy_projects:
-                raise ValueError("Another dashboard operation is already in progress on this project")
+                # Record the rejection for per-project attribution: a
+                # repeated click while an operation is in flight must be
+                # visible in status, not silently dropped (MP-02E.5).
+                message = "Another dashboard operation is already in progress on this project"
+                self._project_errors[project_id] = message
+                self.last_error = message
+                raise ValueError(message)
             self._busy_projects.add(project_id)
         self._project_errors.pop(project_id, None)
         try:

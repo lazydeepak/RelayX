@@ -340,10 +340,17 @@ class LiveAdapters:
             stdout = (result.stdout or "").strip()
             detail = stderr if stderr else stdout
             incident = self._classify_worker_failure(result)
-            # Save full output to a debug file for inspection.
+            # Save full output to a debug file for inspection. MP-02E/DIAG-01:
+            # concurrent projects share this path (last writer wins), so the
+            # file carries a session/timestamp header identifying its
+            # incident, and the raised error names its own session — error
+            # attribution never depends on the shared file's content.
             try:
                 debug_path = Path(tempfile.gettempdir()) / "terminalbot-opencode-debug.log"
-                debug_path.write_text(f"=== STDERR ===\n{result.stderr or ''}\n\n=== STDOUT ===\n{result.stdout or ''}\n", encoding="utf8")
+                debug_path.write_text(
+                    f"=== {time.strftime('%Y-%m-%dT%H:%M:%S%z')} session={session} exit={result.returncode} ===\n"
+                    f"=== STDERR ===\n{result.stderr or ''}\n\n=== STDOUT ===\n{result.stdout or ''}\n",
+                    encoding="utf8")
             except Exception:
                 pass
             # Truncate to last 800 chars to capture the actual error, not the
@@ -353,6 +360,7 @@ class LiveAdapters:
                 f"{incident['summary']} "
                 f"Incident: {incident['classification']}. "
                 f"Phase: worker delivery. "
+                f"Session: {session}. "
                 f"Exit code: {result.returncode}. "
                 f"Evidence: {debug_path if 'debug_path' in locals() else 'unavailable'}. "
                 f"Raw detail: {detail}"
