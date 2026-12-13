@@ -897,3 +897,7 @@ footer {
   .active-overview-list.mode-grid { grid-template-columns: minmax(0, 1fr); }
   .project-display-controls > * { flex: 1 1 auto; }
 }
+.active-subtabs { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.active-subtab-panel { display: grid; gap: 2px; border-top: var(--border-width) solid var(--hairline); padding-top: var(--space-2); }
+.config-mount { display: grid; gap: var(--space-2); }
+.mode-compact .active-subtab-panel { display: none; }

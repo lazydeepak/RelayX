@@ -82,13 +82,6 @@
   <div class="secondary-grid">
     <section class="panel activity-panel" aria-label="Dashboard sections">
       <div class="activity-tabs" role="tablist" aria-label="Dashboard sections">
-        <button id="recovery_tab" class="activity-tab" type="button" role="tab" aria-label="Needs attention" aria-describedby="recovery_count recovery_history_count" aria-controls="recovery_section" aria-selected="false" tabindex="-1">
-          <span class="panel-label">Recovery</span><span id="recovery_title">Needs attention</span>
-          <span class="chip" id="recovery_count">No open calls</span><span class="chip" id="recovery_history_count" hidden></span>
-        </button>
-        <button id="journal_tab" class="activity-tab" type="button" role="tab" aria-label="Recent activity" aria-controls="journal_section" aria-selected="true" tabindex="0">
-          <span class="panel-label">Journal</span><span id="timeline-title">Recent activity</span>
-        </button>
         <button id="projects_tab" class="activity-tab" type="button" role="tab" aria-label="Project list" aria-controls="projects_section" aria-selected="false" tabindex="-1">
           <span class="panel-label">Projects</span><span>Project list</span>
         </button>
@@ -99,18 +92,6 @@
           <span class="panel-label">Guide</span><span>How to use</span>
         </button>
       </div>
-      <section class="tab-panel needs" id="recovery_section" role="tabpanel" aria-labelledby="recovery_tab" hidden>
-        <div class="recovery-helper sub">Situations the engine escalated. The Recovery Agent and you receive the same call — you can act on it here, or mark it handled.</div>
-        <div class="recovery-list" id="recovery_list" role="log" aria-live="polite"><div class="sub">No recovery calls.</div></div>
-        <div class="planner-action-result" id="recovery_result" role="status" aria-live="polite"></div>
-      </section>
-      <section class="tab-panel timeline" id="journal_section" role="tabpanel" aria-labelledby="journal_tab">
-        <div class="sub journal-project" id="journal_project">Activity — selected project</div>
-        <div class="timeline-scroll" role="region" aria-label="Recent relay activity" tabindex="0">
-          <div class="timeline-head" aria-hidden="true"><span>Timestamp</span><span>Event</span><span>Direction</span><span>Duration</span><span class="timeline-outcome-head">Outcome</span></div>
-          <ol id="timeline"><li><span class="timestamp">—</span><b>Ready</b><span class="timeline-cell">Verify connections, then explicitly start automation.</span></li></ol>
-        </div>
-      </section>
       <section class="tab-panel configuration-panel" id="projects_section" role="tabpanel" aria-labelledby="projects_tab" hidden>
         <div class="tab-panel-heading"><span><span class="panel-label">Projects</span><br><span class="summary-title">Project list</span></span><span class="summary-state editable" id="projects_state">Editable while stopped</span></div>
         <div class="config-notice" id="projects_notice" role="status" aria-live="polite"><strong>Projects run independently.</strong> Selecting a card never interrupts another project; Start, Stop and Verify act on the project whose button you press.</div>
@@ -195,6 +176,10 @@ let transportAcceptedAtMs = 0;
 // Manual expand/collapse overrides for active-overview cards (UI-02A);
 // absent entries fall back to lifecycle-based defaults on every render.
 let cardExpandedPrefs = {};
+// Configuration funnel mount preservation across poll rebuilds (UI-03B).
+let configMountNode = null;
+let configMountedFor = null;
+let projectActivityCache = {};
 // UI-03 presentation preferences (localStorage only; never automation state).
 let navView = 'running';
 let displayMode = 'grid';
@@ -458,8 +443,8 @@ function updateText(id, value) {
   if (element && element.textContent !== value) element.textContent = value;
 }
 function selectActivityTab(tab, userSelected = false) {
-  const tabs = [['recovery', 'recovery_tab', 'recovery_section'], ['journal', 'journal_tab', 'journal_section'], ['projects', 'projects_tab', 'projects_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
-  const selected = tabs.some(([name]) => name === tab) ? tab : 'journal';
+  const tabs = [['projects', 'projects_tab', 'projects_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
+  const selected = tabs.some(([name]) => name === tab) ? tab : 'projects';
   for (const [name, tabId, panelId] of tabs) {
     const isSelected = name === selected;
     $(tabId).setAttribute('aria-selected', String(isSelected));
@@ -477,95 +462,6 @@ function storedActivityTab() {
     const value = window.localStorage.getItem(activityTabStorageKey);
     return ['recovery', 'journal', 'projects', 'configuration', 'help'].includes(value) ? value : null;
   } catch (error) { return null; }
-}
-
-function renderRecovery(data) {
-  const requests = data.recovery_requests || [];
-  const selectedName = ((previewProjects || []).find((p) => p.id === selectedProjectId) || {}).name || null;
-  const attributedOpen = [];
-  for (const proj of previewProjects || []) {
-    const eng = engineState[proj.id];
-    for (const req of ((eng && eng.recovery_requests) || [])) {
-      if (req.status === 'open') attributedOpen.push({ ...req, _projectId: proj.id, _projectName: proj.name || 'Unknown project' });
-    }
-  }
-  const open = attributedOpen.length ? attributedOpen
-    : requests.filter((request) => request.status === 'open')
-        .map((request) => ({ ...request, _projectId: selectedProjectId, _projectName: selectedName || 'Selected project' }));
-  const closed = requests.filter((request) => request.status !== 'open');
-  const unresolved = data.unresolved && typeof data.unresolved === 'object' ? data.unresolved : null;
-  const currentUnresolved = unresolved && data.status === 'running';
-  const historicalCount = closed.length + (unresolved ? 1 : 0);
-  if (!activityTabInitialized) {
-    selectActivityTab(storedActivityTab() || (open.length > 0 || !!currentUnresolved ? 'recovery' : 'journal'));
-    activityTabInitialized = true;
-  }
-  $('recovery_count').textContent = open.length ? `${open.length} action${open.length === 1 ? '' : 's'} required` : 'No action required';
-  $('recovery_count').className = `chip ${open.length ? 'warn' : 'ok'}`;
-  $('recovery_tab').className = `activity-tab ${open.length ? 'has-action' : ''}`;
-  $('recovery_history_count').hidden = !historicalCount;
-  $('recovery_history_count').textContent = historicalCount ? `${historicalCount} retained in audit` : '';
-  const makeItem = (request, historical = false, projectId = null, projectName = null) => {
-    const item = document.createElement('article');
-    item.className = 'recovery-item' + (historical || request.status !== 'open' ? ' closed' : '');
-    const head = document.createElement('div');
-    head.className = 'recovery-item-head';
-    const who = request.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged';
-    const ownerLabel = projectName || request._projectName || selectedName || 'Selected project';
-    head.textContent = `${ownerLabel} · ${historical ? 'Retained evidence' : request.status === 'open' ? 'Open' : 'Closed'} · ${who} · ${request.phase ? phaseLabel(request.phase) : 'Unknown phase'} · ${recoveryAge(Date.now() / 1000 - (request.time || 0))}`;
-    const issue = document.createElement('div');
-    issue.className = 'recovery-issue';
-    issue.textContent = request.issue || '';
-    const meta = document.createElement('div');
-    meta.className = 'sub';
-    const agent = request.recovery_agent
-      ? `Recovery Agent ${request.recovery_agent}`
-      : 'Recovery Agent not configured — handle manually';
-    const decision = request.decision ? ` · decision: ${request.decision}` : '';
-    const operation = request.operation_id ? ` · operation ${request.operation_id}` : '';
-    const note = request.note ? ` · ${request.note}` : '';
-    meta.textContent = `${agent} · agent status: ${request.agent_status || 'unknown'}${decision}${operation}${note}`;
-    item.append(head, issue, meta);
-    if (request.status === 'open' && !historical) {
-      const actions = document.createElement('div');
-      actions.className = 'form-actions';
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'btn small-btn recovery-handle-btn';
-      button.textContent = 'Mark handled';
-      const targetProjectId = projectId || request._projectId || selectedProjectId;
-      button.onclick = () => post('/api/recovery_dismiss', {id: request.id, project_id: targetProjectId}, 'recovery_result');
-      actions.append(button);
-      item.append(actions);
-    }
-    return item;
-  };
-  const heading = (text, className) => {
-    const element = document.createElement('h3');
-    element.className = `recovery-section-title ${className}`;
-    element.textContent = text;
-    return element;
-  };
-  const actionContent = open.length
-    ? [heading('Action required now', 'current'), ...open.map((request) => makeItem(request))]
-    : [heading('Action required now', 'current'), Object.assign(document.createElement('div'), {className:'sub recovery-empty', textContent:'No open recovery calls.'})];
-  const evidence = closed.map((request) => makeItem(request, true));
-  if (unresolved) {
-    evidence.unshift(makeItem({
-      status: 'closed',
-      assignee: 'operator',
-      phase: unresolved.phase || unresolved.stage || 'delivery',
-      time: unresolved.time || 0,
-      issue: `Unresolved delivery retained · ${unresolved.direction || 'direction unavailable'}`,
-      recovery_agent: null,
-      agent_status: 'not resent',
-      note: unresolved.reason || 'No unique destination receipt was confirmed.',
-    }, true, selectedProjectId, selectedName));
-  }
-  const evidenceContent = historicalCount
-    ? [heading('Historical evidence · audit', 'historical'), ...evidence]
-    : [heading('Historical evidence · audit', 'historical'), Object.assign(document.createElement('div'), {className:'sub recovery-empty', textContent:'No retained recovery evidence.'})];
-  $('recovery_list').replaceChildren(...actionContent, ...evidenceContent);
 }
 
 function render(data) {
@@ -636,7 +532,6 @@ function render(data) {
     row.append(heading, body);
     return row;
   }) : [Object.assign(document.createElement('div'), {className:'sub', textContent:'No Recovery Agent messages yet.'})]));
-  renderRecovery(data);
   // Historical unresolved evidence is an audit signal, not a configuration lock.
   // Only an actively running relay locks configuration controls.
   const locked = active;
@@ -662,32 +557,6 @@ function render(data) {
     ? '<strong>Configuration is locked while running.</strong> Stop or pause automation before changing connections, projects, or compliance settings.'
     : '<strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.';
   if ($('configuration_notice').innerHTML !== configurationNotice) $('configuration_notice').innerHTML = configurationNotice;
-  const timeline = $('timeline');
-  timeline.replaceChildren();
-  const rows = (data.timeline || []).map((item, index) => {
-    const text = `${item.kind || ''} ${item.message || ''}`;
-    const kindText = String(item.kind || '').toLowerCase();
-    const direction = /terminalbot.{0,12}planner/i.test(text) ? 'TerminalBot → Planner' : /planner.{0,12}worker/i.test(text) ? 'Planner → Worker' : /worker.{0,12}planner/i.test(text) ? 'Worker → Planner' : kindText === 'extract' && /planner.{0,24}assistant message/i.test(text) ? 'Planner → Worker' : kindText === 'extract' && /worker.{0,24}response/i.test(text) ? 'Worker → Planner' : kindText === 'error' && held ? directionLabel(held.direction) : '—';
-    const negative = /\b(unconfirmed|incomplete|not confirmed|not delivered|failed|error|unresolved)\b/i.test(text);
-    const confirmed = !negative && /\b(confirmed|receipt recorded|delivered successfully|completed successfully)\b/i.test(text);
-    const negatedFailure = /\b(no|not|without|never)\s+(?:(?:an?|the)\s+)?(?:error|failure|unresolved|failed)\b/i.test(text);
-    const unresolved = !negatedFailure && (/\b(unresolved|error|failed)\b/i.test(kindText) || /\b(unresolved|error|failed)\b/i.test(text));
-    const waiting = /\b(waiting|pending)\b/i.test(kindText + ' ' + text);
-    return {time:item.time || '', stamp:localTimestamp(item.time), event:`${item.kind || 'Event'} · ${item.message || ''}`,direction,duration:item.duration || '—',outcome:unresolved?'Unresolved':confirmed?'Confirmed':waiting?'Waiting':'Observed',kind:unresolved?'unresolved':confirmed?'confirmed':waiting?'waiting':'observed',source:0,index};
-  });
-  rows.sort((a,b) => (b.stamp ?? -Infinity) - (a.stamp ?? -Infinity) || a.index-b.index);
-  for (const item of rows) {
-    const row=document.createElement('li'); row.className=item.kind;
-    for (const [label,value,className] of [['Timestamp',item.time,'timestamp'],['Event',item.event,'event'],['Inferred direction',item.direction,'direction'],['Duration',item.duration,'duration'],['Outcome',item.outcome,'outcome']]) {
-      const cell=document.createElement(className==='event'?'b':'span'); cell.className=className; const caption=document.createElement('span'); caption.className='timeline-cell-label'; caption.textContent=`${label}: `; cell.append(caption,document.createTextNode(value||'—')); row.append(cell);
-    }
-    timeline.append(row);
-  }
-  if (!timeline.childElementCount) {
-    const row = document.createElement('li');
-    row.textContent = 'Ready — verify connections, then explicitly start automation.';
-    timeline.append(row);
-  }
 }
 
 function projectDetailText(detail) {
@@ -1057,7 +926,7 @@ function buildSessionList(project, isDraft, card) {
   refreshBtn.className = 'btn ghost small-btn';
   refreshBtn.textContent = sessionLoading[key] ? 'Loading…' : 'Refresh';
   refreshBtn.disabled = !!sessionLoading[key] || !previewSeeded || requestBusy;
-  refreshBtn.onclick = () => loadSessionsFor(project ? project.id : null, isDraft, true);
+  refreshBtn.onclick = async () => { await loadSessionsFor(project ? project.id : null, isDraft, true); if (!isDraft && project && configMountedFor === project.id) mountProjectConfig(project.id); };
   toolbar.append(refreshBtn);
   const allLabel = document.createElement('label');
   allLabel.className = 'project-check';
@@ -1065,7 +934,7 @@ function buildSessionList(project, isDraft, card) {
   allBox.type = 'checkbox';
   allBox.checked = !!sessionAllMode[key];
   allBox.setAttribute('aria-label', 'Show all sessions');
-  allBox.onchange = () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; loadSessionsFor(project ? project.id : null, isDraft, true); };
+  allBox.onchange = async () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; await loadSessionsFor(project ? project.id : null, isDraft, true); if (!isDraft && project && configMountedFor === project.id) mountProjectConfig(project.id); };
   allLabel.append(allBox, document.createTextNode(' All sessions'));
   toolbar.append(allLabel);
   wrap.append(toolbar);
@@ -1451,9 +1320,37 @@ async function connectionAction(action, id, label) {
     renderActiveOverview();
   }
 }
-function gotoProjectSection(id, tab) {
+function findByDataConfigMount(root, id) {
+  if (!root) return null;
+  if (typeof root.getAttribute === 'function' && root.getAttribute('data-config-mount') === id) return root;
+  if (root.attrs && root.attrs['data-config-mount'] === id) return root;
+  for (const child of root.children || []) {
+    const found = findByDataConfigMount(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+function mountProjectConfig(id) {
+  const proj = (previewProjects || []).find((entry) => entry.id === id);
+  if (!proj) return;
   selectProject(id);
-  selectActivityTab(tab, false);
+  const mount = findByDataConfigMount($('active_overview_list'), id);
+  if (!mount) return;
+  const funnel = buildFunnel(proj, false, mount);
+  mount.replaceChildren(funnel);
+  configMountedFor = id;
+  configMountNode = funnel;
+}
+async function loadProjectActivity(id) {
+  try {
+    const response = await fetch(`/api/projects/${encodeURIComponent(id)}/activity?limit=100`, { cache: 'no-store' });
+    const data = await response.json();
+    if (data && data.ok && Array.isArray(data.activity)
+        && (previewProjects || []).some((proj) => proj.id === id)) {
+      projectActivityCache[id] = data.activity;
+      renderActiveOverview();
+    }
+  } catch (e) { /* bounded recent preview remains visible */ }
 }
 function renderActiveOverview() {
   const counts = aggregateProjectCounts(engineState);
@@ -1463,11 +1360,9 @@ function renderActiveOverview() {
   if (summary) summary.textContent = `${counts.running} running · ${counts.paused} paused · ${counts.attention} attention-required`;
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
   const selName = sel ? (sel.name || '') : '';
-  const journal = $('journal_project');
-  if (journal) journal.textContent = selName ? `Activity — ${selName}` : 'Activity — selected project';
+  renderProjectNav();
   const list = $('active_overview_list');
   if (!list) return;
-  renderProjectNav();
   const visible = applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
   const rows = sortProjectsForDisplay(visible, engineState, sortMode, pinnedProjects);
   list.className = 'active-overview-list mode-' + displayMode;
@@ -1512,10 +1407,26 @@ function renderActiveOverview() {
       persistUi03('tb-ui03-expanded', cardExpandedPrefs);
       renderActiveOverview();
     };
+    const pinBtn = document.createElement('button');
+    pinBtn.type = 'button';
+    pinBtn.className = 'btn small-btn';
+    pinBtn.textContent = pinnedProjects[project.id] ? 'Unpin' : 'Pin';
+    pinBtn.title = `${pinnedProjects[project.id] ? 'Unpin' : 'Pin'} ${pname}`;
+    pinBtn.setAttribute('aria-pressed', String(!!pinnedProjects[project.id]));
+    pinBtn.onclick = (event) => {
+      event.stopPropagation();
+      if (pinnedProjects[project.id]) delete pinnedProjects[project.id];
+      else pinnedProjects[project.id] = true;
+      persistUi03('tb-ui03-pins', pinnedProjects);
+      renderActiveOverview();
+    };
+    const header = document.createElement('div');
+    header.className = 'active-row-header';
+    header.append(main, pinBtn, toggle);
     const body = document.createElement('div');
     body.className = 'active-row-body';
     body.style.display = expanded ? '' : 'none';
-    // --- flow track ---
+    // --- flow (always visible) ---
     const flow = document.createElement('div');
     flow.className = 'active-flow';
     flow.setAttribute('role', 'group');
@@ -1536,19 +1447,14 @@ function renderActiveOverview() {
       cell.append(nodeLabel, nodeState);
       flow.append(cell);
     });
-    // --- readout ---
+    // --- readout (always) ---
     const readout = document.createElement('div');
     readout.className = 'sub';
     const pendingStage = eng.pending_detail ? eng.pending_detail.stage : null;
     readout.textContent = `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Confidence: ${projectConfidence(eng)}${eng.planner_wait_seconds_remaining != null ? ` · Planner wait ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining` : ''}`;
-    // --- evidence ---
-    const evidence = document.createElement('div');
-    evidence.className = 'sub';
-    const lastReceipt = eng.last_confirmed_delivery;
-    evidence.textContent = `Extraction: ${eng.extraction || 'Idle'} · Delivery: ${eng.delivery || 'No pending delivery'} · Last Planner ID: ${eng.last_planner_id || 'none'} · Last Worker ID: ${eng.last_worker_id || 'none'} · Last receipt: ${lastReceipt ? `${lastReceipt.direction || 'delivery'} · ${lastReceipt.destination_message_id || 'recorded'}` : 'none'}`;
-    // --- relay health ---
+    // --- relay health summary (always) ---
     const health = document.createElement('div');
-    health.className = 'sub';
+    health.className = 'sub active-health';
     const healthState = eng.error ? 'Error' : projectAttention(eng) ? 'Attention required' : 'Healthy';
     const healthParts = [
       `Relay health: ${healthState}`,
@@ -1557,7 +1463,7 @@ function renderActiveOverview() {
       eng.recovery_open ? `Recovery: ${eng.recovery_open} action${eng.recovery_open === 1 ? '' : 's'}` : 'No recovery actions',
     ];
     health.textContent = healthParts.join(' · ');
-    // --- controls ---
+    // --- controls (always) ---
     const mk = (label, fn, disabled) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1580,32 +1486,177 @@ function renderActiveOverview() {
     connection.append(mk('Verify connection', () => connectionAction('verify', project.id, 'Verified'), busy));
     connection.append(mk('Open Planner', () => connectionAction('open_planner', project.id, 'Planner tab opened'), busy));
     connection.append(mk('Refresh Planner', () => connectionAction('refresh_planner', project.id, 'Planner tab refreshed'), busy));
-    const nav = document.createElement('div');
-    nav.className = 'active-row-actions';
-    nav.append(mk('Activity', () => gotoProjectSection(project.id, 'journal'), projectDraft || busy));
-    nav.append(mk(`Recovery (${eng.recovery_open || 0})`, () => gotoProjectSection(project.id, 'recovery'), projectDraft || busy));
-    nav.append(mk('Configuration', () => gotoProjectSection(project.id, 'projects'), projectDraft || busy));
-    body.append(flow, readout, evidence, health, lifecycle, connection, nav);
-    const header = document.createElement('div');
-    header.className = 'active-row-header';
-    const pinBtn = document.createElement('button');
-    pinBtn.type = 'button';
-    pinBtn.className = 'btn small-btn';
-    pinBtn.textContent = pinnedProjects[project.id] ? 'Unpin' : 'Pin';
-    pinBtn.title = `${pinnedProjects[project.id] ? 'Unpin' : 'Pin'} ${pname}`;
-    pinBtn.setAttribute('aria-pressed', String(!!pinnedProjects[project.id]));
-    pinBtn.onclick = (event) => {
-      event.stopPropagation();
-      if (pinnedProjects[project.id]) delete pinnedProjects[project.id];
-      else pinnedProjects[project.id] = true;
-      persistUi03('tb-ui03-pins', pinnedProjects);
-      renderActiveOverview();
-    };
-    header.append(main, pinBtn, toggle);
+    // --- detail subtabs ---
+    const subtab = cardSubtabPrefs[project.id] || 'overview';
+    const subtabBar = document.createElement('div');
+    subtabBar.className = 'active-subtabs';
+    subtabBar.setAttribute('role', 'tablist');
+    subtabBar.setAttribute('aria-label', `${pname} detail sections`);
+    for (const [key, label] of [['overview', 'Overview'], ['activity', 'Activity'], ['recovery', `Recovery (${eng.recovery_open || 0})`], ['configuration', 'Configuration']]) {
+      const tabBtn = document.createElement('button');
+      tabBtn.type = 'button';
+      tabBtn.className = 'project-tab' + (subtab === key ? ' active' : '');
+      tabBtn.textContent = label;
+      tabBtn.setAttribute('role', 'tab');
+      tabBtn.setAttribute('aria-selected', String(subtab === key));
+      tabBtn.onclick = (event) => {
+        event.stopPropagation();
+        cardSubtabPrefs[project.id] = key;
+        persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+        renderActiveOverview();
+      };
+      subtabBar.append(tabBtn);
+    }
+    const panel = document.createElement('div');
+    panel.className = 'active-subtab-panel';
+    if (subtab === 'overview') {
+      const lastReceipt = eng.last_confirmed_delivery;
+      const lines = [
+        `Extraction: ${eng.extraction || 'Idle'}`,
+        `Delivery: ${eng.delivery || 'No pending delivery'}`,
+        `Last Planner ID: ${eng.last_planner_id || 'none'}`,
+        `Last Worker ID: ${eng.last_worker_id || 'none'}`,
+        `Last receipt: ${lastReceipt ? `${lastReceipt.direction || 'delivery'} · ${lastReceipt.destination_message_id || 'recorded'}` : 'none'}`,
+      ];
+      if (eng.unresolved_detail) {
+        const und = eng.unresolved_detail;
+        lines.push(`Unresolved: ${und.direction || 'unknown'} · ${und.stage || 'stage unavailable'}${und.reason ? ` · ${und.reason}` : ''}${und.operation_id ? ` · operation ${und.operation_id}` : ''}`);
+      }
+      const obs = eng.worker_observation || {};
+      lines.push(`Worker observation: ${obs.state || 'unknown'}${obs.latest_completed_id ? ` · last completed ${obs.latest_completed_id}` : ''}`);
+      const t = transportSnapshot;
+      const participation = t && t.owner && t.owner.project_id === project.id
+        ? `Transport: owner · ${transportLabel(t.owner.operation, TRANSPORT_OP_LABELS)} · ${transportLabel(t.owner.stage, TRANSPORT_STAGE_LABELS)}`
+        : (t && Array.isArray(t.pending) && t.pending.some((entry) => entry.project_id === project.id)
+          ? 'Transport: waiting in queue'
+          : 'Transport: not participating');
+      lines.push(participation);
+      lines.push(`Master Worker interventions: ${((eng.master_issues || []).length)} recorded`);
+      for (const line of lines) {
+        const div = document.createElement('div');
+        div.className = 'sub';
+        div.textContent = line;
+        panel.append(div);
+      }
+    } else if (subtab === 'activity') {
+      const entries = projectActivityCache[project.id] || eng.recent_activity || [];
+      if (entries.length) {
+        for (const entry of entries) {
+          const div = document.createElement('div');
+          div.className = 'sub';
+          div.textContent = `${entry.time || ''} · ${entry.kind || 'Event'} · ${entry.message || ''}`;
+          panel.append(div);
+        }
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'sub';
+        empty.textContent = 'No recent activity recorded.';
+        panel.append(empty);
+      }
+      const loadBtn = mk('Load full history', () => loadProjectActivity(project.id), busy);
+      panel.append(loadBtn);
+    } else if (subtab === 'recovery') {
+      const requests = eng.recovery_history && eng.recovery_history.length ? eng.recovery_history : (eng.recovery_requests || []);
+      const openReqs = requests.filter((req) => req.status === 'open');
+      const closedReqs = requests.filter((req) => req.status !== 'open');
+      const addRequest = (req, openItem) => {
+        const div = document.createElement('div');
+        div.className = 'recovery-item' + (openItem ? '' : ' closed');
+        const head = document.createElement('div');
+        head.className = 'recovery-item-head';
+        head.textContent = `${pname} · ${openItem ? 'Open' : 'Closed'} · ${req.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged'} · ${req.phase ? phaseLabel(req.phase) : 'Unknown phase'}`;
+        const issue = document.createElement('div');
+        issue.className = 'recovery-issue';
+        issue.textContent = req.issue || '';
+        const meta = document.createElement('div');
+        meta.className = 'sub';
+        meta.textContent = `agent status: ${req.agent_status || 'unknown'}${req.decision ? ` · decision: ${req.decision}` : ''}${req.note ? ` · ${req.note}` : ''}`;
+        div.append(head, issue, meta);
+        if (openItem) {
+          const actions = document.createElement('div');
+          actions.className = 'form-actions';
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn small-btn recovery-handle-btn';
+          btn.textContent = 'Mark handled';
+          btn.onclick = async (event) => {
+            event.stopPropagation();
+            const slot = {};
+            const result = await post('/api/recovery_dismiss', { id: req.id, project_id: project.id }, null, true, slot);
+            projectNotes[project.id] = result ? 'Recovery request marked handled.' : `Recovery dismiss failed: ${slot.error || 'unknown error'}`;
+            renderActiveOverview();
+          };
+          actions.append(btn);
+          div.append(actions);
+        }
+        panel.append(div);
+      };
+      if (openReqs.length) openReqs.forEach((req) => addRequest(req, true));
+      else {
+        const empty = document.createElement('div');
+        empty.className = 'sub';
+        empty.textContent = 'No open recovery requests.';
+        panel.append(empty);
+      }
+      for (const req of closedReqs) addRequest(req, false);
+      const masterTitle = document.createElement('div');
+      masterTitle.className = 'sub';
+      masterTitle.textContent = 'Master Worker interventions:';
+      panel.append(masterTitle);
+      const masterIssues = eng.master_issues || [];
+      if (masterIssues.length) {
+        for (const issue of masterIssues) {
+          const div = document.createElement('div');
+          div.className = 'sub';
+          div.textContent = `${issue.time ? new Date(issue.time * 1000).toLocaleTimeString() : ''} · ${issue.issue || ''}${issue.resolution ? ` · ${issue.resolution}` : ''}`;
+          panel.append(div);
+        }
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'sub';
+        empty.textContent = 'No Master Worker interventions recorded.';
+        panel.append(empty);
+      }
+    } else if (subtab === 'configuration') {
+      const detail = project.detail || {};
+      const chatgpt = detail.chatgpt_project || {};
+      const workerDetail = detail.worker || {};
+      const bindingLines = [
+        `Planner: ${project.planner || 'Unknown'}`,
+        `Planner title: ${project.pairTitle || chatgpt.title || chatgpt.slug || 'Unknown'}`,
+        `Worker session: ${project.worker || 'Unknown'}`,
+        `Project directory: ${workerDetail.directory || 'Unknown'}${workerDetail.opencode_project_id ? ` · OpenCode project ${workerDetail.opencode_project_id}` : ''}`,
+        `Auto-resume after restart: ${project.auto_resume ? 'on' : 'off'}`,
+        `Binding: ${eng.binding_id || 'Unknown'} · Generation: ${eng.generation ?? 'Unknown'}`,
+      ];
+      for (const line of bindingLines) {
+        const div = document.createElement('div');
+        div.className = 'sub';
+        div.textContent = line;
+        panel.append(div);
+      }
+      const mount = document.createElement('div');
+      mount.className = 'config-mount';
+      mount.setAttribute('data-config-mount', project.id);
+      mount.append(mk('Open configuration editor', () => mountProjectConfig(project.id), busy));
+      panel.append(mount);
+    }
+    body.append(flow, readout, health, lifecycle, connection, subtabBar, panel);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
     return row;
   });
+  // Preserve a mounted configuration editor across poll rebuilds: detach
+  // the live funnel node, then re-home it into the fresh placeholder.
+  if (configMountNode && typeof configMountNode.remove === 'function') {
+    configMountNode.remove();
+  }
+  if (configMountNode && configMountedFor) {
+    for (const item of items) {
+      const mount = findByDataConfigMount(item, configMountedFor);
+      if (mount) { mount.append(configMountNode); break; }
+    }
+  }
   list.replaceChildren(...items);
 }
 function renderTransportPanel() {
@@ -1946,7 +1997,7 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
   finally { if (!quiet) requestBusy = false; await refresh(); }
 }
 
-const activityTabOrder = ['recovery', 'journal', 'projects', 'configuration', 'help'];
+const activityTabOrder = ['projects', 'configuration', 'help'];
 for (const [index, tabName] of activityTabOrder.entries()) {
   const tabId = `${tabName}_tab`;
   $(tabId).addEventListener('click', () => selectActivityTab(tabName, true));

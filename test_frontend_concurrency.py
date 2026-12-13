@@ -357,7 +357,8 @@ console.log("transport helpers verified against corpus");
             "projectConfidence", "cardDefaultExpanded", "currentActivityText",
             "visibleProjectsForNav", "projectLifecycleRank", "sortProjectsForDisplay",
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
-            "connectionAction", "gotoProjectSection", "renderActiveOverview",
+            "connectionAction", "findByDataConfigMount",
+            "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
         ])
         consts = "\n".join([
@@ -369,7 +370,8 @@ console.log("transport helpers verified against corpus");
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
     this.className = ""; this.disabled = false; this.title = ""; this.attrs = {}; this.onclick = null; this.style = {}; }
-  append(...kids) { this.children.push(...kids); }
+  append(...kids) { for (const k of kids) { if (k.parentEl) { const i = k.parentEl.children.indexOf(k); if (i >= 0) k.parentEl.children.splice(i, 1); } k.parentEl = this; this.children.push(k); } }
+  remove() { if (this.parentEl) { const i = this.parentEl.children.indexOf(this); if (i >= 0) this.parentEl.children.splice(i, 1); this.parentEl = null; } }
   replaceChildren(...kids) { this.children = kids; }
   setAttribute(k, v) { this.attrs[k] = v; }
   scrollIntoView() {}
@@ -395,6 +397,9 @@ let engineState = {
     worker_observation: { state: "idle", busy: false, latest_completed_id: "w-2" },
     expected_speaker: "planner", last_planner_id: "p-5", last_worker_id: "w-2",
     last_confirmed_delivery: null, extraction: "Worker report queued; Planner delivery was not attempted",
+    recent_activity: [{ time: "2026-12-13T09:00:00Z", kind: "extract", level: "info", message: "Worker response extracted" }],
+    recovery_history: [{ id: "req-od-1", status: "open", assignee: "operator", phase: "waiting_for_planner", time: 1797145700, issue: "OdareHub planner readiness timed out", agent_status: "called", recovery_agent: "ses_master" }],
+    master_issues: [{ time: 1797145650, issue: "OdareHub worker stall inspected", resolution: "resolved" }],
     delivery: "waiting_for_planner_ready",
     counters: { cycle_count: 8, total_cycle_count: 41, run_elapsed_seconds: 1938, turn_elapsed_seconds: null } },
   "proj-attn": { status: "stopped", phase: "stopped", error: "boom",
@@ -407,6 +412,9 @@ let transportSnapshot = null; let transportBootId = null;
 let transportSnapshotSeq = null; let transportAcceptedAtMs = 0;
 let cardExpandedPrefs = {};
 let navView = "all"; let displayMode = "grid"; let sortMode = "lifecycle";
+let cardSubtabPrefs = {}; let configMountNode = null; let configMountedFor = null;
+let projectActivityCache = {};
+function buildFunnel(project) { const el = new El("div"); el.textContent = "funnel:" + project.id; return el; }
 let searchText = ""; let pinnedProjects = {};
 function persistUi03() {}
 function selectActivityTab() {}
@@ -430,7 +438,6 @@ assert.match(texts.join(" "), /Cycle 12/);
 assert.match(texts.join(" "), /01:24:10/);
 assert.match(texts.join(" "), /Waiting for transport/);
 assert.match(texts.join(" "), /Recovery: 1/);
-assert.match($("journal_project").textContent, /Activity — OdareHub/);
 assert.match($("aggregate_status").textContent, /2 running/);
 assert.match($("aggregate_status").textContent, /2 attention-required/);
 // Start is disabled on the running Bot row; Pause enabled.
@@ -478,6 +485,25 @@ assert.match($("transport_outcome_line").textContent, /Cancelled/);
 transportAcceptedAtMs = 0;
 renderTransportPanel();
 assert.equal($("transport_owner_line").textContent, "Unknown");
+// Workspace subtabs: Activity shows recent events; Recovery attributes
+// the open request to OdareHub; Configuration mounts the shared funnel.
+const odRow = list.children[1];
+const findBtn2 = (root, label) => { let f = null; const walk = (el) => { if (f) return; if (el.tag === "button" && el.textContent === label) { f = el; return; } (el.children || []).forEach(walk); }; walk(root); return f; };
+findBtn2(odRow, "Activity").onclick({ stopPropagation() {} });
+assert.match(allText($("active_overview_list")), /Worker response extracted/);
+const odRow2 = $("active_overview_list").children[1];
+findBtn2(odRow2, "Recovery (1)").onclick({ stopPropagation() {} });
+assert.match(allText($("active_overview_list")), /OdareHub planner readiness timed out/);
+assert.match(allText($("active_overview_list")), /Master Worker interventions/);
+const odRow3 = $("active_overview_list").children[1];
+findBtn2(odRow3, "Configuration").onclick({ stopPropagation() {} });
+mountProjectConfig("proj-od");
+const mountEl = findByDataConfigMount($("active_overview_list"), "proj-od");
+assert.ok(mountEl && mountEl.children[0] && mountEl.children[0].textContent.startsWith("funnel:proj-od"));
+mountEl.children[0].marker = "keep-me";
+renderActiveOverview();
+const remounted = findByDataConfigMount($("active_overview_list"), "proj-od");
+assert.ok(remounted && remounted.children.some((child) => child.marker === "keep-me"));
 console.log("overview + transport render verified");
 '''
         self.assertIn("overview + transport render verified", run_node(script))
