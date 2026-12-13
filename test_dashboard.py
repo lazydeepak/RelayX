@@ -1072,21 +1072,14 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(target, ids, f"missing element id: {target}")
 
     def test_project_cards_hold_a_single_dependency_funnel(self):
-        # Ground-zero layout: one card per project with the funnel inside
-        # the selected card; no dropdown selector and no duplicate
-        # runtime-connection editor.
+        # UI-03B consolidation: exactly one funnel implementation exists,
+        # mounted inside project workspaces; the old global project list
+        # panel is gone.
         html = (ROOT / "index.html").read_text(encoding="utf8")
-        self.assertIn('id="project_list"', html)
-        self.assertIn('project-funnel', html)
-        self.assertIn('session-list', html)
-        self.assertIn('Show details', html)
-        self.assertIn('Hide details', html)
-        self.assertIn('Start · ', html)
-        for gone in ('id="project_select"', 'id="project_planner"', 'id="project_worker"',
-                     'id="project_name"', 'id="session_pick"', 'id="project_session_pick"',
-                     'id="planner_url"', 'id="worker_session"',
-                     'Current runtime connection'):
-            self.assertNotIn(gone, html, f"duplicate editor remnant: {gone}")
+        self.assertEqual(html.count("function buildFunnel"), 1)
+        self.assertIn("data-config-mount", html)
+        self.assertNotIn('id="project_list"', html)
+        self.assertNotIn('id="projects_section"', html)
 
     def test_dashboard_to_runner_integration_shows_real_fake_activity(self):
         app = self.app()

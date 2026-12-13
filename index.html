@@ -70,6 +70,8 @@
       <button class="btn small-btn" id="expand_all_projects" type="button">Expand all</button>
       <button class="btn small-btn" id="fold_all_projects" type="button">Fold all</button>
     </div>
+          <div class="project-actions" id="start_selected_bar"><button class="btn small-btn primary" id="start_selected" type="button">Start selected</button><button class="btn ghost small-btn" id="clear_selected" type="button">Clear</button><span class="project-note" id="start_selected_note">Tick projects to start them together.</span></div>
+          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
     <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
     <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
       <div class="transport-head"><span class="panel-label">Browser transport</span><strong id="transport_owner_line">Unknown</strong></div>
@@ -82,9 +84,6 @@
   <div class="secondary-grid">
     <section class="panel activity-panel" aria-label="Dashboard sections">
       <div class="activity-tabs" role="tablist" aria-label="Dashboard sections">
-        <button id="projects_tab" class="activity-tab" type="button" role="tab" aria-label="Project list" aria-controls="projects_section" aria-selected="false" tabindex="-1">
-          <span class="panel-label">Projects</span><span>Project list</span>
-        </button>
         <button id="configuration_tab" class="activity-tab" type="button" role="tab" aria-label="Configuration" aria-controls="configuration_section" aria-selected="false" tabindex="-1">
           <span class="panel-label">Control</span><span>Configuration</span>
         </button>
@@ -92,21 +91,6 @@
           <span class="panel-label">Guide</span><span>How to use</span>
         </button>
       </div>
-      <section class="tab-panel configuration-panel" id="projects_section" role="tabpanel" aria-labelledby="projects_tab" hidden>
-        <div class="tab-panel-heading"><span><span class="panel-label">Projects</span><br><span class="summary-title">Project list</span></span><span class="summary-state editable" id="projects_state">Editable while stopped</span></div>
-        <div class="config-notice" id="projects_notice" role="status" aria-live="polite"><strong>Projects run independently.</strong> Selecting a card never interrupts another project; Start, Stop and Verify act on the project whose button you press.</div>
-        <div class="config-grid">
-        <section class="subpanel span2" aria-labelledby="project-title">
-          <div class="subpanel-title" id="project-title">Projects · one connection per project</div>
-          <div class="sub">Select a card to expand its setup funnel below. Selecting performs no live lookup and never interrupts another project — Verify refreshes detail on demand. Tick checkboxes and use Start selected for batch starts. Saved locally; nothing leaves this machine.</div>
-          <div class="project-actions" id="start_selected_bar"><button class="btn small-btn primary" id="start_selected" type="button">Start selected</button><button class="btn ghost small-btn" id="clear_selected" type="button">Clear</button><span class="project-note" id="start_selected_note">Tick projects to start them together.</span></div>
-          <div class="project-list" id="project_list" role="list" aria-label="Saved projects"></div>
-          <div class="project-actions"><button class="btn ghost small-btn" id="add_project" type="button">New project</button><span class="project-note" id="project_note">Saved locally.</span></div>
-          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
-        </section>
-        </div>
-      </section>
-
       <section class="tab-panel configuration-panel" id="configuration_section" role="tabpanel" aria-labelledby="configuration_tab" hidden>
         <div class="tab-panel-heading"><span><span class="panel-label">Control</span><br><span class="summary-title">Configuration</span></span><span class="summary-state editable" id="configuration_state">Editable while stopped</span></div>
 
@@ -179,6 +163,7 @@ let cardExpandedPrefs = {};
 // Configuration funnel mount preservation across poll rebuilds (UI-03B).
 let configMountNode = null;
 let configMountedFor = null;
+let configMountStamp = '';
 let projectActivityCache = {};
 // UI-03 presentation preferences (localStorage only; never automation state).
 let navView = 'running';
@@ -443,8 +428,8 @@ function updateText(id, value) {
   if (element && element.textContent !== value) element.textContent = value;
 }
 function selectActivityTab(tab, userSelected = false) {
-  const tabs = [['projects', 'projects_tab', 'projects_section'], ['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
-  const selected = tabs.some(([name]) => name === tab) ? tab : 'projects';
+  const tabs = [['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
+  const selected = tabs.some(([name]) => name === tab) ? tab : 'configuration';
   for (const [name, tabId, panelId] of tabs) {
     const isSelected = name === selected;
     $(tabId).setAttribute('aria-selected', String(isSelected));
@@ -839,6 +824,10 @@ async function commitProject(projectId, isDraft) {
   const knownIds = new Set((previewProjects || []).map((proj) => proj.id));
   const result = await post('/api/projects/save', payload, null, true);
   if (!result) return;
+  if (isDraft && configMountedFor === '__draft__') {
+    configMountNode = null;
+    configMountedFor = null;
+  }
   delete draftEdits[key];
   delete projectNotes[key];
   projectDraft = false; projectEditing = false; dirty = false;
@@ -1333,13 +1322,17 @@ function findByDataConfigMount(root, id) {
 function mountProjectConfig(id) {
   const proj = (previewProjects || []).find((entry) => entry.id === id);
   if (!proj) return;
-  selectProject(id);
+  if (selectedProjectId !== id) selectProject(id);
   const mount = findByDataConfigMount($('active_overview_list'), id);
   if (!mount) return;
   const funnel = buildFunnel(proj, false, mount);
   mount.replaceChildren(funnel);
   configMountedFor = id;
   configMountNode = funnel;
+  configMountStamp = sessionStampFor(id);
+}
+function sessionStampFor(key) {
+  return ((sessionCache && sessionCache[key]) || []).map((row) => row.session_id || '').join(',');
 }
 async function loadProjectActivity(id) {
   try {
@@ -1378,6 +1371,15 @@ function renderActiveOverview() {
     row.className = 'active-row' + (project.id === selectedProjectId ? ' selected' : '');
     const main = document.createElement('div');
     main.className = 'active-row-main';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'project-check-box';
+    check.checked = selectedForStart.has(project.id);
+    check.setAttribute('aria-label', `Select ${project.name || 'project'} for batch start`);
+    check.title = 'Tick to include in Start selected';
+    check.disabled = projectDraft || requestBusy || multiStarting;
+    check.onclick = (e) => e.stopPropagation();
+    check.onchange = () => { if (check.checked) selectedForStart.add(project.id); else selectedForStart.delete(project.id); updateStartSelectedBar(); };
     const name = document.createElement('strong');
     name.textContent = project.name || '(unnamed project)';
     const chip = document.createElement('span');
@@ -1392,7 +1394,7 @@ function renderActiveOverview() {
     const activity = document.createElement('div');
     activity.className = 'sub';
     activity.textContent = currentActivityText(project, eng);
-    main.append(name, chip, selChip, meta, activity);
+    main.append(check, name, chip, selChip, meta, activity);
     const pname = project.name || 'project';
     const busy = !!cardBusy[project.id] || requestBusy;
     const toggle = document.createElement('button');
@@ -1503,6 +1505,7 @@ function renderActiveOverview() {
         event.stopPropagation();
         cardSubtabPrefs[project.id] = key;
         persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+        if (key === 'configuration') selectProject(project.id);
         renderActiveOverview();
       };
       subtabBar.append(tabBtn);
@@ -1638,7 +1641,6 @@ function renderActiveOverview() {
       const mount = document.createElement('div');
       mount.className = 'config-mount';
       mount.setAttribute('data-config-mount', project.id);
-      mount.append(mk('Open configuration editor', () => mountProjectConfig(project.id), busy));
       panel.append(mount);
     }
     body.append(flow, readout, health, lifecycle, connection, subtabBar, panel);
@@ -1646,6 +1648,34 @@ function renderActiveOverview() {
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
     return row;
   });
+  if (projectDraft) {
+    const draftRow = document.createElement('div');
+    draftRow.className = 'active-row selected';
+    if (draftRow.dataset) draftRow.dataset.projectId = '__draft__';
+    draftRow.setAttribute('data-project-id', '__draft__');
+    const draftHead = document.createElement('div');
+    draftHead.className = 'active-row-header';
+    const draftMain = document.createElement('div');
+    draftMain.className = 'active-row-main';
+    const draftName = document.createElement('strong');
+    draftName.textContent = 'New project draft';
+    const draftChip = document.createElement('span');
+    draftChip.className = 'chip live';
+    draftChip.textContent = 'Draft';
+    const draftMeta = document.createElement('div');
+    draftMeta.className = 'sub';
+    draftMeta.textContent = 'Pick a project folder, then fill the Planner URL and Worker session.';
+    draftMain.append(draftName, draftChip, draftMeta);
+    const draftBody = document.createElement('div');
+    draftBody.className = 'active-row-body';
+    const draftMount = document.createElement('div');
+    draftMount.className = 'config-mount';
+    draftMount.setAttribute('data-config-mount', '__draft__');
+    draftBody.append(draftMount);
+    draftRow.append(draftHead, draftBody);
+    draftHead.append(draftMain);
+    items.push(draftRow);
+  }
   // Preserve a mounted configuration editor across poll rebuilds: detach
   // the live funnel node, then re-home it into the fresh placeholder.
   if (configMountNode && typeof configMountNode.remove === 'function') {
@@ -1658,6 +1688,19 @@ function renderActiveOverview() {
     }
   }
   list.replaceChildren(...items);
+  if (projectDraft && configMountedFor !== '__draft__') {
+    const draftMount = findByDataConfigMount(list, '__draft__');
+    if (draftMount) {
+      const funnel = buildFunnel(null, true, draftMount);
+      draftMount.replaceChildren(funnel);
+      configMountNode = funnel;
+      configMountedFor = '__draft__';
+      configMountStamp = sessionStampFor('__draft__');
+    }
+  } else if (selectedProjectId && cardSubtabPrefs[selectedProjectId] === 'configuration'
+      && configMountedFor !== selectedProjectId) {
+    mountProjectConfig(selectedProjectId);
+  }
 }
 function renderTransportPanel() {
   const ownerLine = $('transport_owner_line');
@@ -1706,211 +1749,29 @@ function startAddProject() {
     return;
   }
   projectDraft = true; projectEditing = true; dirty = false;
+  navView = 'all';
+  persistUi03('tb-ui03-nav', navView);
   draftEdits['__draft__'] = { name: '', planner_url: '', worker_session: '', auto_resume: false };
   delete sessionCache['__draft__'];
   renderProjects();
-  if ($('project_note')) $('project_note').textContent = 'New project draft — pick the folder, planner, and worker, then Save Draft.';
 }
 function renderProjects() {
-  const list = $('project_list');
-  if (!list) return;
-  try {
-  if (!previewSeeded) {
-    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'Loading projects…' }));
-    return;
-  }
-  // Preserve in-progress typing across the 2s status poll: when the
-  // signature is unchanged and focus sits inside the list, skip rebuild.
-  const sig = projectsSignature();
-  const active = document.activeElement;
-  if (sig === lastProjectsSig && active && list.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) return;
-  lastProjectsSig = sig;
-  for (const p of previewProjects) syncEditFromProject(p);
-  const items = [];
-  for (const project of previewProjects) {
-    const selected = project.id === selectedProjectId && !projectDraft;
-    const card = document.createElement('div');
-    card.className = 'project-list-item' + (selected ? ' selected' : '');
-    card.setAttribute('role', 'listitem');
-    card.dataset.projectId = project.id;
-    const head = document.createElement('div');
-    head.className = 'project-list-head';
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.className = 'project-check-box';
-    check.checked = selectedForStart.has(project.id);
-    check.setAttribute('aria-label', `Select ${project.name || 'project'} for batch start`);
-    check.title = 'Tick to include in Start selected';
-    check.disabled = projectDraft || requestBusy || multiStarting;
-    check.onclick = (e) => e.stopPropagation();
-    check.onchange = () => { if (check.checked) selectedForStart.add(project.id); else selectedForStart.delete(project.id); updateStartSelectedBar(); };
-    head.append(check);
-    const name = document.createElement('div');
-    name.className = 'project-list-name';
-    name.textContent = project.name || '(unnamed project)';
-    const status = document.createElement('span');
-    const eng = engineState[project.id];
-    const engStatus = eng ? eng.status : 'stopped';
-    status.className = `chip ${selected ? 'live' : ''}${engStatus === 'running' ? ' live' : engStatus === 'paused' ? ' warn' : ''}${eng && eng.error ? ' bad' : ''}`;
-    status.textContent = selected ? 'Selected' : 'Not selected';
-    status.title = `Engine: ${engStatus}${eng && eng.busy ? ' · busy' : ''}${eng && eng.error ? ` · error: ${eng.error}` : ''}${eng && eng.pending ? ` · pending ${eng.pending}` : ''}`;
-    head.append(name, status);
-    if (eng && (engStatus === 'running' || engStatus === 'paused' || engStatus === 'starting')) {
-      const running = document.createElement('span');
-      running.className = `chip ${engStatus === 'running' ? 'live' : engStatus === 'paused' ? 'warn' : ''}`;
-      running.textContent = engStatus === 'running' ? (eng.busy ? 'Running · busy' : 'Running') : engStatus === 'paused' ? 'Paused' : 'Starting…';
-      running.title = status.title;
-      head.append(running);
-    }
-    if (eng && eng.error) {
-      const errChip = document.createElement('span');
-      errChip.className = 'chip bad';
-      errChip.textContent = 'Error';
-      errChip.title = eng.error;
-      head.append(errChip);
-    }
-    const spacer = document.createElement('span');
-    spacer.className = 'grow';
-    head.append(spacer);
-    if (selected) {
-      const detailsBtn = document.createElement('button');
-      detailsBtn.type = 'button';
-      detailsBtn.className = 'btn ghost small-btn';
-      const collapsed = !!funnelCollapsed[project.id];
-      detailsBtn.textContent = collapsed ? 'Show details' : 'Hide details';
-      detailsBtn.title = collapsed ? 'Expand this project’s setup funnel' : 'Fold this project’s setup funnel';
-      detailsBtn.disabled = requestBusy;
-      detailsBtn.onclick = (e) => { e.stopPropagation(); funnelCollapsed[project.id] = !funnelCollapsed[project.id]; renderProjects(); };
-      head.append(detailsBtn);
-      const start = document.createElement('button');
-      start.type = 'button';
-      start.className = 'btn small-btn primary project-list-start';
-      start.textContent = `Start · ${project.name || 'project'}`;
-      start.disabled = requestBusy || !!cardBusy[project.id] || projectRunning(project.id);
-      start.title = projectRunning(project.id) ? 'Already running' : 'Start this project without selecting it';
-      start.onclick = (e) => { e.stopPropagation(); startProject(project.id); };
-      head.append(start);
-      const stop = document.createElement('button');
-      stop.type = 'button';
-      stop.className = 'btn ghost small-btn';
-      stop.textContent = 'Stop';
-      stop.title = 'Stop this project only';
-      stop.disabled = requestBusy || !!cardBusy[project.id] || !(engStatus === 'running' || engStatus === 'paused' || engStatus === 'starting');
-      stop.onclick = (e) => { e.stopPropagation(); stopProject(project.id); };
-      head.append(stop);
-      // (selection chip already rendered in the card head; no duplicate)
-    } else {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn ghost small-btn project-list-select';
-      btn.textContent = 'Select';
-      btn.disabled = projectDraft || requestBusy || !!cardBusy[project.id];
-      btn.onclick = (e) => { e.stopPropagation(); selectProject(project.id); };
-      head.append(btn);
-      const start = document.createElement('button');
-      start.type = 'button';
-      start.className = 'btn ghost small-btn';
-      start.textContent = 'Start';
-      start.title = projectRunning(project.id) ? 'Already running' : 'Start this project without selecting it';
-      start.disabled = projectDraft || requestBusy || !!cardBusy[project.id] || projectRunning(project.id);
-      start.onclick = (e) => { e.stopPropagation(); startProject(project.id); };
-      head.append(start);
-      const stop = document.createElement('button');
-      stop.type = 'button';
-      stop.className = 'btn ghost small-btn';
-      stop.textContent = 'Stop';
-      stop.title = 'Stop this project only';
-      stop.disabled = projectDraft || requestBusy || !!cardBusy[project.id] || !(engStatus === 'running' || engStatus === 'paused' || engStatus === 'starting');
-      stop.onclick = (e) => { e.stopPropagation(); stopProject(project.id); };
-      head.append(stop);
-    }
-    card.append(head);
-    const meta = document.createElement('div');
-    meta.className = 'project-list-meta';
-    meta.textContent = cardMetaText(project);
-    card.append(meta);
-    if (selected && !funnelCollapsed[project.id]) {
-      try {
-        card.append(buildFunnel(project, false, card));
-      } catch (err) {
-        const boom = document.createElement('div');
-        boom.className = 'sub';
-        boom.textContent = `Could not render this project's setup: ${err && err.message ? err.message : err}. Your data is safe — tell me this exact text.`;
-        card.append(boom);
-      }
-    }
-    else card.addEventListener('click', () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); });
-    items.push(card);
-  }
-  if (projectDraft) {
-    const draft = document.createElement('div');
-    draft.className = 'project-list-item selected';
-    draft.setAttribute('role', 'listitem');
-    const head = document.createElement('div');
-    head.className = 'project-list-head';
-    head.append(Object.assign(document.createElement('div'), { className: 'project-list-name', textContent: 'New project draft' }));
-    const chip = document.createElement('span');
-    chip.className = 'chip live';
-    chip.textContent = 'Draft';
-    head.append(chip);
-    draft.append(head);
-    draft.append(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'Pick the /dev folder first — it scopes the Planner GPT and the Worker sessions below.' }));
-    try {
-      draft.append(buildFunnel(null, true, draft));
-    } catch (err) {
-      const boom = document.createElement('div');
-      boom.className = 'sub';
-      boom.textContent = `Could not render the new-project draft: ${err && err.message ? err.message : err}. Your data is safe — tell me this exact text.`;
-      draft.append(boom);
-    }
-    items.push(draft);
-  }
-  if (!items.length) {
-    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No projects saved yet.' }));
-  } else {
-    list.replaceChildren(...items);
-  }
-  // Changing the binding should be one glance: sessions fetch themselves
-  // the first time a card expands, so picking a worker is a single click.
-  // Silent the first time (Refresh stays as the retry); failures surface
-  // in the card note, never as a blank list.
-  try {
-    const expanded = projectDraft ? null : previewProjects.find((p) => p.id === selectedProjectId);
-    if (expanded && !funnelCollapsed[expanded.id]) {
-      const key = expanded.id;
-      if (!sessionCache[key] && !sessionLoading[key] && !sessionTried[key]) {
-        sessionTried[key] = true;
-        loadSessionsFor(expanded.id, false, false);
-      }
-    } else if (projectDraft) {
-      const draftDir = (draftEdits['__draft__'] || {}).name;
-      if (draftDir && !sessionCache['__draft__'] && !sessionLoading['__draft__'] && !sessionTried['__draft__']) {
-        sessionTried['__draft__'] = true;
-        loadSessionsFor(null, true, false);
-      }
-    }
-  } catch (e) {}
-  const addBtn = $('add_project');
-  if (addBtn) {
-    addBtn.textContent = projectDraft ? 'Save Draft' : 'New project';
-    addBtn.disabled = projectDraft || !previewSeeded || requestBusy;
-  }
+  // Post-action refresh entry point (UI-02B consolidation): the project
+  // workspaces own rendering now. Rebuild the funnel only when the session
+  // cache changed underneath it and the operator is not mid-edit.
   updateStartSelectedBar();
-  const anyRunning = previewProjects.some((p) => projectRunning(p.id));
-  const runningCount = previewProjects.filter((p) => projectRunning(p.id)).length;
-  if ($('projects_state')) {
-    updateText('projects_state', anyRunning ? `Running · ${runningCount}` : 'Idle');
-    $('projects_state').className = 'summary-state editable';
-  }
-  if ($('project_note')) $('project_note').textContent = anyRunning
-    ? 'Projects run independently — selecting a card never interrupts another. Per-card Start/Stop act on that project only.'
-    : (projectDraft ? 'New project draft — pick the folder, planner, and worker, then Save Draft.' : 'Projects are saved locally and used by automation.');
-  updateStartSelectedBar();
-  } catch (err) {
-    list.replaceChildren(Object.assign(document.createElement('div'), {
-      className: 'sub',
-      textContent: `Projects could not be displayed (${err && err.message ? err.message : err}). Your saved projects are untouched — tell me this exact text.`,
-    }));
+  renderActiveOverview();
+  if (configMountNode && configMountedFor && configMountedFor !== '__draft__') {
+    const mount = configMountNode;
+    const activeEl = document.activeElement;
+    const editingInside = !!(activeEl && typeof mount.contains === 'function'
+      && mount.contains(activeEl) && /^(INPUT|SELECT|TEXTAREA)$/.test(activeEl.tagName || ''));
+    if (!editingInside && sessionStampFor(configMountedFor) !== configMountStamp) {
+      const id = configMountedFor;
+      configMountNode = null;
+      configMountedFor = null;
+      mountProjectConfig(id);
+    }
   }
 }
 
@@ -1997,7 +1858,7 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
   finally { if (!quiet) requestBusy = false; await refresh(); }
 }
 
-const activityTabOrder = ['projects', 'configuration', 'help'];
+const activityTabOrder = ['configuration', 'help'];
 for (const [index, tabName] of activityTabOrder.entries()) {
   const tabId = `${tabName}_tab`;
   $(tabId).addEventListener('click', () => selectActivityTab(tabName, true));
@@ -2015,7 +1876,6 @@ $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $(
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('start_selected')) $('start_selected').onclick = () => startSelected();
 if ($('clear_selected')) $('clear_selected').onclick = () => { selectedForStart.clear(); updateStartSelectedBar(); renderProjects(); };
-if ($('add_project')) $('add_project').onclick = () => startAddProject();
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
 if ($('project_search')) $('project_search').addEventListener('input', (event) => { searchText = event.target.value; renderActiveOverview(); });
 if ($('project_sort')) $('project_sort').addEventListener('change', (event) => { sortMode = event.target.value; persistUi03('tb-ui03-sort', sortMode); renderActiveOverview(); });
@@ -2090,19 +1950,24 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     originalRender(data);
     // Drive the pill from server state, not rendered operator text, so a
     // mid-update render failure cannot leave pill and body disagreeing.
-    var serverStatus = data && data.status;
-    var serverPhase = data && data.phase;
-    var modeText = serverStatus === 'running' ? (serverPhase === 'paused' ? 'Paused' : 'Running')
-      : serverStatus === 'starting' ? 'Starting…'
+    var engineMap = (data && data.engines) || {};
+    var runningCount = 0, pausedCount = 0, attentionCount = 0;
+    Object.values(engineMap).forEach(function (eng) {
+      if (eng && eng.status === 'running') runningCount += 1;
+      else if (eng && eng.status === 'paused') pausedCount += 1;
+      if (eng && (eng.error || eng.unresolved || (eng.recovery_open || 0) > 0)) attentionCount += 1;
+    });
+    var modeText = attentionCount ? 'Attention required'
+      : runningCount ? 'Running'
+      : pausedCount ? 'Paused'
       : 'Stopped';
     pill.classList.toggle('running', modeText === 'Running');
     pill.classList.toggle('starting', modeText === 'Starting…');
     pill.classList.toggle('paused', modeText === 'Paused');
     pill.classList.toggle('idle', modeText === 'Stopped');
     pillText.textContent = modeText;
-    var displayPhase = (data && data.phase) || '';
-    pillPhase.textContent = `Phase: ${displayPhase && displayPhase !== modeText ? displayPhase : 'Idle'}`;
-    pillPhase.title = displayPhase && displayPhase !== modeText ? displayPhase : 'No active phase';
+    pillPhase.textContent = `${runningCount} running · ${pausedCount} paused`;
+    pillPhase.title = 'Aggregate across all projects';
     if (strip) strip.dataset.clear = (!data || !data.error || data.error === 'None reported') ? 'true' : 'false';
   };
 })();

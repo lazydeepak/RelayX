@@ -146,6 +146,21 @@ class IntegrationHttpTransportTests(unittest.TestCase):
             server.shutdown(); thread.join(); server.server_close()
             self.stop_all(app)
 
+    def test_project_activity_endpoint_bounded_and_attributed(self):
+        app, selected, _other = self.two_project_app()
+        server, thread, base = self.serve(app)
+        try:
+            from urllib.parse import quote
+            url = base + "/api/projects/" + quote(selected, safe="") + "/activity?limit=5"
+            body = json.loads(urlopen(url, timeout=30).read())
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
+            self.stop_all(app)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["project_id"], selected)
+        self.assertIsInstance(body["activity"], list)
+        self.assertLessEqual(len(body["activity"]), 5)
+
     def test_http_snapshot_sequence_advances_with_stable_boot(self):
         app, _selected, _other = self.two_project_app()
         server, thread, base = self.serve(app)

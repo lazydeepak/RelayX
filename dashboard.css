@@ -891,7 +891,7 @@ footer {
 .active-overview-list.mode-grid { grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr)); }
 .active-overview-list.mode-list { grid-template-columns: minmax(0, 1fr); }
 .active-overview-list.mode-compact { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
-.mode-compact .active-flow, .mode-compact .active-row-actions { display: none !important; }
+.mode-compact .active-flow { display: none !important; }
 .mode-compact .active-row { padding: var(--space-2) var(--space-3); }
 @media (max-width: 740px) {
   .active-overview-list.mode-grid { grid-template-columns: minmax(0, 1fr); }
@@ -900,4 +900,4 @@ footer {
 .active-subtabs { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .active-subtab-panel { display: grid; gap: 2px; border-top: var(--border-width) solid var(--hairline); padding-top: var(--space-2); }
 .config-mount { display: grid; gap: var(--space-2); }
-.mode-compact .active-subtab-panel { display: none; }
+

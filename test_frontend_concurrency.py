@@ -357,7 +357,7 @@ console.log("transport helpers verified against corpus");
             "projectConfidence", "cardDefaultExpanded", "currentActivityText",
             "visibleProjectsForNav", "projectLifecycleRank", "sortProjectsForDisplay",
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
-            "connectionAction", "findByDataConfigMount",
+            "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
         ])
@@ -412,7 +412,9 @@ let transportSnapshot = null; let transportBootId = null;
 let transportSnapshotSeq = null; let transportAcceptedAtMs = 0;
 let cardExpandedPrefs = {};
 let navView = "all"; let displayMode = "grid"; let sortMode = "lifecycle";
-let cardSubtabPrefs = {}; let configMountNode = null; let configMountedFor = null;
+let cardSubtabPrefs = {}; let configMountNode = null; let configMountedFor = null; let configMountStamp = ''; let sessionCache = {};
+let selectedForStart = new Set(); let multiStarting = false;
+function updateStartSelectedBar() {}
 let projectActivityCache = {};
 function buildFunnel(project) { const el = new El("div"); el.textContent = "funnel:" + project.id; return el; }
 let searchText = ""; let pinnedProjects = {};
@@ -497,6 +499,9 @@ assert.match(allText($("active_overview_list")), /OdareHub planner readiness tim
 assert.match(allText($("active_overview_list")), /Master Worker interventions/);
 const odRow3 = $("active_overview_list").children[1];
 findBtn2(odRow3, "Configuration").onclick({ stopPropagation() {} });
+// Selecting the Configuration subtab auto-mounts the funnel (no extra click).
+const autoMount = findByDataConfigMount($("active_overview_list"), "proj-od");
+assert.ok(autoMount && autoMount.children.some((c) => String(c.textContent || "").startsWith("funnel:proj-od")));
 mountProjectConfig("proj-od");
 const mountEl = findByDataConfigMount($("active_overview_list"), "proj-od");
 assert.ok(mountEl && mountEl.children[0] && mountEl.children[0].textContent.startsWith("funnel:proj-od"));
@@ -519,6 +524,8 @@ console.log("overview + transport render verified");
         self.assertNotIn("$('start').onclick", self.source)
         self.assertNotIn("event.key === 'p'", self.source)
         self.assertNotIn("event.key === 's'", self.source)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertNotIn(".mode-compact .active-subtab-panel", css)
 
     def test_connection_action_targets_captured_project_not_selection(self):
         funcs = extract_functions(self.source, ["connectionAction"])
