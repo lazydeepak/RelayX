@@ -548,6 +548,8 @@ class DashboardTests(unittest.TestCase):
             "selected_pair_id": "keep-b",
             "planner_url": "https://chatgpt.com/c/beta", "worker_session": "ses_beta"}))
         app = self.app()
+        for eng in list(app.engines.values()):
+            self.addCleanup(eng.stop)
         self.assertEqual(app.status()["selected_project_id"], "keep-b")
         projects = app.status()["projects"]
         self.assertEqual([p["id"] for p in projects], ["keep-a", "keep-b"])
@@ -560,7 +562,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(saved["schema"], 6)
         self.assertEqual(saved["selected_project_id"], "keep-b")
         self.assertEqual(saved["planner_url"], "https://chatgpt.com/c/beta")
-        self.assertEqual(App(self.tmp.name, adapters=self.adapters, dev_root=self.devroot).status()["selected_project_id"], "keep-b")
+        restarted = App(self.tmp.name, adapters=self.adapters, dev_root=self.devroot)
+        for eng in list(restarted.engines.values()):
+            self.addCleanup(eng.stop)
+        self.assertEqual(restarted.status()["selected_project_id"], "keep-b")
 
     def test_planner_project_identity_parses_gizmo_and_short_urls(self):
         from terminalbot_dashboard import _planner_project
@@ -1064,6 +1069,305 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(json.loads(urlopen(request).read())["ok"])
         finally:
             server.shutdown(); thread.join(); server.server_close()
+
+
+class _BlockingVerifyAdapters(FakeAdapters):
+    """First verify() blocks until released (slow-admission test)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.gate = threading.Event()
+        self.entered = threading.Event()
+        self.verify_calls = 0
+
+    def verify(self, url, session):
+        self.verify_calls += 1
+        if self.verify_calls == 1:
+            self.entered.set()
+            assert self.gate.wait(timeout=30), "verify gate timed out"
+        return super().verify(url, session)
+
+
+class MultiProjectHttpTests(unittest.TestCase):
+    """MP-02C: independent projects over real HTTP, plus UI wiring checks."""
+
+    PROJECT_DIRS = ("EngineA", "EngineB")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.adapters = FakeAdapters()
+        self.devroot = os.path.join(self.tmp.name, "dev")
+        for name in self.PROJECT_DIRS:
+            os.makedirs(os.path.join(self.devroot, name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def app(self, **kwargs):
+        kwargs.setdefault("adapters", self.adapters)
+        kwargs.setdefault("dev_root", self.devroot)
+        return App(self.tmp.name, **kwargs)
+
+    def two_project_app(self):
+        app = self.app()
+        app.save_project({"name": "EngineB",
+                          "planner_url": "https://chatgpt.com/c/engine-b",
+                          "worker_session": "ses_engine_b"})
+        selected = app.selected_project_id
+        other = next(p["id"] for p in app.projects if p["id"] != selected)
+        return app, selected, other
+
+    def serve(self, app):
+        server = make_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, thread
+
+    def api(self, base, csrf, path, payload):
+        request = Request(base + path, data=json.dumps(payload).encode(), method="POST", headers={
+            "Content-Type": "application/json", "Origin": base, "X-CSRF-Token": csrf})
+        try:
+            return json.loads(urlopen(request, timeout=30).read()), 200
+        except Exception as exc:  # noqa: BLE001 - HTTP error body carries the assertion
+            body = exc.read().decode("utf8") if hasattr(exc, "read") else "{}"
+            return json.loads(body or "{}"), getattr(exc, "code", 0)
+
+    # -- HTTP: independent execution -------------------------------------
+
+    def test_start_b_while_a_running_and_switch_back(self):
+        app, selected, other = self.two_project_app()
+        server, thread = self.serve(app)
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            posted, code = self.api(base, csrf, "/api/projects/select", {"id": selected})
+            self.assertTrue(posted.get("ok"), posted)
+            posted, code = self.api(base, csrf, "/api/start", {"project_id": selected})
+            self.assertTrue(posted.get("ok"), posted)
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["engines"][selected]["status"], "running")
+            # Selecting B while A runs neither stops A nor touches B.
+            posted, code = self.api(base, csrf, "/api/projects/select", {"id": other})
+            self.assertTrue(posted.get("ok"), posted)
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["selected_project_id"], other)
+            self.assertEqual(state["engines"][selected]["status"], "running")
+            # Start B independently; both run concurrently.
+            posted, code = self.api(base, csrf, "/api/start", {"project_id": other})
+            self.assertTrue(posted.get("ok"), posted)
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["engines"][selected]["status"], "running")
+            self.assertEqual(state["engines"][other]["status"], "running")
+            self.assertNotEqual(state["engines"][selected]["phase"], None)
+        finally:
+            for pid in (selected, other):
+                try:
+                    app.mutate("stop", {"project_id": pid})
+                except Exception:
+                    pass
+            server.shutdown(); thread.join(); server.server_close()
+
+    def test_batch_start_mixed_outcomes_without_rollback(self):
+        app, selected, other = self.two_project_app()
+        server, thread = self.serve(app)
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            ok_a, _ = self.api(base, csrf, "/api/start", {"project_id": selected})
+            self.assertTrue(ok_a.get("ok"), ok_a)
+            bad, bad_code = self.api(base, csrf, "/api/start", {"project_id": "missing"})
+            self.assertFalse(bad.get("ok"))
+            self.assertEqual(bad_code, 409)
+            again, again_code = self.api(base, csrf, "/api/start", {"project_id": selected})
+            self.assertFalse(again.get("ok"))
+            self.assertIn("already running", again.get("error", "").lower())
+            self.assertEqual(again_code, 409)
+            ok_b, _ = self.api(base, csrf, "/api/start", {"project_id": other})
+            self.assertTrue(ok_b.get("ok"), ok_b)
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["engines"][selected]["status"], "running")
+            self.assertEqual(state["engines"][other]["status"], "running")
+        finally:
+            for pid in (selected, other):
+                try:
+                    app.mutate("stop", {"project_id": pid})
+                except Exception:
+                    pass
+            server.shutdown(); thread.join(); server.server_close()
+
+    def test_slow_admission_does_not_block_independent_project(self):
+        app = App(self.tmp.name, adapters=_BlockingVerifyAdapters(), dev_root=self.devroot)
+        app.save_project({"name": "EngineB",
+                          "planner_url": "https://chatgpt.com/c/engine-b",
+                          "worker_session": "ses_engine_b"})
+        selected = app.selected_project_id
+        other = next(p["id"] for p in app.projects if p["id"] != selected)
+        server, thread = self.serve(app)
+        started = []
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+
+            def start_blocked():
+                try:
+                    started.append(self.api(base, csrf, "/api/start", {"project_id": selected}))
+                except Exception as exc:  # noqa: BLE001 - recorded for assertion
+                    started.append(exc)
+
+            waiter = threading.Thread(target=start_blocked)
+            waiter.start()
+            try:
+                deadline = time.time() + 30
+                while not app.adapters.entered.is_set() and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(app.adapters.entered.is_set(), "admission did not start")
+                # Independent project controls work while A is blocked.
+                posted, _ = self.api(base, csrf, "/api/projects/select", {"id": other})
+                self.assertTrue(posted.get("ok"), posted)
+                started_b, _ = self.api(base, csrf, "/api/start", {"project_id": other})
+                self.assertTrue(started_b.get("ok"), started_b)
+                state = json.loads(urlopen(base + "/api/status").read())
+                self.assertEqual(state["engines"][other]["status"], "running")
+                self.assertEqual(state["selected_project_id"], other)
+            finally:
+                app.adapters.gate.set()
+                waiter.join(timeout=60)
+                self.assertFalse(waiter.is_alive())
+            self.assertTrue(started and started[0][0].get("ok"), started)
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["engines"][selected]["status"], "running")
+            self.assertEqual(state["engines"][other]["status"], "running")
+        finally:
+            for pid in (selected, other):
+                try:
+                    app.mutate("stop", {"project_id": pid})
+                except Exception:
+                    pass
+            server.shutdown(); thread.join(); server.server_close()
+
+    def test_rapid_selection_keeps_last(self):
+        app, selected, other = self.two_project_app()
+        server, thread = self.serve(app)
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            last = selected
+            for i in range(10):
+                target = other if i % 2 else selected
+                posted, _ = self.api(base, csrf, "/api/projects/select", {"id": target})
+                self.assertTrue(posted.get("ok"), posted)
+                last = target
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["selected_project_id"], last)
+            self.assertEqual(len(state["engines"]), 2)
+            self.assertTrue(all(e["status"] == "stopped" for e in state["engines"].values()))
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
+
+    def test_no_duplicate_engines_on_repeated_start(self):
+        app, selected, other = self.two_project_app()
+        server, thread = self.serve(app)
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            before = {t.ident for t in threading.enumerate()
+                      if t.name == "terminalbot-relay" and t.is_alive()}
+            results = []
+            threads = [threading.Thread(
+                target=lambda: results.append(self.api(base, csrf, "/api/start", {"project_id": selected})))
+                for _ in range(5)]
+
+            def run_all():
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=60)
+                    self.assertFalse(t.is_alive())
+
+            run_all()
+            self.assertEqual(len(results), 5)
+            # Exactly one admission wins; the rest are refused as duplicates
+            # (busy) or no-ops (already running) — never a second engine.
+            self.assertEqual(sum(1 for r in results if r[0].get("ok")), 1, results)
+            for payload, _ in results:
+                if payload.get("ok"):
+                    continue
+                self.assertTrue("already running" in (payload.get("error") or "").lower()
+                                or "already in progress" in (payload.get("error") or "").lower(), payload)
+            running = [t for t in threading.enumerate()
+                       if t.name == "terminalbot-relay" and t.is_alive()
+                       and t.ident not in before]
+            self.assertEqual(len(running), 1)
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["engines"][selected]["status"], "running")
+        finally:
+            try:
+                app.mutate("stop", {"project_id": selected})
+            except Exception:
+                pass
+            server.shutdown(); thread.join(); server.server_close()
+
+    def test_status_attributes_each_engine(self):
+        app, selected, other = self.two_project_app()
+        server, thread = self.serve(app)
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            self.api(base, csrf, "/api/start", {"project_id": selected})
+            state = json.loads(urlopen(base + "/api/status").read())
+            engines = state["engines"]
+            self.assertEqual(set(engines), {selected, other})
+            self.assertEqual(engines[selected]["status"], "running")
+            self.assertEqual(engines[other]["status"], "stopped")
+            self.assertIn("phase", engines[selected])
+            self.assertIn("pending", engines[selected])
+            self.assertIn("recovery_open", engines[selected])
+            # Selected-project hero fields still follow the selection.
+            self.assertEqual(state["status"], "running")
+            self.assertEqual(state["selected_project_id"], selected)
+            self.api(base, csrf, "/api/projects/select", {"id": other})
+            state = json.loads(urlopen(base + "/api/status").read())
+            self.assertEqual(state["status"], "stopped")
+            self.assertEqual(state["engines"][selected]["status"], "running")
+        finally:
+            try:
+                app.mutate("stop", {"project_id": selected})
+            except Exception:
+                pass
+            server.shutdown(); thread.join(); server.server_close()
+
+    # -- UI wiring: static contract checks ---------------------------------
+
+    def test_ui_wiring_for_independent_controls(self):
+        html = (ROOT / "index.html").read_text(encoding="utf8")
+        # Batch-start surface exists and is separate from selection.
+        for present in ('id="start_selected"', 'id="clear_selected"', 'id="start_selected_note"',
+                        "className = 'project-check-box'", 'selectedForStart', 'cardBusy',
+                        'updateStartSelectedBar', 'startSelected', 'Promise.allSettled',
+                        'selectSeq', 'data-project-id'):
+            self.assertIn(present, html, f"missing UI wiring: {present}")
+        # Per-card controls are keyed by project, not by global selection.
+        for present in ('stopProject(project.id)', 'startProject(project.id)',
+                        'pauseProject(project.id)', 'resumeProject(project.id)',
+                        'data-error="', '[data-field='):
+            self.assertIn(present, html, f"missing per-card wiring: {present}")
+        # Every engine-mutating request carries an explicit project id;
+        # selection-bound requests carry the explicit selection or pair id.
+        for present in ('project_id: id', 'project_id: selectedProjectId',
+                        'payload.project_id = projectId', 'payload.project_id = selectedProjectId',
+                        "post('/api/projects/select', { id })", 'payload.id = projectId'):
+            self.assertIn(present, html, f"missing explicit-target wiring: {present}")
+        # Already-running maps to a no-op success instead of an error state.
+        self.assertIn('already running', html.lower())
+        # No global automation lock remains in the UI.
+        self.assertNotIn('currentLockReason', html)
+
+    def test_ui_backend_selection_guard_contract(self):
+        from terminalbot_dashboard import App as _App
+        import inspect
+        source = inspect.getsource(_App._save_project) + inspect.getsource(_App.select_project)
+        self.assertIn("Selection changed during save", source)
+        self.assertIn("_busy_projects", source)
 
 
 if __name__ == "__main__": unittest.main()

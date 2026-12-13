@@ -754,6 +754,8 @@ body.relay-starting .hero { animation: starting-border 1.2s ease-in-out infinite
 
 .project-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px var(--space-3); margin-top: 6px; }
 .project-actions { display: flex; gap: var(--space-2); align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.project-check-box { width: 17px; height: 17px; flex: none; accent-color: var(--accent); cursor: pointer; }
+#start_selected_bar { margin: 2px 0 4px; }
 .project-note { color: var(--muted); font-size: var(--text-sm); }
 .toggle-field { display: flex; flex-direction: column; justify-content: end; gap: 6px; }
 .toggle {

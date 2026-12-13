@@ -127,11 +127,12 @@
       </section>
       <section class="tab-panel configuration-panel" id="projects_section" role="tabpanel" aria-labelledby="projects_tab" hidden>
         <div class="tab-panel-heading"><span><span class="panel-label">Projects</span><br><span class="summary-title">Project list</span></span><span class="summary-state editable" id="projects_state">Editable while stopped</span></div>
-        <div class="config-notice" id="projects_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Projects are saved locally and used by automation.</div>
+        <div class="config-notice" id="projects_notice" role="status" aria-live="polite"><strong>Projects run independently.</strong> Selecting a card never interrupts another project; Start, Stop and Verify act on the project whose button you press.</div>
         <div class="config-grid">
         <section class="subpanel span2" aria-labelledby="project-title">
           <div class="subpanel-title" id="project-title">Projects · one connection per project</div>
-          <div class="sub">Select a card to expand its setup funnel below. Selecting performs no live lookup — Verify refreshes detail on demand. Start acts on the selected project. Saved locally; nothing leaves this machine.</div>
+          <div class="sub">Select a card to expand its setup funnel below. Selecting performs no live lookup and never interrupts another project — Verify refreshes detail on demand. Tick checkboxes and use Start selected for batch starts. Saved locally; nothing leaves this machine.</div>
+          <div class="project-actions" id="start_selected_bar"><button class="btn small-btn primary" id="start_selected" type="button">Start selected</button><button class="btn ghost small-btn" id="clear_selected" type="button">Clear</button><span class="project-note" id="start_selected_note">Tick projects to start them together.</span></div>
           <div class="project-list" id="project_list" role="list" aria-label="Saved projects"></div>
           <div class="project-actions"><button class="btn ghost small-btn" id="add_project" type="button">New project</button><span class="project-note" id="project_note">Saved locally.</span></div>
           <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
@@ -166,7 +167,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -185,11 +186,25 @@ let previewProjects = [];
 let selectedProjectId = null;
 let projectDraft = false;
 let previewSeeded = false;
-let currentLockReason = '';
 let requestBusy = false;
 let autoResumeBusy = false;
 let projectEditing = false;
 let focusAfterPost = null;
+let lastPostError = null;
+// Multi-project UI state. selectedForStart (checkboxes) is independent of
+// selectedProjectId (expanded card); cardBusy tracks in-flight per-project
+// requests so one card never blocks another; engineState mirrors the
+// backend engines map for per-card status.
+let selectedForStart = new Set();
+let cardBusy = {};
+let selectSeq = 0;
+let multiStarting = false;
+let engineState = {};
+function projectEngine(id) { return engineState[id] || null; }
+function projectRunning(id) { const s = engineState[id]; return !!s && s.status === 'running'; }
+function projectPaused(id) { const s = engineState[id]; return !!s && s.status === 'paused'; }
+function projectBusy(id) { const s = engineState[id]; return !!s && !!s.busy; }
+function projectError(id) { const s = engineState[id]; return (s && s.error) || null; }
 let activityTabInitialized = false;
 let activityTab = 'journal';
 const activityTabStorageKey = 'tb-activity-tab';
@@ -328,7 +343,7 @@ function renderRecovery(data) {
       button.type = 'button';
       button.className = 'btn small-btn recovery-handle-btn';
       button.textContent = 'Mark handled';
-      button.onclick = () => post('/api/recovery_dismiss', {id: request.id}, 'recovery_result');
+      button.onclick = () => post('/api/recovery_dismiss', {id: request.id, project_id: selectedProjectId}, 'recovery_result');
       actions.append(button);
       item.append(actions);
     }
@@ -369,7 +384,6 @@ function render(data) {
   document.body.classList.toggle('relay-starting', starting);
   const turn = data.turn || {};
   const pending = data.pending;
-  currentLockReason = active ? 'Stop automation before changing projects.' : '';
   if (data.settings) {
     // Each project holds exactly one pair for now; the list shows that connection.
     previewProjects = (data.projects || []).map((p) => ({id:p.id,name:p.name,
@@ -378,6 +392,11 @@ function render(data) {
       pairTitle:((p.pairs || [])[0] || {}).title || null, pairs_raw:(p.pairs || []),
       archived_pairs:Array.isArray(p.archived_pairs) ? p.archived_pairs : []}));
     selectedProjectId = data.selected_project_id || null;
+    engineState = data.engines || {};
+    // Drop batch selections for projects that no longer exist.
+    for (const id of [...selectedForStart]) {
+      if (!previewProjects.some((p) => p.id === id)) selectedForStart.delete(id);
+    }
     previewSeeded = true;
     renderProjects();
   }
@@ -589,10 +608,7 @@ function render(data) {
   $('operator_mode').closest('.operator-readout').className = `operator-readout ${operatorMode.toLowerCase()}${held ? ' has-unresolved' : ''}`;
   updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
   $('configuration_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
-  if ($('projects_state')) {
-    updateText('projects_state', active ? 'Locked while running' : 'Editable while stopped');
-    $('projects_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
-  }
+  // projects_state is owned by renderProjects (per-project status).
   const configurationNotice = active
     ? '<strong>Configuration is locked while running.</strong> Stop or pause automation before changing connections, projects, or compliance settings.'
     : '<strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.';
@@ -658,7 +674,11 @@ let lastEditedProjectId = null;
 let lastProjectsSig = '';
 function projectsSignature() {
   try {
-    return JSON.stringify([selectedProjectId, projectDraft, previewProjects.map((p) => [p.id, p.name, p.planner, p.worker, !!p.auto_resume, (p.detail && p.detail.verified_at) || 0, (p.archived_pairs || []).length, p.pairTitle || ''])]);
+    return JSON.stringify([selectedProjectId, projectDraft,
+      [...selectedForStart].sort(), Object.keys(cardBusy).sort(), multiStarting,
+      previewProjects.map((p) => [p.id, p.name, p.planner, p.worker, !!p.auto_resume, (p.detail && p.detail.verified_at) || 0, (p.archived_pairs || []).length, p.pairTitle || '']),
+      previewProjects.map((p) => { const s = engineState[p.id]; return s ? [s.status, !!s.busy, !!s.error, s.pending || null, s.phase || null, s.recovery_open || 0] : null; }),
+      Object.keys(projectNotes).sort().map((k) => [k, projectNotes[k]])]);
   } catch (e) { return String(Date.now()); }
 }
 function getEdit(project, isDraft) {
@@ -742,20 +762,126 @@ function setCardError(card, key, message) {
   if (input) { if (message) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
 }
 async function selectProject(id) {
-  if (projectDraft || currentLockReason || requestBusy) return;
+  if (projectDraft || requestBusy) return;
   if (projectEditing && dirty && !confirm('Switch projects and discard your unsaved edits?')) return;
+  const mine = ++selectSeq;
   const result = await post('/api/projects/select', { id });
-  if (result) { projectDraft = false; projectEditing = false; dirty = false; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
+  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
+}
+async function startOneProject(id) {
+  // One Start with the target captured up front. Already-running counts as
+  // done; anything else reports per-project without touching other cards.
+  if (!id || projectDraft) return { ok: false, error: 'No project' };
+  const eng = engineState[id];
+  if (eng && eng.status === 'running') { projectNotes[id] = 'Already running.'; return { ok: true, already: true }; }
+  if (cardBusy[id]) return { ok: false, error: 'Start already in progress' };
+  cardBusy[id] = true; renderProjects();
+  try {
+    const result = await post('/api/start', { project_id: id }, null, true);
+    if (result) { projectNotes[id] = 'Started.'; return { ok: true }; }
+    if (/already running/i.test(lastPostError || '')) { projectNotes[id] = 'Already running.'; return { ok: true, already: true }; }
+    const err = lastPostError || 'Start failed';
+    projectNotes[id] = `Start failed: ${err}`;
+    return { ok: false, error: err };
+  } finally { delete cardBusy[id]; }
 }
 async function startProject(id) {
-  if (requestBusy) return;
-  if (id !== selectedProjectId) {
-    const result = await post('/api/projects/select', { id });
-    if (!result) return;
-    selectedProjectId = id;
-    await refresh();
-  }
-  await post('/api/start');
+  if (!id || projectDraft || requestBusy) return;
+  const result = await startOneProject(id);
+  if (result && result.ok !== undefined) renderProjects();
+}
+async function controlProject(action, id, label) {
+  if (!id || projectDraft || requestBusy || cardBusy[id]) return null;
+  cardBusy[id] = true; renderProjects();
+  try {
+    const result = await post(`/api/${action}`, { project_id: id }, null, true);
+    projectNotes[id] = result ? `${label}.` : `${label} failed: ${lastPostError || 'unknown error'}`;
+    renderProjects();
+    return result;
+  } finally { delete cardBusy[id]; }
+}
+const stopProject = (id) => controlProject('stop', id, 'Stopped');
+const pauseProject = (id) => controlProject('pause', id, 'Paused');
+const resumeProject = (id) => controlProject('resume', id, 'Resumed');
+function updateStartSelectedBar() {
+  const btn = $('start_selected'), clear = $('clear_selected'), note = $('start_selected_note');
+  if (!btn) return;
+  const n = selectedForStart.size;
+  btn.textContent = n ? `Start selected (${n})` : 'Start selected';
+  btn.disabled = !n || multiStarting || projectDraft || requestBusy;
+  if (clear) clear.disabled = !n || multiStarting;
+  if (note && !multiStarting) note.textContent = n
+    ? `${n} project${n === 1 ? '' : 's'} ticked — Start Selected sends one Start per project (already-running counts as done).`
+    : 'Tick projects to start them together.';
+}
+async function startSelected() {
+  const ids = [...selectedForStart].filter((id) => previewProjects.some((p) => p.id === id));
+  selectedForStart = new Set(ids);
+  if (!ids.length || multiStarting || projectDraft) { updateStartSelectedBar(); return; }
+  multiStarting = true; updateStartSelectedBar(); renderProjects();
+  if ($('start_selected_note')) $('start_selected_note').textContent = `Starting ${ids.length} project${ids.length === 1 ? '' : 's'}…`;
+  const outcomes = await Promise.allSettled(ids.map((id) => startOneProject(id)));
+  multiStarting = false;
+  let ok = 0, already = 0;
+  const failed = [];
+  outcomes.forEach((r, i) => {
+    const id = ids[i];
+    const name = (previewProjects.find((p) => p.id === id) || {}).name || id.slice(0, 8);
+    if (r.status === 'fulfilled' && r.value && r.value.ok) { if (r.value.already) already++; else ok++; }
+    else {
+      const err = (r.status === 'fulfilled' ? (r.value && r.value.error) : String(r.reason)) || 'failed';
+      failed.push(`${name}: ${err}`);
+      projectNotes[id] = `Start selected failed: ${err}`;
+    }
+  });
+  const parts = [];
+  if (ok) parts.push(`started ${ok}`);
+  if (already) parts.push(`already running ${already}`);
+  if (failed.length) parts.push(`failed ${failed.length} (${failed.join('; ')})`);
+  const summary = parts.length ? `Start selected: ${parts.join(', ')}.` : 'Start selected: nothing started.';
+  showResult(summary, null, failed.length > 0);
+  if ($('start_selected_note')) $('start_selected_note').textContent = summary;
+  renderProjects();
+}
+function updateStartSelectedBar() {
+  const btn = $('start_selected'), clear = $('clear_selected'), note = $('start_selected_note');
+  if (!btn) return;
+  const n = selectedForStart.size;
+  btn.textContent = n ? `Start selected (${n})` : 'Start selected';
+  btn.disabled = !n || multiStarting || projectDraft || requestBusy;
+  if (clear) clear.disabled = !n || multiStarting;
+  if (note && !multiStarting) note.textContent = n
+    ? `${n} project${n === 1 ? '' : 's'} ticked — Start Selected sends one Start per project (already-running counts as done).`
+    : 'Tick projects to start them together.';
+}
+async function startSelected() {
+  const ids = [...selectedForStart].filter((id) => previewProjects.some((p) => p.id === id));
+  selectedForStart = new Set(ids);
+  if (!ids.length || multiStarting || projectDraft) { updateStartSelectedBar(); return; }
+  multiStarting = true; updateStartSelectedBar(); renderProjects();
+  if ($('start_selected_note')) $('start_selected_note').textContent = `Starting ${ids.length} project${ids.length === 1 ? '' : 's'}…`;
+  const outcomes = await Promise.allSettled(ids.map((id) => startOneProject(id)));
+  multiStarting = false;
+  let ok = 0, already = 0;
+  const failed = [];
+  outcomes.forEach((r, i) => {
+    const id = ids[i];
+    const name = (previewProjects.find((p) => p.id === id) || {}).name || id.slice(0, 8);
+    if (r.status === 'fulfilled' && r.value && r.value.ok) { if (r.value.already) already++; else ok++; }
+    else {
+      const err = (r.status === 'fulfilled' ? (r.value && r.value.error) : String(r.reason)) || 'failed';
+      failed.push(`${name}: ${err}`);
+      projectNotes[id] = `Start selected failed: ${err}`;
+    }
+  });
+  const parts = [];
+  if (ok) parts.push(`started ${ok}`);
+  if (already) parts.push(`already running ${already}`);
+  if (failed.length) parts.push(`failed ${failed.length} (${failed.join('; ')})`);
+  const summary = parts.length ? `Start selected: ${parts.join(', ')}.` : 'Start selected: nothing started.';
+  showResult(summary, null, failed.length > 0);
+  if ($('start_selected_note')) $('start_selected_note').textContent = summary;
+  renderProjects();
 }
 async function commitProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
@@ -769,7 +895,7 @@ async function commitProject(projectId, isDraft) {
   }
   const payload = { ...values };
   if (!isDraft) payload.id = projectId;
-  const result = await post('/api/projects/save', payload);
+  const result = await post('/api/projects/save', payload, null, true);
   if (!result) return;
   delete draftEdits[key];
   delete projectNotes[key];
@@ -779,7 +905,9 @@ async function commitProject(projectId, isDraft) {
 async function verifyProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
   const edit = draftEdits[key] || {};
-  const result = await post('/api/verify', { planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim() }, null);
+  const payload = { planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim() };
+  if (!isDraft) payload.project_id = projectId;
+  const result = await post('/api/verify', payload, null, true);
   projectNotes[key] = result ? 'Verified — detail refreshed.' : ($('message').textContent || 'Verification failed.');
   renderProjects();
 }
@@ -968,7 +1096,7 @@ function buildFunnel(project, isDraft, card) {
   const folderSelect = document.createElement('select');
   folderSelect.setAttribute('aria-label', 'Project folder');
   folderSelect.dataset.field = 'name';
-  folderSelect.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+  folderSelect.disabled = !previewSeeded || requestBusy;
   const empty = document.createElement('option');
   empty.value = '';
   empty.textContent = 'Pick a project folder…';
@@ -995,7 +1123,7 @@ function buildFunnel(project, isDraft, card) {
   autoBtn.className = 'toggle';
   autoBtn.setAttribute('role', 'switch');
   autoBtn.setAttribute('aria-checked', String(!!edit.auto_resume));
-  autoBtn.disabled = isDraft || !previewSeeded || !!currentLockReason || requestBusy;
+  autoBtn.disabled = isDraft || !previewSeeded || requestBusy;
   const knob = document.createElement('span');
   knob.className = 'toggle-knob';
   const state = document.createElement('span');
@@ -1093,13 +1221,14 @@ function buildFunnel(project, isDraft, card) {
   saveBtn.className = 'btn small-btn primary binding-save';
   const isDirty = !isDraft && projectEditing && lastEditedProjectId === project.id;
   saveBtn.textContent = isDraft ? 'Save Draft' : (isDirty ? 'Save changes' : 'Save project');
-  saveBtn.disabled = !previewSeeded || requestBusy || (isDraft && !!currentLockReason);
+  saveBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[isDraft ? '__draft__' : project.id];
   saveBtn.onclick = () => commitProject(project ? project.id : null, isDraft);
   const verifyBtn = document.createElement('button');
   verifyBtn.type = 'button';
   verifyBtn.className = 'btn ghost small-btn';
   verifyBtn.textContent = 'Verify connections';
-  verifyBtn.disabled = isDraft || !previewSeeded || !!currentLockReason || requestBusy;
+  verifyBtn.disabled = isDraft || !previewSeeded || requestBusy || !!cardBusy[project.id] || projectRunning(project.id);
+  verifyBtn.title = projectRunning(project.id) ? 'Stop this project before verifying' : 'Verify connections';
   verifyBtn.onclick = () => verifyProject(project.id, false);
   actions.append(saveBtn, verifyBtn);
   if (!isDraft) {
@@ -1107,9 +1236,26 @@ function buildFunnel(project, isDraft, card) {
     startBtn.type = 'button';
     startBtn.className = 'btn small-btn primary';
     startBtn.textContent = `Start · ${project.name || 'project'}`;
-    startBtn.disabled = !previewSeeded || !!currentLockReason || requestBusy;
+    startBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[project.id];
+    startBtn.title = projectRunning(project.id) ? 'Already running (Start is a no-op)' : `Start ${project.name || 'project'}`;
     startBtn.onclick = () => startProject(project.id);
     actions.append(startBtn);
+    const pauseBtn = document.createElement('button');
+    pauseBtn.type = 'button';
+    pauseBtn.className = 'btn ghost small-btn';
+    pauseBtn.textContent = 'Pause';
+    pauseBtn.title = `Pause ${project.name || 'project'} only`;
+    pauseBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[project.id];
+    pauseBtn.onclick = () => pauseProject(project.id);
+    actions.append(pauseBtn);
+    const resumeBtn = document.createElement('button');
+    resumeBtn.type = 'button';
+    resumeBtn.className = 'btn ghost small-btn';
+    resumeBtn.textContent = 'Resume';
+    resumeBtn.title = `Resume ${project.name || 'project'} only`;
+    resumeBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[project.id];
+    resumeBtn.onclick = () => resumeProject(project.id);
+    actions.append(resumeBtn);
   }
   if (isDraft) {
     const cancelBtn = document.createElement('button');
@@ -1186,13 +1332,40 @@ function renderProjects() {
     card.dataset.projectId = project.id;
     const head = document.createElement('div');
     head.className = 'project-list-head';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'project-check-box';
+    check.checked = selectedForStart.has(project.id);
+    check.setAttribute('aria-label', `Select ${project.name || 'project'} for batch start`);
+    check.title = 'Tick to include in Start selected';
+    check.disabled = projectDraft || requestBusy || multiStarting;
+    check.onclick = (e) => e.stopPropagation();
+    check.onchange = () => { if (check.checked) selectedForStart.add(project.id); else selectedForStart.delete(project.id); updateStartSelectedBar(); };
+    head.append(check);
     const name = document.createElement('div');
     name.className = 'project-list-name';
     name.textContent = project.name || '(unnamed project)';
     const status = document.createElement('span');
-    status.className = `chip ${selected ? 'live' : ''}`;
+    const eng = engineState[project.id];
+    const engStatus = eng ? eng.status : 'stopped';
+    status.className = `chip ${selected ? 'live' : ''}${engStatus === 'running' ? ' live' : engStatus === 'paused' ? ' warn' : ''}${eng && eng.error ? ' bad' : ''}`;
     status.textContent = selected ? 'Selected' : 'Inactive';
+    status.title = `Engine: ${engStatus}${eng && eng.busy ? ' · busy' : ''}${eng && eng.error ? ` · error: ${eng.error}` : ''}${eng && eng.pending ? ` · pending ${eng.pending}` : ''}`;
     head.append(name, status);
+    if (eng && (engStatus === 'running' || engStatus === 'paused' || engStatus === 'starting')) {
+      const running = document.createElement('span');
+      running.className = `chip ${engStatus === 'running' ? 'live' : engStatus === 'paused' ? 'warn' : ''}`;
+      running.textContent = engStatus === 'running' ? (eng.busy ? 'Running · busy' : 'Running') : engStatus === 'paused' ? 'Paused' : 'Starting…';
+      running.title = status.title;
+      head.append(running);
+    }
+    if (eng && eng.error) {
+      const errChip = document.createElement('span');
+      errChip.className = 'chip bad';
+      errChip.textContent = 'Error';
+      errChip.title = eng.error;
+      head.append(errChip);
+    }
     const spacer = document.createElement('span');
     spacer.className = 'grow';
     head.append(spacer);
@@ -1210,9 +1383,18 @@ function renderProjects() {
       start.type = 'button';
       start.className = 'btn small-btn primary project-list-start';
       start.textContent = `Start · ${project.name || 'project'}`;
-      start.disabled = !!currentLockReason || requestBusy;
+      start.disabled = requestBusy || !!cardBusy[project.id];
+      start.title = 'Start this project (no-op if already running)';
       start.onclick = (e) => { e.stopPropagation(); startProject(project.id); };
       head.append(start);
+      const stop = document.createElement('button');
+      stop.type = 'button';
+      stop.className = 'btn ghost small-btn';
+      stop.textContent = 'Stop';
+      stop.title = 'Stop this project only';
+      stop.disabled = requestBusy || !!cardBusy[project.id] || !(engStatus === 'running' || engStatus === 'paused' || engStatus === 'starting');
+      stop.onclick = (e) => { e.stopPropagation(); stopProject(project.id); };
+      head.append(stop);
       const sel = document.createElement('span');
       sel.className = 'chip live';
       sel.textContent = 'Selected';
@@ -1222,9 +1404,25 @@ function renderProjects() {
       btn.type = 'button';
       btn.className = 'btn ghost small-btn project-list-select';
       btn.textContent = 'Select';
-      btn.disabled = projectDraft || !!currentLockReason || requestBusy;
+      btn.disabled = projectDraft || requestBusy || !!cardBusy[project.id];
       btn.onclick = (e) => { e.stopPropagation(); selectProject(project.id); };
       head.append(btn);
+      const start = document.createElement('button');
+      start.type = 'button';
+      start.className = 'btn ghost small-btn';
+      start.textContent = 'Start';
+      start.title = projectRunning(project.id) ? 'Already running (Start is a no-op)' : 'Start this project without selecting it';
+      start.disabled = projectDraft || requestBusy || !!cardBusy[project.id];
+      start.onclick = (e) => { e.stopPropagation(); startProject(project.id); };
+      head.append(start);
+      const stop = document.createElement('button');
+      stop.type = 'button';
+      stop.className = 'btn ghost small-btn';
+      stop.textContent = 'Stop';
+      stop.title = 'Stop this project only';
+      stop.disabled = projectDraft || requestBusy || !!cardBusy[project.id] || !(engStatus === 'running' || engStatus === 'paused' || engStatus === 'starting');
+      stop.onclick = (e) => { e.stopPropagation(); stopProject(project.id); };
+      head.append(stop);
     }
     card.append(head);
     const meta = document.createElement('div');
@@ -1241,7 +1439,7 @@ function renderProjects() {
         card.append(boom);
       }
     }
-    else card.addEventListener('click', () => { if (!projectDraft && !currentLockReason && !requestBusy) selectProject(project.id); });
+    else card.addEventListener('click', () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); });
     items.push(card);
   }
   if (projectDraft) {
@@ -1295,15 +1493,23 @@ function renderProjects() {
   const addBtn = $('add_project');
   if (addBtn) {
     addBtn.textContent = projectDraft ? 'Save Draft' : 'New project';
-    addBtn.disabled = projectDraft || !previewSeeded || !!currentLockReason || requestBusy;
+    addBtn.disabled = projectDraft || !previewSeeded || requestBusy;
   }
-  if ($('project_note')) $('project_note').textContent = currentLockReason
-    ? 'Running — the selected project’s Planner URL and Worker session can still be replaced live (old binding archived, relay re-baselines without stopping).'
+  updateStartSelectedBar();
+  const anyRunning = previewProjects.some((p) => projectRunning(p.id));
+  const runningCount = previewProjects.filter((p) => projectRunning(p.id)).length;
+  if ($('projects_state')) {
+    updateText('projects_state', anyRunning ? `Running · ${runningCount}` : 'Idle');
+    $('projects_state').className = 'summary-state editable';
+  }
+  if ($('project_note')) $('project_note').textContent = anyRunning
+    ? 'Projects run independently — selecting a card never interrupts another. Per-card Start/Stop act on that project only.'
     : (projectDraft ? 'New project draft — pick the folder, planner, and worker, then Save Draft.' : 'Projects are saved locally and used by automation.');
   const sel = previewProjects.find((p) => p.id === selectedProjectId);
   const startBtn = $('start');
   if (startBtn && sel) startBtn.textContent = `Start · ${sel.name || 'project'}`;
   else if (startBtn) startBtn.textContent = 'Start';
+  updateStartSelectedBar();
   } catch (err) {
     list.replaceChildren(Object.assign(document.createElement('div'), {
       className: 'sub',
@@ -1340,11 +1546,12 @@ function showResult(text, resultTarget, isError) {
   el.classList.toggle('ok', !isError);
 }
 
-async function post(path, data = {}, resultTarget = null) {
+async function post(path, data = {}, resultTarget = null, quiet = false) {
   const buttons = [$('start'), $('stop'), $('resume'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')].filter(Boolean);
-  requestBusy = true; renderProjects();
+  if (!quiet) { requestBusy = true; renderProjects(); }
   buttons.forEach((button) => { button.disabled = true; });
-  if ($('message')) $('message').textContent = 'Working…';
+  if (!quiet && $('message')) $('message').textContent = 'Working…';
+  lastPostError = null;
   try {
     let response = await fetch(path, { method: 'POST', headers: {
       'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
@@ -1359,6 +1566,7 @@ async function post(path, data = {}, resultTarget = null) {
     if (!response.ok && !result.error) result.error = `Request ${path} failed with HTTP ${response.status}`;
     showResult(result.error || result.warning || result.message || (result.ok ? 'Completed.' : 'Request completed.'),
                resultTarget, !!result.error);
+    if (!result.ok) lastPostError = result.error || `Request failed (${response.status})`;
     if (result.field_errors) {
       const card = lastEditedProjectId
         ? document.querySelector(`[data-project-id="${lastEditedProjectId}"]`)
@@ -1373,12 +1581,13 @@ async function post(path, data = {}, resultTarget = null) {
     if (path === '/api/settings' && result.ok) dirty = false;
     return result.ok ? result : null;
   } catch (error) {
-    showResult(error instanceof TypeError
+    lastPostError = error instanceof TypeError
       ? `Request ${path} failed before an HTTP response (${location.origin}${path}). The server may be stopped or unreachable. Browser detail: ${error.message}`
-      : `Request ${path} failed: ${error.message || error}`, resultTarget, true);
+      : `Request ${path} failed: ${error.message || error}`;
+    showResult(lastPostError, resultTarget, true);
     return null;
   }
-  finally { requestBusy = false; await refresh(); }
+  finally { if (!quiet) requestBusy = false; await refresh(); }
 }
 
 const activityTabOrder = ['recovery', 'journal', 'projects', 'configuration', 'help'];
@@ -1396,19 +1605,22 @@ for (const [index, tabName] of activityTabOrder.entries()) {
 }
 $('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
-$('approve_stop').onclick = () => post('/api/approve_stop', {});
-$('refresh_planner_tab').onclick = () => post('/api/refresh_planner', {}, 'planner_action_result');
-$('open_planner_tab').onclick = () => post('/api/open_planner', {}, 'planner_action_result');
+$('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
+$('refresh_planner_tab').onclick = () => post('/api/refresh_planner', { project_id: selectedProjectId }, 'planner_action_result');
+$('open_planner_tab').onclick = () => post('/api/open_planner', { project_id: selectedProjectId }, 'planner_action_result');
 $('recovery_verify').onclick = () => {
   const sel = previewProjects.find((p) => p.id === selectedProjectId);
   const edit = sel ? (draftEdits[sel.id] || {}) : {};
   const payload = (sel && edit.planner_url) ? { planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim() } : {};
+  if (selectedProjectId) payload.project_id = selectedProjectId;
   return post('/api/verify', payload, 'planner_action_result');
 };
-$('start').onclick = () => post('/api/start');
-$('stop').onclick = () => post('/api/pause');
-$('emergency_stop').onclick = () => post('/api/stop');
-$('resume').onclick = () => post('/api/resume');
+$('start').onclick = () => startProject(selectedProjectId);
+$('stop').onclick = () => pauseProject(selectedProjectId);
+$('emergency_stop').onclick = () => stopProject(selectedProjectId);
+$('resume').onclick = () => resumeProject(selectedProjectId);
+if ($('start_selected')) $('start_selected').onclick = () => startSelected();
+if ($('clear_selected')) $('clear_selected').onclick = () => { selectedForStart.clear(); updateStartSelectedBar(); renderProjects(); };
 if ($('add_project')) $('add_project').onclick = () => {
   if (projectDraft) {
     commitProject(null, true);
