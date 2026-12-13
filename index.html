@@ -696,6 +696,19 @@ async function controlProject(action, id, label) {
 const stopProject = (id) => controlProject('stop', id, 'Stopped');
 const pauseProject = (id) => controlProject('pause', id, 'Paused');
 const resumeProject = (id) => controlProject('resume', id, 'Resumed');
+function funnelErrorElement(key) {
+  const root = key === '__draft__' ? $('add_project_mount')
+    : findByDataConfigMount($('active_overview_list'), key);
+  return root && root.querySelector ? root.querySelector('.funnel-error') : null;
+}
+function showFunnelError(key, message) {
+  const el = funnelErrorElement(key);
+  if (!el) return;
+  el.textContent = message || '';
+  if (message && typeof el.scrollIntoView === 'function') {
+    try { el.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+  }
+}
 async function commitProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
   const edit = draftEdits[key] || { name: '', planner_url: '', worker_session: '', auto_resume: false };
@@ -703,14 +716,20 @@ async function commitProject(projectId, isDraft) {
   const values = { name: (edit.name || '').trim(), planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim(), auto_resume: !!edit.auto_resume };
   if (!values.name || !values.planner_url || !values.worker_session) {
     projectNotes[key] = 'Pick a project folder, then fill the Planner URL and Worker session.';
+    showFunnelError(key, projectNotes[key]);
     renderProjects();
     return;
   }
   const payload = { ...values };
   if (!isDraft) payload.id = projectId;
   const knownIds = new Set((previewProjects || []).map((proj) => proj.id));
-  const result = await post('/api/projects/save', payload, null, true);
-  if (!result) return;
+  const slot = {};
+  const result = await post('/api/projects/save', payload, null, true, slot);
+  if (!result) {
+    showFunnelError(key, slot.error || lastPostError || 'Save failed — check the fields above.');
+    return;
+  }
+  showFunnelError(key, '');
   if (isDraft) {
     delete configMounts['__draft__'];
     delete configMountStamps['__draft__'];
@@ -1070,6 +1089,10 @@ function buildFunnel(project, isDraft, card) {
   t4.className = 'funnel-title';
   t4.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '4' }), document.createTextNode('Binding'));
   s4.append(t4);
+  const funnelError = document.createElement('div');
+  funnelError.className = 'sub funnel-error';
+  funnelError.setAttribute('role', 'alert');
+  s4.append(funnelError);
   const summary = document.createElement('div');
   summary.className = 'binding-summary';
   const wTitle = (sessionCache[key] || []).find((s) => s.session_id === edit.worker_session);

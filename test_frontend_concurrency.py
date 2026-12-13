@@ -605,3 +605,41 @@ console.log("modal close clears draft");
         self.assertIn('data-config-mount="__draft__"', source)
         self.assertNotIn("draftRow", source)
         self.assertIn("closeAddProjectModal", source)
+
+    def test_commit_project_surfaces_errors_visibly(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, [
+            "funnelErrorElement", "showFunnelError", "commitProject",
+        ])
+        script = r'''
+const errEl = { textContent: "", scrollIntoView() { this.scrolled = true; } };
+const mountEl = { querySelector: (sel) => sel === ".funnel-error" ? errEl : null };
+const els = { add_project_mount: mountEl, active_overview_list: { children: [] } };
+function $(id) { return els[id] || null; }
+function findByDataConfigMount(root, id) { return mountEl; }
+let draftEdits = { __draft__: { name: "Bot", planner_url: "", worker_session: "", auto_resume: false } };
+let projectNotes = {}, previewProjects = [], pinnedProjects = {};
+let configMounts = {}, configMountStamps = {};
+let lastEditedProjectId = null, projectEditing = false, dirty = false, projectDraft = true;
+let lastPostError = null;
+function renderProjects() {}
+async function refresh() {}
+function persistUi03() {}
+async function post(path, data, target, quiet, slot) {
+  if (slot) slot.error = "Pair validation failed (stub)";
+  return null;
+}
+''' + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+// Missing fields: visible funnel error, no silent return.
+await commitProject(null, true);
+assert.match(errEl.textContent, /Pick a project folder/);
+assert.equal(projectNotes["__draft__"], errEl.textContent);
+// Backend rejection: slot error surfaced in the funnel, not swallowed.
+draftEdits["__draft__"] = { name: "Bot", planner_url: "https://chatgpt.com/c/x", worker_session: "ses_x", auto_resume: false };
+errEl.textContent = "";
+await commitProject(null, true);
+assert.match(errEl.textContent, /Pair validation failed/);
+console.log("save errors surfaced visibly");
+'''
+        self.assertIn("save errors surfaced visibly", run_node(script))

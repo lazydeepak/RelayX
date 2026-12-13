@@ -955,3 +955,5 @@ main, .active-overview-list { min-width: 0; }
 .planner-url-row { display: flex; gap: var(--space-2); align-items: stretch; }
 .planner-url-row input { flex: 1 1 auto; min-width: 0; }
 .planner-url-row .btn { flex: 0 0 auto; }
+.funnel-error { color: var(--bad); font-weight: 700; }
+.funnel-error:empty { display: none; }
