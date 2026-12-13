@@ -123,6 +123,15 @@
 
   <span id="status" hidden></span><span id="health" hidden></span>
 </main>
+<div class="modal-overlay" id="add_project_modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add_project_title">
+    <div class="modal-head">
+      <h2 id="add_project_title">New project</h2>
+      <button class="btn small-btn" id="add_project_close" type="button" aria-label="Close new project dialog">×</button>
+    </div>
+    <div class="config-mount" id="add_project_mount" data-config-mount="__draft__"></div>
+  </div>
+</div>
 <footer><span>Private to its bind address · configuration is saved, session state is disposable</span><span>TerminalBot</span></footer>
 
 <script>
@@ -1234,6 +1243,14 @@ function renderActiveOverview() {
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
   const selName = sel ? (sel.name || '') : '';
   renderProjectNav();
+  const addModal = $('add_project_modal');
+  if (addModal) addModal.hidden = !projectDraft;
+  if (!projectDraft && configMounts['__draft__']) {
+    delete configMounts['__draft__'];
+    delete configMountStamps['__draft__'];
+    const draftMountEl = $('add_project_mount');
+    if (draftMountEl) draftMountEl.replaceChildren();
+  }
   const list = $('active_overview_list');
   if (!list) return;
   const visible = applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
@@ -1519,42 +1536,16 @@ function renderActiveOverview() {
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
     return row;
   });
-  if (projectDraft) {
-    const draftRow = document.createElement('div');
-    draftRow.className = 'active-row selected';
-    if (draftRow.dataset) draftRow.dataset.projectId = '__draft__';
-    draftRow.setAttribute('data-project-id', '__draft__');
-    const draftHead = document.createElement('div');
-    draftHead.className = 'active-row-header';
-    const draftMain = document.createElement('div');
-    draftMain.className = 'active-row-main';
-    const draftName = document.createElement('strong');
-    draftName.textContent = 'New project draft';
-    const draftChip = document.createElement('span');
-    draftChip.className = 'chip live';
-    draftChip.textContent = 'Draft';
-    const draftMeta = document.createElement('div');
-    draftMeta.className = 'sub';
-    draftMeta.textContent = 'Pick a project folder, then fill the Planner URL and Worker session.';
-    draftMain.append(draftName, draftChip, draftMeta);
-    const draftBody = document.createElement('div');
-    draftBody.className = 'active-row-body';
-    const draftMount = document.createElement('div');
-    draftMount.className = 'config-mount';
-    draftMount.setAttribute('data-config-mount', '__draft__');
-    draftBody.append(draftMount);
-    draftRow.append(draftHead, draftBody);
-    draftHead.append(draftMain);
-    items.push(draftRow);
-  }
   // Preserve every mounted configuration editor across poll rebuilds:
   // detach each live funnel node, then re-home it into its project's
   // fresh placeholder. Mounts are tracked per project (D1), so opening
   // one project's editor can never evict another's.
-  for (const node of Object.values(configMounts)) {
+  for (const [key, node] of Object.entries(configMounts)) {
+    if (key === '__draft__') continue;
     if (node && typeof node.remove === 'function') node.remove();
   }
   for (const [key, node] of Object.entries(configMounts)) {
+    if (key === '__draft__') continue;
     for (const item of items) {
       const mount = findByDataConfigMount(item, key);
       if (mount) { mount.append(node); break; }
@@ -1562,7 +1553,7 @@ function renderActiveOverview() {
   }
   list.replaceChildren(...items);
   if (projectDraft && !configMounts['__draft__']) {
-    const draftMount = findByDataConfigMount(list, '__draft__');
+    const draftMount = $('add_project_mount');
     if (draftMount) {
       const funnel = buildFunnel(null, true, draftMount);
       draftMount.replaceChildren(funnel);
@@ -1620,6 +1611,17 @@ function renderTransportPanel() {
     }
   }
 }
+function closeAddProjectModal() {
+  projectDraft = false; projectEditing = false; dirty = false;
+  delete draftEdits['__draft__'];
+  delete configMounts['__draft__'];
+  delete configMountStamps['__draft__'];
+  const modal = $('add_project_modal');
+  if (modal) modal.hidden = true;
+  const mount = $('add_project_mount');
+  if (mount) mount.replaceChildren();
+  renderActiveOverview();
+}
 function startAddProject() {
   if (projectDraft) {
     commitProject(null, true);
@@ -1631,6 +1633,8 @@ function startAddProject() {
   draftEdits['__draft__'] = { name: '', planner_url: '', worker_session: '', auto_resume: false };
   delete sessionCache['__draft__'];
   renderProjects();
+  const firstField = document.querySelector('#add_project_mount select, #add_project_mount input');
+  if (firstField && typeof firstField.focus === 'function') firstField.focus();
 }
 function renderProjects() {
   // Post-action refresh entry point (UI-02B consolidation): the project
@@ -1752,6 +1756,13 @@ $('save_master').onclick = () => post('/api/settings', { master_worker_session: 
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
+if ($('add_project_close')) $('add_project_close').onclick = () => closeAddProjectModal();
+if ($('add_project_modal')) $('add_project_modal').addEventListener('click', (event) => {
+  if (event.target && event.target.id === 'add_project_modal') closeAddProjectModal();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && projectDraft) closeAddProjectModal();
+});
 if ($('project_search')) $('project_search').addEventListener('input', (event) => { searchText = event.target.value; renderActiveOverview(); });
 if ($('project_sort')) $('project_sort').addEventListener('change', (event) => { sortMode = event.target.value; persistUi03('tb-ui03-sort', sortMode); renderActiveOverview(); });
 document.querySelectorAll('[data-display-mode]').forEach((btn) => {

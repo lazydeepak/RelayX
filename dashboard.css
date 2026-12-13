@@ -946,3 +946,9 @@ main, .active-overview-list { min-width: 0; }
   .project-nav-tabs { flex-basis: 100%; order: 2; }
   #nav_add_project { order: 1; margin-left: auto; }
 }
+/* Add-project modal (UI-03 follow-up: popup, not page bottom) */
+.modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: flex-start; justify-content: center; z-index: 1000; padding: 24px; overflow-y: auto; }
+.modal-overlay[hidden] { display: none !important; }
+.modal-card { width: min(640px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; background: var(--panel-solid); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md); padding: var(--space-4); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.modal-head h2 { margin: 0; font-size: var(--text-lg); }

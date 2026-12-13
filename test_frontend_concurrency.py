@@ -559,3 +559,41 @@ assert.equal(real.className, "project-funnel");
 console.log("draft funnel builds without throwing");
 '''
         self.assertIn("draft funnel builds", run_node(script))
+
+
+class AddProjectModalTests(unittest.TestCase):
+    def test_close_modal_clears_draft_state(self):
+        funcs = extract_functions(HTML.read_text(encoding="utf8"), ["closeAddProjectModal"])
+        script = r'''
+const els = {
+  add_project_modal: { hidden: false, replaceChildren() {} },
+  add_project_mount: { children: [{}], replaceChildren() { this.children = []; } },
+};
+function $(id) { return els[id] || null; }
+let projectDraft = true, projectEditing = true, dirty = true;
+let draftEdits = { __draft__: { name: "X" } };
+let configMounts = { __draft__: { tag: "funnel" } };
+let configMountStamps = { __draft__: "s" };
+let rendered = 0;
+function renderActiveOverview() { rendered++; }
+''' + "\n" + funcs["closeAddProjectModal"] + r'''
+import assert from "node:assert/strict";
+closeAddProjectModal();
+assert.equal(projectDraft, false);
+assert.equal(projectEditing, false);
+assert.equal(els.add_project_modal.hidden, true);
+assert.deepEqual(els.add_project_mount.children, []);
+assert.equal(draftEdits.__draft__, undefined);
+assert.equal(configMounts.__draft__, undefined);
+assert.equal(rendered, 1);
+console.log("modal close clears draft");
+'''
+        self.assertIn("modal close clears draft", run_node(script))
+
+    def test_modal_markup_present_and_list_draft_removed(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn('id="add_project_modal"', source)
+        self.assertIn('id="add_project_mount"', source)
+        self.assertIn('data-config-mount="__draft__"', source)
+        self.assertNotIn("draftRow", source)
+        self.assertIn("closeAddProjectModal", source)
