@@ -272,3 +272,177 @@ assert.equal(rendered.length, 1);
 console.log("refresh serialized");
 '''
         self.assertIn("refresh serialized", run_node(script))
+
+
+class FrontendOverviewTests(unittest.TestCase):
+    """TB-MP-UI-01: shipped overview/transport helpers against the t2b corpus."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = HTML.read_text(encoding="utf8")
+
+    def test_transport_helpers_against_corpus(self):
+        funcs = extract_functions(self.source, [
+            "formatDurationHMS", "projectAttention", "aggregateProjectCounts",
+            "activeOverviewProjects", "transportLabel", "acceptTransportSnapshot",
+            "transportIsStale", "isHistoricalOutcome", "transportQueueRows",
+        ])
+        consts = "\n".join([
+            extract_const(self.source, "TRANSPORT_OP_LABELS"),
+            extract_const(self.source, "TRANSPORT_STAGE_LABELS"),
+            extract_const(self.source, "TRANSPORT_OUTCOME_LABELS"),
+        ])
+        script = consts + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const doc = JSON.parse(fs.readFileSync("./transport_fixtures_rev_t2b.json", "utf8"));
+const F = Object.fromEntries(doc.fixtures.map((f) => [f.id, f]));
+assert.equal(formatDurationHMS(5050), "01:24:10");
+assert.equal(formatDurationHMS(null), "Unknown");
+assert.equal(formatDurationHMS(-1), "Unknown");
+const counts = aggregateProjectCounts({
+  a: { status: "running" }, b: { status: "paused" },
+  c: { status: "stopped", error: "x" }, d: { status: "stopped" },
+});
+assert.deepEqual(counts, { running: 1, paused: 1, stopped: 2, attention: 1, total: 4 });
+const overview = activeOverviewProjects(
+  [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }],
+  { a: { status: "running" }, b: { status: "paused" },
+    c: { status: "stopped", recovery_open: 2 }, d: { status: "stopped" } });
+assert.deepEqual(overview.map((p) => p.id), ["a", "b", "c"]);
+// F15: late seq rejected, next accepted.
+let prev = { boot_id: F.F15.accepted.transport.boot_id, seq: 45, acceptedAtMs: 1000 };
+assert.equal(acceptTransportSnapshot(prev, F.F15.late_rejected.transport, 2000).accepted, false);
+const next = acceptTransportSnapshot(prev, { ...F.F15.accepted.transport, snapshot_seq: 46 }, 2000);
+assert.equal(next.accepted, true);
+assert.equal(next.prev.seq, 46);
+// F19: retired boot replaced by a new baseline.
+const rebase = acceptTransportSnapshot(prev, F.F19.accepted.transport, 3000);
+assert.equal(rebase.accepted, true);
+assert.equal(rebase.prev.boot_id, F.F19.accepted.transport.boot_id);
+// Staleness by client receipt time.
+assert.equal(transportIsStale({ acceptedAtMs: 1000 }, 5000), false);
+assert.equal(transportIsStale({ acceptedAtMs: 1000 }, 7000), true);
+assert.equal(transportIsStale({ acceptedAtMs: 0 }, 1000), true);
+// F13 historical (gen 2 vs live gen 3), F17 current.
+assert.equal(isHistoricalOutcome(F.F13.status.transport.last_outcome,
+  F.F13.status.engines["proj-od"]), true);
+assert.equal(isHistoricalOutcome(F.F17.status.transport.last_outcome,
+  F.F17.status.engines["proj-bot"]), false);
+// Queue rows from the corpus.
+const byId = { "proj-bot": { name: "Bot" }, "proj-od": { name: "OdareHub" } };
+const rows = transportQueueRows(F.F03.status.transport, byId);
+assert.equal(rows.owner.name, "Bot");
+assert.equal(rows.owner.operationLabel, "Submit");
+assert.equal(rows.owner.stageLabel, "Verifying receipt");
+assert.ok(Math.abs(rows.owner.elapsedSeconds - 9.6) < 1e-6);
+assert.deepEqual(rows.pending.map((p) => [p.position, p.name]),
+                 [[1, "OdareHub"], [2, "OdareHub"]]);
+assert.ok(rows.pending[0].waitSeconds >= 5);
+// F16 unknown enums degrade without losing identity.
+const unknown = transportQueueRows(F.F16.status.transport, byId);
+assert.equal(unknown.owner.operationLabel, "Unknown");
+assert.equal(unknown.owner.stageLabel, "Unknown");
+assert.equal(unknown.owner.project_id, "proj-bot");
+console.log("transport helpers verified against corpus");
+'''
+        self.assertIn("transport helpers verified", run_node(script))
+
+    def test_active_overview_and_transport_render_with_fixtures(self):
+        funcs = extract_functions(self.source, [
+            "formatDurationHMS", "projectAttention", "aggregateProjectCounts",
+            "activeOverviewProjects", "transportLabel", "acceptTransportSnapshot",
+            "transportIsStale", "isHistoricalOutcome", "transportQueueRows",
+            "phaseLabel", "currentActivityText", "renderActiveOverview",
+            "renderTransportPanel",
+        ])
+        consts = "\n".join([
+            extract_const(self.source, "TRANSPORT_OP_LABELS"),
+            extract_const(self.source, "TRANSPORT_STAGE_LABELS"),
+            extract_const(self.source, "TRANSPORT_OUTCOME_LABELS"),
+        ])
+        script = r'''
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
+    this.className = ""; this.disabled = false; this.title = ""; this.attrs = {}; this.onclick = null; }
+  append(...kids) { this.children.push(...kids); }
+  replaceChildren(...kids) { this.children = kids; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  scrollIntoView() {}
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
+const document = { createElement: (tag) => new El(tag), activeElement: null };
+let previewProjects = [
+  { id: "proj-bot", name: "Bot" }, { id: "proj-od", name: "OdareHub" },
+  { id: "proj-attn", name: "AttnProj" }, { id: "proj-idle", name: "IdleProj" },
+];
+let selectedProjectId = "proj-od";
+let engineState = {
+  "proj-bot": { status: "running", phase: "waiting_for_worker", busy: false,
+    counters: { cycle_count: 12, total_cycle_count: 232, run_elapsed_seconds: 5050 } },
+  "proj-od": { status: "running", phase: "waiting_for_planner", busy: false, recovery_open: 1,
+    counters: { cycle_count: 8, total_cycle_count: 41, run_elapsed_seconds: 1938 } },
+  "proj-attn": { status: "stopped", phase: "stopped", error: "boom",
+    counters: { cycle_count: 1, total_cycle_count: 9, run_elapsed_seconds: null } },
+  "proj-idle": { status: "stopped", phase: "stopped",
+    counters: { cycle_count: 0, total_cycle_count: 0, run_elapsed_seconds: null } },
+};
+let cardBusy = {}; let requestBusy = false; let projectDraft = false;
+let transportSnapshot = null; let transportBootId = null;
+let transportSnapshotSeq = null; let transportAcceptedAtMs = 0;
+function selectProject() {} function startProject() {}
+function pauseProject() {} function resumeProject() {} function stopProject() {}
+''' + consts + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const doc = JSON.parse(fs.readFileSync("./transport_fixtures_rev_t2b.json", "utf8"));
+const F = Object.fromEntries(doc.fixtures.map((f) => [f.id, f]));
+transportSnapshot = F.F03.status.transport;
+transportAcceptedAtMs = Date.now();
+renderActiveOverview();
+const list = $("active_overview_list");
+assert.equal(list.children.length, 3); // bot, odarehub, attn (idle excluded)
+const allText = (el) => (el.textContent || "") + " " + (el.children || []).map(allText).join(" ");
+const texts = list.children.map(allText);
+assert.match(texts.join(" "), /Bot/);
+assert.match(texts.join(" "), /Cycle 12/);
+assert.match(texts.join(" "), /01:24:10/);
+assert.match(texts.join(" "), /Waiting for transport/);
+assert.match(texts.join(" "), /Recovery 1/);
+assert.equal($("live-title").textContent, "Live Automation — OdareHub");
+assert.match($("hero_project_controls").textContent, /OdareHub/);
+assert.match($("aggregate_status").textContent, /2 running/);
+assert.match($("aggregate_status").textContent, /2 attention-required/);
+// Start is disabled on the running Bot row; Pause enabled.
+const botRow = list.children[0];
+const startBtn = botRow.children[1].children.find((b) => b.textContent === "Start");
+const pauseBtn = botRow.children[1].children.find((b) => b.textContent === "Pause");
+assert.equal(startBtn.disabled, true);
+assert.equal(pauseBtn.disabled, false);
+renderTransportPanel();
+assert.match($("transport_owner_line").textContent, /Current owner: Bot/);
+assert.match($("transport_owner_line").textContent, /Verifying receipt/);
+assert.equal($("transport_queue_list").children.length, 2);
+assert.match($("transport_queue_list").children[0].textContent, /Position 1 — OdareHub/);
+// Historical outcome labeling (F13 stale generation).
+transportSnapshot = F.F13.status.transport;
+engineState["proj-od"] = { ...engineState["proj-od"], generation: 3,
+  binding_id: F.F13.status.engines["proj-od"].binding_id };
+renderTransportPanel();
+assert.match($("transport_outcome_line").textContent, /historical/);
+assert.match($("transport_outcome_line").textContent, /Cancelled/);
+// Stale snapshot renders Unknown, never idle/healthy.
+transportAcceptedAtMs = 0;
+renderTransportPanel();
+assert.equal($("transport_owner_line").textContent, "Unknown");
+console.log("overview + transport render verified");
+'''
+        self.assertIn("overview + transport render verified", run_node(script))
+
+    def test_no_ambiguous_single_project_labels_remain(self):
+        self.assertIn('id="active_overview_list"', self.source)
+        self.assertIn('id="transport_panel"', self.source)
+        self.assertIn("Not selected", self.source)
+        self.assertNotIn("selected ? 'Selected' : 'Inactive'", self.source)
+        self.assertIn("Project controls —", self.source.replace("\\u2014", "—"))

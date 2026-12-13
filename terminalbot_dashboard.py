@@ -667,18 +667,34 @@ class App:
                 return {"project_id": project_id, "status": "stopped", "phase": "stopped",
                         "busy": project_id in self._busy_projects, "pending": None,
                         "unresolved": False, "recovery_open": 0,
+                        "counters": {"run_elapsed_seconds": None, "paused_seconds": 0.0,
+                                     "paused": False, "cycle_count": 0,
+                                     "total_cycle_count": 0, "turn_count": 0,
+                                     "turn_elapsed_seconds": None},
+                        "recovery_requests": [],
                         "error": self._project_errors.get(project_id),
                         **self._binding_fields(project_id)}
             reported = engine.status()
             pending = reported.get("pending") or {}
             open_recovery = [r for r in (engine.recovery_requests or [])
                              if isinstance(r, dict) and r.get("status") == "open"]
+            counters = reported.get("counters") or {}
             return {"project_id": project_id, "status": reported.get("status"),
                     "phase": reported.get("phase"),
                     "busy": project_id in self._busy_projects,
                     "pending": pending.get("direction"),
                     "unresolved": bool(reported.get("unresolved")),
                     "recovery_open": len(open_recovery),
+                    "counters": {
+                        "run_elapsed_seconds": counters.get("run_elapsed_seconds"),
+                        "paused_seconds": counters.get("paused_seconds"),
+                        "paused": bool(counters.get("paused")),
+                        "cycle_count": counters.get("cycle_count"),
+                        "total_cycle_count": counters.get("total_cycle_count"),
+                        "turn_count": counters.get("turn_count"),
+                        "turn_elapsed_seconds": counters.get("turn_elapsed_seconds"),
+                    },
+                    "recovery_requests": [dict(r) for r in open_recovery],
                     "error": self._project_errors.get(project_id),
                     **self._binding_fields(project_id, engine)}
         except Exception as exc:
