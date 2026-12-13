@@ -537,14 +537,16 @@ class DashboardAttributionTests(unittest.TestCase):
         root = Path(__file__).resolve().parent
         html = (root / "index.html").read_text(encoding="utf8")
         # One Start call per ticked project, settled independently with
-        # per-project outcomes; re-entry guarded while a batch is running.
-        self.assertIn("Promise.allSettled", html)
+        # per-project outcomes; re-entry guarded while a batch is running;
+        # at most START_SELECTED_CONCURRENCY in flight at once.
+        self.assertIn("mapLimit", html)
+        self.assertIn("START_SELECTED_CONCURRENCY", html)
         self.assertIn("multiStarting", html)
         self.assertIn("already running", html)
         # Live-browser batch behavior is NOT TESTED here (no browser); the
-        # backend per-project busy guard is verified above. The fan-out is
-        # intentionally unbounded client-side: correctness rests on the
-        # per-project guards plus the threaded HTTP server, not on a cap.
+        # bound primitive and per-call error attribution are executed
+        # against the shipped functions in test_frontend_concurrency.py,
+        # and backend per-project busy guards are verified above.
 
 
 class SharedDiagnosticLogTests(unittest.TestCase):

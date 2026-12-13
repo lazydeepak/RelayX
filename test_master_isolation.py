@@ -25,6 +25,7 @@ identity, never by response content.
   no response content is stored for attribution.
 """
 
+import itertools
 import json
 import threading
 import time
@@ -40,7 +41,26 @@ from terminalbot_runner import (
 from test_dashboard import FakeAdapters
 
 
-def master_reply(*texts, session="ses_master_shared"):
+_mid_seq = itertools.count(1)
+
+
+def master_reply(*texts, session="ses_master_shared", msg_ids=None):
+    """Fake Master stream mirroring the real interface: every part carries
+    provider-issued ``id``/``messageID`` (SDK TextPart shape). Fresh calls
+    mint fresh ids; pass explicit ``msg_ids`` to replay a response."""
+    lines = []
+    for index, text in enumerate(texts):
+        mid = (msg_ids[index] if msg_ids and index < len(msg_ids)
+               else "msg-%06d" % next(_mid_seq))
+        lines.append(json.dumps({"type": "text", "sessionID": session,
+                                 "part": {"id": "prt-" + mid, "messageID": mid,
+                                          "type": "text", "text": text}}))
+    return SimpleNamespace(returncode=0, stdout="\n".join(lines), stderr="")
+
+
+def legacy_reply(*texts, session="ses_master_shared"):
+    """Pre-identity stream shape: no part ids. Attribution falls back to
+    attempt identity only."""
     lines = [json.dumps({"type": "text", "sessionID": session,
                          "part": {"type": "text", "text": text}}) for text in texts]
     return SimpleNamespace(returncode=0, stdout="\n".join(lines), stderr="")
@@ -126,26 +146,79 @@ class MasterIsolationTests(unittest.TestCase):
     # --- Invocation identity, not content comparison ------------------------
 
     def test_identical_text_from_independent_invocations_is_accepted(self):
-        # The same bytes returned by two independent invocations are two
-        # independent decisions. Content comparison must never reject this.
+        # The same text from two independent invocations carries fresh
+        # provider message ids each time: two independent decisions.
+        def fresh_reply():
+            return master_reply("All steady.\nRESULT: RESOLVED")
+
+        first = self.engine("https://chatgpt.com/c/pair-a", "ses_worker_a",
+                            master_runner=lambda *a, **k: fresh_reply())
+        self.assertIsNotNone(first._delegate_to_master("issue-a", source="concurrent"))
+        second = self.engine("https://chatgpt.com/c/pair-b", "ses_worker_b",
+                             master_runner=lambda *a, **k: fresh_reply())
+        self.assertIsNotNone(second._delegate_to_master("issue-b", source="concurrent"))
+        for eng in (first, second):
+            closed = [r for r in eng.recovery_requests if r.get("status") == "closed"]
+            self.assertEqual(len(closed), 1)
+            self.assertEqual(closed[0]["decision"], "RESOLVED")
+        # Same engine, two distinct issues, identical text, fresh ids each
+        # time: also accepted.
+        engine = self.engine("https://chatgpt.com/c/pair-c", "ses_worker_c",
+                             master_runner=lambda *a, **k: fresh_reply())
+        self.assertIsNotNone(engine._delegate_to_master("issue one", source="concurrent"))
+        self.assertIsNotNone(engine._delegate_to_master("issue two", source="concurrent"))
+        resolved = [r for r in engine.recovery_requests if r.get("decision") == "RESOLVED"]
+        self.assertEqual(len(resolved), 2)
+
+    def test_replayed_provider_ids_under_fresh_attempt_are_rejected(self):
+        # A byte-identical replay of an already-applied stream carries
+        # already-applied provider message ids: rejected even though the
+        # presenting attempt is fresh. This distinguishes stale provider
+        # output from a retired attempt (different rejection, same None).
         transcript = master_reply("All steady.\nRESULT: RESOLVED")
         first = self.engine("https://chatgpt.com/c/pair-a", "ses_worker_a",
                             master_runner=lambda *a, **k: transcript)
         self.assertIsNotNone(first._delegate_to_master("issue-a", source="concurrent"))
         second = self.engine("https://chatgpt.com/c/pair-b", "ses_worker_b",
                              master_runner=lambda *a, **k: transcript)
-        self.assertIsNotNone(second._delegate_to_master("issue-b", source="concurrent"))
-        for eng in (first, second):
-            closed = [r for r in eng.recovery_requests if r.get("status") == "closed"]
-            self.assertEqual(len(closed), 1)
-            self.assertEqual(closed[0]["decision"], "RESOLVED")
-        # Same engine, two distinct issues, identical bytes: also accepted.
-        engine = self.engine("https://chatgpt.com/c/pair-c", "ses_worker_c",
+        self.assertIsNone(second._delegate_to_master("issue-b", source="concurrent"))
+        open_second = open_requests(second)
+        self.assertEqual(len(open_second), 1)
+        self.assertIsNone(open_second[0].get("decision"))
+        self.assertEqual(open_second[0].get("agent_status"), "unverified")
+        self.assertIn("already-applied", open_second[0].get("note") or "")
+        # A replayed STOP arms nothing.
+        stop_transcript = master_reply("RESULT: STOP_AUTOMATION")
+        stopper = self.engine("https://chatgpt.com/c/pair-c", "ses_worker_c",
+                              master_runner=lambda *a, **k: stop_transcript)
+        self.assertIsNotNone(stopper._delegate_to_master("halt", source="concurrent"))
+        self.assertTrue(stopper.master_stop_authorized)
+        replay = self.engine("https://chatgpt.com/c/pair-d", "ses_worker_d",
+                             master_runner=lambda *a, **k: stop_transcript)
+        self.assertIsNone(replay._delegate_to_master("halt again", source="concurrent"))
+        self.assertFalse(replay.master_stop_authorized)
+
+    def test_id_less_stream_falls_back_to_attempt_identity(self):
+        # Streams without provider ids (older shapes) attribute by attempt
+        # only: identical bytes from independent invocations are accepted.
+        transcript = legacy_reply("All steady.\nRESULT: RESOLVED")
+        first = self.engine("https://chatgpt.com/c/pair-a", "ses_worker_a",
+                            master_runner=lambda *a, **k: transcript)
+        self.assertIsNotNone(first._delegate_to_master("issue-a", source="concurrent"))
+        second = self.engine("https://chatgpt.com/c/pair-b", "ses_worker_b",
                              master_runner=lambda *a, **k: transcript)
-        self.assertIsNotNone(engine._delegate_to_master("issue one", source="concurrent"))
-        self.assertIsNotNone(engine._delegate_to_master("issue two", source="concurrent"))
-        resolved = [r for r in engine.recovery_requests if r.get("decision") == "RESOLVED"]
-        self.assertEqual(len(resolved), 2)
+        self.assertIsNotNone(second._delegate_to_master("issue-b", source="concurrent"))
+
+    def test_applied_provider_ids_are_bounded(self):
+        engine = self.engine("https://chatgpt.com/c/pair-a", "ses_worker_a")
+        applied = _master_session_state("ses_master_shared")["applied_ids"]
+        with engine.lock:
+            engine._record_master_message_ids_locked(
+                ["msg-%06d" % n for n in range(300)], applied)
+        self.assertLessEqual(len(applied), 256)
+        # Newest evidence is retained.
+        self.assertIn("msg-%06d" % 299, applied)
+        self.assertNotIn("msg-%06d" % 0, applied)
 
     def test_reconsumption_of_the_same_attempt_is_rejected(self):
         engine = self.engine("https://chatgpt.com/c/pair-a", "ses_worker_a",
@@ -597,6 +670,11 @@ class MasterIsolationTests(unittest.TestCase):
         self.assertLessEqual(len(engine._master_completed_attempts), 64)
         self.assertEqual(engine._master_active_attempts, {})
         self.assertEqual(engine._master_attempt_frozen, {})
-        # The shared coordination entry holds only the lock — no response
-        # content of any kind.
-        self.assertEqual(set(_master_session_state("ses_master_shared").keys()), {"lock"})
+        # Provider message ids are retained bounded in the shared
+        # per-session coordination entry; no response content of any kind
+        # is stored anywhere for attribution.
+        applied = _master_session_state("ses_master_shared")["applied_ids"]
+        self.assertLessEqual(len(applied), 256)
+        self.assertGreater(len(applied), 0)
+        self.assertEqual(set(_master_session_state("ses_master_shared").keys()),
+                         {"lock", "applied_ids"})

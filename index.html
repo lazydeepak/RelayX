@@ -776,11 +776,12 @@ async function startOneProject(id) {
   if (eng && eng.status === 'running') { projectNotes[id] = 'Already running.'; return { ok: true, already: true }; }
   if (cardBusy[id]) return { ok: false, error: 'Start already in progress' };
   cardBusy[id] = true; renderProjects();
+  const slot = {};
   try {
-    const result = await post('/api/start', { project_id: id }, null, true);
+    const result = await post('/api/start', { project_id: id }, null, true, slot);
     if (result) { projectNotes[id] = 'Started.'; return { ok: true }; }
-    if (/already running/i.test(lastPostError || '')) { projectNotes[id] = 'Already running.'; return { ok: true, already: true }; }
-    const err = lastPostError || 'Start failed';
+    if (/already running/i.test(slot.error || '')) { projectNotes[id] = 'Already running.'; return { ok: true, already: true }; }
+    const err = slot.error || 'Start failed';
     projectNotes[id] = `Start failed: ${err}`;
     return { ok: false, error: err };
   } finally { delete cardBusy[id]; }
@@ -803,6 +804,29 @@ async function controlProject(action, id, label) {
 const stopProject = (id) => controlProject('stop', id, 'Stopped');
 const pauseProject = (id) => controlProject('pause', id, 'Paused');
 const resumeProject = (id) => controlProject('resume', id, 'Resumed');
+// Start Selected fans out one independent Start per ticked project with
+// bounded concurrency (MP-02E). The bound only shapes the request burst:
+// correctness still rests on the backend per-project guards, mixed
+// outcomes are preserved per project, and started projects are never
+// rolled back. Three keeps the UI responsive while rarely serializing
+// typical 2-5 project batches, well under browser connection limits.
+const START_SELECTED_CONCURRENCY = 3;
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      try { results[index] = { status: 'fulfilled', value: await fn(items[index], index) }; }
+      catch (error) { results[index] = { status: 'rejected', reason: error }; }
+    }
+  }
+  const workers = [];
+  for (let i = 0; i < Math.min(limit, items.length); i++) workers.push(worker());
+  await Promise.all(workers);
+  return results;
+}
 function updateStartSelectedBar() {
   const btn = $('start_selected'), clear = $('clear_selected'), note = $('start_selected_note');
   if (!btn) return;
@@ -820,7 +844,7 @@ async function startSelected() {
   if (!ids.length || multiStarting || projectDraft) { updateStartSelectedBar(); return; }
   multiStarting = true; updateStartSelectedBar(); renderProjects();
   if ($('start_selected_note')) $('start_selected_note').textContent = `Starting ${ids.length} project${ids.length === 1 ? '' : 's'}…`;
-  const outcomes = await Promise.allSettled(ids.map((id) => startOneProject(id)));
+  const outcomes = await mapLimit(ids, START_SELECTED_CONCURRENCY, (id) => startOneProject(id));
   multiStarting = false;
   let ok = 0, already = 0;
   const failed = [];
@@ -860,7 +884,7 @@ async function startSelected() {
   if (!ids.length || multiStarting || projectDraft) { updateStartSelectedBar(); return; }
   multiStarting = true; updateStartSelectedBar(); renderProjects();
   if ($('start_selected_note')) $('start_selected_note').textContent = `Starting ${ids.length} project${ids.length === 1 ? '' : 's'}…`;
-  const outcomes = await Promise.allSettled(ids.map((id) => startOneProject(id)));
+  const outcomes = await mapLimit(ids, START_SELECTED_CONCURRENCY, (id) => startOneProject(id));
   multiStarting = false;
   let ok = 0, already = 0;
   const failed = [];
@@ -1546,12 +1570,17 @@ function showResult(text, resultTarget, isError) {
   el.classList.toggle('ok', !isError);
 }
 
-async function post(path, data = {}, resultTarget = null, quiet = false) {
+async function post(path, data = {}, resultTarget = null, quiet = false, errSlot = null) {
+  // errSlot optionally captures THIS call's error: concurrent quiet posts
+  // (Start Selected fan-out) otherwise race on the shared lastPostError
+  // and misattribute per-project failures. Single-call flows keep using
+  // the global exactly as before.
   const buttons = [$('start'), $('stop'), $('resume'), $('refresh_planner_tab'), $('open_planner_tab'), $('recovery_verify')].filter(Boolean);
   if (!quiet) { requestBusy = true; renderProjects(); }
   buttons.forEach((button) => { button.disabled = true; });
   if (!quiet && $('message')) $('message').textContent = 'Working…';
   lastPostError = null;
+  if (errSlot) errSlot.error = null;
   try {
     let response = await fetch(path, { method: 'POST', headers: {
       'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
@@ -1567,6 +1596,7 @@ async function post(path, data = {}, resultTarget = null, quiet = false) {
     showResult(result.error || result.warning || result.message || (result.ok ? 'Completed.' : 'Request completed.'),
                resultTarget, !!result.error);
     if (!result.ok) lastPostError = result.error || `Request failed (${response.status})`;
+    if (errSlot && lastPostError) errSlot.error = lastPostError;
     if (result.field_errors) {
       const card = lastEditedProjectId
         ? document.querySelector(`[data-project-id="${lastEditedProjectId}"]`)
@@ -1585,6 +1615,7 @@ async function post(path, data = {}, resultTarget = null, quiet = false) {
       ? `Request ${path} failed before an HTTP response (${location.origin}${path}). The server may be stopped or unreachable. Browser detail: ${error.message}`
       : `Request ${path} failed: ${error.message || error}`;
     showResult(lastPostError, resultTarget, true);
+    if (errSlot) errSlot.error = lastPostError;
     return null;
   }
   finally { if (!quiet) requestBusy = false; await refresh(); }

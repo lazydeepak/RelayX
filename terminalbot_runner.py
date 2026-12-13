@@ -75,15 +75,17 @@ def _master_session_state(session):
     Serializes delegations that share a master session so concurrent
     projects can never interleave invocations: the value a delegation
     attributes is always the return value of its own synchronous
-    subprocess call, made while holding this lock. In-process only;
-    competing OS processes remain excluded by the runtime lock.
-    No response content is retained here.
+    subprocess call, made while holding this lock. Also holds the bounded
+    set of already-applied provider message ids, so a replayed stream is
+    rejected even under a fresh attempt, in any project sharing the
+    session. In-process only; competing OS processes remain excluded by
+    the runtime lock. No response content is retained here.
     """
     key = session or ""
     with _master_session_states_guard:
         entry = _master_session_states.get(key)
         if entry is None:
-            entry = {"lock": threading.Lock()}
+            entry = {"lock": threading.Lock(), "applied_ids": []}
             _master_session_states[key] = entry
         return entry
 
@@ -2510,6 +2512,71 @@ Based on priorities and queue, prompt please."""
             self._save()
             return {"ok": True, "id": issue_id, "request": request}
 
+    def _master_stream_message_ids(self, result):
+        """Provider-issued response identity observed in one Master stream.
+
+        Collects part message ids from this invocation's own stdout events
+        whose sessionID matches the delegation's master session. The
+        OpenCode JSONL stream tags every part with its provider message id
+        (SDK TextPart shape; documented ``{type, timestamp, sessionID,
+        part}`` envelope with ``part.messageID``); a fresh invocation mints
+        fresh ids, while a replayed stream carries already-applied ids.
+        Returns the ordered-unique list; empty when the stream carries no
+        ids (older shapes, id-less fakes), in which case attribution falls
+        back to attempt identity only.
+        """
+        seen = []
+        try:
+            lines = (result.stdout or "").splitlines()
+        except Exception:
+            return []
+        for line in lines:
+            try:
+                event = json.loads(line)
+            except (ValueError, AttributeError):
+                continue
+            if not isinstance(event, dict) or event.get("sessionID") != self.master_worker_session:
+                continue
+            part = event.get("part")
+            if not isinstance(part, dict):
+                continue
+            for key in ("messageID", "messageId", "id"):
+                value = part.get(key)
+                if isinstance(value, str) and value and value not in seen:
+                    seen.append(value)
+                    break
+        return seen
+
+    def _master_response_fresh(self, message_ids, applied_ids):
+        """Reject a stream that replays already-applied provider content.
+
+        ``applied_ids`` is the shared per-session applied set: provider
+        message ids are unique per created message, so any already-applied
+        id in this stream proves replay, regardless of which attempt or
+        project presents it. Empty input means the stream carried no
+        provider identity, so this check passes and the attempt gate
+        decides. Read-only.
+        """
+        if not message_ids:
+            return True, None
+        for mid in message_ids:
+            if mid in (applied_ids or []):
+                return False, ("Master response replays an already-applied provider response "
+                                "(message %s); stale output recorded as unverified." % mid)
+        return True, None
+
+    def _record_master_message_ids_locked(self, message_ids, applied_ids):
+        """Retire one invocation's provider message ids.
+
+        The caller must hold the session coordination lock or the engine
+        lock. Bounded fixed-size identity evidence only — never response
+        content. Idempotent: already-recorded ids are kept once.
+        """
+        for mid in message_ids or []:
+            if mid not in applied_ids:
+                applied_ids.append(mid)
+        del applied_ids[:-256]
+
     def _master_attempt_current(self, attempt_id, request_id, frozen):
         """Check whether a Master delegation attempt is still current (MP-02D).
 
@@ -2671,6 +2738,7 @@ Based on priorities and queue, prompt please."""
         run_error = None
         decision = None
         invoked = False
+        message_ids = []
         with coordination["lock"]:
             # Pre-invocation gate (best-effort; no engine lock is taken
             # here): a queued delegation invalidated while waiting for the
@@ -2695,25 +2763,40 @@ Based on priorities and queue, prompt please."""
                     run_error = None
                     # Ownership is by invocation identity: this result object
                     # is this invocation's own synchronous return value,
-                    # produced while holding the session lock. It is parsed
-                    # as-is and never compared to any other invocation's
-                    # content, so identical text from two independent
-                    # invocations is accepted as two independent decisions.
+                    # produced while holding the session lock. Its provider
+                    # message ids (when the stream carries them) bind the
+                    # response to this invocation: fresh ids in an identical
+                    # transcript are independent decisions, while replayed
+                    # ids are rejected even under a fresh attempt.
                     decision = self._master_decision(result)
+                    message_ids = self._master_stream_message_ids(result)
+                    if message_ids:
+                        # Best-effort replay check under the serialized
+                        # session lock; the atomic apply re-checks.
+                        fresh, id_note = self._master_response_fresh(
+                            message_ids, coordination["applied_ids"])
+                        if not fresh and stale_note is None:
+                            stale_note = id_note
         return self._apply_master_attempt(attempt_id, request_id, frozen, result,
-                                          run_error, decision, stale_note, invoked)
+                                          run_error, decision, stale_note, invoked,
+                                          message_ids)
 
     def _apply_master_attempt(self, attempt_id, request_id, frozen, result,
-                              run_error, decision, stale_note, invoked):
+                              run_error, decision, stale_note, invoked,
+                              message_ids=None):
         """Atomically verify and apply one Master delegation attempt (MP-02D).
 
         Verification and every state mutation happen inside a single
         engine-lock hold, so no owner action, dismissal, rebinding, or
         generation change can land between the check and the mutation.
+        Besides the attempt gate, the stream's provider message ids are
+        re-checked here: a replayed stream is rejected even under a fresh
+        attempt, while fresh ids in identical text are independent
+        decisions. Attributed ids are retired into the bounded applied set.
         Returns the historical contract: the result object on an applied
         decision (including UNRESOLVED or an unparseable transcript, which
         callers treat as unverified), the exception on transport failure,
-        and None on stale, superseded, or already-applied attempts.
+        and None on stale, superseded, replayed, or already-applied attempts.
         """
         with self.lock:
             if attempt_id in self._master_completed_attempts:
@@ -2725,6 +2808,17 @@ Based on priorities and queue, prompt please."""
                 current, note = self._master_attempt_current(attempt_id, request_id, frozen)
                 if not current:
                     stale_note = note
+            # Authoritative replay check: stale provider output presented
+            # under a fresh attempt is distinguished from a retired attempt
+            # above and rejected. The shared per-session applied set is
+            # read here; same-engine applies are serialized by this lock,
+            # cross-engine simultaneous identical replays cannot occur
+            # without the provider reissuing message ids.
+            applied_ids = _master_session_state(self.master_worker_session)["applied_ids"]
+            if stale_note is None and (message_ids or []):
+                fresh, id_note = self._master_response_fresh(message_ids, applied_ids)
+                if not fresh:
+                    stale_note = id_note
             self._complete_master_attempt_locked(attempt_id, request_id)
             try:
                 if run_error is not None:
@@ -2735,10 +2829,11 @@ Based on priorities and queue, prompt please."""
                     self._event("master", "Recovery Agent unavailable; operator intervention required", "error")
                     return exc
                 if stale_note is not None:
-                    # Stale, superseded, already-applied, or never-launched:
-                    # record auditably without touching lifecycle state, the
-                    # armed flag, or the request's open/closed standing.
-                    # Callers receive None and treat the turn as unverified.
+                    # Stale, superseded, replayed, already-applied, or
+                    # never-launched: record auditably without touching
+                    # lifecycle state, the armed flag, or the request's
+                    # open/closed standing. Callers receive None and treat
+                    # the turn as unverified.
                     if not invoked:
                         detail = "Master invocation skipped: " + stale_note
                     else:
@@ -2751,6 +2846,10 @@ Based on priorities and queue, prompt please."""
                     self._update_recovery_request(request_id, agent_status="unverified", note=stale_note)
                     self._event("master", stale_note, "warning")
                     return None
+                # Attribute this invocation's provider message ids to the
+                # attempt before mutating, so any replay of these bytes is
+                # rejected even under a fresh attempt.
+                self._record_master_message_ids_locked(message_ids or [], applied_ids)
                 if decision == "STOP_AUTOMATION":
                     self.master_stop_authorized = True
                 try:

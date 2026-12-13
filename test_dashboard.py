@@ -1343,7 +1343,8 @@ class MultiProjectHttpTests(unittest.TestCase):
         # Batch-start surface exists and is separate from selection.
         for present in ('id="start_selected"', 'id="clear_selected"', 'id="start_selected_note"',
                         "className = 'project-check-box'", 'selectedForStart', 'cardBusy',
-                        'updateStartSelectedBar', 'startSelected', 'Promise.allSettled',
+                        'updateStartSelectedBar', 'startSelected', 'mapLimit',
+                        'START_SELECTED_CONCURRENCY',
                         'selectSeq', 'data-project-id'):
             self.assertIn(present, html, f"missing UI wiring: {present}")
         # Per-card controls are keyed by project, not by global selection.
