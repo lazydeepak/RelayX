@@ -952,3 +952,6 @@ main, .active-overview-list { min-width: 0; }
 .modal-card { width: min(640px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; background: var(--panel-solid); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md); padding: var(--space-4); }
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
 .modal-head h2 { margin: 0; font-size: var(--text-lg); }
+.planner-url-row { display: flex; gap: var(--space-2); align-items: stretch; }
+.planner-url-row input { flex: 1 1 auto; min-width: 0; }
+.planner-url-row .btn { flex: 0 0 auto; }

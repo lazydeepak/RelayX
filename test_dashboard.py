@@ -439,6 +439,23 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.adapters.verified[-1], ("https://chatgpt.com/c/form", "ses_form"))
         self.assertEqual(app.relay.status()["status"], "stopped")
 
+    def test_verify_title_only_probe_loads_conversation_title(self):
+        app = self.app()
+        result = app.verify({"planner_url": "https://chatgpt.com/c/candidate-123",
+                             "worker_session": ""})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["conversation_title"], self.adapters.conversation_title)
+        self.assertEqual(result["planner_conversation_id"], "candidate-123")
+
+    def test_verify_candidate_pair_returns_title_without_mutating_stored(self):
+        app = self.app()
+        result = app.verify({"planner_url": "https://chatgpt.com/c/candidate-456",
+                             "worker_session": "ses_candidate"})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["conversation_title"], self.adapters.conversation_title)
+        pair = (app.projects[0].get("pairs") or [{}])[0]
+        self.assertNotEqual(pair.get("planner_url"), "https://chatgpt.com/c/candidate-456")
+
     def test_auto_resume_save_is_immediate_and_persistent(self):
         app = self.app()
         result = app.save({"auto_resume": True})

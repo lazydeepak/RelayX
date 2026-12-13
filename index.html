@@ -1000,7 +1000,16 @@ function buildFunnel(project, isDraft, card) {
   const plannerErr = document.createElement('span');
   plannerErr.className = 'project-errors';
   plannerErr.dataset.error = 'planner_url';
-  plannerLabel.append(plannerHint, plannerInput, plannerErr);
+  const plannerRow = document.createElement('div');
+  plannerRow.className = 'planner-url-row';
+  const verifyUrlBtn = document.createElement('button');
+  verifyUrlBtn.type = 'button';
+  verifyUrlBtn.className = 'btn small-btn';
+  verifyUrlBtn.textContent = 'Verify';
+  verifyUrlBtn.title = 'Verify this Planner URL and load its conversation title';
+  verifyUrlBtn.disabled = !previewSeeded || requestBusy;
+  plannerRow.append(plannerInput, verifyUrlBtn);
+  plannerLabel.append(plannerHint, plannerRow, plannerErr);
   s2.append(plannerLabel);
   const titleRow = document.createElement('div');
   titleRow.className = 'project-row';
@@ -1014,6 +1023,29 @@ function buildFunnel(project, isDraft, card) {
   gptBadge.textContent = (detail.chatgpt_project || {}).slug ? `GPT ${detail.chatgpt_project.slug}` : 'GPT unknown';
   titleRow.append(titleText, gptBadge);
   s2.append(titleRow);
+  verifyUrlBtn.onclick = async () => {
+    const url = (plannerInput.value || '').trim();
+    if (!url) { titleText.textContent = 'Enter a Planner URL first.'; return; }
+    const slot = {};
+    verifyUrlBtn.disabled = true;
+    const previousLabel = verifyUrlBtn.textContent;
+    verifyUrlBtn.textContent = 'Verifying…';
+    const payload = { planner_url: url, worker_session: (edit.worker_session || '').trim() };
+    if (!isDraft) payload.project_id = project.id;
+    const result = await post('/api/verify', payload, null, true, slot);
+    verifyUrlBtn.disabled = false;
+    verifyUrlBtn.textContent = previousLabel;
+    if (result && result.ok) {
+      const loadedTitle = result.conversation_title || result.title || null;
+      titleText.textContent = loadedTitle ? `“${loadedTitle}”` : 'Verified — title not available';
+      const slugMatch = url.match(/\/g\/([^/]+)\//);
+      if (slugMatch) { gptBadge.textContent = `GPT ${slugMatch[1]}`; gptBadge.className = 'chip live'; }
+      if (plannerErr) plannerErr.textContent = '';
+    } else {
+      titleText.textContent = 'Verification failed';
+      if (plannerErr) plannerErr.textContent = slot.error || lastPostError || 'Verification failed';
+    }
+  };
   funnel.append(s2);
   // Step 3 — worker sessions scoped by the folder directory (server-side).
   const s3 = document.createElement('section');

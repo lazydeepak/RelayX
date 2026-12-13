@@ -1457,16 +1457,39 @@ class App:
             return {"ok": False, "error": str(exc)}
 
     def verify(self, data=None, project_id=None):
+        # Title-only probe for candidate Planner URLs (draft funnel Verify
+        # button): loads the conversation title without requiring a Worker
+        # session, mutating nothing, and never gated on automation state.
+        explicit_url = str((data or {}).get("planner_url") or "").strip()
+        explicit_worker = str((data or {}).get("worker_session") or "").strip()
+        if explicit_url and not explicit_worker:
+            title = self._read_conversation_title(explicit_url)
+            conversation_id = explicit_url.rstrip("/").rsplit("/", 1)[-1] or None
+            return {"ok": True, "conversation_title": title,
+                    "planner_conversation_id": conversation_id}
         target_id = project_id or (data or {}).get("project_id") or self.selected_project_id
         target = next((p for p in self.projects if p.get("id") == target_id), None)
         if target is None:
             return {"ok": False, "error": "Unknown project"}
         try:
+            explicit = bool(data and (data.get("planner_url") or data.get("worker_session")))
+            settings = validate_settings(data) if explicit else validate_settings((target.get("pairs") or [{}])[0])
+            stored_pair = (target.get("pairs") or [{}])[0]
+            matches_stored = (
+                normalize_planner_url(settings["planner_url"]) == normalize_planner_url(stored_pair.get("planner_url") or "")
+                and settings["worker_session"].strip() == (stored_pair.get("worker_session") or "").strip())
+            if explicit and not matches_stored:
+                # Candidate pair (unsaved draft edits): identity-check only.
+                # No stored mutation, so no stopped-automation gate applies.
+                result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
+                if result.get("ok") is not True:
+                    raise RuntimeError(result.get("error") or "Connection verification failed")
+                return {"ok": True,
+                        "conversation_title": self._read_conversation_title(settings["planner_url"]),
+                        **result}
             engine = self._engine_for(target_id)
             if engine.status()["status"] != "stopped":
                 raise ValueError("Stop automation before verifying this project")
-            explicit = bool(data and (data.get("planner_url") or data.get("worker_session")))
-            settings = validate_settings(data) if explicit else validate_settings((target.get("pairs") or [{}])[0])
             result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
             if result.get("ok") is not True: raise RuntimeError(result.get("error") or "Connection verification failed")
             self.last_error = None
@@ -1497,7 +1520,7 @@ class App:
                     engine._event("verify", f"Project detail refreshed ({self._detail_summary(current['detail'])})")
             except Exception:
                 pass  # Detail refresh must never fail a verification.
-            return {"ok": True, **result}
+            return {"ok": True, "conversation_title": staged_title, **result}
         except Exception as exc:
             self.last_error = str(exc)
             try:
