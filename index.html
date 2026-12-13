@@ -70,7 +70,6 @@
       <button class="btn small-btn" id="expand_all_projects" type="button">Expand all</button>
       <button class="btn small-btn" id="fold_all_projects" type="button">Fold all</button>
     </div>
-          <div class="project-actions" id="start_selected_bar"><button class="btn small-btn primary" id="start_selected" type="button">Start selected</button><button class="btn ghost small-btn" id="clear_selected" type="button">Clear</button><span class="project-note" id="start_selected_note">Tick projects to start them together.</span></div>
           <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
     <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
     <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
@@ -142,14 +141,12 @@ let autoResumeBusy = false;
 let projectEditing = false;
 let focusAfterPost = null;
 let lastPostError = null;
-// Multi-project UI state. selectedForStart (checkboxes) is independent of
+// Multi-project UI state. Selection (selectedProjectId) is independent of
 // selectedProjectId (expanded card); cardBusy tracks in-flight per-project
 // requests so one card never blocks another; engineState mirrors the
 // backend engines map for per-card status.
-let selectedForStart = new Set();
 let cardBusy = {};
 let selectSeq = 0;
-let multiStarting = false;
 let engineState = {};
 // Transport snapshot acceptance (t2b): ordering by (boot_id, snapshot_seq);
 // freshness by client monotonic receipt time. See acceptTransportSnapshot.
@@ -465,10 +462,6 @@ function render(data) {
       archived_pairs:Array.isArray(p.archived_pairs) ? p.archived_pairs : []}));
     selectedProjectId = data.selected_project_id || null;
     engineState = data.engines || {};
-    // Drop batch selections for projects that no longer exist.
-    for (const id of [...selectedForStart]) {
-      if (!previewProjects.some((p) => p.id === id)) selectedForStart.delete(id);
-    }
     previewSeeded = true;
     renderProjects();
   }
@@ -573,16 +566,6 @@ let funnelCollapsed = {};
 let sessionTried = {};
 let projectNotes = {};
 let lastEditedProjectId = null;
-let lastProjectsSig = '';
-function projectsSignature() {
-  try {
-    return JSON.stringify([selectedProjectId, projectDraft,
-      [...selectedForStart].sort(), Object.keys(cardBusy).sort(), multiStarting,
-      previewProjects.map((p) => [p.id, p.name, p.planner, p.worker, !!p.auto_resume, (p.detail && p.detail.verified_at) || 0, (p.archived_pairs || []).length, p.pairTitle || '']),
-      previewProjects.map((p) => { const s = engineState[p.id]; return s ? [s.status, !!s.busy, !!s.error, s.pending || null, s.phase || null, s.recovery_open || 0] : null; }),
-      Object.keys(projectNotes).sort().map((k) => [k, projectNotes[k]])]);
-  } catch (e) { return String(Date.now()); }
-}
 function getEdit(project, isDraft) {
   const key = isDraft ? '__draft__' : project.id;
   if (!draftEdits[key]) {
@@ -706,109 +689,6 @@ async function controlProject(action, id, label) {
 const stopProject = (id) => controlProject('stop', id, 'Stopped');
 const pauseProject = (id) => controlProject('pause', id, 'Paused');
 const resumeProject = (id) => controlProject('resume', id, 'Resumed');
-// Start Selected fans out one independent Start per ticked project with
-// bounded concurrency (MP-02E). The bound only shapes the request burst:
-// correctness still rests on the backend per-project guards, mixed
-// outcomes are preserved per project, and started projects are never
-// rolled back. Three keeps the UI responsive while rarely serializing
-// typical 2-5 project batches, well under browser connection limits.
-const START_SELECTED_CONCURRENCY = 3;
-async function mapLimit(items, limit, fn) {
-  const results = new Array(items.length);
-  let next = 0;
-  async function worker() {
-    while (true) {
-      const index = next++;
-      if (index >= items.length) return;
-      try { results[index] = { status: 'fulfilled', value: await fn(items[index], index) }; }
-      catch (error) { results[index] = { status: 'rejected', reason: error }; }
-    }
-  }
-  const workers = [];
-  for (let i = 0; i < Math.min(limit, items.length); i++) workers.push(worker());
-  await Promise.all(workers);
-  return results;
-}
-function updateStartSelectedBar() {
-  const btn = $('start_selected'), clear = $('clear_selected'), note = $('start_selected_note');
-  if (!btn) return;
-  const n = selectedForStart.size;
-  btn.textContent = n ? `Start selected (${n})` : 'Start selected';
-  btn.disabled = !n || multiStarting || projectDraft || requestBusy;
-  if (clear) clear.disabled = !n || multiStarting;
-  if (note && !multiStarting) note.textContent = n
-    ? `${n} project${n === 1 ? '' : 's'} ticked — Start Selected sends one Start per project (already-running counts as done).`
-    : 'Tick projects to start them together.';
-}
-async function startSelected() {
-  const ids = [...selectedForStart].filter((id) => previewProjects.some((p) => p.id === id));
-  selectedForStart = new Set(ids);
-  if (!ids.length || multiStarting || projectDraft) { updateStartSelectedBar(); return; }
-  multiStarting = true; updateStartSelectedBar(); renderProjects();
-  if ($('start_selected_note')) $('start_selected_note').textContent = `Starting ${ids.length} project${ids.length === 1 ? '' : 's'}…`;
-  const outcomes = await mapLimit(ids, START_SELECTED_CONCURRENCY, (id) => startOneProject(id));
-  multiStarting = false;
-  let ok = 0, already = 0;
-  const failed = [];
-  outcomes.forEach((r, i) => {
-    const id = ids[i];
-    const name = (previewProjects.find((p) => p.id === id) || {}).name || id.slice(0, 8);
-    if (r.status === 'fulfilled' && r.value && r.value.ok) { if (r.value.already) already++; else ok++; }
-    else {
-      const err = (r.status === 'fulfilled' ? (r.value && r.value.error) : String(r.reason)) || 'failed';
-      failed.push(`${name}: ${err}`);
-      projectNotes[id] = `Start selected failed: ${err}`;
-    }
-  });
-  const parts = [];
-  if (ok) parts.push(`started ${ok}`);
-  if (already) parts.push(`already running ${already}`);
-  if (failed.length) parts.push(`failed ${failed.length} (${failed.join('; ')})`);
-  const summary = parts.length ? `Start selected: ${parts.join(', ')}.` : 'Start selected: nothing started.';
-  showResult(summary, null, failed.length > 0);
-  if ($('start_selected_note')) $('start_selected_note').textContent = summary;
-  renderProjects();
-}
-function updateStartSelectedBar() {
-  const btn = $('start_selected'), clear = $('clear_selected'), note = $('start_selected_note');
-  if (!btn) return;
-  const n = selectedForStart.size;
-  btn.textContent = n ? `Start selected (${n})` : 'Start selected';
-  btn.disabled = !n || multiStarting || projectDraft || requestBusy;
-  if (clear) clear.disabled = !n || multiStarting;
-  if (note && !multiStarting) note.textContent = n
-    ? `${n} project${n === 1 ? '' : 's'} ticked — Start Selected sends one Start per project (already-running counts as done).`
-    : 'Tick projects to start them together.';
-}
-async function startSelected() {
-  const ids = [...selectedForStart].filter((id) => previewProjects.some((p) => p.id === id));
-  selectedForStart = new Set(ids);
-  if (!ids.length || multiStarting || projectDraft) { updateStartSelectedBar(); return; }
-  multiStarting = true; updateStartSelectedBar(); renderProjects();
-  if ($('start_selected_note')) $('start_selected_note').textContent = `Starting ${ids.length} project${ids.length === 1 ? '' : 's'}…`;
-  const outcomes = await mapLimit(ids, START_SELECTED_CONCURRENCY, (id) => startOneProject(id));
-  multiStarting = false;
-  let ok = 0, already = 0;
-  const failed = [];
-  outcomes.forEach((r, i) => {
-    const id = ids[i];
-    const name = (previewProjects.find((p) => p.id === id) || {}).name || id.slice(0, 8);
-    if (r.status === 'fulfilled' && r.value && r.value.ok) { if (r.value.already) already++; else ok++; }
-    else {
-      const err = (r.status === 'fulfilled' ? (r.value && r.value.error) : String(r.reason)) || 'failed';
-      failed.push(`${name}: ${err}`);
-      projectNotes[id] = `Start selected failed: ${err}`;
-    }
-  });
-  const parts = [];
-  if (ok) parts.push(`started ${ok}`);
-  if (already) parts.push(`already running ${already}`);
-  if (failed.length) parts.push(`failed ${failed.length} (${failed.join('; ')})`);
-  const summary = parts.length ? `Start selected: ${parts.join(', ')}.` : 'Start selected: nothing started.';
-  showResult(summary, null, failed.length > 0);
-  if ($('start_selected_note')) $('start_selected_note').textContent = summary;
-  renderProjects();
-}
 async function commitProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
   const edit = draftEdits[key] || { name: '', planner_url: '', worker_session: '', auto_resume: false };
@@ -1371,15 +1251,6 @@ function renderActiveOverview() {
     row.className = 'active-row' + (project.id === selectedProjectId ? ' selected' : '');
     const main = document.createElement('div');
     main.className = 'active-row-main';
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.className = 'project-check-box';
-    check.checked = selectedForStart.has(project.id);
-    check.setAttribute('aria-label', `Select ${project.name || 'project'} for batch start`);
-    check.title = 'Tick to include in Start selected';
-    check.disabled = projectDraft || requestBusy || multiStarting;
-    check.onclick = (e) => e.stopPropagation();
-    check.onchange = () => { if (check.checked) selectedForStart.add(project.id); else selectedForStart.delete(project.id); updateStartSelectedBar(); };
     const name = document.createElement('strong');
     name.textContent = project.name || '(unnamed project)';
     const chip = document.createElement('span');
@@ -1394,7 +1265,7 @@ function renderActiveOverview() {
     const activity = document.createElement('div');
     activity.className = 'sub';
     activity.textContent = currentActivityText(project, eng);
-    main.append(check, name, chip, selChip, meta, activity);
+    main.append(name, chip, selChip, meta, activity);
     const pname = project.name || 'project';
     const busy = !!cardBusy[project.id] || requestBusy;
     const toggle = document.createElement('button');
@@ -1759,7 +1630,6 @@ function renderProjects() {
   // Post-action refresh entry point (UI-02B consolidation): the project
   // workspaces own rendering now. Rebuild the funnel only when the session
   // cache changed underneath it and the operator is not mid-edit.
-  updateStartSelectedBar();
   renderActiveOverview();
   if (configMountNode && configMountedFor && configMountedFor !== '__draft__') {
     const mount = configMountNode;
@@ -1809,7 +1679,7 @@ function showResult(text, resultTarget, isError) {
 
 async function post(path, data = {}, resultTarget = null, quiet = false, errSlot = null) {
   // errSlot optionally captures THIS call's error: concurrent quiet posts
-  // (Start Selected fan-out) otherwise race on the shared lastPostError
+  // otherwise race on the shared lastPostError
   // and misattribute per-project failures. Single-call flows keep using
   // the global exactly as before.
   const buttons = [];
@@ -1874,8 +1744,6 @@ for (const [index, tabName] of activityTabOrder.entries()) {
 $('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
-if ($('start_selected')) $('start_selected').onclick = () => startSelected();
-if ($('clear_selected')) $('clear_selected').onclick = () => { selectedForStart.clear(); updateStartSelectedBar(); renderProjects(); };
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
 if ($('project_search')) $('project_search').addEventListener('input', (event) => { searchText = event.target.value; renderActiveOverview(); });
 if ($('project_sort')) $('project_sort').addEventListener('change', (event) => { sortMode = event.target.value; persistUi03('tb-ui03-sort', sortMode); renderActiveOverview(); });

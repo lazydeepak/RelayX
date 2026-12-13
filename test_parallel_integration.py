@@ -533,20 +533,16 @@ class DashboardAttributionTests(unittest.TestCase):
         self.assertIn('[data-theme="light"]', css)
         # Visual rendering itself needs a real browser and is NOT TESTED here.
 
-    def test_start_selected_fanout_contract(self):
+    def test_start_selected_retired_from_workspaces(self):
         root = Path(__file__).resolve().parent
         html = (root / "index.html").read_text(encoding="utf8")
-        # One Start call per ticked project, settled independently with
-        # per-project outcomes; re-entry guarded while a batch is running;
-        # at most START_SELECTED_CONCURRENCY in flight at once.
-        self.assertIn("mapLimit", html)
-        self.assertIn("START_SELECTED_CONCURRENCY", html)
-        self.assertIn("multiStarting", html)
-        self.assertIn("already running", html)
-        # Live-browser batch behavior is NOT TESTED here (no browser); the
-        # bound primitive and per-call error attribution are executed
-        # against the shipped functions in test_frontend_concurrency.py,
-        # and backend per-project busy guards are verified above.
+        # Batch-start selection was an old-list artifact: retired by owner
+        # direction. Per-card Start (startOneProject) is the only start path.
+        self.assertNotIn("start_selected", html)
+        self.assertNotIn("mapLimit", html)
+        self.assertNotIn("project-check-box", html)
+        self.assertIn("function startOneProject", html)
+        self.assertIn('id="active_overview_list"', html)
 
 
 class SharedDiagnosticLogTests(unittest.TestCase):

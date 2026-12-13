@@ -1386,10 +1386,7 @@ class MultiProjectHttpTests(unittest.TestCase):
     def test_ui_wiring_for_independent_controls(self):
         html = (ROOT / "index.html").read_text(encoding="utf8")
         # Batch-start surface exists and is separate from selection.
-        for present in ('id="start_selected"', 'id="clear_selected"', 'id="start_selected_note"',
-                        "className = 'project-check-box'", 'selectedForStart', 'cardBusy',
-                        'updateStartSelectedBar', 'startSelected', 'mapLimit',
-                        'START_SELECTED_CONCURRENCY',
+        for present in ('cardBusy',
                         'selectSeq', 'data-project-id'):
             self.assertIn(present, html, f"missing UI wiring: {present}")
         # Per-card controls are keyed by project, not by global selection.
@@ -1408,6 +1405,8 @@ class MultiProjectHttpTests(unittest.TestCase):
         # UI-02B: the single-project hero and global lifecycle duplicates are
         # gone; project cards own every control with explicit targets.
         self.assertNotIn('id="live-title"', html)
+        self.assertNotIn('id="start_selected"', html)
+        self.assertNotIn('project-check-box', html)
         self.assertNotIn("$('start').onclick", html)
         self.assertNotIn("event.key === 'p'", html)
         self.assertIn('id="active_overview_list"', html)
