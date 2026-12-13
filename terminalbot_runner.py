@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -90,6 +91,18 @@ def _master_session_state(session):
         return entry
 
 
+def _binding_id(planner_url, worker_session):
+    """Stable binding identity for one Planner/Worker pair."""
+    return hashlib.sha256(
+        f"{planner_url or ''}\0{worker_session or ''}".encode()).hexdigest()
+
+
+#: Maximum seconds one transport ownership may be held before it is
+#: treated as wedged. Bounds the worst case (submit subprocess timeout +
+#: two bounded receipt windows + refresh) with wide margin.
+TRANSPORT_HOLD_TIMEOUT = 1800.0
+
+
 class _BrowserTransport:
     """Exclusive ownership of the shared Planner browser transport.
 
@@ -111,29 +124,65 @@ class _BrowserTransport:
         self._cond = threading.Condition(threading.Lock())
         self._owner_ident = None
         self._owner = None
+        self._owner_thread = None
         self._depth = 0
         self._waiters = []
+        self._last_outcome = None
+        self._boot_id = uuid.uuid4().hex
+        self._snapshot_seq = 0
 
-    def acquire(self, owner, valid=None):
+    @staticmethod
+    def _dedup_key(entry):
+        binding = entry.get("binding_id") or ""
+        coalesce = entry.get("coalesce_key")
+        if coalesce is None:
+            coalesce = entry.get("operation_id")
+        if coalesce is None:
+            coalesce = entry.get("request_id")
+        return (entry.get("project_id"), binding,
+                entry.get("generation"), entry.get("operation"), coalesce)
+
+    def acquire(self, owner, valid=None, hold_timeout=None):
         """Block until this thread owns the transport, or return False.
 
-        ``owner`` identifies the binding/operation for status. ``valid`` is
-        a zero-arg callable re-checked while queued: a falsy result aborts
-        the attempt (returns False) instead of launching a stale transport.
-        Reentrant for the owning thread (nested adapter calls during an
-        owned sequence must not self-deadlock).
+        ``owner`` carries the delegation identity (project/binding/
+        generation/operation; the coordinator mints request/attempt ids,
+        timestamps and the deadline). ``valid`` is a zero-arg callable
+        re-checked while queued: a falsy result aborts the attempt (returns
+        False) instead of launching a stale transport. A duplicate of an
+        already-queued or owned request is coalesced, not re-queued (also
+        returns False: the caller must not launch a second copy). Reentrant
+        for the owning thread (nested adapter calls during an owned
+        sequence must not self-deadlock); the nested call returns the live
+        attempt record without minting a new one.
         """
         ident = threading.get_ident()
         with self._cond:
             if self._owner_ident == ident:
                 self._depth += 1
-                return True
-            entry = {"owner": dict(owner), "enqueued_at": time.time(),
-                     "valid": valid, "granted": False}
+                return dict(self._owner)
+            stored = dict(owner)
+            stored["request_id"] = uuid.uuid4().hex
+            if not stored.get("binding_id") and (
+                    stored.get("planner_url") or stored.get("worker_session")):
+                stored["binding_id"] = _binding_id(
+                    stored.get("planner_url"), stored.get("worker_session"))
+            entry = {"owner": stored, "enqueued_at": time.time(),
+                     "valid": valid, "hold_timeout": hold_timeout,
+                     "granted": False}
+            live = []
+            if self._owner is not None:
+                live.append(self._owner)
+            live.extend(w["owner"] for w in self._waiters)
+            if any(self._dedup_key(e) == self._dedup_key(stored) for e in live):
+                # Identical live transport already queued or owned: coalesce
+                # instead of launching a duplicate.
+                return False
             self._waiters.append(entry)
         try:
             while True:
                 with self._cond:
+                    self._enforce_expired(time.time())
                     check = entry.get("valid")
                     if check is not None:
                         try:
@@ -147,10 +196,21 @@ class _BrowserTransport:
                             and self._waiters[0] is entry):
                         self._waiters.pop(0)
                         self._owner_ident = ident
-                        self._owner = {**entry["owner"], "started_at": time.time()}
+                        timeout = entry.get("hold_timeout") or TRANSPORT_HOLD_TIMEOUT
+                        self._owner = dict(entry["owner"])
+                        self._owner["attempt_id"] = uuid.uuid4().hex
+                        self._owner["enqueued_at"] = entry["enqueued_at"]
+                        self._owner["started_at"] = time.time()
+                        self._owner["deadline_at"] = self._owner["started_at"] + timeout
+                        self._owner.setdefault("stage", "executing")
+                        if not self._owner.get("binding_id") and (
+                                self._owner.get("planner_url") or self._owner.get("worker_session")):
+                            self._owner["binding_id"] = _binding_id(
+                                self._owner.get("planner_url"), self._owner.get("worker_session"))
+                        self._owner_thread = threading.current_thread()
                         self._depth = 1
                         entry["granted"] = True
-                        return True
+                        return dict(self._owner)
                     self._cond.wait(timeout=1.0)
         finally:
             with self._cond:
@@ -166,6 +226,39 @@ class _BrowserTransport:
         except ValueError:
             pass
 
+    def _enforce_expired(self, now):
+        """Apply the hold deadline (call with the condition lock held).
+
+        Past the deadline the owner is marked ``terminating`` but keeps
+        ownership while its thread is alive — ownership is only cleared
+        once the holder is actually gone (dead thread), so a live browser
+        operation is never traded away mid-flight. Returns the owner
+        record when the deadline has passed, else None.
+        """
+        owner = self._owner
+        if owner is None:
+            return None
+        deadline = owner.get("deadline_at")
+        if deadline is None or now <= deadline:
+            return None
+        owner["stage"] = "terminating"
+        thread = self._owner_thread
+        if thread is not None and thread.is_alive():
+            return dict(owner)
+        retired = dict(owner)
+        self._record_outcome_locked("timeout", "owner_hold_timeout", retired)
+        self._owner_ident = None
+        self._owner = None
+        self._owner_thread = None
+        self._depth = 0
+        self._cond.notify_all()
+        return retired
+
+    def enforce_timeouts(self, now=None):
+        """Retire/mark an expired owner, if any (public hook + tests)."""
+        with self._cond:
+            return self._enforce_expired(time.time() if now is None else now)
+
     def release(self):
         """Release one ownership level; only the owning thread may release."""
         ident = threading.get_ident()
@@ -174,22 +267,121 @@ class _BrowserTransport:
                 raise RuntimeError("Browser transport released by a non-owner thread")
             self._depth -= 1
             if self._depth == 0:
+                owner = self._owner
+                attempt_id = owner.get("attempt_id") if owner else None
+                deadline = owner.get("deadline_at") if owner else None
+                recorded = (self._last_outcome or {}).get("attempt_id")
+                if (deadline is not None and time.time() > deadline
+                        and recorded != attempt_id):
+                    self._record_outcome_locked(
+                        "timeout", "owner_hold_timeout", owner)
                 self._owner_ident = None
                 self._owner = None
+                self._owner_thread = None
                 self._cond.notify_all()
+            return True
+
+    def is_owner(self):
+        """True when the calling thread holds the transport."""
+        with self._cond:
+            return self._owner_ident == threading.get_ident()
+
+    def note_stage(self, stage):
+        """Advance the current owner's observable stage; no-op otherwise."""
+        with self._cond:
+            if self._owner_ident != threading.get_ident() or self._owner is None:
+                return False
+            self._owner["stage"] = stage
+            return True
+
+    def note_outcome(self, outcome, detail=None, identity=None):
+        """Record the terminal outcome of a transport attempt.
+
+        ``identity`` defaults to the current owner; pass an explicit dict
+        (same shape as an owner entry) when recording for an attempt that
+        never acquired ownership (e.g. cancelled while queued).
+        """
+        with self._cond:
+            if identity is None:
+                if self._owner is None:
+                    return False
+                identity = self._owner
+            self._record_outcome_locked(outcome, detail, identity)
+            return True
+
+    def _record_outcome_locked(self, outcome, detail, identity):
+        identity = identity or {}
+        self._last_outcome = {
+            "project_id": identity.get("project_id"),
+            "planner_url": identity.get("planner_url"),
+            "worker_session": identity.get("worker_session"),
+            "binding_id": identity.get("binding_id"),
+            "generation": identity.get("generation"),
+            "operation": identity.get("operation"),
+            "operation_id": identity.get("operation_id"),
+            "attempt_id": identity.get("attempt_id"),
+            "request_id": identity.get("request_id"),
+            "outcome": outcome,
+            "detail": detail,
+            "at": time.time(),
+        }
+
+    @staticmethod
+    def _public_owner(record):
+        return {
+            "project_id": record.get("project_id"),
+            "planner_url": record.get("planner_url"),
+            "worker_session": record.get("worker_session"),
+            "binding_id": record.get("binding_id"),
+            "generation": record.get("generation"),
+            "operation": record.get("operation"),
+            "operation_id": record.get("operation_id"),
+            "attempt_id": record.get("attempt_id"),
+            "request_id": record.get("request_id"),
+            "coalesce_key": record.get("coalesce_key"),
+            "stage": record.get("stage") or "executing",
+            "enqueued_at": record.get("enqueued_at"),
+            "started_at": record.get("started_at"),
+            "deadline_at": record.get("deadline_at"),
+        }
 
     def status(self):
-        """Point-in-time ownership snapshot for diagnostics and tests."""
+        """Point-in-time t2b transport snapshot (additive, read-only)."""
         with self._cond:
+            now = time.time()
+            self._enforce_expired(now)
+            self._snapshot_seq += 1
+            owner = (self._public_owner(self._owner)
+                     if self._owner is not None else None)
+            pending = []
+            for index, entry in enumerate(self._waiters):
+                record = entry["owner"]
+                pending.append({
+                    "position": index + 1,
+                    "project_id": record.get("project_id"),
+                    "planner_url": record.get("planner_url"),
+                    "worker_session": record.get("worker_session"),
+                    "binding_id": record.get("binding_id"),
+                    "generation": record.get("generation"),
+                    "operation": record.get("operation"),
+                    "operation_id": record.get("operation_id"),
+                    "attempt_id": None,
+                    "request_id": record.get("request_id"),
+                    "coalesce_key": record.get("coalesce_key"),
+                    "enqueued_at": entry["enqueued_at"],
+                })
             return {
-                "owner": dict(self._owner) if self._owner is not None else None,
-                "queued": [
-                    {"planner_url": entry["owner"].get("planner_url"),
-                     "operation": entry["owner"].get("operation"),
-                     "enqueued_at": entry["enqueued_at"]}
-                    for entry in self._waiters
-                ],
+                "available": True,
+                "snapshot_seq": self._snapshot_seq,
+                "snapshot_at": now,
+                "boot_id": self._boot_id,
+                "owner": owner,
+                "pending": pending,
+                "last_outcome": (dict(self._last_outcome)
+                                 if self._last_outcome is not None else None),
+                "error": None,
             }
+
 
 
 class LiveAdapters:
@@ -211,21 +403,34 @@ class LiveAdapters:
         # focus-free and receipt matching fences transient observations.
         self._transport = _BrowserTransport()
 
-    def acquire_transport(self, owner, valid=None):
+    def acquire_transport(self, owner, valid=None, hold_timeout=None):
         """Hold exclusive browser transport ownership (see _BrowserTransport).
 
         The caller must invoke this outside any engine-lock hold and must
-        pair every True return with release_transport(), preferably in a
-        finally block so failures always release ownership.
+        pair every acquisition with release_transport(), preferably in a
+        finally block so failures always release ownership. Returns the
+        live attempt record on success, False when invalidated/coalesced.
         """
-        return self._transport.acquire(owner, valid)
+        return self._transport.acquire(owner, valid, hold_timeout)
 
     def release_transport(self):
         """Release one ownership level; raises unless the caller owns it."""
         return self._transport.release()
 
+    def is_transport_owner(self):
+        """True when the calling thread holds the transport."""
+        return self._transport.is_owner()
+
+    def note_transport_stage(self, stage):
+        """Advance the current owner's observable stage; no-op if unowned."""
+        return self._transport.note_stage(stage)
+
+    def note_transport_outcome(self, outcome, detail=None, identity=None):
+        """Record a transport outcome for status (see _BrowserTransport)."""
+        return self._transport.note_outcome(outcome, detail, identity)
+
     def transport_status(self):
-        """Point-in-time ownership snapshot for diagnostics and tests."""
+        """t2b transport snapshot for dashboard status (see _BrowserTransport)."""
         return self._transport.status()
 
     def _singleflight(self, key, ttl, fn):
@@ -593,14 +798,19 @@ class LiveAdapters:
             time.sleep(0.25)
         raise RuntimeError("Dedicated browser launched via launchd but 127.0.0.1:9223 never came up")
 
-    def preflight(self, planner_url, worker_session):
+    def preflight(self, planner_url, worker_session, owner=None):
         """Heal what is safely openable before Start; check-only for what is
         identity-bound. Returns a list of human-readable actions taken."""
         actions = []
         if not self.cdp_port_reachable():
             self.launch_dedicated_browser()
             actions.append("Dedicated browser (127.0.0.1:9223) was not running; launched via launchd")
-        self.open_planner(planner_url)  # claims/creates the tab and verifies conversation identity
+        try:
+            self.open_planner(planner_url, owner=owner)  # claims/creates the tab and verifies conversation identity
+        except TypeError:
+            # Signature mismatch is raised at call binding, before any body
+            # runs, so falling back to the positional form cannot double-run.
+            self.open_planner(planner_url)
         actions.append("Planner tab open; conversation identity and authentication verified")
         try:
             self._worker_session_info(worker_session)
@@ -628,19 +838,30 @@ class LiveAdapters:
         """Read-only Planner snapshot. This method never touches the composer."""
         return self._planner_snapshot(url, "verify", require_complete)
 
-    def refresh_planner(self, url):
+    def refresh_planner(self, url, owner=None):
         """Refresh the Planner page, then take a read-only receipt snapshot.
 
         Page reloads are focus-affecting browser work, so they run under
         shared transport ownership like every other mutation.
         """
-        self.acquire_transport({"planner_url": url, "operation": "refresh"})
+        identity = {"planner_url": url, "operation": "refresh"}
+        if owner:
+            identity.update(owner)
+        record = self.acquire_transport(identity)
+        if record is False:
+            raise RuntimeError("Planner refresh coalesced with an identical live transport")
         try:
-            return self._planner_snapshot(url, "verify-refresh", False)
+            result = self._planner_snapshot(url, "verify-refresh", False)
+        except Exception:
+            self.note_transport_outcome("uncertain", "refresh_failed", record)
+            raise
+        self.note_transport_outcome("completed", "refresh_verified", record)
+        try:
+            return result
         finally:
             self.release_transport()
 
-    def open_planner(self, url):
+    def open_planner(self, url, owner=None):
         """Open (claim or create) the owned Planner tab in the dedicated browser
         and bring it to the front. Read-only apart from bringToFront/goto.
 
@@ -652,29 +873,49 @@ class LiveAdapters:
         # adapter.
         if not self.cdp_port_reachable():
             self.launch_dedicated_browser()
-        self.acquire_transport({"planner_url": url, "operation": "open"})
+        identity = {"planner_url": url, "operation": "open"}
+        if owner:
+            identity.update(owner)
+        record = self.acquire_transport(identity)
+        if record is False:
+            raise RuntimeError("Planner open coalesced with an identical live transport")
         try:
             result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "open", url],
                                  capture_output=True, text=True, timeout=60, env=os.environ.copy())
+            payload = self._json(result)
+            if result.returncode or payload.get("ok") is not True:
+                raise RuntimeError(payload.get("reason") or payload.get("error") or "Planner tab could not be opened")
+            expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
+            if payload.get("conversation_id") != expected_id:
+                raise RuntimeError("Opened Planner tab belongs to a different conversation")
+            self.note_transport_outcome("completed", "tab_open_verified", record)
+            return payload
+        except Exception:
+            self.note_transport_outcome("uncertain", "open_failed", record)
+            raise
         finally:
             self.release_transport()
-        payload = self._json(result)
-        if result.returncode or payload.get("ok") is not True:
-            raise RuntimeError(payload.get("reason") or payload.get("error") or "Planner tab could not be opened")
-        expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
-        if payload.get("conversation_id") != expected_id:
-            raise RuntimeError("Opened Planner tab belongs to a different conversation")
-        return payload
 
-    def reopen_planner(self, url):
+    def reopen_planner(self, url, owner=None):
         """Close and reopen the owned Planner tab, then take a read-only snapshot.
 
         Tab close/create activates tabs, so this runs under shared transport
         ownership like the other focus-affecting operations.
         """
-        self.acquire_transport({"planner_url": url, "operation": "reopen"})
+        identity = {"planner_url": url, "operation": "reopen"}
+        if owner:
+            identity.update(owner)
+        record = self.acquire_transport(identity)
+        if record is False:
+            raise RuntimeError("Planner reopen coalesced with an identical live transport")
         try:
-            return self._planner_snapshot(url, "verify-reopen", False)
+            result = self._planner_snapshot(url, "verify-reopen", False)
+        except Exception:
+            self.note_transport_outcome("uncertain", "reopen_failed", record)
+            raise
+        self.note_transport_outcome("completed", "reopen_verified", record)
+        try:
+            return result
         finally:
             self.release_transport()
 
@@ -768,7 +1009,7 @@ class LiveAdapters:
                 "expected_payload_bytes": len(expected_text.encode("utf-8")),
                 "observed_text_bytes": len(matches[0].get("text", "").encode("utf-8"))}
 
-    def submit_message(self, url, text):
+    def submit_message(self, url, text, owner=None):
         """Attempt one Planner submission after a final busy/composer guard.
 
         Takes shared transport ownership for this call (nested-safe: the
@@ -777,7 +1018,13 @@ class LiveAdapters:
         evidence reported by the adapter is preserved in the raised error
         so a failed or ambiguous click stays diagnosable.
         """
-        self.acquire_transport({"planner_url": url, "operation": "submit"})
+        identity = {"planner_url": url, "operation": "submit"}
+        if owner:
+            identity.update(owner)
+        if self.acquire_transport(identity) is False:
+            # An identical live submission already owns/queues this transport:
+            # never launch a second copy from this call.
+            raise PlannerNotReady("Planner submission coalesced with an identical live transport")
         try:
             result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text],
                                  capture_output=True, text=True, timeout=600, env=os.environ.copy())
@@ -817,13 +1064,17 @@ class RelayRunner:
                  master_opencode_bin="opencode", master_runner=subprocess.run,
                  worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
-                 idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None):
+                 idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
+                 project_id=None):
         self.runtime = Path(runtime)
         # Per-project lock file when the dashboard runs parallel project
         # engines; defaults to the legacy global lock so standalone use
         # (and all existing tests) behave exactly as before.
         self._lock_path = Path(lock_path) if lock_path is not None else self.runtime / "automation.lock"
         self.planner_url, self.worker_session = planner_url, worker_session
+        # Dashboard-assigned project identity for transport attribution;
+        # standalone runners leave it None (owner records stay partial).
+        self.project_id = project_id
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
         self.planner_wait_timeout = planner_wait_timeout
         self.receipt_timeout = receipt_timeout
@@ -1368,7 +1619,19 @@ class RelayRunner:
                     # cold machine. Check-only for anything identity-bound.
                     preflight = getattr(self.adapters, "preflight", None)
                     if callable(preflight):
-                        for action in (preflight(self.planner_url, self.worker_session) or []):
+                        try:
+                            params = inspect.signature(preflight).parameters
+                            accepts_owner = "owner" in params or any(
+                                param.kind is inspect.Parameter.VAR_KEYWORD
+                                for param in params.values())
+                        except (TypeError, ValueError):
+                            accepts_owner = False
+                        if accepts_owner:
+                            preflight_rows = preflight(self.planner_url, self.worker_session,
+                                                       owner=self._transport_identity("open")) or []
+                        else:
+                            preflight_rows = preflight(self.planner_url, self.worker_session) or []
+                        for action in preflight_rows:
                             self._event("preflight", action)
                 # Admission is always a new, disposable communication session. Observe
                 # both destinations before admission and never consume preexisting messages.
@@ -2196,6 +2459,35 @@ class RelayRunner:
     def _planner_conversation_id(self):
         return urlparse(self.planner_url).path.rstrip("/").split("/")[-1]
 
+    def _transport_identity(self, operation="submit", operation_id=None):
+        """Full t2b identity for this engine's browser transports."""
+        return {
+            "project_id": self.project_id,
+            "planner_url": self.planner_url,
+            "worker_session": self.worker_session,
+            "binding_id": _binding_id(self.planner_url, self.worker_session),
+            "generation": self._master_epoch,
+            "operation": operation,
+            "operation_id": operation_id,
+            "coalesce_key": operation_id,
+        }
+
+    def _note_transport_outcome(self, outcome, detail, record):
+        note = getattr(self.adapters, "note_transport_outcome", None)
+        if callable(note):
+            try:
+                note(outcome, detail, record)
+            except Exception:
+                pass
+
+    def _note_transport_stage(self, stage):
+        note = getattr(self.adapters, "note_transport_stage", None)
+        if callable(note):
+            try:
+                note(stage)
+            except Exception:
+                pass
+
     def _worker_receipt(self, operation):
         messages = self.adapters.worker_destination_messages(self.worker_session)
         baseline_ids = operation.get("destination_baseline_ids")
@@ -2239,6 +2531,7 @@ class RelayRunner:
                         "planner_url": self.planner_url,
                         "worker_session": self.worker_session,
                         "run_started_at": self.state.get("run_started_at"),
+                        "epoch": self._master_epoch,
                     }
                     def _transport_valid():
                         # Lock-free snapshot read (see _BrowserTransport
@@ -2252,10 +2545,13 @@ class RelayRunner:
                             return False
                         if self.state.get("run_started_at") != frozen["run_started_at"]:
                             return False
+                        if self._master_epoch != frozen["epoch"]:
+                            return False
                         return True
-                    if not self.adapters.acquire_transport(
-                            {"planner_url": self.planner_url, "operation": "submit"},
-                            _transport_valid):
+                    transport_record = self.adapters.acquire_transport(
+                        self._transport_identity("submit", operation.get("operation_id")),
+                        _transport_valid)
+                    if not transport_record:
                         # Invalidated while queued (stop / binding replacement /
                         # new run): never launch a stale submission. The loop
                         # re-evaluates below; a set stop event ends it.
@@ -2272,6 +2568,7 @@ class RelayRunner:
                         receipt = self._planner_receipt(operation)
                         if receipt is not None:
                             self.confirm_delivery(operation, receipt)
+                            self._note_transport_outcome("confirmed", "receipt_verified", transport_record)
                             return
                         operation["stage"] = "submitting"
                         # Once control enters the adapter submit boundary, an
@@ -2285,6 +2582,7 @@ class RelayRunner:
                         try:
                             self.adapters.submit_message(self.planner_url, operation["text"])
                         except PlannerNotReady:
+                            self._note_transport_outcome("deferred", "planner_not_ready", transport_record)
                             # The final DOM guard caught a race after the read-only
                             # readiness poll. No click occurred, so wait and retry only
                             # the readiness check; never repeat an attempted send.
@@ -2301,14 +2599,27 @@ class RelayRunner:
                                 return
                             continue
                         except PlannerSubmissionError as exc:
+                            self._note_transport_outcome(
+                                "uncertain" if exc.submission_attempted else "deferred",
+                                "submission_uncertain" if exc.submission_attempted else "submission_not_attempted",
+                                transport_record)
                             operation["submission_attempted"] = exc.submission_attempted
                             if not exc.submission_attempted:
                                 self._clear_prompt_recovery_sent(operation)
                             raise
                         operation["stage"] = "verifying"
                         self._set_operation(operation, "verifying")
-                        receipt = self._wait_for_planner_receipt(operation)
+                        self._note_transport_stage("verifying")
+                        try:
+                            receipt = self._wait_for_planner_receipt(operation)
+                        except Exception:
+                            self._note_transport_outcome(
+                                "uncertain",
+                                "stopped_during_verification" if self.stop_event.is_set() else "receipt_unconfirmed",
+                                transport_record)
+                            raise
                         self.confirm_delivery(operation, receipt)
+                        self._note_transport_outcome("confirmed", "receipt_verified", transport_record)
                         return
                     finally:
                         # Release on every exit path — success, uncertain,

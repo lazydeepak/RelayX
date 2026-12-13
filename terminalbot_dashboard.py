@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
 
-from terminalbot_runner import LiveAdapters, RelayRunner, _empty_state
+from terminalbot_runner import LiveAdapters, RelayRunner, _binding_id, _empty_state
 
 ROOT = Path(__file__).resolve().parent
 ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
@@ -395,6 +395,10 @@ class App:
         # project so one project's operation never blocks another's.
         self._busy_projects = set()
         self._project_errors = {}
+        # Fallback identity for transport snapshots when the adapters object
+        # cannot produce one (t2b unavailable representation).
+        self._transport_boot_id = secrets.token_hex(16)
+        self._transport_seq = 0
         # Process-level runtime ownership (the legacy automation.lock file).
         # Held while any engine runs or an admission is in flight; released
         # only when every engine is quiesced, so a competing process can
@@ -562,6 +566,7 @@ class App:
             if (engine is not None and not rebuild
                     and (engine.planner_url, engine.worker_session)
                     == (settings["planner_url"], settings["worker_session"])):
+                engine.project_id = project_id
                 return engine
             if rebuild and engine is not None and project_id in self._host_admissions:
                 raise ValueError("Admission in progress for this project; retry")
@@ -571,7 +576,8 @@ class App:
                                  self.adapters, on_event=self._record_event,
                                  master_worker_session=self.master_worker_session,
                                  approved_worker_models=self.model_allowlist,
-                                 lock_path=self._project_lock_path(project_id))
+                                 lock_path=self._project_lock_path(project_id),
+                                 project_id=project_id)
             self.engines[project_id] = engine
             return engine
 
@@ -632,6 +638,26 @@ class App:
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
 
+    def _binding_fields(self, project_id, engine=None):
+        """Binding identity + execution generation for t2b correlation.
+
+        Historical-vs-current labeling compares a transport outcome's
+        (binding_id, generation) against these live values.
+        """
+        if engine is not None:
+            planner_url = getattr(engine, "planner_url", "") or ""
+            worker_session = getattr(engine, "worker_session", "") or ""
+            generation = getattr(engine, "_master_epoch", 0)
+        else:
+            project = next((p for p in self.projects if p.get("id") == project_id), None)
+            pair = ((project or {}).get("pairs") or [{}])[0] if project else {}
+            planner_url = pair.get("planner_url") or ""
+            worker_session = pair.get("worker_session") or ""
+            generation = 0
+        return {"generation": generation, "planner_url": planner_url,
+                "worker_session": worker_session,
+                "binding_id": _binding_id(planner_url, worker_session)}
+
     def _engine_summary(self, project_id):
         """Compact per-project lifecycle snapshot for the status fan-out
         (MP-02B). Never raises: one broken engine must not break status."""
@@ -641,7 +667,8 @@ class App:
                 return {"project_id": project_id, "status": "stopped", "phase": "stopped",
                         "busy": project_id in self._busy_projects, "pending": None,
                         "unresolved": False, "recovery_open": 0,
-                        "error": self._project_errors.get(project_id)}
+                        "error": self._project_errors.get(project_id),
+                        **self._binding_fields(project_id)}
             reported = engine.status()
             pending = reported.get("pending") or {}
             open_recovery = [r for r in (engine.recovery_requests or [])
@@ -652,10 +679,31 @@ class App:
                     "pending": pending.get("direction"),
                     "unresolved": bool(reported.get("unresolved")),
                     "recovery_open": len(open_recovery),
-                    "error": self._project_errors.get(project_id)}
+                    "error": self._project_errors.get(project_id),
+                    **self._binding_fields(project_id, engine)}
         except Exception as exc:
+            engine = self.engines.get(project_id)
             return {"project_id": project_id, "status": "unknown",
-                    "error": self._project_errors.get(project_id) or str(exc)}
+                    "error": self._project_errors.get(project_id) or str(exc),
+                    **self._binding_fields(project_id, engine)}
+
+    def _transport_snapshot(self):
+        """t2b transport snapshot; never raises, never fakes availability."""
+        fn = getattr(self.adapters, "transport_status", None)
+        error = None
+        if callable(fn):
+            try:
+                snap = fn()
+                if isinstance(snap, dict) and "boot_id" in snap:
+                    return snap
+                error = "transport introspection unavailable"
+            except Exception as exc:
+                error = str(exc) or "transport introspection unavailable"
+        self._transport_seq += 1
+        return {"available": False, "snapshot_seq": self._transport_seq,
+                "snapshot_at": time.time(), "boot_id": self._transport_boot_id,
+                "owner": None, "pending": [], "last_outcome": None,
+                "error": error or "transport introspection unavailable"}
 
     def timeline(self):
         return self.relay.status()["activity"]
@@ -741,6 +789,7 @@ class App:
                 "error": self.last_error,
                 "timeline": relay["activity"], "projects": self.projects, "selected_project_id": self.selected_project_id,
                 "engines": {p["id"]: self._engine_summary(p["id"]) for p in self.projects},
+                "transport": self._transport_snapshot(),
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
                 "history_retention_days": self.history_retention_days,
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
@@ -1359,12 +1408,14 @@ class App:
                     raise ValueError(result.get("error") or "Connection verification failed")
                 return {"message": "Planner conversation and Worker session identities verified", **result}
             if action == "refresh_planner":
-                self.adapters.refresh_planner(engine.planner_url)
+                self.adapters.refresh_planner(engine.planner_url,
+                                              owner=self._transport_owner(engine, "refresh", project_id))
                 engine._event("verify", "Planner tab refreshed by operator")
                 return {"ok": True, "planner_refreshed": True,
                         "message": "Planner tab reloaded; conversation identity re-verified"}
             if action == "open_planner":
-                result = self.adapters.open_planner(engine.planner_url)
+                result = self.adapters.open_planner(engine.planner_url,
+                                                   owner=self._transport_owner(engine, "open", project_id))
                 engine._event("open", "Planner tab opened by operator")
                 message = ("Planner tab opened in TerminalBot's browser and brought to the front" if result.get("opened")
                            else "Planner tab was already open in TerminalBot's browser; brought to the front")
@@ -1415,6 +1466,16 @@ class App:
             # Quiescing paths (stop/pause/emergency, failed admissions) drop
             # process ownership when no engine runs; live engines retain it.
             self._host_release_if_idle()
+
+    def _transport_owner(self, engine, operation, project_id=None):
+        """t2b identity for an operator browser action on one project."""
+        planner_url = getattr(engine, "planner_url", "") or ""
+        worker_session = getattr(engine, "worker_session", "") or ""
+        return {"project_id": project_id or getattr(engine, "project_id", None) or self.selected_project_id,
+                "planner_url": planner_url, "worker_session": worker_session,
+                "binding_id": _binding_id(planner_url, worker_session),
+                "generation": getattr(engine, "_master_epoch", 0),
+                "operation": operation, "operation_id": None, "coalesce_key": None}
 
     def _disable_project_auto_resume(self, project_id):
         projects = [{**p, "auto_resume": False} if p["id"] == project_id else p

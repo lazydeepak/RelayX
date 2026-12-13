@@ -16,7 +16,13 @@ import time
 import tempfile
 import unittest
 
-from terminalbot_runner import LiveAdapters, RelayRunner, PlannerSubmissionError
+import hashlib
+import json
+import os
+from pathlib import Path
+
+from terminalbot_dashboard import App
+from terminalbot_runner import LiveAdapters, RelayRunner, PlannerSubmissionError, _binding_id
 from test_dashboard import FakeAdapters
 
 
@@ -73,7 +79,7 @@ class TransportOwnershipTests(unittest.TestCase):
             while time.time() < deadline and len(order) < 1:
                 time.sleep(0.05)
             # Second waiter queues instead of proceeding while owned.
-            queued = adapters.transport_status()["queued"]
+            queued = adapters.transport_status()["pending"]
             self.assertEqual(len(queued), 1)
             self.assertEqual(queued[0]["planner_url"], "u-b")
             self.assertNotIn("second-held", order)
@@ -94,7 +100,7 @@ class TransportOwnershipTests(unittest.TestCase):
         self.assertFalse(adapters.acquire_transport(
             {"planner_url": "u-x", "operation": "submit"}, valid=lambda: False))
         self.assertIsNone(adapters.transport_status()["owner"])
-        self.assertEqual(adapters.transport_status()["queued"], [])
+        self.assertEqual(adapters.transport_status()["pending"], [])
         # The lock stays usable afterwards.
         self.assertTrue(adapters.acquire_transport({"planner_url": "u-x", "operation": "submit"}))
         adapters.release_transport()
@@ -125,7 +131,7 @@ class TransportOwnershipTests(unittest.TestCase):
             self.assertTrue(entered.wait(timeout=30))
             queued.start()
             time.sleep(0.5)  # let the waiter queue behind the owner
-            self.assertEqual(len(adapters.transport_status()["queued"]), 1)
+            self.assertEqual(len(adapters.transport_status()["pending"]), 1)
             # Owner stops the project while the waiter is queued.
             valid["ok"] = False
             release.set()
@@ -185,8 +191,18 @@ class TransportOwnershipTests(unittest.TestCase):
     def test_status_shape(self):
         adapters = self.adapters()
         status = adapters.transport_status()
+        self.assertTrue(status["available"])
+        self.assertIsInstance(status["snapshot_seq"], int)
+        self.assertIsInstance(status["snapshot_at"], float)
+        self.assertEqual(len(status["boot_id"]), 32)
         self.assertIsNone(status["owner"])
-        self.assertEqual(status["queued"], [])
+        self.assertEqual(status["pending"], [])
+        self.assertIsNone(status["last_outcome"])
+        self.assertIsNone(status["error"])
+        # Sequence advances monotonically per snapshot.
+        again = adapters.transport_status()
+        self.assertGreater(again["snapshot_seq"], status["snapshot_seq"])
+        self.assertEqual(again["boot_id"], status["boot_id"])
 
 
 class EngineTransportIntegrationTests(unittest.TestCase):
@@ -243,7 +259,7 @@ class EngineTransportIntegrationTests(unittest.TestCase):
             time.sleep(0.5)
             # B is queued behind A's owned transaction: no second submit yet.
             self.assertEqual(len(calls), 1)
-            self.assertEqual(adapters.transport_status()["queued"][0]["planner_url"],
+            self.assertEqual(adapters.transport_status()["pending"][0]["planner_url"],
                              "https://chatgpt.com/c/proj-b")
             release.set()
             first.join(timeout=60)
@@ -332,3 +348,244 @@ class EngineTransportIntegrationTests(unittest.TestCase):
                 engine.stop()
             except Exception:
                 pass
+
+
+class TransportContractTests(unittest.TestCase):
+    """TB-MP-TRANSPORT-01B: rev-t2b snapshot shape, identity, deadlines."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def adapters(self):
+        return LiveAdapters(self.tmp.name, runner=lambda *a, **k: None)
+
+    def test_owner_and_pending_carry_t2b_identity(self):
+        adapters = self.adapters()
+        owner_identity = {
+            "project_id": "proj-a", "planner_url": "https://chatgpt.com/c/aaa111",
+            "worker_session": "ses_aaa111", "generation": 4,
+            "operation": "submit", "operation_id": "op-p2w-1",
+            "coalesce_key": "op-p2w-1",
+        }
+        pending_identity = {
+            "project_id": "proj-b", "planner_url": "https://chatgpt.com/c/bbb222",
+            "worker_session": "ses_bbb222", "generation": 2,
+            "operation": "submit", "operation_id": "op-p2w-2",
+            "coalesce_key": "op-p2w-2",
+        }
+        record = adapters.acquire_transport(owner_identity)
+        self.assertIsInstance(record, dict)
+        self.assertTrue(record["attempt_id"])
+        self.assertTrue(record["request_id"])
+        entered = threading.Event()
+        outcome = {}
+
+        def waiter():
+            entered.set()
+            record = adapters.acquire_transport(pending_identity)
+            outcome["record"] = record
+            if isinstance(record, dict):
+                adapters.release_transport()
+
+        thread = threading.Thread(target=waiter)
+        try:
+            thread.start()
+            self.assertTrue(entered.wait(timeout=30))
+            self.assertTrue(wait_for(
+                lambda: len(adapters.transport_status()["pending"]) == 1, 15))
+            snap = adapters.transport_status()
+            owner = snap["owner"]
+            self.assertEqual(owner["project_id"], "proj-a")
+            self.assertEqual(owner["binding_id"],
+                             _binding_id("https://chatgpt.com/c/aaa111", "ses_aaa111"))
+            self.assertEqual(owner["generation"], 4)
+            self.assertEqual(owner["operation_id"], "op-p2w-1")
+            self.assertEqual(owner["attempt_id"], record["attempt_id"])
+            self.assertEqual(owner["request_id"], record["request_id"])
+            self.assertEqual(owner["stage"], "executing")
+            self.assertGreater(owner["deadline_at"], owner["started_at"])
+            self.assertLessEqual(owner["enqueued_at"], owner["started_at"])
+            pending = snap["pending"][0]
+            self.assertEqual(pending["position"], 1)
+            self.assertEqual(pending["project_id"], "proj-b")
+            self.assertIsNone(pending["attempt_id"])  # minted only on acquisition
+            self.assertTrue(pending["request_id"])
+            self.assertNotIn("stage", pending)
+            self.assertNotIn("deadline_at", pending)
+        finally:
+            adapters.release_transport()
+            thread.join(timeout=30)
+            self.assertFalse(thread.is_alive())
+
+    def test_duplicate_live_submission_is_coalesced(self):
+        adapters = self.adapters()
+        identity = {
+            "project_id": "proj-a", "planner_url": "https://chatgpt.com/c/aaa111",
+            "worker_session": "ses_aaa111", "generation": 4,
+            "operation": "submit", "operation_id": "op-p2w-1",
+            "coalesce_key": "op-p2w-1",
+        }
+        self.assertIsInstance(adapters.acquire_transport(identity), dict)
+        try:
+            outcome = {}
+
+            def duplicate():
+                outcome["record"] = adapters.acquire_transport(dict(identity))
+
+            thread = threading.Thread(target=duplicate)
+            thread.start()
+            thread.join(timeout=10)
+            self.assertFalse(thread.is_alive())
+            self.assertIs(outcome.get("record"), False)
+            self.assertEqual(adapters.transport_status()["pending"], [])
+        finally:
+            adapters.release_transport()
+
+    def test_expired_deadline_marks_terminating_but_retains_owner(self):
+        adapters = self.adapters()
+        granted = threading.Event()
+        outcome = {}
+
+        def holder():
+            outcome["record"] = adapters.acquire_transport(
+                {"planner_url": "u-deadline", "operation": "submit"}, hold_timeout=0.2)
+            granted.set()
+            time.sleep(0.6)  # past the deadline while still operating
+            adapters.release_transport()
+
+        thread = threading.Thread(target=holder)
+        thread.start()
+        self.assertTrue(granted.wait(timeout=30))
+        self.assertTrue(wait_for(
+            lambda: (adapters.transport_status()["owner"] or {}).get("stage") == "terminating", 15))
+        snap = adapters.transport_status()
+        self.assertIsNotNone(snap["owner"])  # retained until actual release
+        self.assertEqual(snap["owner"]["stage"], "terminating")
+        thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+        after = adapters.transport_status()
+        self.assertIsNone(after["owner"])
+        self.assertEqual(after["last_outcome"]["outcome"], "timeout")
+        self.assertEqual(after["last_outcome"]["attempt_id"],
+                         outcome["record"]["attempt_id"])
+
+    def test_outcome_recording_uses_attempt_identity(self):
+        adapters = self.adapters()
+        record = adapters.acquire_transport(
+            {"project_id": "proj-a", "planner_url": "https://chatgpt.com/c/aaa111",
+             "worker_session": "ses_aaa111", "generation": 4,
+             "operation": "submit", "operation_id": "op-p2w-9"})
+        self.assertTrue(adapters.note_transport_stage("verifying"))
+        self.assertEqual(adapters.transport_status()["owner"]["stage"], "verifying")
+        self.assertTrue(adapters.note_transport_outcome(
+            "confirmed", "receipt_verified", record))
+        adapters.release_transport()
+        outcome = adapters.transport_status()["last_outcome"]
+        self.assertEqual(outcome["outcome"], "confirmed")
+        self.assertEqual(outcome["project_id"], "proj-a")
+        self.assertEqual(outcome["attempt_id"], record["attempt_id"])
+        self.assertEqual(outcome["generation"], 4)
+
+
+class DashboardTransportContractTests(unittest.TestCase):
+    """TB-MP-TRANSPORT-01B: App.status transport + engine binding surface."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.devroot = os.path.join(self.tmp.name, "dev")
+        for name in ("EngineA", "EngineB"):
+            os.makedirs(os.path.join(self.devroot, name))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def app(self, adapters=None):
+        return App(self.tmp.name, adapters=adapters or FakeAdapters(),
+                   dev_root=self.devroot)
+
+    def two_project_app(self, adapters=None):
+        app = self.app(adapters)
+        app.save_project({"name": "EngineB",
+                          "planner_url": "https://chatgpt.com/c/engine-b",
+                          "worker_session": "ses_engine_b"})
+        selected = app.selected_project_id
+        other = next(p["id"] for p in app.projects if p["id"] != selected)
+        return app, selected, other
+
+    def test_status_exposes_transport_and_engine_identity(self):
+        app, selected, other = self.two_project_app()
+        state = app.status()
+        transport = state["transport"]
+        self.assertTrue(transport["available"])
+        self.assertEqual(len(transport["boot_id"]), 32)
+        self.assertIsInstance(transport["snapshot_seq"], int)
+        self.assertIsInstance(transport["snapshot_at"], float)
+        self.assertIsNone(transport["owner"])
+        self.assertEqual(transport["pending"], [])
+        for pid in (selected, other):
+            summary = state["engines"][pid]
+            pair = next(p for p in app.projects if p["id"] == pid)["pairs"][0]
+            self.assertIsInstance(summary["generation"], int)
+            self.assertEqual(summary["planner_url"], pair["planner_url"])
+            self.assertEqual(summary["worker_session"], pair["worker_session"])
+            expected = hashlib.sha256(
+                (pair["planner_url"] + "\0" + pair["worker_session"]).encode()).hexdigest()
+            self.assertEqual(summary["binding_id"], expected)
+        # An owned transport attributes to the exact project in status.
+        pair = next(p for p in app.projects if p["id"] == selected)["pairs"][0]
+        record = app.adapters.acquire_transport({
+            "project_id": selected, "planner_url": pair["planner_url"],
+            "worker_session": pair["worker_session"],
+            "binding_id": _binding_id(pair["planner_url"], pair["worker_session"]),
+            "generation": app.engines[selected]._master_epoch,
+            "operation": "submit", "operation_id": "op-contract-1",
+            "coalesce_key": "op-contract-1"})
+        self.assertIsInstance(record, dict)
+        try:
+            owner = app.status()["transport"]["owner"]
+            self.assertEqual(owner["project_id"], selected)
+            self.assertEqual(owner["attempt_id"], record["attempt_id"])
+        finally:
+            app.adapters.release_transport()
+
+    def test_unavailable_transport_is_explicit_never_idle(self):
+        class NoTransport(FakeAdapters):
+            transport_status = None
+
+        app, selected, _other = self.two_project_app(NoTransport())
+        first = app.status()["transport"]
+        self.assertFalse(first["available"])
+        self.assertIsNone(first["owner"])
+        self.assertEqual(first["pending"], [])
+        self.assertEqual(len(first["boot_id"]), 32)
+        self.assertTrue(first["error"])
+        second = app.status()["transport"]
+        self.assertGreater(second["snapshot_seq"], first["snapshot_seq"])
+
+    def test_checked_in_fixture_corpus_matches_agreed_hash_and_shape(self):
+        path = Path(__file__).resolve().parent / "transport_fixtures_rev_t2b.json"
+        raw = path.read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+                         "ea2d655cee8052f69369d5ef6a76e710b4425e1a75d5ca0dc60eee7706d98989")
+        doc = json.loads(raw)
+        self.assertEqual(len(doc["fixtures"]), 20)
+        transports = []
+        for fixture in doc["fixtures"]:
+            if "status" in fixture:
+                transports.append(fixture["status"]["transport"])
+            else:
+                transports.append(fixture["accepted"]["transport"])
+                transports.append(fixture["late_rejected"]["transport"])
+        for transport in transports:
+            for key in ("available", "snapshot_seq", "snapshot_at", "boot_id",
+                        "owner", "pending", "last_outcome", "error"):
+                self.assertIn(key, transport)
+            self.assertEqual([p["position"] for p in transport["pending"]],
+                             list(range(1, len(transport["pending"]) + 1)))
+            for entry in transport["pending"]:
+                self.assertIsNone(entry["attempt_id"])
+                self.assertNotIn("stage", entry)
+                self.assertNotIn("deadline_at", entry)
