@@ -27,6 +27,44 @@ assert.equal(receipt.confirmed,true);assert.equal(submits,1);assert.equal(calls.
 console.log('fake submit passed');'''
         self.assertIn("fake submit passed", self.run_node(script))
 
+    def test_focus_composer_fallback_chain_never_depends_on_stability_click(self):
+        script = r'''import assert from 'node:assert/strict';
+import {focusComposer} from './chatgpt_composer.mjs';
+const make=(behavior)=>{
+  const state={focused:false,calls:[]};
+  const composer={
+    evaluate:async(fn)=>{
+      if (String(fn).includes('activeElement')) return state.focused;
+      state.calls.push('evalFocus');
+      if (behavior.evalFocus) state.focused=true;
+    },
+    click:async(opts)=>{
+      state.calls.push(['click',opts||{}]);
+      if (opts && opts.force) { if (behavior.forceClick) state.focused=true; else throw Error('locator.click: Timeout'); }
+      else if (behavior.click) state.focused=true;
+      else throw Error('locator.click: Timeout 30000ms exceeded.');
+    }};
+  const page={bringToFront:async()=>{state.calls.push('bringToFront');}};
+  return {state,composer,page};
+};
+// In-page focus works: no click, no tab activation.
+let s=make({evalFocus:true});
+await focusComposer(s.composer,s.page);
+assert.deepEqual(s.state.calls,['evalFocus']);
+// Bounded click after bringToFront works; force never needed.
+s=make({evalFocus:false,click:true});
+await focusComposer(s.composer,s.page);
+assert.deepEqual(s.state.calls,['evalFocus','bringToFront',['click',{timeout:5000}]]);
+// Only the forced click lands focus.
+s=make({evalFocus:false,click:false,forceClick:true});
+await focusComposer(s.composer,s.page);
+assert.deepEqual(s.state.calls,['evalFocus','bringToFront',['click',{timeout:5000}],['click',{force:true,timeout:5000}]]);
+// Nothing focuses: throw before any typing so callers retry unsubmitted.
+s=make({});
+await assert.rejects(focusComposer(s.composer,s.page),/could not be focused/);
+console.log('focus fallback chain passed');'''
+        self.assertIn("focus fallback chain passed", self.run_node(script))
+
     def test_missing_or_ambiguous_composer_never_calls_transport(self):
         script = r'''import assert from 'node:assert/strict';
 import {fillPlannerComposer} from './chatgpt_composer.mjs';

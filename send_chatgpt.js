@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -72,6 +72,14 @@ try {
     out({ ok: true, conversation_id: expectedId,
       ...await plannerReadiness(page, expectedId, { allowDraft: Boolean(text), expectedText: text }) });
   } else {
+    // Refresh before feeding: the owner may have talked to Planner from
+    // another device, invisible to this tab until reload. Reload first so
+    // the readiness guard sees the newest state (including any owner turn
+    // now generating) instead of feeding a stale page.
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+    if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');
+    await page.locator(plannerComposerSelector(expectedId)).first()
+      .waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
     const readiness = await plannerReadiness(page, expectedId, { allowDraft: true, expectedText: text });
     if (!readiness.ready) {
       out({ ok: false, not_ready: true, submitted: false, submission_attempted: false,
@@ -144,7 +152,7 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
 async function clearComposerIfUnchanged(composer, text) {
   const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
   if (current !== null && plannerTextMatches(current, text)) {
-    await composer.click().catch(() => {});
+    await focusComposer(composer, composer.page()).catch(() => {});
     await composer.page().keyboard.press('ControlOrMeta+a').catch(() => {});
     await composer.page().keyboard.press('Backspace').catch(() => {});
   }

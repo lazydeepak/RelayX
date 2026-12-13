@@ -65,14 +65,35 @@ export async function resolvePlannerComposer(page, conversationId) {
   return composer;
 }
 
+async function composerIsFocused(composer) {
+  return composer.evaluate((el) => document.activeElement === el).catch(() => false);
+}
+
+/** Focus the composer without depending on Playwright's stability-gated click.
+ * A hidden/occluded tab never produces animation frames, so click() can wait
+ * the full default timeout for an element that is already visible+editable.
+ * In-page focus needs no frames; verify it landed, then fall back to
+ * bringToFront + a bounded click, then a forced click. Throwing before any
+ * typing keeps the caller's submission_attempted=false retry semantics. */
+export async function focusComposer(composer, page) {
+  await composer.evaluate((el) => el.focus()).catch(() => {});
+  if (await composerIsFocused(composer)) return;
+  await page.bringToFront().catch(() => {});
+  await composer.click({ timeout: 5000 }).catch(() => {});
+  if (await composerIsFocused(composer)) return;
+  await composer.click({ force: true, timeout: 5000 }).catch(() => {});
+  if (await composerIsFocused(composer)) return;
+  throw new Error('Planner composer could not be focused; no text entered');
+}
+
 /** Fill once and invoke an injected submit transport; useful for fake-path tests. */
 export async function fillPlannerComposer({ page, conversationId, text, transport }) {
   if (typeof text !== 'string' || !text.length) throw new Error('Planner payload must be non-empty text');
   if (typeof transport !== 'function') throw new Error('Planner submit transport is required');
   const composer = await resolvePlannerComposer(page, conversationId);
   // ProseMirror contenteditable elements are unreliable with Playwright's fill().
-  // Click to focus, clear existing content, then insert text via keyboard.
-  await composer.click();
+  // Focus, clear existing content, then insert text via keyboard.
+  await focusComposer(composer, page);
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Backspace');
   await page.keyboard.insertText(text);
