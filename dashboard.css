@@ -939,3 +939,10 @@ main, .active-overview-list { min-width: 0; }
 .active-flow { max-width: 100%; }
 .active-subtab-panel { grid-template-columns: minmax(0, 1fr); }
 .config-mount { min-width: 0; }
+
+/* UI polish: nav row wraps on narrow screens so +Add stays reachable (UI-AUDIT) */
+@media (max-width: 740px) {
+  .project-nav-row { flex-wrap: wrap; }
+  .project-nav-tabs { flex-basis: 100%; order: 2; }
+  #nav_add_project { order: 1; margin-left: auto; }
+}

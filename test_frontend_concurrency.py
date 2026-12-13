@@ -366,8 +366,8 @@ assert.match(texts.join(" "), /Cycle 12/);
 assert.match(texts.join(" "), /01:24:10/);
 assert.match(texts.join(" "), /Waiting for transport/);
 assert.match(texts.join(" "), /Recovery: 1/);
-assert.match($("aggregate_status").textContent, /2 running/);
-assert.match($("aggregate_status").textContent, /2 attention-required/);
+assert.match($("active_overview_summary").textContent, /2 running/);
+assert.match($("active_overview_summary").textContent, /2 attention-required/);
 // Start is disabled on the running Bot row; Pause enabled.
 const botRow = list.children[0];
 const findBtn = (root, label) => { let found = null; const walk = (el) => { if (found) return; if (el.tag === "button" && el.textContent === label) { found = el; return; } (el.children || []).forEach(walk); }; walk(root); return found; };

@@ -26,7 +26,6 @@
   </div>
   <div class="statuscluster">
     <div class="status-pill idle" id="status-pill"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span class="phase" id="status-pill-phase">Idle</span></div>
-    <span class="aggregate-status" id="aggregate_status" title="All projects">0 running · 0 paused · 0 attention-required</span>
     <div class="clock" id="clock">Local time</div>
   </div>
   <div class="actions">
@@ -1135,7 +1134,7 @@ function projectFlowStates(eng) {
   const plannerOut = dir === 'planner_to_worker' ? 'Sending'
     : dir === 'terminalbot_to_planner' ? 'Requesting prompt'
     : expected === 'worker' || lastDir === 'planner_to_worker' ? 'Delivered' : 'Idle';
-  const worker = obs.state === 'busy' ? 'Executing'
+  const worker = obs.state === 'busy' ? (eng && (eng.status === 'running' || eng.status === 'starting') ? 'Executing' : 'Busy · relay stopped')
     : dir === 'planner_to_worker' ? 'Receiving payload'
     : expected === 'worker' ? 'Expected' : 'Idle';
   const plannerBack = dir === 'worker_to_planner'
@@ -1230,8 +1229,6 @@ async function loadProjectActivity(id) {
 }
 function renderActiveOverview() {
   const counts = aggregateProjectCounts(engineState);
-  const agg = $('aggregate_status');
-  if (agg) agg.textContent = `${counts.running} running · ${counts.paused} paused · ${counts.attention} attention-required`;
   const summary = $('active_overview_summary');
   if (summary) summary.textContent = `${counts.running} running · ${counts.paused} paused · ${counts.attention} attention-required`;
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
