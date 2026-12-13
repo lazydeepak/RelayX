@@ -338,7 +338,7 @@ let transportSnapshot = null; let transportBootId = null;
 let transportSnapshotSeq = null; let transportAcceptedAtMs = 0;
 let cardExpandedPrefs = {};
 let navView = "all"; let displayMode = "grid"; let sortMode = "lifecycle";
-let cardSubtabPrefs = {}; let configMountNode = null; let configMountedFor = null; let configMountStamp = ''; let sessionCache = {};
+let cardSubtabPrefs = {}; let configMounts = {}; let configMountStamps = {}; let sessionCache = {};
 let selectedForStart = new Set(); let multiStarting = false;
 function updateStartSelectedBar() {}
 let projectActivityCache = {};

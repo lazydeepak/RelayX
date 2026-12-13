@@ -29,7 +29,7 @@
   --radius-lg: 12px;
   --border-width: 1px;
   --transition-fast: 150ms ease;
-  --content-max: 1240px;
+  --content-max: 2400px;
   --page-gutter: var(--space-6);
   /* Breakpoints live in the Responsive breakpoints section: custom properties
      cannot be substituted inside @media conditions. */
@@ -899,3 +899,43 @@ footer {
 .active-subtab-panel { display: grid; gap: 2px; border-top: var(--border-width) solid var(--hairline); padding-top: var(--space-2); }
 .config-mount { display: grid; gap: var(--space-2); }
 
+
+/* ---------- UI-03-AUDIT corrections (D2 mobile header, D3 overflow) ---------- */
+@media (max-width: 740px) {
+  .statuscluster { display: flex; flex-wrap: wrap; overflow: visible; }
+  .status-pill { flex: 0 1 auto; }
+  .aggregate-status { order: 3; flex-basis: 100%; white-space: normal; }
+  .clock { order: 2; margin-left: auto; }
+}
+@media (max-width: 1020px) {
+  .project-display-controls > * { min-width: 0; }
+  .project-display-controls input[type="search"] { flex: 1 1 140px; min-width: 0; }
+  .project-display-controls select { min-width: 0; }
+  .active-overview-head { min-width: 0; }
+}
+
+/* UI-03-AUDIT-CORR: min-content guards + header wrap at tablet widths */
+main > *, .active-overview, .active-row, .active-row-main, .active-row-body { min-width: 0; }
+@media (max-width: 1020px) {
+  .statuscluster { flex-wrap: wrap; overflow: visible; flex-basis: 100%; min-width: 0; max-width: 100%; }
+  .aggregate-status { order: 3; flex-basis: 100%; white-space: normal; }
+}
+@media (max-width: 740px) {
+  .project-display-controls > * { flex: 0 1 auto; }
+}
+/* min-content guards for narrow viewports (UI-03-AUDIT-CORR D3) */
+main, .active-overview-list { min-width: 0; }
+.active-overview-list { grid-template-columns: minmax(0, 1fr); }
+.active-row-actions { min-width: 0; }
+.active-row-actions .btn { flex: 0 1 auto; }
+@media (max-width: 740px) {
+  .active-overview-list.mode-grid, .active-overview-list.mode-list, .active-overview-list.mode-compact { grid-template-columns: minmax(0, 1fr); }
+}
+.active-overview-list > * { min-width: 0; }
+.project-funnel select, .project-funnel input, .project-funnel textarea { max-width: 100%; min-width: 0; }
+.active-overview > *, .active-overview-list { min-width: 0; }
+.active-row-body { grid-template-columns: minmax(0, 1fr); }
+.active-row-body > * { min-width: 0; }
+.active-flow { max-width: 100%; }
+.active-subtab-panel { grid-template-columns: minmax(0, 1fr); }
+.config-mount { min-width: 0; }

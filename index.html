@@ -158,9 +158,8 @@ let transportAcceptedAtMs = 0;
 // absent entries fall back to lifecycle-based defaults on every render.
 let cardExpandedPrefs = {};
 // Configuration funnel mount preservation across poll rebuilds (UI-03B).
-let configMountNode = null;
-let configMountedFor = null;
-let configMountStamp = '';
+let configMounts = {};
+let configMountStamps = {};
 let projectActivityCache = {};
 // UI-03 presentation preferences (localStorage only; never automation state).
 let navView = 'running';
@@ -704,9 +703,9 @@ async function commitProject(projectId, isDraft) {
   const knownIds = new Set((previewProjects || []).map((proj) => proj.id));
   const result = await post('/api/projects/save', payload, null, true);
   if (!result) return;
-  if (isDraft && configMountedFor === '__draft__') {
-    configMountNode = null;
-    configMountedFor = null;
+  if (isDraft) {
+    delete configMounts['__draft__'];
+    delete configMountStamps['__draft__'];
   }
   delete draftEdits[key];
   delete projectNotes[key];
@@ -795,7 +794,7 @@ function buildSessionList(project, isDraft, card) {
   refreshBtn.className = 'btn ghost small-btn';
   refreshBtn.textContent = sessionLoading[key] ? 'Loading…' : 'Refresh';
   refreshBtn.disabled = !!sessionLoading[key] || !previewSeeded || requestBusy;
-  refreshBtn.onclick = async () => { await loadSessionsFor(project ? project.id : null, isDraft, true); if (!isDraft && project && configMountedFor === project.id) mountProjectConfig(project.id); };
+  refreshBtn.onclick = async () => { await loadSessionsFor(project ? project.id : null, isDraft, true); if (!isDraft && project && configMounts[project.id]) mountProjectConfig(project.id, true); };
   toolbar.append(refreshBtn);
   const allLabel = document.createElement('label');
   allLabel.className = 'project-check';
@@ -803,7 +802,7 @@ function buildSessionList(project, isDraft, card) {
   allBox.type = 'checkbox';
   allBox.checked = !!sessionAllMode[key];
   allBox.setAttribute('aria-label', 'Show all sessions');
-  allBox.onchange = async () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; await loadSessionsFor(project ? project.id : null, isDraft, true); if (!isDraft && project && configMountedFor === project.id) mountProjectConfig(project.id); };
+  allBox.onchange = async () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; await loadSessionsFor(project ? project.id : null, isDraft, true); if (!isDraft && project && configMounts[project.id]) mountProjectConfig(project.id, true); };
   allLabel.append(allBox, document.createTextNode(' All sessions'));
   toolbar.append(allLabel);
   wrap.append(toolbar);
@@ -1199,17 +1198,21 @@ function findByDataConfigMount(root, id) {
   }
   return null;
 }
-function mountProjectConfig(id) {
+function mountProjectConfig(id, force = false, select = true) {
   const proj = (previewProjects || []).find((entry) => entry.id === id);
   if (!proj) return;
-  if (selectedProjectId !== id) selectProject(id);
+  if (select && selectedProjectId !== id) selectProject(id);
   const mount = findByDataConfigMount($('active_overview_list'), id);
   if (!mount) return;
+  if (!force && configMounts[id]) {
+    mount.append(configMounts[id]);
+    configMountStamps[id] = sessionStampFor(id);
+    return;
+  }
   const funnel = buildFunnel(proj, false, mount);
   mount.replaceChildren(funnel);
-  configMountedFor = id;
-  configMountNode = funnel;
-  configMountStamp = sessionStampFor(id);
+  configMounts[id] = funnel;
+  configMountStamps[id] = sessionStampFor(id);
 }
 function sessionStampFor(key) {
   return ((sessionCache && sessionCache[key]) || []).map((row) => row.session_id || '').join(',');
@@ -1547,30 +1550,36 @@ function renderActiveOverview() {
     draftHead.append(draftMain);
     items.push(draftRow);
   }
-  // Preserve a mounted configuration editor across poll rebuilds: detach
-  // the live funnel node, then re-home it into the fresh placeholder.
-  if (configMountNode && typeof configMountNode.remove === 'function') {
-    configMountNode.remove();
+  // Preserve every mounted configuration editor across poll rebuilds:
+  // detach each live funnel node, then re-home it into its project's
+  // fresh placeholder. Mounts are tracked per project (D1), so opening
+  // one project's editor can never evict another's.
+  for (const node of Object.values(configMounts)) {
+    if (node && typeof node.remove === 'function') node.remove();
   }
-  if (configMountNode && configMountedFor) {
+  for (const [key, node] of Object.entries(configMounts)) {
     for (const item of items) {
-      const mount = findByDataConfigMount(item, configMountedFor);
-      if (mount) { mount.append(configMountNode); break; }
+      const mount = findByDataConfigMount(item, key);
+      if (mount) { mount.append(node); break; }
     }
   }
   list.replaceChildren(...items);
-  if (projectDraft && configMountedFor !== '__draft__') {
+  if (projectDraft && !configMounts['__draft__']) {
     const draftMount = findByDataConfigMount(list, '__draft__');
     if (draftMount) {
       const funnel = buildFunnel(null, true, draftMount);
       draftMount.replaceChildren(funnel);
-      configMountNode = funnel;
-      configMountedFor = '__draft__';
-      configMountStamp = sessionStampFor('__draft__');
+      configMounts['__draft__'] = funnel;
+      configMountStamps['__draft__'] = sessionStampFor('__draft__');
     }
-  } else if (selectedProjectId && cardSubtabPrefs[selectedProjectId] === 'configuration'
-      && configMountedFor !== selectedProjectId) {
-    mountProjectConfig(selectedProjectId);
+  } else {
+    // Background mounts: any visible workspace parked on Configuration gets
+    // its funnel without stealing selection (D1 persistence across polls).
+    for (const proj of rows) {
+      if (cardSubtabPrefs[proj.id] === 'configuration' && !configMounts[proj.id]) {
+        mountProjectConfig(proj.id, false, false);
+      }
+    }
   }
 }
 function renderTransportPanel() {
@@ -1628,19 +1637,20 @@ function startAddProject() {
 }
 function renderProjects() {
   // Post-action refresh entry point (UI-02B consolidation): the project
-  // workspaces own rendering now. Rebuild the funnel only when the session
-  // cache changed underneath it and the operator is not mid-edit.
+  // workspaces own rendering now. Rebuild a mounted funnel only when the
+  // session cache changed underneath it and the operator is not mid-edit
+  // inside that project's funnel.
   renderActiveOverview();
-  if (configMountNode && configMountedFor && configMountedFor !== '__draft__') {
-    const mount = configMountNode;
+  for (const id of Object.keys(configMounts)) {
+    if (id === '__draft__') continue;
+    const mount = configMounts[id];
     const activeEl = document.activeElement;
     const editingInside = !!(activeEl && typeof mount.contains === 'function'
       && mount.contains(activeEl) && /^(INPUT|SELECT|TEXTAREA)$/.test(activeEl.tagName || ''));
-    if (!editingInside && sessionStampFor(configMountedFor) !== configMountStamp) {
-      const id = configMountedFor;
-      configMountNode = null;
-      configMountedFor = null;
-      mountProjectConfig(id);
+    if (!editingInside && sessionStampFor(id) !== (configMountStamps[id] || '')) {
+      delete configMounts[id];
+      delete configMountStamps[id];
+      mountProjectConfig(id, true);
     }
   }
 }
