@@ -802,7 +802,7 @@ function buildSessionList(project, isDraft, card) {
   refreshBtn.className = 'btn ghost small-btn';
   refreshBtn.textContent = sessionLoading[key] ? 'Loading…' : 'Refresh';
   refreshBtn.disabled = !!sessionLoading[key] || !previewSeeded || requestBusy;
-  refreshBtn.onclick = async () => { await loadSessionsFor(project ? project.id : null, isDraft, true); if (!isDraft && project && configMounts[project.id]) mountProjectConfig(project.id, true); };
+  refreshBtn.onclick = async () => { await loadSessionsFor(project ? project.id : null, isDraft, true); if (isDraft) mountDraftConfig(); else if (project && configMounts[project.id]) mountProjectConfig(project.id, true); };
   toolbar.append(refreshBtn);
   const allLabel = document.createElement('label');
   allLabel.className = 'project-check';
@@ -810,7 +810,7 @@ function buildSessionList(project, isDraft, card) {
   allBox.type = 'checkbox';
   allBox.checked = !!sessionAllMode[key];
   allBox.setAttribute('aria-label', 'Show all sessions');
-  allBox.onchange = async () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; await loadSessionsFor(project ? project.id : null, isDraft, true); if (!isDraft && project && configMounts[project.id]) mountProjectConfig(project.id, true); };
+  allBox.onchange = async () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; await loadSessionsFor(project ? project.id : null, isDraft, true); if (isDraft) mountDraftConfig(); else if (project && configMounts[project.id]) mountProjectConfig(project.id, true); };
   allLabel.append(allBox, document.createTextNode(' All sessions'));
   toolbar.append(allLabel);
   wrap.append(toolbar);
@@ -927,7 +927,7 @@ function buildFunnel(project, isDraft, card) {
   empty.textContent = 'Pick a project folder…';
   folderSelect.append(empty, ...projectNameOptions(edit.name));
   folderSelect.value = edit.name || '';
-  folderSelect.onchange = () => { edit.name = folderSelect.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; delete sessionCache[key]; delete sessionTried[key]; renderProjects(); };
+  folderSelect.onchange = () => { edit.name = folderSelect.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; delete sessionCache[key]; delete sessionTried[key]; renderProjects(); if (isDraft) mountDraftConfig(); else if (configMounts[project.id]) mountProjectConfig(project.id, true); };
   const nameErr = document.createElement('span');
   nameErr.className = 'project-errors';
   nameErr.dataset.error = 'name';
@@ -1221,6 +1221,14 @@ function mountProjectConfig(id, force = false, select = true) {
   mount.replaceChildren(funnel);
   configMounts[id] = funnel;
   configMountStamps[id] = sessionStampFor(id);
+}
+function mountDraftConfig() {
+  const mount = $('add_project_mount');
+  if (!mount) return;
+  const funnel = buildFunnel(null, true, mount);
+  mount.replaceChildren(funnel);
+  configMounts['__draft__'] = funnel;
+  configMountStamps['__draft__'] = sessionStampFor('__draft__');
 }
 function sessionStampFor(key) {
   return ((sessionCache && sessionCache[key]) || []).map((row) => row.session_id || '').join(',');
@@ -1553,13 +1561,7 @@ function renderActiveOverview() {
   }
   list.replaceChildren(...items);
   if (projectDraft && !configMounts['__draft__']) {
-    const draftMount = $('add_project_mount');
-    if (draftMount) {
-      const funnel = buildFunnel(null, true, draftMount);
-      draftMount.replaceChildren(funnel);
-      configMounts['__draft__'] = funnel;
-      configMountStamps['__draft__'] = sessionStampFor('__draft__');
-    }
+    mountDraftConfig();
   } else {
     // Background mounts: any visible workspace parked on Configuration gets
     // its funnel without stealing selection (D1 persistence across polls).
