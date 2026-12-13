@@ -852,15 +852,15 @@ class DashboardTests(unittest.TestCase):
                                   "conversation_title": "Verified Candidate Title"})["project"]
         self.assertEqual(added["pairs"][0]["title"], "Verified Candidate Title")
 
-    def test_duplicate_gpt_guidance_not_overwritten_by_exact_url(self):
+    def test_exact_duplicate_planner_url_still_blocked(self):
         app = self.app()
         bot_url = ("https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot"
                    "/c/6ae4d33a-bee0-83ec-9308-7d48b781c915")
         with self.assertRaises(PairValidationError) as caught:
             app.save_project({"name": "Second", "planner_url": bot_url,
                               "worker_session": "ses_brand_new"})
-        self.assertIn("already has a project entry",
-                      caught.exception.errors["planner_url"])
+        self.assertEqual(caught.exception.errors["planner_url"],
+                         "Planner URL is already used")
 
     def test_worker_sessions_lists_newest_first(self):
         app = self.app()
@@ -941,9 +941,9 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps({
             "schema": 5, "selected_project_id": "keep",
             "projects": [
-                proj("old1", "Old One", "6af9c057-ba34-83ec-9420-9d16f81ee301", "ses_old1"),
+                proj("old1", "Old One", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_old1"),
                 proj("keep", "Keeper", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_keep"),
-                proj("old2", "Old Two", "6af9c057-ba34-83ec-9420-9d16f81ee303", "ses_old2"),
+                proj("old2", "Old Two", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_old2"),
                 {"id": "other", "name": "Other GPT", "auto_resume": False,
                  "pairs": [{"id": "pair-other",
                             "planner_url": "https://chatgpt.com/g/g-p-bbb22222222222222222222222222222-other/c/6af9c057-ba34-83ec-9420-9d16f81ee304",
@@ -963,7 +963,7 @@ class DashboardTests(unittest.TestCase):
     def test_consolidation_prefers_most_recent_binding(self):
         gizmo = "g-p-6ab749f725548191934d1e5c4da00f2a-bot"
         conv_a = "6af9c057-ba34-83ec-9420-9d16f81ee311"
-        conv_b = "6af9c057-ba34-83ec-9420-9d16f81ee312"
+        conv_b = "6af9c057-ba34-83ec-9420-9d16f81ee311"
         url_a = f"https://chatgpt.com/g/{gizmo}/c/{conv_a}"
         url_b = f"https://chatgpt.com/g/{gizmo}/c/{conv_b}"
         path = Path(self.tmp.name) / "settings.json"
@@ -987,13 +987,14 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(projects[0]["pairs"][0]["worker_session"], "ses_bbb")
         self.assertEqual([row["worker_session"] for row in projects[0]["archived_pairs"]], ["ses_aaa"])
 
-    def test_save_project_rejects_duplicate_chatgpt_project(self):
+    def test_save_project_allows_second_conversation_in_same_gpt(self):
         app = self.app()
-        with self.assertRaises(PairValidationError) as ctx:
-            app.save_project({"name": "Dup", "worker_session": "ses_new",
-                              "planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/7bf9c057-ba34-83ec-9420-9d16f81ee303"})
-        self.assertIn("planner_url", ctx.exception.errors)
-        self.assertIn("already has a project entry", ctx.exception.errors["planner_url"])
+        added = app.save_project({"name": "Second", "worker_session": "ses_new",
+                                  "planner_url": "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/7bf9c057-ba34-83ec-9420-9d16f81ee303"})["project"]
+        self.assertEqual(added["name"], "Second")
+        # Both entries survive a reload (consolidation is by conversation).
+        reloaded = self.app()
+        self.assertEqual(len(reloaded.status()["projects"]), 2)
 
     def test_project_connection_must_be_unique_across_projects(self):
         app = self.app()

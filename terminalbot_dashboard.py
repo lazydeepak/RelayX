@@ -141,24 +141,30 @@ def _pair_journal_activity(runtime, planner_url, worker_session):
 
 
 def _consolidate_projects(projects, selected_id, runtime):
-    """Merge duplicate entries that share one real ChatGPT project.
+    """Merge duplicate entries that share one Planner conversation.
 
-    Each real project keeps exactly one visible entry: the selected one
+    Each conversation keeps exactly one visible entry: the selected one
     when it belongs to the group (the operator's live default),
     otherwise the binding with the most recent journal activity. Every
     other entry's active binding moves into the canonical entry's
     read-only history and the entry itself is dropped from the main
-    view. Entries without a GPT binding are their own projects and are
-    never merged. Returns (projects, selected_id).
+    view. Different conversations inside one ChatGPT project are
+    distinct projects (parallel entries) and are never merged. Entries
+    without a conversation path are their own projects and are never
+    merged. Returns (projects, selected_id).
     """
     groups = {}
     order = []
     for project in projects:
         pair = (project.get("pairs") or [{}])[0]
-        chatgpt = ((project.get("detail") or {}).get("chatgpt_project")
-                   or _planner_project(pair.get("planner_url") if isinstance(pair, dict) else None)
-                   or {})
-        key = chatgpt.get("id") or f"ungrouped:{project.get('id')}"
+        planner_url = pair.get("planner_url") if isinstance(pair, dict) else None
+        parts = [segment for segment in urlparse(str(planner_url or "")).path.split("/") if segment]
+        conversation_id = None
+        if "c" in parts:
+            index = len(parts) - 1 - parts[::-1].index("c")
+            if index + 1 < len(parts):
+                conversation_id = parts[index + 1].lower()
+        key = f"conversation:{conversation_id}" if conversation_id else f"ungrouped:{project.get('id')}"
         if key not in groups:
             groups[key] = []
             order.append(key)
@@ -1234,18 +1240,16 @@ class App:
         # inventory: their sessions and URLs may be reused freely.
         # Project names are system-derived, not identifiers: duplicates are
         # allowed (selection is always by project id).
+        # Multiple projects may share one ChatGPT project (GPT) when
+        # their conversations and workers differ (parallel entries);
+        # exact conversation/worker reuse across live bindings is blocked.
         errors = {}
-        new_gpt = _planner_project(settings["planner_url"]) or {}
         for project in self.projects:
-            if (new_gpt.get("id") and project["id"] != exclude_project_id
-                    and self._project_gpt_id(project) == new_gpt["id"].lower()):
-                errors["planner_url"] = (f"ChatGPT project '{new_gpt.get('slug')}' already has a project entry "
-                                         f"('{project.get('name')}'); replace that project's connection instead.")
             for pair in project.get("pairs") or []:
                 if pair.get("id") == exclude_pair_id:
                     continue
                 if normalize_planner_url(pair["planner_url"]) == normalize_planner_url(settings["planner_url"]):
-                    errors.setdefault("planner_url", "Planner URL is already used")
+                    errors["planner_url"] = "Planner URL is already used"
                 if pair["worker_session"].strip() == settings["worker_session"].strip():
                     errors["worker_session"] = "Worker session ID is already used"
         if errors: raise PairValidationError(errors)
