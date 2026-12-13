@@ -55,11 +55,82 @@ def normalize_planner_url(value):
 
 DEFAULT_PROJECT_NAME = "Core plus plugin architecture"
 
+# Every project owns the same three fixed pair slots. Slot titles are
+# constants (never derived from conversation/worker titles); only the
+# binding (Planner URL + Worker session) inside a slot rotates.
+PAIR_SLOTS = (("development", "Development"),
+              ("misc", "Misc works"),
+              ("reviewer", "Reviewer"))
+PAIR_SLOT_KEYS = {slot for slot, _name in PAIR_SLOTS}
+
+
+def _pair_is_configured(pair):
+    return bool(isinstance(pair, dict) and pair.get("planner_url")
+                and pair.get("worker_session"))
+
+
+def _active_pair_for_project(project):
+    pairs = (project or {}).get("pairs") or []
+    active_id = (project or {}).get("active_pair_id")
+    for pair in pairs:
+        if pair.get("id") == active_id and _pair_is_configured(pair):
+            return pair
+    for pair in pairs:
+        if pair.get("slot") == "development":
+            if _pair_is_configured(pair):
+                return pair
+            development = pair
+            break
+    else:
+        development = None
+    for pair in pairs:
+        if _pair_is_configured(pair):
+            return pair
+    return development or (pairs[0] if pairs else {})
+
+
+def _pair_slot_entry(entry, slot, name):
+    if not isinstance(entry, dict) or not (entry.get("planner_url") or entry.get("worker_session")):
+        return {"id": str((entry or {}).get("id") or secrets.token_urlsafe(18)),
+                "slot": slot, "name": name, "title": None,
+                "planner_url": None, "worker_session": None}
+    base = _project_pair_entry(entry)
+    return {"id": base["id"], "slot": slot, "name": name,
+            "title": base["title"], "planner_url": base["planner_url"],
+            "worker_session": base["worker_session"]}
+
+
+def _fixed_pair_slots(raw_pairs):
+    """Normalize legacy/new pair lists into the three fixed slots.
+
+    Returns (slots, legacy_archived_raw_entries). Slot-tagged files map
+    by slot; untagged legacy lists keep the old newest-valid semantics
+    (latest becomes Development, older entries become history).
+    """
+    slots_by_key = {}
+    extras = []
+    if any(isinstance(item, dict) and item.get("slot") in PAIR_SLOT_KEYS
+           for item in raw_pairs):
+        for item in raw_pairs:
+            slot = item.get("slot") if isinstance(item, dict) else None
+            if slot in PAIR_SLOT_KEYS and slot not in slots_by_key:
+                slots_by_key[slot] = item
+            else:
+                extras.append(item)
+    elif len(raw_pairs) == 1:
+        slots_by_key["development"] = raw_pairs[0]
+    elif len(raw_pairs) > 1:
+        slots_by_key["development"] = raw_pairs[-1]
+        extras = list(raw_pairs[:-1])
+    slots = [_pair_slot_entry(slots_by_key.get(slot), slot, name)
+             for slot, name in PAIR_SLOTS]
+    return slots, extras
+
 
 def _project_pair_entry(entry):
-    """Validate one project pair entry; each project holds exactly one pair for now."""
+    """Validate one configured pair binding entry."""
     if not isinstance(entry, dict):
-        raise ValueError("Each project holds exactly one pair for now")
+        raise ValueError("Pair entries must be objects")
     settings = validate_settings(entry)
     pair_id = str(entry.get("id") or secrets.token_urlsafe(18))
     return {"id": pair_id, "planner_url": settings["planner_url"],
@@ -101,19 +172,19 @@ def _usable_conversation_title(title):
     return text
 
 
-def _archive_pair_binding(project, reason):
-    """Move the active binding into read-only history.
+def _archive_pair_binding(project, reason, pair=None):
+    """Move one slot's binding into read-only history.
 
     Archived bindings are never restored, never validated, and never
-    consulted by duplicate checks: a worker session or planner URL may
-    freely be reused by a later binding. Each entry keeps its full
-    worker + planner snapshot so the record shape already fits
-    tomorrow's multi-worker projects.
+    consulted by duplicate checks (configured slots are the inventory):
+    a worker session or planner URL may freely be reused by a later
+    binding. Each entry keeps its full worker + planner snapshot.
     """
-    pair = (project.get("pairs") or [{}])[0]
-    if not isinstance(pair, dict) or not pair.get("planner_url") or not pair.get("worker_session"):
+    pair = pair if isinstance(pair, dict) else _active_pair_for_project(project)
+    if not _pair_is_configured(pair):
         return None
-    entry = {"id": pair.get("id") or secrets.token_urlsafe(18),
+    entry = {"id": secrets.token_urlsafe(18),
+             "slot": pair.get("slot"), "name": pair.get("name"),
              "title": pair.get("title"),
              "planner_url": pair["planner_url"],
              "worker_session": pair["worker_session"],
@@ -140,31 +211,40 @@ def _pair_journal_activity(runtime, planner_url, worker_session):
         return 0
 
 
-def _consolidate_projects(projects, selected_id, runtime):
-    """Merge duplicate entries that share one Planner conversation.
+def _stored_project_gpt_id(project):
+    detail = project.get("detail") if isinstance(project.get("detail"), dict) else {}
+    chatgpt = detail.get("chatgpt_project") if isinstance(detail.get("chatgpt_project"), dict) else {}
+    if chatgpt.get("id"):
+        return str(chatgpt["id"]).lower()
+    for pair in project.get("pairs") or []:
+        if _pair_is_configured(pair):
+            parsed = _planner_project(pair.get("planner_url"))
+            if parsed:
+                return parsed["id"].lower()
+    return ""
 
-    Each conversation keeps exactly one visible entry: the selected one
-    when it belongs to the group (the operator's live default),
-    otherwise the binding with the most recent journal activity. Every
-    other entry's active binding moves into the canonical entry's
-    read-only history and the entry itself is dropped from the main
-    view. Different conversations inside one ChatGPT project are
-    distinct projects (parallel entries) and are never merged. Entries
-    without a conversation path are their own projects and are never
-    merged. Returns (projects, selected_id).
+
+def _consolidate_projects(projects, selected_id, runtime):
+    """Merge duplicate entries that are the same project.
+
+    Project identity for merging is the ChatGPT project (GPT) plus the
+    folder name: live duplicate Bot entries (same GPT, same folder)
+    become one project owning the fixed slots. The binding with the
+    most recent journal activity becomes Development (the current
+    pair); other configured bindings keep their slot when free or fill
+    the remaining slots in order. Entries without a GPT binding, or a
+    different folder, stay separate projects. Same-conversation
+    duplicate files still collapse bindings into history via the
+    archived merge below. Returns (projects, selected_id).
     """
     groups = {}
     order = []
     for project in projects:
-        pair = (project.get("pairs") or [{}])[0]
-        planner_url = pair.get("planner_url") if isinstance(pair, dict) else None
-        parts = [segment for segment in urlparse(str(planner_url or "")).path.split("/") if segment]
-        conversation_id = None
-        if "c" in parts:
-            index = len(parts) - 1 - parts[::-1].index("c")
-            if index + 1 < len(parts):
-                conversation_id = parts[index + 1].lower()
-        key = f"conversation:{conversation_id}" if conversation_id else f"ungrouped:{project.get('id')}"
+        gpt_id = _stored_project_gpt_id(project)
+        name_key = str(project.get("name") or "").strip().lower()
+        key = (("gpt-name", gpt_id, name_key) if gpt_id and name_key
+               and name_key != "untitled project"
+               else ("project", project.get("id")))
         if key not in groups:
             groups[key] = []
             order.append(key)
@@ -177,27 +257,111 @@ def _consolidate_projects(projects, selected_id, runtime):
             consolidated.append(members[0])
             continue
         canonical = next((m for m in members if m.get("id") == selected_id), None)
+        configured = []
+        for member_index, member in enumerate(members):
+            for pair in member.get("pairs") or []:
+                if _pair_is_configured(pair):
+                    configured.append({"member_index": member_index, "member": member,
+                                       "pair": pair})
+        def _activity(item):
+            return _pair_journal_activity(runtime, item["pair"].get("planner_url"),
+                                          item["pair"].get("worker_session"))
+        winner = None
+        if configured:
+            winner = max(configured, key=lambda item: (
+                _activity(item),
+                1 if item["member"].get("id") == selected_id else 0,
+                item["member_index"]))
         if canonical is None:
-            canonical = max(members, key=lambda m: (
-                _pair_journal_activity(runtime, (m.get("pairs") or [{}])[0].get("planner_url"),
-                                       (m.get("pairs") or [{}])[0].get("worker_session")),
-                members.index(m)))
-        for duplicate in members:
-            if duplicate is canonical:
+            canonical = winner["member"] if winner else members[0]
+        assigned = {}
+        assigned_items = set()
+        # Preserve non-Development slot assignments first (excluding winner).
+        for item in configured:
+            slot = item["pair"].get("slot")
+            if item is winner or slot not in ("misc", "reviewer"):
                 continue
-            for stale in duplicate.get("pairs") or []:
+            if slot not in assigned:
+                assigned[slot] = item
+                assigned_items.add(id(item))
+        if winner is not None:
+            assigned["development"] = winner
+            assigned_items.add(id(winner))
+        extras = []
+        for item in configured:
+            if id(item) in assigned_items:
+                continue
+            free_slot = next((slot for slot, _n in PAIR_SLOTS if slot not in assigned), None)
+            if free_slot is None:
+                extras.append(item)
+            else:
+                assigned[free_slot] = item
+                assigned_items.add(id(item))
+        # Unique Planner-per-worker invariant: a binding whose planner
+        # URL or worker duplicates an already-assigned slot is retired
+        # to history instead of becoming a second configured pair.
+        seen_planners = set()
+        seen_workers = set()
+        for slot, _slot_name in PAIR_SLOTS:
+            item = assigned.get(slot)
+            if item is None:
+                continue
+            planner_key = normalize_planner_url(item["pair"].get("planner_url") or "")
+            worker_key = str(item["pair"].get("worker_session") or "").strip()
+            if planner_key in seen_planners or worker_key in seen_workers:
+                extras.append(item)
+                del assigned[slot]
+            else:
+                seen_planners.add(planner_key)
+                seen_workers.add(worker_key)
+        canonical_slots = {pair.get("slot"): pair for pair in canonical.get("pairs") or []}
+        merged_slots = []
+        for slot, slot_name in PAIR_SLOTS:
+            base = canonical_slots.get(slot) or {}
+            item = assigned.get(slot)
+            source = item["pair"] if item else {}
+            merged_slots.append({
+                "id": str(base.get("id") or secrets.token_urlsafe(18)),
+                "slot": slot, "name": slot_name,
+                "title": source.get("title"),
+                "planner_url": source.get("planner_url"),
+                "worker_session": source.get("worker_session")})
+        canonical["pairs"] = merged_slots
+        active_slot = next((s for s in merged_slots if s.get("slot") == "development"
+                            and _pair_is_configured(s)), None) or next(
+            (s for s in merged_slots if _pair_is_configured(s)), merged_slots[0])
+        canonical["active_pair_id"] = active_slot.get("id")
+        if winner is not None:
+            canonical["detail"] = winner["member"].get("detail") or canonical.get("detail")
+        final_bindings = {(normalize_planner_url(s["planner_url"]), s["worker_session"].strip())
+                          for s in merged_slots if _pair_is_configured(s)}
+        merged_history = []
+        seen = set()
+        def _push_history(row):
+            binding_key = (normalize_planner_url(row.get("planner_url") or ""),
+                           str(row.get("worker_session") or "").strip())
+            if binding_key in seen or binding_key in final_bindings:
+                return
+            seen.add(binding_key)
+            merged_history.append(row)
+        for member in members:
+            for stale in member.get("archived_pairs") or []:
                 if isinstance(stale, dict) and stale.get("planner_url") and stale.get("worker_session"):
-                    canonical.setdefault("archived_pairs", []).append({
-                        "id": stale.get("id") or secrets.token_urlsafe(18),
-                        "title": stale.get("title"), "planner_url": stale["planner_url"],
-                        "worker_session": stale["worker_session"],
-                        "archived_at": time.time(), "reason": "consolidated duplicate project"})
-            for stale in duplicate.get("archived_pairs") or []:
-                if isinstance(stale, dict):
-                    canonical.setdefault("archived_pairs", []).append(stale)
-            if duplicate.get("id") == selected:
-                selected = canonical["id"]
-        canonical["archived_pairs"] = canonical.get("archived_pairs", [])[-50:]
+                    _push_history({"id": str(stale.get("id") or secrets.token_urlsafe(18)),
+                                   "slot": stale.get("slot"), "name": stale.get("name"),
+                                   "title": stale.get("title"), "planner_url": stale["planner_url"],
+                                   "worker_session": stale["worker_session"],
+                                   "archived_at": stale.get("archived_at"),
+                                   "reason": stale.get("reason") or "archived"})
+        for item in extras:
+            pair = item["pair"]
+            _push_history({"id": str(pair.get("id") or secrets.token_urlsafe(18)),
+                           "slot": pair.get("slot"), "name": pair.get("name"),
+                           "title": pair.get("title"), "planner_url": pair["planner_url"],
+                           "worker_session": pair["worker_session"],
+                           "archived_at": time.time(),
+                           "reason": "consolidated duplicate project"})
+        canonical["archived_pairs"] = merged_history[-50:]
         consolidated.append(canonical)
     return consolidated, selected
 
@@ -234,33 +398,49 @@ def _coerce_project(entry):
     name = str(entry.get("name") or "").strip() or "Untitled project"
     pairs = entry.get("pairs")
     if not isinstance(pairs, list) or not pairs:
-        raise ValueError("Each project holds exactly one pair for now")
+        raise ValueError("Project entries must be objects")
     if any(not isinstance(item, dict) for item in pairs):
         raise ValueError("Pair entries must be objects")
-    # The newest pair entry is the valid (active) binding; any older ones
-    # are consolidated into read-only history. There is no restore path.
-    *archived, latest = pairs
-    pair = _project_pair_entry(latest)
+    slots, legacy_archived = _fixed_pair_slots(pairs)
     stored_detail = entry.get("detail") if isinstance(entry.get("detail"), dict) else None
     history = []
-    for stale in archived:
+    for stale in legacy_archived:
         try:
             old = _project_pair_entry(stale)
         except ValueError:
             continue
-        history.append({"id": old["id"], "title": stale.get("title"),
+        history.append({"id": old["id"], "slot": stale.get("slot"),
+                        "name": stale.get("name"), "title": stale.get("title"),
                         "planner_url": old["planner_url"], "worker_session": old["worker_session"],
                         "archived_at": None, "reason": "consolidated from multi-pair record"})
     for stale in entry.get("archived_pairs") or []:
         if isinstance(stale, dict) and stale.get("planner_url") and stale.get("worker_session"):
             history.append({"id": str(stale.get("id") or secrets.token_urlsafe(18)),
+                            "slot": stale.get("slot"), "name": stale.get("name"),
                             "title": stale.get("title"), "planner_url": stale["planner_url"],
                             "worker_session": stale["worker_session"],
                             "archived_at": stale.get("archived_at"), "reason": stale.get("reason") or "archived"})
-    return {"id": str(entry.get("id") or secrets.token_urlsafe(18)), "name": name,
-            "auto_resume": bool(entry.get("auto_resume")),
-            "pairs": [pair], "archived_pairs": history[-50:],
-            "detail": _synthesize_project_detail(pair, stored_detail)}
+    project = {"id": str(entry.get("id") or secrets.token_urlsafe(18)), "name": name,
+               "auto_resume": bool(entry.get("auto_resume")),
+               "pairs": slots, "archived_pairs": history[-50:],
+               "detail": None}
+    active = _active_pair_for_project({**entry, "pairs": slots})
+    # active_pair_id may reference a slot id from the file; resolve it
+    # against the normalized slots (ids are preserved when present).
+    wanted = entry.get("active_pair_id") or entry.get("active_pair")
+    by_id = next((s for s in slots if s.get("id") == wanted), None)
+    by_slot = next((s for s in slots if s.get("slot") == entry.get("active_slot")), None)
+    chosen = None
+    for candidate in (by_id, by_slot, active):
+        if candidate is not None and _pair_is_configured(candidate):
+            chosen = candidate
+            break
+    if chosen is None:
+        chosen = active
+    project["active_pair_id"] = chosen.get("id")
+    project["detail"] = _synthesize_project_detail(
+        chosen if _pair_is_configured(chosen) else {}, stored_detail)
+    return project
 
 
 def _migrate_pairs_to_projects(saved):
@@ -478,7 +658,15 @@ class App:
                     projects, selected = _consolidate_projects(projects, selected, self.runtime)
                     self.selected_project_id = selected
                     self.projects = projects
-                    needs_write = saved.get("schema") != 6
+                    needs_write = saved.get("schema") != 6 or len(projects) != len(saved.get("projects") or [])
+                    if not needs_write:
+                        for raw_project in saved.get("projects") or []:
+                            raw_pairs = raw_project.get("pairs") if isinstance(raw_project, dict) else None
+                            if not (isinstance(raw_pairs, list) and len(raw_pairs) == 3
+                                    and all(isinstance(item, dict) and item.get("slot") in PAIR_SLOT_KEYS
+                                            for item in raw_pairs)):
+                                needs_write = True
+                                break
                     for project in self.projects:
                         if self._ensure_real_name(project):
                             needs_write = True
@@ -497,10 +685,9 @@ class App:
         except (ValueError, TypeError, OSError): self.last_error = "Saved settings are invalid; review both connection fields"
         if not hasattr(self, "settings"):
             self.settings = dict(DEFAULTS)
-            default_pair = {"id": secrets.token_urlsafe(18), **self.settings}
-            default_project = {"id": secrets.token_urlsafe(18), "name": DEFAULT_PROJECT_NAME,
-                               "auto_resume": False, "pairs": [default_pair], "archived_pairs": [],
-                               "detail": _synthesize_project_detail(default_pair)}
+            default_project = _coerce_project(
+                {"id": secrets.token_urlsafe(18), "name": DEFAULT_PROJECT_NAME,
+                 "auto_resume": False, "pairs": [{**self.settings}]})
             self._ensure_real_name(default_project)
             self.projects = [default_project]
             self.selected_project_id = self.projects[0]["id"]
@@ -555,15 +742,53 @@ class App:
     def _selected_project(self):
         return next(p for p in self.projects if p.get("id") == self.selected_project_id)
 
+    def _active_pair(self, project):
+        return _active_pair_for_project(project)
+
+    def _pair_for(self, project, pair_id=None, slot=None):
+        pairs = (project or {}).get("pairs") or []
+        if pair_id:
+            return next((pair for pair in pairs if pair.get("id") == pair_id), None)
+        if slot:
+            wanted = str(slot).strip().lower()
+            return next((pair for pair in pairs if str(pair.get("slot") or "").lower() == wanted), None)
+        return None
+
+    def _first_unconfigured_pair(self, project):
+        pairs = (project or {}).get("pairs") or []
+        for wanted in ("misc", "reviewer", "development"):
+            pair = next((p for p in pairs if p.get("slot") == wanted), None)
+            if pair is not None and not _pair_is_configured(pair):
+                return pair
+        return None
+
+    def _find_project_for_new_pair(self, typed_name, settings):
+        """Existing project a no-id save should add a pair to, if any.
+
+        Same folder name plus the same GPT (when the URL carries one)
+        means the project already exists; the save configures its first
+        free fixed slot instead of creating a duplicate project.
+        """
+        new_gpt = _planner_project(settings["planner_url"]) or {}
+        wanted_name = str(typed_name or "").strip().lower()
+        for project in self.projects:
+            if str(project.get("name") or "").strip().lower() != wanted_name:
+                continue
+            if not new_gpt:
+                return project
+            if self._project_gpt_id(project) == str(new_gpt.get("id") or "").lower():
+                return project
+        return None
+
     def _selected_pair(self):
-        pairs = self._selected_project().get("pairs") or []
-        if len(pairs) != 1 or not isinstance(pairs[0], dict):
-            raise ValueError("Each project holds exactly one pair for now")
-        return pairs[0]
+        pair = self._active_pair(self._selected_project())
+        if not _pair_is_configured(pair):
+            raise ValueError("Selected project has no configured current pair")
+        return pair
 
     def _write_projects(self, projects, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None):
         selected = next(p for p in projects if p["id"] == selected_id)
-        pair = (selected.get("pairs") or [{}])[0]
+        pair = _active_pair_for_project(selected)
         if master_worker_session is None:
             master_worker_session = getattr(self, "master_worker_session", None)
         if model_allowlist is None:
@@ -603,9 +828,7 @@ class App:
             project = next((p for p in self.projects if p.get("id") == project_id), None)
             if project is None:
                 raise ValueError("Unknown project")
-            if len(project.get("pairs") or []) != 1:
-                raise ValueError("Each project holds exactly one pair for now")
-            pair = (project.get("pairs") or [{}])[0]
+            pair = self._active_pair(project)
             settings = validate_settings(pair)
             engine = self.engines.get(project_id)
             if (engine is not None and not rebuild
@@ -689,19 +912,26 @@ class App:
         Historical-vs-current labeling compares a transport outcome's
         (binding_id, generation) against these live values.
         """
+        project = next((p for p in self.projects if p.get("id") == project_id), None)
+        pair = _active_pair_for_project(project) if project else {}
+        pair_fields = {"pair_id": pair.get("id"), "pair_slot": pair.get("slot"),
+                       "pair_name": pair.get("name")}
         if engine is not None:
             planner_url = getattr(engine, "planner_url", "") or ""
             worker_session = getattr(engine, "worker_session", "") or ""
             generation = getattr(engine, "_master_epoch", 0)
+            if (normalize_planner_url(planner_url) != normalize_planner_url(pair.get("planner_url") or "")
+                    or worker_session.strip() != (pair.get("worker_session") or "").strip()):
+                pair_fields = {"pair_id": None, "pair_slot": None, "pair_name": None}
         else:
-            project = next((p for p in self.projects if p.get("id") == project_id), None)
-            pair = ((project or {}).get("pairs") or [{}])[0] if project else {}
             planner_url = pair.get("planner_url") or ""
             worker_session = pair.get("worker_session") or ""
             generation = 0
         return {"generation": generation, "planner_url": planner_url,
                 "worker_session": worker_session,
+                **pair_fields,
                 "binding_id": _binding_id(planner_url, worker_session)}
+
 
     def _worker_observation(self, worker_session):
         """Cached per-session Worker observation for summaries.
@@ -985,7 +1215,7 @@ class App:
             project = next((p for p in self.projects if p["id"] == pid), None)
             if project is None:
                 raise ValueError("Unknown project")
-            pair = (project.get("pairs") or [{}])[0]
+            pair = self._active_pair(project)
             self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"),
                                              exclude_project_id=project.get("id"))
             self._check_gpt_continuity(project, settings)
@@ -1006,7 +1236,7 @@ class App:
                 project = next((p for p in self.projects if p["id"] == pid), None)
                 if project is None:
                     raise ValueError("Unknown project")
-                pair = (project.get("pairs") or [{}])[0]
+                pair = self._active_pair(project)
                 if ((pair.get("id"), pair.get("planner_url"), pair.get("worker_session")) != baseline):
                     raise ValueError("Connection changed during save; retry")
                 self._check_connection_duplicate(settings, exclude_pair_id=pair.get("id"),
@@ -1014,7 +1244,7 @@ class App:
                 self._check_gpt_continuity(project, settings)
                 snapshot = json.loads(json.dumps(project))
                 try:
-                    changed = self._apply_connection_replace(project, settings,
+                    changed = self._apply_connection_replace(project, settings, pair=pair,
                                                              title=staged_title, detail=staged_detail)
                     self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                          self.model_allowlist, self.history_retention_days)
@@ -1036,7 +1266,7 @@ class App:
                 self._host_end_admission(pid)
         self.last_error = None
         detail = project.get("detail") or {}
-        title = (project.get("pairs") or [{}])[0].get("title")
+        title = pair.get("title")
         note = "; previous binding archived" if changed else ""
         if title:
             note += f'; pair titled "{title}"'
@@ -1106,10 +1336,7 @@ class App:
         to a different GPT is a project switch in disguise and is refused
         so history, totals, and bindings keep their meaning.
         """
-        try:
-            previous_url = self._selected_pair().get("planner_url")
-        except ValueError:
-            previous_url = None
+        previous_url = self._active_pair(project).get("planner_url")
         previous = ((project.get("detail") or {}).get("chatgpt_project")
                     or _planner_project(previous_url))
         new = _planner_project(settings["planner_url"])
@@ -1146,7 +1373,7 @@ class App:
                 return base
         chatgpt = detail.get("chatgpt_project") if isinstance(detail.get("chatgpt_project"), dict) else {}
         if not chatgpt:
-            pair = (project.get("pairs") or [{}])[0]
+            pair = _active_pair_for_project(project)
             chatgpt = _planner_project(pair.get("planner_url") if isinstance(pair, dict) else None) or {}
         slug = (chatgpt.get("slug") or "").strip().lower()
         if slug:
@@ -1208,45 +1435,52 @@ class App:
 
     _MISSING = object()
 
-    def _apply_connection_replace(self, project, settings, title=_MISSING, detail=_MISSING):
-        """Install a new worker + planner binding on the project.
+    def _apply_connection_replace(self, project, settings, pair=None, title=_MISSING, detail=_MISSING):
+        """Install a new worker + planner binding into one pair slot.
 
-        The previous binding is archived as read-only history, but only
-        when it actually changes; identical saves are no-ops for history.
-        The new pair takes the conversation title when readable and a
-        fresh pair id, and the project detail is refreshed. Archived
+        The slot identity (id, fixed slot, fixed title) is stable across
+        rotations; only the binding changes. The previous configured
+        binding archives as read-only history, but only when it actually
+        changes; identical saves are no-ops for history. Archived
         bindings are exempt from every check, so old sessions and URLs
-        stay reusable for rotations back.
+        stay reusable for rotations back. Project detail is refreshed
+        only when the rotated slot is the project's current pair.
         Title/detail may be staged by the caller (fetched outside App.lock);
         when omitted they are read here for backward compatibility.
         Returns True when the binding changed.
         """
-        pair = (project.get("pairs") or [{}])[0]
-        changed = (normalize_planner_url(settings["planner_url"]) != normalize_planner_url(pair.get("planner_url") or "")
+        pair = pair if isinstance(pair, dict) else self._active_pair(project)
+        was_configured = _pair_is_configured(pair)
+        changed = (not was_configured
+                   or normalize_planner_url(settings["planner_url"]) != normalize_planner_url(pair.get("planner_url") or "")
                    or settings["worker_session"].strip() != (pair.get("worker_session") or "").strip())
         if changed:
-            _archive_pair_binding(project, "connection replaced")
+            if was_configured:
+                _archive_pair_binding(project, "connection replaced", pair=pair)
             pair.update(settings)
-            pair["id"] = secrets.token_urlsafe(18)
             pair["title"] = (self._read_conversation_title(settings["planner_url"])
                              if title is self._MISSING else title)
-        project["detail"] = (detail if detail is not self._MISSING
-                             else self._fetch_replace_detail(project.get("detail"), settings))
+            slot_name = next((name for key, name in PAIR_SLOTS if key == pair.get("slot")), None)
+            if slot_name:
+                pair["name"] = slot_name
+        if self._active_pair(project) is pair:
+            project["detail"] = (detail if detail is not self._MISSING
+                                 else self._fetch_replace_detail(project.get("detail"), settings))
         self._ensure_real_name(project)
         return changed
 
+
     def _check_connection_duplicate(self, settings, exclude_pair_id=None, exclude_project_id=None):
-        # Only live bindings are checked. Archived pairs are history, not
-        # inventory: their sessions and URLs may be reused freely.
-        # Project names are system-derived, not identifiers: duplicates are
-        # allowed (selection is always by project id).
-        # Multiple projects may share one ChatGPT project (GPT) when
-        # their conversations and workers differ (parallel entries);
-        # exact conversation/worker reuse across live bindings is blocked.
+        # Only configured slot bindings are inventory. Archived pairs are
+        # history, not inventory: their sessions and URLs may be reused
+        # freely. Every worker gets a unique Planner conversation and
+        # vice versa, so any configured planner URL or worker session
+        # already in use (any project, any slot) is blocked. Project
+        # names are system-derived, not identifiers.
         errors = {}
         for project in self.projects:
             for pair in project.get("pairs") or []:
-                if pair.get("id") == exclude_pair_id:
+                if pair.get("id") == exclude_pair_id or not _pair_is_configured(pair):
                     continue
                 if normalize_planner_url(pair["planner_url"]) == normalize_planner_url(settings["planner_url"]):
                     errors["planner_url"] = "Planner URL is already used"
@@ -1257,18 +1491,12 @@ class App:
     @staticmethod
     def _project_gpt_id(project):
         """Stored ChatGPT project id for one project, derived when needed."""
-        detail = project.get("detail") if isinstance(project.get("detail"), dict) else {}
-        chatgpt = detail.get("chatgpt_project") if isinstance(detail.get("chatgpt_project"), dict) else {}
-        if chatgpt.get("id"):
-            return str(chatgpt["id"]).lower()
-        pair = (project.get("pairs") or [{}])[0]
-        parsed = _planner_project(pair.get("planner_url") if isinstance(pair, dict) else None)
-        return (parsed.get("id", "").lower() if parsed else "")
+        return _stored_project_gpt_id(project)
 
     def _save_project(self, data):
         data = data or {}
         if isinstance(data.get("pairs"), list) and len(data["pairs"]) != 1:
-            raise ValueError("Each project holds exactly one pair for now")
+            raise ValueError("Configure one pair binding at a time")
         # Project names are system-owned and picked from real /dev folders,
         # never free-typed. A typed name is only honored at creation, and
         # only when it names a real /dev folder; afterwards the name slot
@@ -1280,40 +1508,72 @@ class App:
         if project_id and not existing: raise ValueError("Unknown project")
         if existing and existing["id"] != self.selected_project_id:
             raise ValueError("Only the selected project can be updated")
-        # Live replacement (stopped or running) is allowed only for the
-        # selected project's own connection — the same live swap the old
-        # runtime editor performed. Creating a project or touching anything
-        # else still needs a stopped relay, since that path rebuilds it.
-        #
+        requested_pair_id = data.get("pair_id")
+        requested_slot = str(data.get("slot") or "").strip().lower() or None
+
+        def _engine_running(pid):
+            engine = self.engines.get(pid)
+            if engine is None:
+                return False
+            try:
+                return engine.status().get("status") == "running"
+            except Exception:
+                return bool(getattr(engine, "running", False))
+
         # Lock discipline (MP-02A): validate and reserve under App.lock,
         # run provider reads outside it, then revalidate and commit under
         # App.lock again — so a blocked provider call never holds the
         # global mutex. The live swap runs outside the lock, bracketed by
-        # host-runtime admission.
+        # host-runtime admission. Live swap is only for the current pair;
+        # editing a standby pair needs the project stopped (phase 1).
         with self.lock:
-            live = bool(existing) and self.relay.status()["status"] == "running"
+            matched = None
+            effective = existing
+            if effective is None and typed_name and self._valid_dev_name(typed_name):
+                matched = self._find_project_for_new_pair(typed_name, settings)
+                effective = matched
+            target_pair = None
+            if effective is not None:
+                if requested_pair_id or requested_slot:
+                    target_pair = self._pair_for(effective, pair_id=requested_pair_id,
+                                                 slot=requested_slot)
+                    if target_pair is None:
+                        raise ValueError("Unknown pair for this project")
+                elif existing is not None:
+                    target_pair = self._active_pair(effective)
+                else:
+                    target_pair = self._first_unconfigured_pair(effective)
+                    if target_pair is None:
+                        raise PairValidationError({
+                            "planner_url": "All three fixed pairs for this project are "
+                                           "already configured; rotate a binding instead."})
+            is_current = bool(effective is not None and target_pair is not None
+                              and target_pair.get("id") == self._active_pair(effective).get("id"))
+            engine_running = _engine_running(effective["id"]) if effective is not None else False
+            if effective is not None and engine_running and not is_current:
+                raise ValueError("Stop this project before editing a standby pair")
+            live = bool(effective is not None and is_current and engine_running)
             if live:
-                if project_id in self._busy_projects or self.operation_busy:
+                if effective["id"] in self._busy_projects or self.operation_busy:
                     raise ValueError("Another dashboard operation is already in progress on this project")
             else:
                 self._ensure_unlocked()
-            auto_resume = bool(data.get("auto_resume", existing.get("auto_resume") if existing else False))
-            existing_pair_id = (existing.get("pairs") or [{}])[0].get("id") if existing else None
-            self._check_connection_duplicate(settings, exclude_pair_id=existing_pair_id,
-                                             exclude_project_id=existing["id"] if existing else None)
-            if existing:
-                self._check_gpt_continuity(existing, settings)
+            auto_resume = bool(data.get("auto_resume", effective.get("auto_resume") if effective else False))
+            self._check_connection_duplicate(
+                settings, exclude_pair_id=target_pair.get("id") if target_pair else None,
+                exclude_project_id=effective["id"] if effective else None)
+            if effective is not None:
+                self._check_gpt_continuity(effective, settings)
             else:
                 if not typed_name:
                     raise PairValidationError({"name": "Pick a project folder from the list."})
                 if not self._valid_dev_name(typed_name):
                     raise PairValidationError({"name": "Pick a project folder from the list."})
-            baseline = (((existing.get("pairs") or [{}])[0].get("id"),
-                         (existing.get("pairs") or [{}])[0].get("planner_url"),
-                         (existing.get("pairs") or [{}])[0].get("worker_session"))
-                        if existing else None)
-            previous_detail = existing.get("detail") if existing else {}
-            busy_pid = existing["id"] if existing else None
+            baseline = ((effective["id"], target_pair.get("id"), target_pair.get("planner_url"),
+                         target_pair.get("worker_session"), effective.get("active_pair_id"))
+                        if effective is not None and target_pair is not None else None)
+            previous_detail = effective.get("detail") if effective else {}
+            busy_pid = effective["id"] if effective is not None else None
             if busy_pid is not None:
                 if busy_pid in self._busy_projects or self.operation_busy:
                     raise ValueError("Another dashboard operation is already in progress on this project")
@@ -1322,31 +1582,39 @@ class App:
                         or self._candidate_conversation_title(data, settings))
         staged_detail = self._fetch_replace_detail(previous_detail, settings)
         if live:
-            self._host_begin_admission(project_id)
+            self._host_begin_admission(busy_pid)
         try:
             with self.lock:
-                current = next((p for p in self.projects if p["id"] == project_id), None) if project_id else None
+                effective_id = project_id or (matched["id"] if matched else None)
+                current = next((p for p in self.projects if p["id"] == effective_id), None) if effective_id else None
                 if project_id and not current:
                     raise ValueError("Unknown project")
-                if self.selected_project_id != (project_id or self.selected_project_id):
+                if existing is not None and self.selected_project_id != project_id:
                     raise ValueError("Selection changed during save; retry")
-                if current is not None and current["id"] != self.selected_project_id:
+                if existing is not None and current is not None and current["id"] != self.selected_project_id:
                     raise ValueError("Only the selected project can be updated")
+                target_current = None
                 if current is not None:
-                    current_pair = (current.get("pairs") or [{}])[0]
-                    if ((current_pair.get("id"), current_pair.get("planner_url"),
-                         current_pair.get("worker_session")) != baseline):
+                    target_current = next((pair for pair in current.get("pairs") or []
+                                           if pair.get("id") == baseline[1]), None)
+                    if target_current is None:
+                        raise ValueError("Unknown pair for this project")
+                    if ((target_current.get("id"), target_current.get("planner_url"),
+                          target_current.get("worker_session"), current.get("active_pair_id"))
+                            != baseline[1:]):
                         raise ValueError("Project changed during save; retry")
-                current_pair_id = (current.get("pairs") or [{}])[0].get("id") if current is not None else None
-                self._check_connection_duplicate(settings, exclude_pair_id=current_pair_id,
-                                                 exclude_project_id=current["id"] if current is not None else None)
+                self._check_connection_duplicate(
+                    settings, exclude_pair_id=target_current.get("id") if target_current else None,
+                    exclude_project_id=current["id"] if current is not None else None)
+                snapshot = json.loads(json.dumps(current)) if current is not None else None
+                changed = False
                 if current is not None:
                     self._check_gpt_continuity(current, settings)
-                    snapshot = json.loads(json.dumps(current))
                     try:
                         current["auto_resume"] = auto_resume
-                        changed = self._apply_connection_replace(current, settings,
-                                                                  title=staged_title, detail=staged_detail)
+                        changed = self._apply_connection_replace(
+                            current, settings, pair=target_current,
+                            title=staged_title, detail=staged_detail)
                         if typed_name and typed_name != current.get("name"):
                             if not self._valid_dev_name(typed_name):
                                 raise PairValidationError({"name": "Pick a project folder from the list."})
@@ -1357,16 +1625,13 @@ class App:
                         current.update(snapshot)
                         raise
                 else:
-                    pair = {"id": secrets.token_urlsafe(18), **settings}
-                    pair["title"] = staged_title
-                    project = {"id": secrets.token_urlsafe(18), "name": typed_name,
-                               "auto_resume": auto_resume, "pairs": [pair], "archived_pairs": [],
-                               "detail": staged_detail}
+                    project = _coerce_project({"name": typed_name, "auto_resume": auto_resume,
+                                               "pairs": [{**settings, "title": staged_title}]})
+                    project["detail"] = staged_detail
                     self._ensure_real_name(project)
                     self.projects.append(project)
                 if not live:
-                    selected = (project["id"] if current is None or project["id"] == self.selected_project_id
-                                else self.selected_project_id)
+                    selected = project["id"] if existing is None else self.selected_project_id
                     try:
                         self._write_projects(self.projects, selected, self.master_worker_session,
                                              self.model_allowlist, self.history_retention_days)
@@ -1390,11 +1655,10 @@ class App:
                         raise
                     self.settings = validate_settings(self._selected_pair())
             if live:
-                # Running: swap the relay onto the new destinations without
-                # rebuilding it or touching the selection — identical to the
-                # old live runtime-editor path.
+                # Running current pair: swap the relay onto the new
+                # destinations without rebuilding or touching selection.
                 detail = project.get("detail") or {}
-                title = (project.get("pairs") or [{}])[0].get("title")
+                title = target_current.get("title") if target_current else None
                 note = "; previous binding archived" if changed else ""
                 if title:
                     note += f'; pair titled "{title}"'
@@ -1410,7 +1674,75 @@ class App:
                 if busy_pid is not None:
                     self._busy_projects.discard(busy_pid)
             if live:
-                self._host_end_admission(project_id)
+                self._host_end_admission(busy_pid)
+
+    def activate_pair(self, project_id, pair_id):
+        """Make one configured slot the project's current pair.
+
+        Phase 1 is stop-first: a running/paused engine is refused rather
+        than live-swapped. The previously current slot stays configured
+        as standby (its binding is not archived or deleted).
+        """
+        if not project_id or not pair_id:
+            raise ValueError("Project and pair are required")
+        with self.lock:
+            if self.operation_busy or project_id in self._busy_projects:
+                raise ValueError("Another dashboard operation is already in progress on this project")
+            project = next((p for p in self.projects if p.get("id") == project_id), None)
+            if project is None:
+                raise ValueError("Unknown project")
+            pair = self._pair_for(project, pair_id=pair_id)
+            if pair is None:
+                raise ValueError("Unknown pair for this project")
+            if not _pair_is_configured(pair):
+                raise ValueError("Pair slot is not configured")
+            if pair.get("id") == self._active_pair(project).get("id"):
+                return {"ok": True, "project": project, "already_active": True}
+            engine = self.engines.get(project_id)
+            if engine is not None:
+                try:
+                    engine_status = engine.status().get("status")
+                except Exception:
+                    engine_status = "running" if getattr(engine, "running", False) else "stopped"
+                if engine_status != "stopped":
+                    raise ValueError("Stop this project before activating another pair")
+            baseline = (pair.get("id"), pair.get("planner_url"), pair.get("worker_session"),
+                        project.get("active_pair_id"))
+            self._busy_projects.add(project_id)
+        staged_detail = self._fetch_replace_detail(project.get("detail"), validate_settings(pair))
+        try:
+            with self.lock:
+                project = next((p for p in self.projects if p.get("id") == project_id), None)
+                if project is None:
+                    raise ValueError("Unknown project")
+                pair = self._pair_for(project, pair_id=pair_id)
+                if pair is None or not _pair_is_configured(pair):
+                    raise ValueError("Pair changed during activation; retry")
+                if ((pair.get("id"), pair.get("planner_url"), pair.get("worker_session"),
+                     project.get("active_pair_id")) != baseline):
+                    raise ValueError("Project changed during activation; retry")
+                snapshot = json.loads(json.dumps(project))
+                try:
+                    project["active_pair_id"] = pair["id"]
+                    project["detail"] = staged_detail
+                    self._ensure_real_name(project)
+                    self._write_projects(self.projects, self.selected_project_id,
+                                         self.master_worker_session, self.model_allowlist,
+                                         self.history_retention_days)
+                except Exception:
+                    project.clear()
+                    project.update(snapshot)
+                    raise
+                if project_id == self.selected_project_id:
+                    self.settings = validate_settings(self._active_pair(project))
+                    self.relay = self._engine_for(project_id, rebuild=True)
+                else:
+                    self._engine_for(project_id, rebuild=True)
+                self.last_error = None
+                return {"ok": True, "project": project}
+        finally:
+            with self.lock:
+                self._busy_projects.discard(project_id)
 
     def select_project(self, project_id):
         # Selection is a UI pointer only (MP-02B): it never stops, pauses,
@@ -1423,24 +1755,23 @@ class App:
                 raise ValueError("Another dashboard operation is already in progress")
             project = next((p for p in self.projects if p["id"] == project_id), None)
             if not project: raise ValueError("Unknown project")
-            if len(project.get("pairs") or []) != 1:
-                raise ValueError("Each project holds exactly one pair for now")
-            target_settings = validate_settings(project["pairs"][0])
-            baseline = ((project.get("pairs") or [{}])[0].get("id"),
-                        target_settings["planner_url"], target_settings["worker_session"])
+            target_pair = self._active_pair(project)
+            target_settings = validate_settings(target_pair)
+            baseline = ((target_pair.get("id"), target_settings["planner_url"],
+                         target_settings["worker_session"], project.get("active_pair_id")))
         staged_detail = self._fetch_replace_detail(project.get("detail"), target_settings)
         with self.lock:
             project = next((p for p in self.projects if p["id"] == project_id), None)
             if not project: raise ValueError("Unknown project")
-            current_pair = (project.get("pairs") or [{}])[0]
+            current_pair = self._active_pair(project)
             if ((current_pair.get("id"), current_pair.get("planner_url"),
-                 current_pair.get("worker_session")) != baseline):
+                 current_pair.get("worker_session"), project.get("active_pair_id")) != baseline):
                 raise ValueError("Project changed during select; retry")
             project["detail"] = staged_detail
             self._ensure_real_name(project)
             self._write_projects(self.projects, project_id, self.master_worker_session, self.model_allowlist, self.history_retention_days)
             self.selected_project_id = project_id
-            self.settings = validate_settings(project["pairs"][0])
+            self.settings = validate_settings(self._active_pair(project))
             # Mirror, never rebuild: the engine for this project keeps whatever
             # lifecycle state it has (or is created idle if never built).
             self.relay = self._engine_for(project_id)
@@ -1492,13 +1823,15 @@ class App:
             return {"ok": False, "error": "Unknown project"}
         try:
             explicit = bool(data and (data.get("planner_url") or data.get("worker_session")))
-            settings = validate_settings(data) if explicit else validate_settings((target.get("pairs") or [{}])[0])
-            stored_pair = (target.get("pairs") or [{}])[0]
+            stored_pair = (self._pair_for(target, pair_id=(data or {}).get("pair_id"),
+                                          slot=(data or {}).get("slot"))
+                           or self._active_pair(target))
+            settings = validate_settings(data) if explicit else validate_settings(stored_pair)
             # Stored-match (and its title backfill, which opens the stored
             # URL) applies only to an explicitly targeted project. A draft
             # candidate has no project_id and must never be compared
             # against — or spliced into — whichever project is selected.
-            matches_stored = bool(explicit_project_id) and (
+            matches_stored = bool(explicit_project_id) and _pair_is_configured(stored_pair) and (
                 normalize_planner_url(settings["planner_url"]) == normalize_planner_url(stored_pair.get("planner_url") or "")
                 and settings["worker_session"].strip() == (stored_pair.get("worker_session") or "").strip())
             if explicit and not matches_stored:
@@ -1521,7 +1854,7 @@ class App:
             # project detail and backfills a missing pair title;
             # verifying anything else changes nothing. Provider reads run
             # outside App.lock; the file write revalidates under it.
-            stored = (target.get("pairs") or [{}])[0]
+            stored = stored_pair
             staged_detail = self._fetch_replace_detail(stored.get("detail"), stored)
             staged_title = self._read_conversation_title(stored["planner_url"])
             try:
@@ -1529,11 +1862,13 @@ class App:
                     current = next((p for p in self.projects if p["id"] == target_id), None)
                     if current is None:
                         return {"ok": True, **result}
-                    current_pair = (current.get("pairs") or [{}])[0]
+                    current_pair = (self._pair_for(current, pair_id=stored.get("id"))
+                                    or self._active_pair(current))
                     if (normalize_planner_url(settings["planner_url"]) != normalize_planner_url(current_pair.get("planner_url") or "")
                             or settings["worker_session"].strip() != (current_pair.get("worker_session") or "").strip()):
                         return {"ok": True, **result}
-                    current["detail"] = staged_detail
+                    if self._active_pair(current) is current_pair:
+                        current["detail"] = staged_detail
                     self._ensure_real_name(current)
                     if isinstance(current_pair, dict) and not current_pair.get("title"):
                         current_pair["title"] = staged_title
@@ -1744,6 +2079,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/projects/save": result = self.app().save_project(data)
             elif path == "/api/projects/select": result = self.app().select_project(data.get("id"))
+            elif path == "/api/projects/pair/activate": result = self.app().activate_pair(data.get("project_id"), data.get("pair_id"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})

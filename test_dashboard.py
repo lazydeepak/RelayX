@@ -624,7 +624,9 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual([p["id"] for p in projects], ["keep-a", "keep-b"])
         self.assertTrue(projects[0]["auto_resume"])
         self.assertFalse(projects[1]["auto_resume"])
-        self.assertEqual(len(projects[0]["pairs"]), 1)
+        self.assertEqual(len(projects[0]["pairs"]), 3)
+        self.assertEqual([pair["slot"] for pair in projects[0]["pairs"]],
+                         ["development", "misc", "reviewer"])
         self.assertEqual(projects[1]["pairs"][0]["planner_url"], "https://chatgpt.com/c/beta")
         self.assertEqual(app.settings["worker_session"], "ses_beta")
         saved = json.loads(path.read_text())
@@ -711,10 +713,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("previous binding archived", result["message"])
         project = app.status()["projects"][0]
         self.assertEqual(project["pairs"][0]["worker_session"], "ses_replacement")
-        self.assertNotEqual(project["pairs"][0]["id"], old_pair_id)
+        # Slot identity is stable across binding rotation.
+        self.assertEqual(project["pairs"][0]["id"], old_pair_id)
         self.assertEqual(len(project["archived_pairs"]), 2)
         archived = project["archived_pairs"][-1]
-        self.assertEqual(archived["id"], old_pair_id)
+        self.assertNotEqual(archived["id"], old_pair_id)
         self.assertEqual(archived["worker_session"], "ses_archived")
         self.assertEqual(archived["title"], "Fake Conversation Title")
         self.assertEqual(archived["reason"], "connection replaced")
@@ -941,9 +944,9 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps({
             "schema": 5, "selected_project_id": "keep",
             "projects": [
-                proj("old1", "Old One", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_old1"),
-                proj("keep", "Keeper", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_keep"),
-                proj("old2", "Old Two", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_old2"),
+                proj("old1", "Legacy", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_old1"),
+                proj("keep", "Legacy", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_keep"),
+                proj("old2", "Legacy", "6af9c057-ba34-83ec-9420-9d16f81ee302", "ses_old2"),
                 {"id": "other", "name": "Other GPT", "auto_resume": False,
                  "pairs": [{"id": "pair-other",
                             "planner_url": "https://chatgpt.com/g/g-p-bbb22222222222222222222222222222-other/c/6af9c057-ba34-83ec-9420-9d16f81ee304",
@@ -970,9 +973,9 @@ class DashboardTests(unittest.TestCase):
         path.write_text(json.dumps({
             "schema": 5, "selected_project_id": "solo",
             "projects": [
-                {"id": "aaa", "name": "AAA", "auto_resume": False,
+                {"id": "aaa", "name": "Legacy", "auto_resume": False,
                  "pairs": [{"id": "pair-aaa", "planner_url": url_a, "worker_session": "ses_aaa"}]},
-                {"id": "bbb", "name": "BBB", "auto_resume": False,
+                {"id": "bbb", "name": "Legacy", "auto_resume": False,
                  "pairs": [{"id": "pair-bbb", "planner_url": url_b, "worker_session": "ses_bbb"}]},
                 {"id": "solo", "name": "Solo", "auto_resume": False,
                  "pairs": [{"id": "pair-solo", "planner_url": "https://chatgpt.com/c/solo",
@@ -986,6 +989,90 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.status()["selected_project_id"], "solo")
         self.assertEqual(projects[0]["pairs"][0]["worker_session"], "ses_bbb")
         self.assertEqual([row["worker_session"] for row in projects[0]["archived_pairs"]], ["ses_aaa"])
+
+    def test_every_project_has_three_fixed_slots(self):
+        app = self.app()
+        project = app.projects[0]
+        self.assertEqual([(pair["slot"], pair["name"]) for pair in project["pairs"]],
+                         [("development", "Development"), ("misc", "Misc works"),
+                          ("reviewer", "Reviewer")])
+        self.assertEqual(project["active_pair_id"], project["pairs"][0]["id"])
+        self.assertTrue(project["pairs"][0]["planner_url"])
+        self.assertIsNone(project["pairs"][1]["planner_url"])
+        self.assertIsNone(project["pairs"][2]["worker_session"])
+
+    def test_duplicate_bot_entries_merge_into_project_slots(self):
+        gizmo = "g-p-6ab749f725548191934d1e5c4da00f2a-bot"
+        old_url = f"https://chatgpt.com/g/{gizmo}/c/6b1e1e16-f090-83ee-9fd7-96061fa74109"
+        new_url = f"https://chatgpt.com/g/{gizmo}/c/6b1d66bd-68b4-83ee-9f1f-5903222f4e6d"
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({"schema": 6, "selected_project_id": "bot-new", "projects": [
+            {"id": "bot-old", "name": "Bot", "auto_resume": False,
+             "pairs": [{"id": "pair-old", "title": "Old Conv",
+                        "planner_url": old_url, "worker_session": "ses_old"}],
+             "archived_pairs": [{"id": "arc1", "title": "Arc",
+                                  "planner_url": old_url, "worker_session": "ses_old",
+                                  "archived_at": 1, "reason": "seeded"}]},
+            {"id": "bot-new", "name": "Bot", "auto_resume": False,
+             "pairs": [{"id": "pair-new", "title": "Bot-worker 2-1",
+                        "planner_url": new_url, "worker_session": "ses_new"}],
+             "archived_pairs": []}]}))
+        # Write the old binding's journal without loading App first
+        # (a probe load would merge and persist the file too early).
+        from terminalbot_runner import RelayRunner
+        journal_path = RelayRunner(self.tmp.name, old_url, "ses_old", FakeAdapters())._pair_journal_path()
+        journal_path.parent.mkdir(parents=True, exist_ok=True)
+        journal_path.write_text(json.dumps({
+            "planner_url": old_url, "worker_session": "ses_old",
+            "dispatched_raw_hashes": [], "uncertain": None,
+            "last_confirmed": {"confirmed_at": 100}}))
+        app = self.app()
+        projects = app.status()["projects"]
+        self.assertEqual(len(projects), 1)
+        project = projects[0]
+        self.assertEqual(project["id"], "bot-new")  # selected entry survives
+        self.assertEqual(app.status()["selected_project_id"], "bot-new")
+        self.assertEqual(project["pairs"][0]["slot"], "development")
+        self.assertEqual(project["pairs"][0]["worker_session"], "ses_old")  # activity winner
+        self.assertEqual(project["pairs"][1]["slot"], "misc")
+        self.assertEqual(project["pairs"][1]["worker_session"], "ses_new")
+        self.assertIsNone(project["pairs"][2]["planner_url"])
+        self.assertEqual(project["active_pair_id"], project["pairs"][0]["id"])
+        # Archived record duplicating a resident binding is deduped away.
+        self.assertEqual(project["archived_pairs"], [])
+
+    def test_configure_standby_slot_and_activate_it(self):
+        app = self.app()
+        created = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/dev-main",
+                                    "worker_session": "ses_dev"})["project"]
+        result = app.save_project({"id": created["id"], "slot": "reviewer",
+                                   "name": "Second", "planner_url": "https://chatgpt.com/c/reviewer-main",
+                                   "worker_session": "ses_rev"})
+        project = result["project"]
+        reviewer = project["pairs"][2]
+        self.assertEqual(reviewer["name"], "Reviewer")
+        self.assertEqual(reviewer["worker_session"], "ses_rev")
+        self.assertEqual(project["active_pair_id"], project["pairs"][0]["id"])  # still Development
+        activated = app.activate_pair(created["id"], reviewer["id"])
+        self.assertEqual(activated["project"]["active_pair_id"], reviewer["id"])
+        self.assertEqual(app.settings["worker_session"], "ses_rev")
+        # Re-activating the current pair is an idempotent no-op.
+        self.assertTrue(app.activate_pair(created["id"], reviewer["id"])["already_active"])
+
+    def test_rotate_current_slot_keeps_slot_identity_and_archives_old(self):
+        app = self.app()
+        project = app.projects[0]
+        slot_id = project["pairs"][0]["id"]
+        old_worker = project["pairs"][0]["worker_session"]
+        result = app.save_project({"id": project["id"], "slot": "development",
+                                   "name": project["name"],
+                                   "planner_url": "https://chatgpt.com/c/rotated-dev",
+                                   "worker_session": "ses_rotated"})
+        rotated = result["project"]["pairs"][0]
+        self.assertEqual(rotated["id"], slot_id)
+        self.assertEqual(rotated["name"], "Development")
+        self.assertEqual(rotated["worker_session"], "ses_rotated")
+        self.assertEqual(result["project"]["archived_pairs"][-1]["worker_session"], old_worker)
 
     def test_save_project_allows_second_conversation_in_same_gpt(self):
         app = self.app()
@@ -1004,15 +1091,19 @@ class DashboardTests(unittest.TestCase):
             app.save_project({"name": "Dupe", "planner_url": "https://CHATGPT.com/c/second?x=1",
                               "worker_session": "ses_other"})
         self.assertIn("planner_url", ctx.exception.errors)
-        # Project names are display labels, not identifiers: duplicates allowed.
+        # Same folder again adds a pair to that project (first free
+        # fixed slot) instead of creating a duplicate project.
         dup = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/other",
                                 "worker_session": "ses_other2"})
         self.assertEqual(dup["project"]["name"], "Second")
+        self.assertEqual(len(app.projects), 2)
+        self.assertEqual(dup["project"]["pairs"][1]["slot"], "misc")
+        self.assertEqual(dup["project"]["pairs"][1]["worker_session"], "ses_other2")
         with self.assertRaises(PairValidationError) as ctx:
             app.save_project({"name": "Other", "planner_url": "https://chatgpt.com/c/other",
                               "worker_session": "ses_second"})
         self.assertIn("worker_session", ctx.exception.errors)
-        with self.assertRaisesRegex(ValueError, "exactly one pair"):
+        with self.assertRaisesRegex(ValueError, "Configure one pair binding"):
             app.save_project({"name": "Bad", "planner_url": "https://chatgpt.com/c/bad",
                               "worker_session": "ses_bad",
                               "pairs": [{"planner_url": "https://chatgpt.com/c/bad", "worker_session": "ses_bad"},

@@ -96,6 +96,8 @@ let cardBusy = {};
 let projectNotes = {};
 let funnelCollapsed = {};
 let projectEditing = false;
+let editingPairId = null;
+let draftEdits = {};
 let multiStarting = false;
 globalThis.fetch = async () => { throw new Error("fetch not stubbed"); };
 '''
@@ -544,6 +546,7 @@ const document = { createElement: (tag) => new El(tag), createTextNode: (text) =
 let previewSeeded = true, requestBusy = false, projectEditing = false, dirty = false;
 let lastEditedProjectId = null;
 let draftEdits = {}, sessionCache = {}, sessionTried = {}, sessionAllMode = {};
+let editingPairId = null;
 let cardBusy = {}; let projectNotes = {};
 function getEdit() { return { name: "", planner_url: "", worker_session: "", auto_resume: false }; }
 function projectNameOptions() { return []; }
@@ -699,6 +702,9 @@ const untitled = { name: "Bot", pairTitle: null,
 assert.equal(displayName(titled), "Bot · “Bot-worker 2-1”");
 assert.equal(displayName(untitled), "Bot · c/6b1e1e16… · Worker ses_dbefa699…");
 assert.notEqual(displayName(titled), displayName(untitled));
+const slotted = { name: "Bot", pair_name: "Misc works", pairTitle: "Bot-worker 2-1",
+  planner: titled.planner, worker: titled.worker };
+assert.equal(displayName(slotted), "Bot · Misc works");
 assert.deepEqual(applyProjectSearch([titled, untitled], "bot-worker 2"), [titled]);
 assert.deepEqual(applyProjectSearch([titled, untitled], "ses_f664"), [titled]);
 console.log("parallel pair names distinct and searchable");
@@ -709,3 +715,6 @@ console.log("parallel pair names distinct and searchable");
         source = HTML.read_text(encoding="utf8")
         self.assertIn("name.textContent = displayName(project)", source)
         self.assertIn("`${displayName(project)} · ${status}`", source)
+        self.assertIn("Pairs in this project", source)
+        self.assertIn("/api/projects/pair/activate", source)
+        self.assertIn("Make current", source)

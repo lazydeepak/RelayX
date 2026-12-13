@@ -957,3 +957,9 @@ main, .active-overview-list { min-width: 0; }
 .planner-url-row .btn { flex: 0 0 auto; }
 .funnel-error { color: var(--bad); font-weight: 700; }
 .funnel-error:empty { display: none; }
+/* Fixed pair slots folded inside a project (Development/Misc/Reviewer) */
+.project-pairs { display: flex; flex-direction: column; gap: var(--space-2); }
+.pairs-panel-title { font-weight: 700; }
+.pair-slot-row { border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); }
+.pair-slot-row.current { border-color: var(--link); }
+.pair-slot-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }

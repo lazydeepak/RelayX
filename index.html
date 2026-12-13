@@ -116,7 +116,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Projects hold one connection (Planner URL + Worker session). Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed pairs (Development, Misc works, Reviewer); only the current pair runs, the others stay folded inside the project. A pair's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -464,12 +464,19 @@ function render(data) {
   const turn = data.turn || {};
   const pending = data.pending;
   if (data.settings) {
-    // Each project holds exactly one pair for now; the list shows that connection.
-    previewProjects = (data.projects || []).map((p) => ({id:p.id,name:p.name,
-      planner:((p.pairs || [])[0] || {}).planner_url, worker:((p.pairs || [])[0] || {}).worker_session,
-      auto_resume:!!p.auto_resume, detail:(p.detail || {}),
-      pairTitle:((p.pairs || [])[0] || {}).title || null, pairs_raw:(p.pairs || []),
-      archived_pairs:Array.isArray(p.archived_pairs) ? p.archived_pairs : []}));
+    // Projects own three fixed pair slots; the list shows the current pair.
+    previewProjects = (data.projects || []).map((p) => {
+      const pairs = p.pairs || [];
+      const activePair = pairs.find((x) => x.id === p.active_pair_id)
+        || pairs.find((x) => x.slot === 'development') || pairs[0] || {};
+      return {id:p.id,name:p.name,
+        planner:activePair.planner_url || '', worker:activePair.worker_session || '',
+        auto_resume:!!p.auto_resume, detail:(p.detail || {}),
+        pairTitle:activePair.title || null, pair_name:activePair.name || null,
+        active_pair_id:p.active_pair_id || activePair.id || null,
+        active_slot:activePair.slot || null, pairs_raw:pairs,
+        archived_pairs:Array.isArray(p.archived_pairs) ? p.archived_pairs : []};
+    });
     selectedProjectId = data.selected_project_id || null;
     engineState = data.engines || {};
     previewSeeded = true;
@@ -576,21 +583,30 @@ let funnelCollapsed = {};
 let sessionTried = {};
 let projectNotes = {};
 let lastEditedProjectId = null;
+let editingPairId = null;
+function pairConfigured(pair) { return !!(pair && pair.planner_url && pair.worker_session); }
 function getEdit(project, isDraft) {
   const key = isDraft ? '__draft__' : project.id;
   if (!draftEdits[key]) {
+    const targetPair = (!isDraft && editingPairId)
+      ? ((project.pairs_raw || []).find((pair) => pair.id === editingPairId) || null) : null;
     draftEdits[key] = isDraft
       ? { name: '', planner_url: '', worker_session: '', auto_resume: false }
-      : { name: project.name || '', planner_url: project.planner || '', worker_session: project.worker || '', auto_resume: !!project.auto_resume };
+      : { name: project.name || '',
+          planner_url: targetPair ? (targetPair.planner_url || '') : (project.planner || ''),
+          worker_session: targetPair ? (targetPair.worker_session || '') : (project.worker || ''),
+          auto_resume: !!project.auto_resume };
   }
   return draftEdits[key];
 }
 function syncEditFromProject(project) {
   const edit = getEdit(project, false);
   if (!projectEditing || lastEditedProjectId !== project.id) {
+    const targetPair = editingPairId
+      ? ((project.pairs_raw || []).find((pair) => pair.id === editingPairId) || null) : null;
     edit.name = project.name || '';
-    edit.planner_url = project.planner || '';
-    edit.worker_session = project.worker || '';
+    edit.planner_url = targetPair ? (targetPair.planner_url || '') : (project.planner || '');
+    edit.worker_session = targetPair ? (targetPair.worker_session || '') : (project.worker || '');
     edit.auto_resume = !!project.auto_resume;
   }
 }
@@ -613,6 +629,7 @@ function shortPlanner(project) {
 }
 function pairLabel(project) {
   if (!project) return '';
+  if (project.pair_name) return project.pair_name;
   if (project.pairTitle) return `“${project.pairTitle}”`;
   const url = project.planner || '';
   const conv = (url.split('/c/')[1] || url).split(/[?#]/)[0];
@@ -632,6 +649,7 @@ function cardMetaText(project) {
   const worker = detail.worker || {};
   const bits = [];
   bits.push(chatgpt.slug ? `GPT ${chatgpt.slug}` : 'no ChatGPT project');
+  if (project.pair_name) bits.push(project.pair_name);
   bits.push(shortPlanner(project));
   bits.push(project.worker ? `Worker ${shortId(project.worker)}…` : 'no worker');
   bits.push(worker.directory || 'no working directory');
@@ -676,7 +694,7 @@ async function selectProject(id) {
   if (projectEditing && dirty && !confirm('Switch projects and discard your unsaved edits?')) return;
   const mine = ++selectSeq;
   const result = await post('/api/projects/select', { id });
-  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
+  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; editingPairId = null; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
 }
 async function startOneProject(id) {
   // One Start with the target captured up front. Already-running counts as
@@ -742,7 +760,7 @@ async function commitProject(projectId, isDraft) {
   if (edit.planner_title && edit.planner_title_url === values.planner_url) {
     payload.conversation_title = edit.planner_title;
   }
-  if (!isDraft) payload.id = projectId;
+  if (!isDraft) { payload.id = projectId; if (editingPairId) payload.pair_id = editingPairId; }
   const knownIds = new Set((previewProjects || []).map((proj) => proj.id));
   const slot = {};
   const result = await post('/api/projects/save', payload, null, true, slot);
@@ -757,6 +775,7 @@ async function commitProject(projectId, isDraft) {
   }
   delete draftEdits[key];
   delete projectNotes[key];
+  editingPairId = null;
   projectDraft = false; projectEditing = false; dirty = false;
   await refresh();
   if (isDraft) {
@@ -771,7 +790,7 @@ async function verifyProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
   const edit = draftEdits[key] || {};
   const payload = { planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim() };
-  if (!isDraft) payload.project_id = projectId;
+  if (!isDraft) { payload.project_id = projectId; if (editingPairId) payload.pair_id = editingPairId; }
   const result = await post('/api/verify', payload, null, true);
   projectNotes[key] = result ? 'Verified — detail refreshed.' : ($('message').textContent || 'Verification failed.');
   renderProjects();
@@ -1081,7 +1100,7 @@ function buildFunnel(project, isDraft, card) {
     const previousLabel = verifyUrlBtn.textContent;
     verifyUrlBtn.textContent = 'Verifying…';
     const payload = { planner_url: url, worker_session: (edit.worker_session || '').trim() };
-    if (!isDraft) payload.project_id = project.id;
+    if (!isDraft) { payload.project_id = project.id; if (editingPairId) payload.pair_id = editingPairId; }
     const result = await post('/api/verify', payload, null, true, slot);
     verifyUrlBtn.disabled = false;
     verifyUrlBtn.textContent = previousLabel;
@@ -1131,7 +1150,9 @@ function buildFunnel(project, isDraft, card) {
   const summary = document.createElement('div');
   summary.className = 'binding-summary';
   const wTitle = (sessionCache[key] || []).find((s) => s.session_id === edit.worker_session);
-  summary.textContent = `${edit.name || '(pick a folder)'} · ${shortPlanner({ pairTitle: (project && project.pairTitle) || '', planner: edit.planner_url || '' })} · Worker “${(wTitle && wTitle.title) || edit.worker_session || '—'}” · /dev/${edit.name || '…'}`;
+  const editingSlotPair = (!isDraft && editingPairId)
+    ? (((project && project.pairs_raw) || []).find((pair) => pair.id === editingPairId) || null) : null;
+  summary.textContent = `${editingSlotPair ? `${editingSlotPair.name || editingSlotPair.slot} · ` : ''}${edit.name || '(pick a folder)'} · ${shortPlanner({ pairTitle: (project && project.pairTitle) || '', planner: edit.planner_url || '' })} · Worker “${(wTitle && wTitle.title) || edit.worker_session || '—'}” · /dev/${edit.name || '…'}`;
   s4.append(summary);
   const actions = document.createElement('div');
   actions.className = 'project-actions';
@@ -1634,7 +1655,84 @@ function renderActiveOverview() {
       mount.setAttribute('data-config-mount', project.id);
       panel.append(mount);
     }
-    body.append(flow, readout, health, lifecycle, connection, subtabBar, panel);
+    const pairsSection = document.createElement('div');
+    pairsSection.className = 'project-pairs';
+    if ((project.pairs_raw || []).length) {
+      const pairsTitle = document.createElement('div');
+      pairsTitle.className = 'sub pairs-panel-title';
+      pairsTitle.textContent = `Pairs in this project (${project.pairs_raw.length}) — only the current pair runs`;
+      pairsSection.append(pairsTitle);
+      for (const pair of project.pairs_raw) {
+        const configured = pairConfigured(pair);
+        const isCurrent = pair.id === project.active_pair_id;
+        const slotRow = document.createElement('div');
+        slotRow.className = 'pair-slot-row' + (isCurrent ? ' current' : '');
+        const slotHead = document.createElement('div');
+        slotHead.className = 'pair-slot-head';
+        const slotName = document.createElement('strong');
+        slotName.textContent = pair.name || pair.slot || 'Pair';
+        const stateChip = document.createElement('span');
+        stateChip.className = 'chip' + (isCurrent ? ' live' : '');
+        stateChip.textContent = isCurrent ? 'Current' : (configured ? 'Standby' : 'Not configured');
+        slotHead.append(slotName, stateChip);
+        const slotSub = document.createElement('div');
+        slotSub.className = 'sub';
+        if (configured) {
+          const conv = ((pair.planner_url || '').split('/c/')[1] || '').split(/[?#]/)[0];
+          slotSub.textContent = `${pair.title ? `“${pair.title}” · ` : ''}Planner c/${conv.slice(0, 8)}… · Worker ${shortId(pair.worker_session)}…`;
+        } else {
+          slotSub.textContent = 'Not configured yet';
+        }
+        const slotActions = document.createElement('div');
+        slotActions.className = 'project-actions';
+        const configureBtn = document.createElement('button');
+        configureBtn.type = 'button';
+        configureBtn.className = 'btn ghost small-btn';
+        configureBtn.textContent = configured ? 'Rotate binding' : 'Configure pair';
+        configureBtn.title = `${configured ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot} · ${pname}`;
+        configureBtn.disabled = busy;
+        configureBtn.onclick = (event) => {
+          event.stopPropagation();
+          editingPairId = pair.id;
+          delete draftEdits[project.id];
+          delete configMounts[project.id];
+          delete configMountStamps[project.id];
+          cardSubtabPrefs[project.id] = 'configuration';
+          persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+          if (selectedProjectId !== project.id) selectProject(project.id);
+          renderActiveOverview();
+        };
+        slotActions.append(configureBtn);
+        if (configured && !isCurrent) {
+          const activateBtn = document.createElement('button');
+          activateBtn.type = 'button';
+          activateBtn.className = 'btn small-btn';
+          activateBtn.textContent = 'Make current';
+          const runningNow = ['running', 'paused', 'starting'].includes(eng.status);
+          activateBtn.disabled = busy || runningNow;
+          activateBtn.title = runningNow
+            ? `Stop this project before making ${pair.name || pair.slot} current`
+            : `Make ${pair.name || pair.slot} the current pair for ${pname}`;
+          activateBtn.onclick = async (event) => {
+            event.stopPropagation();
+            const slot = {};
+            const result = await post('/api/projects/pair/activate', { project_id: project.id, pair_id: pair.id }, null, true, slot);
+            projectNotes[project.id] = result
+              ? `${pair.name || pair.slot} is now the current pair.`
+              : `Make current failed: ${slot.error || lastPostError || 'unknown error'}`;
+            if (result) { editingPairId = null; delete draftEdits[project.id]; }
+            renderActiveOverview();
+          };
+          slotActions.append(activateBtn);
+        }
+        slotRow.append(slotHead, slotSub, slotActions);
+        pairsSection.append(slotRow);
+      }
+    }
+    const bodyKids = [flow, readout, health, lifecycle, connection];
+    if (pairsSection.children && pairsSection.children.length) bodyKids.push(pairsSection);
+    bodyKids.push(subtabBar, panel);
+    body.append(...bodyKids);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
     return row;
