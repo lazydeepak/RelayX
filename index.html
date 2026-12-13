@@ -51,6 +51,25 @@
         <div class="value" id="errors" role="alert" aria-live="assertive">No current runtime error</div>
       </div>
 
+    <div class="project-nav-row">
+      <div class="project-nav-tabs" id="project_nav_tabs" role="tablist" aria-label="Project views"></div>
+      <button class="btn small-btn primary" id="nav_add_project" type="button">+ Add project</button>
+    </div>
+    <div class="project-display-controls">
+      <input id="project_search" type="search" placeholder="Search projects" aria-label="Search projects">
+      <select id="project_sort" aria-label="Sort projects">
+        <option value="lifecycle">Lifecycle</option>
+        <option value="attention">Attention first</option>
+        <option value="name">Name</option>
+      </select>
+      <div class="display-mode-seg" role="group" aria-label="Display mode">
+        <button type="button" data-display-mode="grid">Grid</button>
+        <button type="button" data-display-mode="list">List</button>
+        <button type="button" data-display-mode="compact">Compact</button>
+      </div>
+      <button class="btn small-btn" id="expand_all_projects" type="button">Expand all</button>
+      <button class="btn small-btn" id="fold_all_projects" type="button">Fold all</button>
+    </div>
     <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
     <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
       <div class="transport-head"><span class="panel-label">Browser transport</span><strong id="transport_owner_line">Unknown</strong></div>
@@ -176,6 +195,27 @@ let transportAcceptedAtMs = 0;
 // Manual expand/collapse overrides for active-overview cards (UI-02A);
 // absent entries fall back to lifecycle-based defaults on every render.
 let cardExpandedPrefs = {};
+// UI-03 presentation preferences (localStorage only; never automation state).
+let navView = 'running';
+let displayMode = 'grid';
+let sortMode = 'lifecycle';
+let searchText = '';
+let pinnedProjects = {};
+let cardSubtabPrefs = {};
+try {
+  const savedMode = localStorage.getItem('tb-ui03-mode');
+  if (['grid', 'list', 'compact'].includes(savedMode)) displayMode = savedMode;
+  const savedSort = localStorage.getItem('tb-ui03-sort');
+  if (['lifecycle', 'attention', 'name'].includes(savedSort)) sortMode = savedSort;
+  const savedNav = localStorage.getItem('tb-ui03-nav');
+  if (savedNav) navView = savedNav;
+  pinnedProjects = JSON.parse(localStorage.getItem('tb-ui03-pins') || '{}');
+  cardExpandedPrefs = JSON.parse(localStorage.getItem('tb-ui03-expanded') || '{}');
+  cardSubtabPrefs = JSON.parse(localStorage.getItem('tb-ui03-subtabs') || '{}');
+} catch (e) { /* private mode / quota / node harness: in-memory defaults */ }
+function persistUi03(key, value) {
+  try { localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value)); } catch (e) {}
+}
 function projectEngine(id) { return engineState[id] || null; }
 function projectRunning(id) { const s = engineState[id]; return !!s && s.status === 'running'; }
 function projectPaused(id) { const s = engineState[id]; return !!s && s.status === 'paused'; }
@@ -228,6 +268,103 @@ function activeOverviewProjects(projects, engines) {
     if (!eng) return false;
     return ['running', 'paused', 'starting'].includes(eng.status) || projectAttention(eng);
   });
+}
+function visibleProjectsForNav(projects, engines, view) {
+  const list = projects || [];
+  if (view && view.startsWith('project:')) {
+    const id = view.slice('project:'.length);
+    return list.filter((project) => project.id === id);
+  }
+  if (view === 'inactive') {
+    return list.filter((project) => {
+      const eng = (engines || {})[project.id];
+      return !eng || !['running', 'paused', 'starting'].includes(eng.status);
+    });
+  }
+  if (view === 'attention') {
+    return list.filter((project) => projectAttention((engines || {})[project.id]));
+  }
+  if (view === 'all') return list.slice();
+  return list.filter((project) => {
+    const eng = (engines || {})[project.id];
+    return eng && ['running', 'starting'].includes(eng.status);
+  });
+}
+function projectLifecycleRank(status) {
+  return { running: 0, starting: 1, paused: 2, stopped: 3 }[status] ?? 4;
+}
+function sortProjectsForDisplay(list, engines, mode, pinned) {
+  return (list || []).slice().sort((a, b) => {
+    const pa = pinned && pinned[a.id] ? 0 : 1;
+    const pb = pinned && pinned[b.id] ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    const ea = (engines || {})[a.id] || {};
+    const eb = (engines || {})[b.id] || {};
+    if (mode === 'attention') {
+      const aa = projectAttention(ea); const ab = projectAttention(eb);
+      if (aa !== ab) return aa ? -1 : 1;
+    }
+    if (mode === 'name') return String(a.name || '').localeCompare(String(b.name || ''));
+    const rank = projectLifecycleRank(ea.status) - projectLifecycleRank(eb.status);
+    if (rank) return rank;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+}
+function applyProjectSearch(list, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return (list || []).slice();
+  return (list || []).filter((project) => String(project.name || '').toLowerCase().includes(q));
+}
+function dynamicProjectTabs(projects, engines, currentNav) {
+  const dyn = (projects || []).filter((project) => {
+    const eng = (engines || {})[project.id];
+    return eng && ['running', 'paused'].includes(eng.status);
+  });
+  if (currentNav && currentNav.startsWith('project:')) {
+    const id = currentNav.slice('project:'.length);
+    const current = (projects || []).find((project) => project.id === id);
+    if (current && !dyn.some((project) => project.id === id)) dyn.push(current);
+  }
+  return dyn;
+}
+function renderProjectNav() {
+  const tabs = $('project_nav_tabs');
+  if (!tabs) return;
+  const counts = aggregateProjectCounts(engineState);
+  const mkTab = (key, label, active, attention) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'project-tab' + (active ? ' active' : '') + (attention ? ' has-attention' : '');
+    btn.textContent = label;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(active));
+    btn.onclick = () => {
+      navView = key;
+      persistUi03('tb-ui03-nav', key);
+      renderProjectNav();
+      renderActiveOverview();
+    };
+    return btn;
+  };
+  const dyn = dynamicProjectTabs(previewProjects, engineState, navView);
+  tabs.replaceChildren(
+    mkTab('running', 'Running', navView === 'running', false),
+    ...dyn.map((project) => {
+      const eng = engineState[project.id] || {};
+      const status = eng.status === 'starting' ? 'Starting' : (eng.status ? eng.status[0].toUpperCase() + eng.status.slice(1) : 'Unknown');
+      return mkTab('project:' + project.id, `${project.name || 'Project'} · ${status}`, navView === 'project:' + project.id, projectAttention(eng));
+    }),
+    mkTab('inactive', 'Inactive', navView === 'inactive', false),
+    mkTab('attention', counts.attention ? `Attention (${counts.attention})` : 'Attention', navView === 'attention', counts.attention > 0),
+    mkTab('all', 'All', navView === 'all', false),
+  );
+  if (typeof document.querySelectorAll === 'function') {
+    document.querySelectorAll('[data-display-mode]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.displayMode === displayMode));
+    });
+  }
+  const sortSel = $('project_sort');
+  if (sortSel) sortSel.value = sortMode;
 }
 const TRANSPORT_OP_LABELS = { submit: 'Submit', refresh: 'Refresh', verify: 'Verify receipt', reopen: 'Reopen tab', open: 'Open tab' };
 const TRANSPORT_STAGE_LABELS = { queued: 'Queued', executing: 'Executing', resolving: 'Resolving tab', focusing: 'Focusing tab', refreshing: 'Refreshing', readiness: 'Checking readiness', feeding: 'Feeding payload', verifying: 'Verifying receipt', terminating: 'Terminating' };
@@ -830,12 +967,20 @@ async function commitProject(projectId, isDraft) {
   }
   const payload = { ...values };
   if (!isDraft) payload.id = projectId;
+  const knownIds = new Set((previewProjects || []).map((proj) => proj.id));
   const result = await post('/api/projects/save', payload, null, true);
   if (!result) return;
   delete draftEdits[key];
   delete projectNotes[key];
   projectDraft = false; projectEditing = false; dirty = false;
   await refresh();
+  if (isDraft) {
+    const created = (previewProjects || []).find((proj) => !knownIds.has(proj.id));
+    if (created) {
+      pinnedProjects[created.id] = true;
+      persistUi03('tb-ui03-pins', pinnedProjects);
+    }
+  }
 }
 async function verifyProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
@@ -1322,9 +1467,12 @@ function renderActiveOverview() {
   if (journal) journal.textContent = selName ? `Activity — ${selName}` : 'Activity — selected project';
   const list = $('active_overview_list');
   if (!list) return;
-  const rows = activeOverviewProjects(previewProjects, engineState);
+  renderProjectNav();
+  const visible = applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
+  const rows = sortProjectsForDisplay(visible, engineState, sortMode, pinnedProjects);
+  list.className = 'active-overview-list mode-' + displayMode;
   if (!rows.length) {
-    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No active projects.' }));
+    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No projects in this view.' }));
     return;
   }
   const items = rows.map((project) => {
@@ -1361,6 +1509,7 @@ function renderActiveOverview() {
     toggle.onclick = (event) => {
       event.stopPropagation();
       cardExpandedPrefs[project.id] = !expanded;
+      persistUi03('tb-ui03-expanded', cardExpandedPrefs);
       renderActiveOverview();
     };
     const body = document.createElement('div');
@@ -1439,7 +1588,20 @@ function renderActiveOverview() {
     body.append(flow, readout, evidence, health, lifecycle, connection, nav);
     const header = document.createElement('div');
     header.className = 'active-row-header';
-    header.append(main, toggle);
+    const pinBtn = document.createElement('button');
+    pinBtn.type = 'button';
+    pinBtn.className = 'btn small-btn';
+    pinBtn.textContent = pinnedProjects[project.id] ? 'Unpin' : 'Pin';
+    pinBtn.title = `${pinnedProjects[project.id] ? 'Unpin' : 'Pin'} ${pname}`;
+    pinBtn.setAttribute('aria-pressed', String(!!pinnedProjects[project.id]));
+    pinBtn.onclick = (event) => {
+      event.stopPropagation();
+      if (pinnedProjects[project.id]) delete pinnedProjects[project.id];
+      else pinnedProjects[project.id] = true;
+      persistUi03('tb-ui03-pins', pinnedProjects);
+      renderActiveOverview();
+    };
+    header.append(main, pinBtn, toggle);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
     return row;
@@ -1486,6 +1648,17 @@ function renderTransportPanel() {
       outcomeLine.textContent = '';
     }
   }
+}
+function startAddProject() {
+  if (projectDraft) {
+    commitProject(null, true);
+    return;
+  }
+  projectDraft = true; projectEditing = true; dirty = false;
+  draftEdits['__draft__'] = { name: '', planner_url: '', worker_session: '', auto_resume: false };
+  delete sessionCache['__draft__'];
+  renderProjects();
+  if ($('project_note')) $('project_note').textContent = 'New project draft — pick the folder, planner, and worker, then Save Draft.';
 }
 function renderProjects() {
   const list = $('project_list');
@@ -1791,17 +1964,27 @@ $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $(
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('start_selected')) $('start_selected').onclick = () => startSelected();
 if ($('clear_selected')) $('clear_selected').onclick = () => { selectedForStart.clear(); updateStartSelectedBar(); renderProjects(); };
-if ($('add_project')) $('add_project').onclick = () => {
-  if (projectDraft) {
-    commitProject(null, true);
-    return;
+if ($('add_project')) $('add_project').onclick = () => startAddProject();
+if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
+if ($('project_search')) $('project_search').addEventListener('input', (event) => { searchText = event.target.value; renderActiveOverview(); });
+if ($('project_sort')) $('project_sort').addEventListener('change', (event) => { sortMode = event.target.value; persistUi03('tb-ui03-sort', sortMode); renderActiveOverview(); });
+document.querySelectorAll('[data-display-mode]').forEach((btn) => {
+  btn.onclick = () => {
+    displayMode = btn.dataset.displayMode;
+    persistUi03('tb-ui03-mode', displayMode);
+    renderProjectNav();
+    renderActiveOverview();
+  };
+});
+const bulkFoldProjects = (expanded) => {
+  for (const proj of visibleProjectsForNav(previewProjects, engineState, navView)) {
+    cardExpandedPrefs[proj.id] = expanded;
   }
-  projectDraft = true; projectEditing = true; dirty = false;
-  draftEdits['__draft__'] = { name: '', planner_url: '', worker_session: '', auto_resume: false };
-  delete sessionCache['__draft__'];
-  renderProjects();
-  if ($('project_note')) $('project_note').textContent = 'New project draft — pick the folder, planner, and worker, then Save Draft.';
+  persistUi03('tb-ui03-expanded', cardExpandedPrefs);
+  renderActiveOverview();
 };
+if ($('expand_all_projects')) $('expand_all_projects').onclick = () => bulkFoldProjects(true);
+if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProjects(false);
 (async () => {
   try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; }
   catch (error) { $('errors').textContent = String(error); }

@@ -355,6 +355,8 @@ console.log("transport helpers verified against corpus");
             "transportIsStale", "isHistoricalOutcome", "transportQueueRows",
             "phaseLabel", "stageLabel", "projectFlowStates", "projectActiveSpeaker",
             "projectConfidence", "cardDefaultExpanded", "currentActivityText",
+            "visibleProjectsForNav", "projectLifecycleRank", "sortProjectsForDisplay",
+            "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
             "connectionAction", "gotoProjectSection", "renderActiveOverview",
             "renderTransportPanel",
         ])
@@ -404,6 +406,9 @@ let cardBusy = {}; let requestBusy = false; let projectDraft = false;
 let transportSnapshot = null; let transportBootId = null;
 let transportSnapshotSeq = null; let transportAcceptedAtMs = 0;
 let cardExpandedPrefs = {};
+let navView = "all"; let displayMode = "grid"; let sortMode = "lifecycle";
+let searchText = ""; let pinnedProjects = {};
+function persistUi03() {}
 function selectActivityTab() {}
 async function post() { return { ok: true }; }
 function selectProject() {} function startProject() {}
@@ -417,7 +422,7 @@ transportSnapshot = F.F03.status.transport;
 transportAcceptedAtMs = Date.now();
 renderActiveOverview();
 const list = $("active_overview_list");
-assert.equal(list.children.length, 3); // bot, odarehub, attn (idle excluded)
+assert.equal(list.children.length, 4); // all view: bot, odarehub, attn, idle
 const allText = (el) => (el.textContent || "") + " " + (el.children || []).map(allText).join(" ");
 const texts = list.children.map(allText);
 assert.match(texts.join(" "), /Bot/);
@@ -510,3 +515,38 @@ assert.match(projectNotes["proj-b"], /refreshed/);
 console.log("connection action targeted captured project");
 '''
         self.assertIn("connection action targeted", run_node(script))
+
+    def test_project_navigation_views_and_sorting(self):
+        funcs = extract_functions(self.source, [
+            "projectAttention", "visibleProjectsForNav", "projectLifecycleRank",
+            "sortProjectsForDisplay", "applyProjectSearch", "dynamicProjectTabs",
+        ])
+        script = "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+const projects = [
+  { id: "a", name: "Alpha" }, { id: "b", name: "Beta" },
+  { id: "c", name: "Gamma" }, { id: "d", name: "Delta" },
+];
+const engines = {
+  a: { status: "running" }, b: { status: "paused", recovery_open: 1 },
+  c: { status: "stopped" }, d: { status: "stopped", error: "boom" },
+};
+const ids = (list) => list.map((p) => p.id);
+assert.deepEqual(ids(visibleProjectsForNav(projects, engines, "running")), ["a"]);
+assert.deepEqual(ids(visibleProjectsForNav(projects, engines, "project:b")), ["b"]);
+assert.deepEqual(ids(visibleProjectsForNav(projects, engines, "inactive")), ["c", "d"]);
+assert.deepEqual(ids(visibleProjectsForNav(projects, engines, "attention")), ["b", "d"]);
+assert.deepEqual(ids(visibleProjectsForNav(projects, engines, "all")), ["a", "b", "c", "d"]);
+assert.deepEqual(ids(applyProjectSearch(projects, "alp")), ["a"]);
+assert.deepEqual(ids(applyProjectSearch(projects, "")), ["a", "b", "c", "d"]);
+assert.deepEqual(ids(sortProjectsForDisplay(projects, engines, "lifecycle", {})), ["a", "b", "d", "c"]); // stopped tie broken by name
+assert.deepEqual(ids(sortProjectsForDisplay(projects, engines, "attention", {})), ["b", "d", "a", "c"]);
+assert.deepEqual(ids(sortProjectsForDisplay(projects, engines, "name", {})), ["a", "b", "d", "c"]);
+// Pinning wins over every sort mode.
+assert.deepEqual(ids(sortProjectsForDisplay(projects, engines, "name", { d: true })), ["d", "a", "b", "c"]);
+// Dynamic tabs: running + paused only; an open stopped workspace is retained.
+assert.deepEqual(ids(dynamicProjectTabs(projects, engines, "all")), ["a", "b"]);
+assert.deepEqual(ids(dynamicProjectTabs(projects, engines, "project:c")), ["a", "b", "c"]);
+console.log("navigation views verified");
+'''
+        self.assertIn("navigation views verified", run_node(script))

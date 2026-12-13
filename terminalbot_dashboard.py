@@ -729,6 +729,8 @@ class App:
                     "pending_detail": None, "expected_speaker": None,
                     "last_planner_id": None, "last_worker_id": None,
                     "last_confirmed_delivery": None,
+                    "recent_activity": [], "recovery_history": [],
+                    "master_issues": [], "unresolved_detail": None,
                     "planner_wait_seconds_remaining": None,
                     "extraction": "Idle", "delivery": "No pending delivery"}
         reported = reported or {}
@@ -748,8 +750,29 @@ class App:
         wait_deadline = reported.get("planner_wait_deadline")
         wait_remaining = (max(0, int(wait_deadline - time.time()))
                           if isinstance(wait_deadline, (int, float)) else None)
+        activity = reported.get("activity") or []
+        recent_activity = [
+            {"time": row.get("time"), "kind": row.get("kind"),
+             "level": row.get("level"), "message": row.get("message")}
+            for row in activity[:6] if isinstance(row, dict)
+        ]
+        master_issues = getattr(engine, "master_issues", []) or []
+        recovery_all = [dict(r) for r in (getattr(engine, "recovery_requests", []) or [])
+                        if isinstance(r, dict)][-20:]
+        unresolved_detail = None
+        if unresolved:
+            unresolved_detail = {
+                "direction": unresolved.get("direction") if isinstance(unresolved, dict) else None,
+                "stage": unresolved.get("stage") if isinstance(unresolved, dict) else None,
+                "reason": unresolved.get("reason") if isinstance(unresolved, dict) else str(unresolved),
+                "operation_id": unresolved.get("operation_id") if isinstance(unresolved, dict) else None,
+            }
         return {
             "planner_wait_seconds_remaining": wait_remaining,
+            "recent_activity": recent_activity,
+            "recovery_history": recovery_all,
+            "master_issues": [dict(m) for m in master_issues[-5:] if isinstance(m, dict)],
+            "unresolved_detail": unresolved_detail,
             "worker_observation": self._worker_observation(getattr(engine, "worker_session", None)),
             "pending_detail": ({"direction": pending.get("direction"),
                                 "stage": pending.get("stage"),
@@ -831,6 +854,23 @@ class App:
 
     def timeline(self):
         return self.relay.status()["activity"]
+
+    def project_activity(self, project_id, limit=100):
+        """Complete retained activity for one project, on demand (UI-03).
+
+        Routine polling carries only bounded recent previews in summaries;
+        full history is fetched here on operator request and never
+        truncated in storage.
+        """
+        engine = self._engine_for(project_id)
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            limit = 100
+        limit = max(1, min(limit, 500))
+        activity = engine.status().get("activity") or []
+        return {"ok": True, "project_id": project_id,
+                "activity": activity[:limit]}
 
     def status(self):
         relay = self.relay.status()
@@ -1596,6 +1636,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/worker_sessions":
                 query = dict(parse_qsl(urlparse(self.path).query))
                 return self.json(200, self.app().worker_sessions(query.get("directory") or None))
+            if path.startswith("/api/projects/") and path.endswith("/activity"):
+                from urllib.parse import unquote
+                project_id = unquote(path[len("/api/projects/"):-len("/activity")])
+                query = dict(parse_qsl(urlparse(self.path).query))
+                return self.json(200, self.app().project_activity(project_id, query.get("limit", 100)))
             if path == "/api/dev_projects":
                 return self.json(200, self.app().dev_projects())
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})

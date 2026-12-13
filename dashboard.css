@@ -878,3 +878,22 @@ footer {
 @media (max-width: 740px) {
   .active-flow { justify-content: flex-start; }
 }
+.project-nav-row { display: flex; align-items: center; gap: var(--space-2); }
+.project-nav-tabs { display: flex; gap: var(--space-2); overflow-x: auto; flex: 1 1 auto; min-width: 0; padding-bottom: 2px; scrollbar-width: thin; }
+.project-tab { flex: 0 0 auto; padding: 6px 12px; border: var(--border-width) solid var(--hairline); border-radius: 999px; background: var(--panel-soft); color: var(--muted); font-weight: 700; cursor: pointer; white-space: nowrap; }
+.project-tab.active { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+.project-tab.has-attention { border-color: var(--warn); color: var(--warn); }
+.project-display-controls { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+.project-display-controls input[type="search"], .project-display-controls select { background: var(--panel-solid); color: var(--text); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); padding: 6px 8px; }
+.display-mode-seg { display: inline-flex; gap: 2px; }
+.display-mode-seg button { padding: 6px 10px; border: var(--border-width) solid var(--hairline); background: var(--panel-soft); color: var(--muted); cursor: pointer; }
+.display-mode-seg button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+.active-overview-list.mode-grid { grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr)); }
+.active-overview-list.mode-list { grid-template-columns: minmax(0, 1fr); }
+.active-overview-list.mode-compact { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.mode-compact .active-flow, .mode-compact .active-row-actions { display: none !important; }
+.mode-compact .active-row { padding: var(--space-2) var(--space-3); }
+@media (max-width: 740px) {
+  .active-overview-list.mode-grid { grid-template-columns: minmax(0, 1fr); }
+  .project-display-controls > * { flex: 1 1 auto; }
+}
