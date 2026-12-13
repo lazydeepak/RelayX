@@ -1182,12 +1182,23 @@ class RelayRunner:
                             self._event("preflight", action)
                 # Admission is always a new, disposable communication session. Observe
                 # both destinations before admission and never consume preexisting messages.
+                # Fast streaming probe first: the extracts below stability-poll, so a
+                # Planner turn still generating at Start can finish during them and
+                # then look like a merely preexisting reply (baselined + kickoff)
+                # instead of the in-flight turn this run must wait for and consume.
+                planner_was_streaming = False
+                try:
+                    observed = self._planner_readiness() or {}
+                    planner_was_streaming = bool(observed.get("streaming")
+                                                 and observed.get("latest_message_is_assistant"))
+                except Exception:
+                    planner_was_streaming = False
                 self.adapters.verify(self.planner_url, self.worker_session)
                 planner = self.adapters.planner_latest(self.planner_url)
                 worker_state = self.adapters.worker_state(self.worker_session)
                 worker_busy = bool(worker_state.get("busy"))
                 planner_active = bool(planner and planner.get("role") == "assistant"
-                                      and not planner.get("completed"))
+                                      and not planner.get("completed")) or planner_was_streaming
                 if worker_busy and planner_active:
                     raise RuntimeError("Planner and Worker are both active; refusing to guess turn order")
                 preflight_rows = list(self.state.get("activity", [])) if heal else []
@@ -1232,6 +1243,7 @@ class RelayRunner:
                                      if turn.get("id") and turn.get("id") != latest_id), None)
                     self.state["last_planner_id"] = previous
                     self.state["last_worker_id"] = latest_worker.get("id") if latest_worker else None
+                    self.state["expected_speaker"] = "planner"
                     self.state["phase"] = "waiting_for_planner_completion"
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                 else:

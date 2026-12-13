@@ -1290,6 +1290,65 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
+    def test_start_consumes_prompt_generating_at_fast_probe_even_if_extract_sees_completed(self):
+        # Regression: extracts stability-poll, so a reply generating at Start
+        # can complete during admission and look preexisting (baselined +
+        # kickoff) unless the fast streaming probe captured it first.
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-inflight", "text": "in-flight prompt",
+                            "role": "assistant", "completed": True,
+                            "writing_blocks": ["in-flight prompt"],
+                            "all_turns": [{"id": "planner-prev"}, {"id": "planner-inflight"}]}
+        checks = {"n": 0}
+        def readiness(url, expected_text=None):
+            checks["n"] += 1
+            if checks["n"] == 1:
+                return {"ready": False, "busy": True, "streaming": True,
+                        "latest_message_is_assistant": True}
+            return {"ready": True, "busy": False, "streaming": False,
+                    "latest_message_is_assistant": True}
+        adapters.planner_readiness = readiness
+        runner = self.make(adapters)
+        runner.start(kickoff=True)
+        try:
+            self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) >= 1))
+            self.assertEqual(adapters.sent_worker[0], ("ses_one", "in-flight prompt"))
+            self.assertFalse(any("Let's start working for bot" in text
+                                 for _, text in adapters.sent_planner))
+        finally:
+            runner.stop()
+
+    def test_start_refuses_when_fast_probe_streaming_and_worker_busy(self):
+        adapters = FakeAdapters()
+        adapters.worker_busy = True
+        adapters.planner_readiness = lambda url, expected_text=None: {
+            "ready": False, "busy": True, "streaming": True,
+            "latest_message_is_assistant": True}
+        runner = self.make(adapters)
+        with self.assertRaisesRegex(RuntimeError, "both active"):
+            runner.start(kickoff=True)
+        self.assertFalse(runner.running)
+        self.assertEqual(adapters.sent_worker, [])
+
+    def test_start_probe_failure_falls_back_to_extract_decision(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        checks = {"n": 0}
+        def broken_first(url, expected_text=None):
+            checks["n"] += 1
+            if checks["n"] == 1:
+                raise RuntimeError("readiness unavailable")
+            return {"ready": True, "busy": False, "streaming": False,
+                    "latest_message_is_assistant": True}
+        adapters.planner_readiness = broken_first
+        runner = self.make(adapters)
+        runner.start(kickoff=True)
+        try:
+            self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+            self.assertIn("Let's start working for", adapters.sent_planner[0][1])
+            self.assertEqual(adapters.sent_worker, [])
+        finally:
+            runner.stop()
+
     def test_engine_start_default_sends_no_kickoff(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
