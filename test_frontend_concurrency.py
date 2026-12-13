@@ -518,6 +518,14 @@ class DraftFunnelTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = HTML.read_text(encoding="utf8")
 
+    def test_worker_row_click_remounts_funnel_and_manual_echo_updates(self):
+        source = HTML.read_text(encoding="utf8")
+        # Row clicks must repaint picked state via a funnel remount (the
+        # preserved node otherwise keeps stale rows/echo indefinitely).
+        self.assertGreaterEqual(source.count("mountDraftConfig()"), 3)
+        self.assertIn("worker-echo", source)
+        self.assertIn("mountProjectConfig(project.id, true)", source)
+
     def test_draft_and_project_funnels_build_without_throwing(self):
         funcs = extract_functions(self.source, ["buildFunnel"])
         script = r'''

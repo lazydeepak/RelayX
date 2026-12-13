@@ -880,6 +880,8 @@ function buildSessionList(project, isDraft, card) {
         }
         projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id;
         renderProjects();
+        if (isDraft) mountDraftConfig();
+        else if (configMounts[project.id]) mountProjectConfig(project.id, true);
       };
       list.append(row);
     }
@@ -896,6 +898,8 @@ function buildSessionList(project, isDraft, card) {
   manualInput.oninput = () => {
     draftEdits[key] = { ...(draftEdits[key] || {}), worker_session: manualInput.value.trim() };
     projectEditing = true; dirty = true; markCardDirty(card, isDraft);
+    const echo = card && card.querySelector ? card.querySelector('.worker-echo') : null;
+    if (echo) echo.textContent = manualInput.value.trim() ? `Selected: ${manualInput.value.trim().slice(0, 18)}…` : 'No worker session selected yet.';
   };
   manual.append(summary, manualInput);
   wrap.append(manual);
@@ -1023,7 +1027,7 @@ function buildFunnel(project, isDraft, card) {
   workerErr.className = 'project-errors';
   workerErr.dataset.error = 'worker_session';
   const workerEcho = document.createElement('div');
-  workerEcho.className = 'sub';
+  workerEcho.className = 'sub worker-echo';
   workerEcho.textContent = edit.worker_session ? `Selected: ${edit.worker_session.slice(0, 18)}…` : 'No worker session selected yet.';
   s3.append(workerErr, workerEcho);
   funnel.append(s3);
