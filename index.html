@@ -1043,9 +1043,9 @@ function buildFunnel(project, isDraft, card) {
   verifyBtn.type = 'button';
   verifyBtn.className = 'btn ghost small-btn';
   verifyBtn.textContent = 'Verify connections';
-  verifyBtn.disabled = isDraft || !previewSeeded || requestBusy || !!cardBusy[project.id] || projectRunning(project.id);
-  verifyBtn.title = projectRunning(project.id) ? 'Stop this project before verifying' : 'Verify connections';
-  verifyBtn.onclick = () => verifyProject(project.id, false);
+  verifyBtn.disabled = isDraft || !previewSeeded || requestBusy || !!cardBusy[key] || (!isDraft && projectRunning(project.id));
+  verifyBtn.title = isDraft ? 'Save the project before verifying' : (projectRunning(project.id) ? 'Stop this project before verifying' : 'Verify connections');
+  verifyBtn.onclick = () => verifyProject(project ? project.id : null, isDraft);
   actions.append(saveBtn, verifyBtn);
   if (!isDraft) {
     const startBtn = document.createElement('button');

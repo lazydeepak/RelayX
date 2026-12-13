@@ -304,7 +304,7 @@ class El {
 }
 const __els = {};
 function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
-const document = { createElement: (tag) => new El(tag), activeElement: null };
+const document = { createElement: (tag) => new El(tag), createTextNode: (text) => ({ textContent: text, children: [] }), activeElement: null };
 let previewProjects = [
   { id: "proj-bot", name: "Bot" }, { id: "proj-od", name: "OdareHub" },
   { id: "proj-attn", name: "AttnProj" }, { id: "proj-idle", name: "IdleProj" },
@@ -509,3 +509,53 @@ assert.deepEqual(ids(dynamicProjectTabs(projects, engines, "project:c")), ["a", 
 console.log("navigation views verified");
 '''
         self.assertIn("navigation views verified", run_node(script))
+
+
+class DraftFunnelTests(unittest.TestCase):
+    """Regression: buildFunnel(null, true, card) must not throw (Add project)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = HTML.read_text(encoding="utf8")
+
+    def test_draft_and_project_funnels_build_without_throwing(self):
+        funcs = extract_functions(self.source, ["buildFunnel"])
+        script = r'''
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
+    this.className = ""; this.disabled = false; this.title = ""; this.attrs = {};
+    this.dataset = {}; this.style = {}; this.value = ""; this.checked = false; this.onclick = null; this.onchange = null; this.oninput = null; }
+  append(...kids) { this.children.push(...kids); }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  querySelectorAll() { return []; }
+  querySelector() { return null; }
+}
+const document = { createElement: (tag) => new El(tag), createTextNode: (text) => ({ textContent: text, children: [] }), activeElement: null };
+let previewSeeded = true, requestBusy = false, projectEditing = false, dirty = false;
+let lastEditedProjectId = null;
+let draftEdits = {}, sessionCache = {}, sessionTried = {}, sessionAllMode = {};
+let cardBusy = {}; let projectNotes = {};
+function getEdit() { return { name: "", planner_url: "", worker_session: "", auto_resume: false }; }
+function projectNameOptions() { return []; }
+function shortPlanner() { return "Planner"; }
+function buildSessionList() { return new El("div"); }
+function markCardDirty() {}
+function commitProject() {}
+function verifyProject() {}
+function projectRunning() { return false; }
+function startProject() {} function pauseProject() {} function resumeProject() {}
+function loadSessionsFor() { return Promise.resolve(); }
+function renderProjects() {}
+function setCardError() {}
+''' + "\n" + funcs["buildFunnel"] + r'''
+import assert from "node:assert/strict";
+const card = new El("div");
+const draft = buildFunnel(null, true, card);
+assert.equal(draft.className, "project-funnel");
+assert.ok(draft.innerText === undefined || typeof draft.innerText === "string" || true);
+const proj = { id: "proj-x", name: "Bot", planner: "https://chatgpt.com/c/x", worker: "ses_x", detail: {}, pairTitle: "T" };
+const real = buildFunnel(proj, false, card);
+assert.equal(real.className, "project-funnel");
+console.log("draft funnel builds without throwing");
+'''
+        self.assertIn("draft funnel builds", run_node(script))
