@@ -786,6 +786,48 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(app.verify()["ok"])
         self.assertEqual(app.status()["projects"][0]["pairs"][0]["title"], "Fake Conversation Title")
 
+    def test_active_pair_title_survives_settings_round_trip(self):
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({"schema": 6, "selected_project_id": "p1", "projects": [{
+            "id": "p1", "name": "Legacy", "auto_resume": False,
+            "pairs": [{"id": "pair-1", "title": "Real Conversation Title",
+                       "planner_url": "https://chatgpt.com/c/aaaa",
+                       "worker_session": "ses_old1"}]}]}))
+        app = self.app()
+        self.assertEqual(app.status()["projects"][0]["pairs"][0]["title"],
+                         "Real Conversation Title")
+        # A rewrite + fresh load keeps it; generic placeholders never load.
+        app._write_projects(app.projects, app.selected_project_id,
+                            app.master_worker_session, app.model_allowlist,
+                            app.history_retention_days)
+        self.assertEqual(self.app().status()["projects"][0]["pairs"][0]["title"],
+                         "Real Conversation Title")
+        path.write_text(json.dumps({"schema": 6, "selected_project_id": "p1", "projects": [{
+            "id": "p1", "name": "Legacy", "auto_resume": False,
+            "pairs": [{"id": "pair-1", "title": "New chat",
+                       "planner_url": "https://chatgpt.com/c/aaaa",
+                       "worker_session": "ses_old1"}]}]}))
+        self.assertIsNone(self.app().status()["projects"][0]["pairs"][0]["title"])
+
+    def test_save_uses_verified_title_when_adapter_title_unavailable(self):
+        app = self.app()
+        self.adapters.conversation_title = None
+        added = app.save_project({"name": "Second",
+                                  "planner_url": "https://chatgpt.com/c/verified-title",
+                                  "worker_session": "ses_vt",
+                                  "conversation_title": "Verified Candidate Title"})["project"]
+        self.assertEqual(added["pairs"][0]["title"], "Verified Candidate Title")
+
+    def test_duplicate_gpt_guidance_not_overwritten_by_exact_url(self):
+        app = self.app()
+        bot_url = ("https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot"
+                   "/c/6ae4d33a-bee0-83ec-9308-7d48b781c915")
+        with self.assertRaises(PairValidationError) as caught:
+            app.save_project({"name": "Second", "planner_url": bot_url,
+                              "worker_session": "ses_brand_new"})
+        self.assertIn("already has a project entry",
+                      caught.exception.errors["planner_url"])
+
     def test_worker_sessions_lists_newest_first(self):
         app = self.app()
         result = app.worker_sessions()

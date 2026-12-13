@@ -721,6 +721,9 @@ async function commitProject(projectId, isDraft) {
     return;
   }
   const payload = { ...values };
+  if (edit.planner_title && edit.planner_title_url === values.planner_url) {
+    payload.conversation_title = edit.planner_title;
+  }
   if (!isDraft) payload.id = projectId;
   const knownIds = new Set((previewProjects || []).map((proj) => proj.id));
   const slot = {};
@@ -1015,7 +1018,14 @@ function buildFunnel(project, isDraft, card) {
   // while running (Save swaps without stopping). Everything structural —
   // folder, new projects, switching, Verify — stays stopped-only.
   plannerInput.disabled = !previewSeeded || requestBusy;
-  plannerInput.oninput = () => { edit.planner_url = plannerInput.value; projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; markCardDirty(card, isDraft); };
+  plannerInput.oninput = () => {
+    edit.planner_url = plannerInput.value;
+    if (edit.planner_title_url && edit.planner_title_url !== plannerInput.value.trim()) {
+      delete edit.planner_title;
+      delete edit.planner_title_url;
+    }
+    projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id; markCardDirty(card, isDraft);
+  };
   const plannerErr = document.createElement('span');
   plannerErr.className = 'project-errors';
   plannerErr.dataset.error = 'planner_url';
@@ -1034,9 +1044,12 @@ function buildFunnel(project, isDraft, card) {
   titleRow.className = 'project-row';
   const plannerChanged = (edit.planner_url || '').trim() !== (project && project.planner ? project.planner.trim() : '');
   const titleText = document.createElement('span');
-  titleText.textContent = plannerChanged
-    ? 'New URL — conversation title loads on Save.'
-    : ((project && project.pairTitle) ? `“${project.pairTitle}”` : 'Title loads after Verify.');
+  const verifiedTitle = (edit.planner_title && edit.planner_title_url === (edit.planner_url || '').trim()) ? edit.planner_title : null;
+  titleText.textContent = verifiedTitle
+    ? `“${verifiedTitle}”`
+    : (plannerChanged
+      ? 'New URL — conversation title loads on Save.'
+      : ((project && project.pairTitle) ? `“${project.pairTitle}”` : 'Title loads after Verify.'));
   const gptBadge = document.createElement('span');
   gptBadge.className = 'chip' + (((detail.chatgpt_project || {}).slug) ? ' live' : '');
   gptBadge.textContent = (detail.chatgpt_project || {}).slug ? `GPT ${detail.chatgpt_project.slug}` : 'GPT unknown';
@@ -1056,11 +1069,15 @@ function buildFunnel(project, isDraft, card) {
     verifyUrlBtn.textContent = previousLabel;
     if (result && result.ok) {
       const loadedTitle = result.conversation_title || result.title || null;
+      edit.planner_title = loadedTitle;
+      edit.planner_title_url = url;
       titleText.textContent = loadedTitle ? `“${loadedTitle}”` : 'Verified — title not available';
       const slugMatch = url.match(/\/g\/([^/]+)\//);
       if (slugMatch) { gptBadge.textContent = `GPT ${slugMatch[1]}`; gptBadge.className = 'chip live'; }
       if (plannerErr) plannerErr.textContent = '';
     } else {
+      delete edit.planner_title;
+      delete edit.planner_title_url;
       titleText.textContent = 'Verification failed';
       if (plannerErr) plannerErr.textContent = slot.error || lastPostError || 'Verification failed';
     }
@@ -1772,14 +1789,16 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
     }
     const result = await response.json();
     if (!response.ok && !result.error) result.error = `Request ${path} failed with HTTP ${response.status}`;
-    showResult(result.error || result.warning || result.message || (result.ok ? 'Completed.' : 'Request completed.'),
+    const fieldMessages = result.field_errors ? Object.values(result.field_errors).filter(Boolean) : [];
+    const specificError = fieldMessages.length ? `${result.error || 'Validation failed'}: ${fieldMessages.join(' ')}` : null;
+    showResult(specificError || result.error || result.warning || result.message || (result.ok ? 'Completed.' : 'Request completed.'),
                resultTarget, !!result.error);
-    if (!result.ok) lastPostError = result.error || `Request failed (${response.status})`;
+    if (!result.ok) lastPostError = specificError || result.error || `Request failed (${response.status})`;
     if (errSlot && lastPostError) errSlot.error = lastPostError;
     if (result.field_errors) {
       const card = lastEditedProjectId
         ? document.querySelector(`[data-project-id="${lastEditedProjectId}"]`)
-        : document.querySelector('.project-list-item.selected');
+        : (projectDraft ? $('add_project_mount') : document.querySelector('.project-list-item.selected'));
       for (const [key, message] of Object.entries(result.field_errors)) {
         if (card && card.querySelector(`[data-error="${key}"]`)) {
           setCardError(card, key, message);

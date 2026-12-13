@@ -63,7 +63,8 @@ def _project_pair_entry(entry):
     settings = validate_settings(entry)
     pair_id = str(entry.get("id") or secrets.token_urlsafe(18))
     return {"id": pair_id, "planner_url": settings["planner_url"],
-            "worker_session": settings["worker_session"]}
+            "worker_session": settings["worker_session"],
+            "title": _usable_conversation_title(entry.get("title"))}
 
 
 def _planner_project(url):
@@ -987,7 +988,8 @@ class App:
                 raise ValueError("Another dashboard operation is already in progress on this project")
             baseline = (pair.get("id"), pair.get("planner_url"), pair.get("worker_session"))
             self._busy_projects.add(pid)
-        staged_title = self._read_conversation_title(settings["planner_url"])
+        staged_title = (self._read_conversation_title(settings["planner_url"])
+                        or self._candidate_conversation_title(data, settings))
         staged_detail = self._fetch_replace_detail(project.get("detail"), settings)
         if live:
             self._host_begin_admission(pid)
@@ -1173,6 +1175,17 @@ class App:
         entries = self._dev_dir_names()
         return entries is not None and name in entries
 
+    def _candidate_conversation_title(self, data, settings):
+        """Title loaded by the funnel Verify button, carried into save.
+
+        Used only when the adapter cannot re-read the title at save time,
+        and only for the exact URL that was verified."""
+        title = _usable_conversation_title((data or {}).get("conversation_title"))
+        if (title and normalize_planner_url((data or {}).get("planner_url") or "")
+                == normalize_planner_url(settings["planner_url"])):
+            return title
+        return None
+
     def _read_conversation_title(self, url):
         """Best-effort real title for a Planner conversation.
 
@@ -1232,7 +1245,7 @@ class App:
                 if pair.get("id") == exclude_pair_id:
                     continue
                 if normalize_planner_url(pair["planner_url"]) == normalize_planner_url(settings["planner_url"]):
-                    errors["planner_url"] = "Planner URL is already used"
+                    errors.setdefault("planner_url", "Planner URL is already used")
                 if pair["worker_session"].strip() == settings["worker_session"].strip():
                     errors["worker_session"] = "Worker session ID is already used"
         if errors: raise PairValidationError(errors)
@@ -1301,7 +1314,8 @@ class App:
                 if busy_pid in self._busy_projects or self.operation_busy:
                     raise ValueError("Another dashboard operation is already in progress on this project")
                 self._busy_projects.add(busy_pid)
-        staged_title = self._read_conversation_title(settings["planner_url"])
+        staged_title = (self._read_conversation_title(settings["planner_url"])
+                        or self._candidate_conversation_title(data, settings))
         staged_detail = self._fetch_replace_detail(previous_detail, settings)
         if live:
             self._host_begin_admission(project_id)

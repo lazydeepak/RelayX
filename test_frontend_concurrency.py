@@ -606,6 +606,42 @@ console.log("modal close clears draft");
         self.assertNotIn("draftRow", source)
         self.assertIn("closeAddProjectModal", source)
 
+    def test_post_surfaces_specific_field_errors(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["post"])
+        script = r"""
+let lastPostError = null, requestBusy = false, projectDraft = true;
+let lastEditedProjectId = null, focusAfterPost = null;
+const csrf = "tok";
+const location = { origin: "http://test" };
+const els = { add_project_mount: { querySelector: () => null },
+              message: { textContent: "" } };
+function $(id) { return els[id] || null; }
+let shown = null;
+function showResult(text) { shown = text; }
+async function refresh() {}
+const document = { querySelector: () => null };
+let fetch = async () => ({ status: 409, ok: false, json: async () => ({
+  ok: false, error: "Pair validation failed",
+  field_errors: { planner_url: "Planner URL is already used",
+                  worker_session: "Worker session ID is already used" } }) });
+""" + "\n" + funcs["post"] + r"""
+import assert from "node:assert/strict";
+const slot = {};
+const result = await post("/api/projects/save", {}, null, true, slot);
+assert.equal(result, null);
+assert.match(slot.error, /Pair validation failed:.*Planner URL is already used/);
+assert.match(shown, /Worker session ID is already used/);
+console.log("specific field errors surfaced");
+"""
+        self.assertIn("specific field errors surfaced", run_node(script))
+
+    def test_verified_planner_title_is_carried_into_save_payload(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("payload.conversation_title = edit.planner_title", source)
+        self.assertIn("edit.planner_title_url = url", source)
+        self.assertIn("verifiedTitle", source)
+
     def test_commit_project_surfaces_errors_visibly(self):
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, [
