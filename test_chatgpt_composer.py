@@ -285,6 +285,84 @@ console.log('evidence bounded');'''
         self.assertIn("evidence bounded", self.run_node(script))
 
 
+    def test_send_button_force_fallback_after_reverify(self):
+        script = r"""import assert from 'node:assert/strict';
+import {clickPlannerSendButton} from './chatgpt_composer.mjs';
+const calls=[];
+const text='Payload that must survive intact before send.';
+const send={
+  scrollIntoViewIfNeeded:async o=>calls.push(['scroll',o.timeout]),
+  isVisible:async()=>true,
+  isEnabled:async()=>true,
+  click:async(opts)=>{
+    calls.push(['click',opts||{}]);
+    if (opts && opts.force) return;
+    throw Error('locator.click: Timeout 15000ms exceeded.');
+  },
+};
+const composer={evaluate:async()=>text};
+const page={bringToFront:async()=>calls.push(['front'])};
+const result=await clickPlannerSendButton(send,composer,page,text);
+assert.deepEqual(result,{forced:true});
+assert.deepEqual(calls.map(c=>c[0]),['front','scroll','click','front','click']);
+assert.equal(calls[4][1].force,true);
+console.log('force fallback after reverify passed');"""
+        self.assertIn("force fallback after reverify passed", self.run_node(script))
+
+    def test_send_button_no_force_when_composer_changed_or_disabled(self):
+        script = r"""import assert from 'node:assert/strict';
+import {clickPlannerSendButton} from './chatgpt_composer.mjs';
+const make=(composerText,enabled)=>{
+  const calls=[];
+  const send={
+    scrollIntoViewIfNeeded:async()=>{},
+    isVisible:async()=>true,
+    isEnabled:async()=>enabled,
+    click:async(opts)=>{calls.push(opts||{});throw Error('locator.click: Timeout');},
+  };
+  return {calls,send,composer:{evaluate:async()=>composerText},page:{bringToFront:async()=>{}}};
+};
+let s=make('foreign draft changed entirely',true);
+await assert.rejects(clickPlannerSendButton(s.send,s.composer,s.page,'original payload'),'Timeout');
+assert.equal(s.calls.length,1);
+assert.equal(s.calls[0].force,undefined);
+s=make('original payload',false);
+await assert.rejects(clickPlannerSendButton(s.send,s.composer,s.page,'original payload'),'Timeout');
+assert.equal(s.calls.length,1);
+console.log('no force on changed/disabled passed');"""
+        self.assertIn("no force on changed/disabled passed", self.run_node(script))
+
+    def test_generic_composer_fallback_when_exact_attribute_missing(self):
+        script = r"""import assert from 'node:assert/strict';
+import {fillPlannerComposer} from './chatgpt_composer.mjs';
+const text='Fallback composer payload must arrive complete.';
+let current='';
+const generic={
+  waitFor:async()=>{},
+  isEditable:async()=>true,
+  evaluate:async(fn)=>{
+    if (String(fn).includes('activeElement')) return true;
+    return current;
+  },
+};
+const exact={count:async()=>0,waitFor:async()=>{throw Error('exact must not be waited on')}};
+const genericLocator={...generic,count:async()=>1};
+const page={
+  locator:(selector)=>{
+    if (selector.includes('data-above-composer-conversation-id')) return exact;
+    if (selector.includes('form[data-chatgpt-composer]')) return genericLocator;
+    throw Error('unexpected selector '+selector);
+  },
+  keyboard:{press:async x=>{if(x==='Backspace')current='';},insertText:async x=>{current=x;}},
+  waitForTimeout:async()=>{},
+  bringToFront:async()=>{},
+};
+let transported=0;
+await fillPlannerComposer({page,conversationId:'c-fallback',text,transport:async()=>{transported++;return {ok:true}}});
+assert.equal(transported,1);
+console.log('generic fallback passed');"""
+        self.assertIn("generic fallback passed", self.run_node(script))
+
     def test_submit_path_wiring_is_ordered_and_evidenced(self):
         # send_chatgpt.js needs a live browser + chatgpt_dom and cannot run
         # here; this pins the wiring contract instead: focus before refresh,
@@ -297,9 +375,10 @@ console.log('evidence bounded');'''
         assert "verifyComposerBeforeSend(composer, page, text)" in source
         assert "describeSendEvidence({" in source
         assert "submissionAttempted = true" in source
-        click = source.index("await send.click(")
+        click = source.index("await clickPlannerSendButton(send, composer, page, text)")
         verify = source.index("verifyComposerBeforeSend(composer, page, text)")
         assert verify < click, "re-verification must precede the click"
+        assert "document.visibilityState === 'visible'" in source
         # Click failure carries observed evidence to the outer handler.
         assert "failure.evidence = described.evidence" in source
         assert "error.evidence" in source

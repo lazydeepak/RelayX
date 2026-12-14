@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, clickPlannerSendButton, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -24,7 +24,17 @@ try {
   const commandLine = await cdp.send('Browser.getBrowserCommandLine');
   if (!browserOwnershipMatches(commandLine.arguments, profile, cdpPort)) throw new Error('CDP browser ownership could not be verified');
   const context = browser.contexts()[0];
-  let page = context.pages().find((item) => conversationIdFromUrl(item.url()) === expectedId);
+  const pageCandidates = context.pages().filter((item) => conversationIdFromUrl(item.url()) === expectedId);
+  let page = pageCandidates[0] || null;
+  if (pageCandidates.length > 1) {
+    // Duplicate tabs for one conversation accumulate after verify/open
+    // cycles; prefer a visible one over whichever stale tab came first.
+    for (const candidate of pageCandidates) {
+      try {
+        if (await candidate.evaluate(() => document.visibilityState === 'visible')) { page = candidate; break; }
+      } catch {}
+    }
+  }
   let openedTab = false;
   if (!page) {
     page = await context.newPage();
@@ -127,7 +137,7 @@ try {
       // reports an error, so the caller must treat the outcome as uncertain.
       submissionAttempted = true;
       try {
-        await send.click({ timeout: 15000 });
+        await clickPlannerSendButton(send, composer, page, text);
       } catch (clickError) {
         // A failed click is the ambiguous case: distinguish a clean
         // pre-submission failure from an uncertain one with observed
@@ -175,8 +185,8 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
     return { ready: false, busy: false, reason: 'Planner conversation identity mismatch' };
   }
   const snapshot = await page.evaluate(grabSnapshot);
-  const composer = page.locator(plannerComposerSelector(conversationId));
-  const count = await composer.count();
+  const composer = await findPlannerComposer(page, conversationId);
+  const count = composer ? await composer.count() : 0;
   let visible = false, editable = false, composerText = '';
   if (count === 1) {
     visible = await composer.isVisible();

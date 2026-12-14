@@ -53,11 +53,20 @@ export async function expandCollapsedPlannerUserMessages(page) {
   return expanded;
 }
 
+export async function findPlannerComposer(page, conversationId) {
+  const exact = page.locator(plannerComposerSelector(conversationId));
+  if (await exact.count() === 1) return exact;
+  // Fallback for ChatGPT DOM drift in the conversation-id attribute. The
+  // caller has already verified the page URL identifies this exact
+  // conversation, so the page's single composer form is unambiguous.
+  const generic = page.locator('form[data-chatgpt-composer] [contenteditable="true"][role="textbox"]');
+  if (await generic.count() === 1) return generic;
+  return null;
+}
+
 export async function resolvePlannerComposer(page, conversationId) {
-  const selector = plannerComposerSelector(conversationId);
-  const composer = page.locator(selector);
-  const count = await composer.count();
-  if (count !== 1) throw new Error(`Expected one composer for Planner conversation; found ${count}`);
+  const composer = await findPlannerComposer(page, conversationId);
+  if (!composer) throw new Error('Expected one composer for Planner conversation; found 0 or multiple');
   await composer.waitFor({ state: 'visible', timeout: 15000 });
   if (!await composer.isEditable()) throw new Error('Planner composer is visible but not editable');
   // Brief stabilization delay for ProseMirror to settle after becoming visible.
@@ -84,6 +93,34 @@ export async function focusComposer(composer, page) {
   await composer.click({ force: true, timeout: 5000 }).catch(() => {});
   if (await composerIsFocused(composer)) return;
   throw new Error('Planner composer could not be focused; no text entered');
+}
+
+/** Click Send with a bounded forced fallback.
+
+ * Playwright's click waits for the element to be stable; long fills can
+ * keep the composer layout moving and exhaust that wait even though the
+ * button is visible and enabled. Scroll it into view, bring the tab
+ * forward, retry the normal click, and only then — after re-verifying
+ * the composer still holds the complete payload and the button is
+ * still actionable — force one click. Any failure before the forced
+ * click rethrows the original error so the caller keeps its ambiguous-
+ * send evidence semantics. */
+export async function clickPlannerSendButton(send, composer, page, text) {
+  await page.bringToFront().catch(() => {});
+  await send.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
+  try {
+    await send.click({ timeout: 15000 });
+    return { forced: false };
+  } catch (firstError) {
+    const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+    const stillComplete = current !== null && (!text || plannerTextMatches(current, text));
+    if (!stillComplete
+        || !await send.isVisible().catch(() => false)
+        || !await send.isEnabled().catch(() => false)) throw firstError;
+    await page.bringToFront().catch(() => {});
+    await send.click({ force: true, timeout: 15000 });
+    return { forced: true };
+  }
 }
 
 /** Classify composer content against the intended payload (all normalized).
