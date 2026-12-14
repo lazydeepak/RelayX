@@ -293,7 +293,7 @@ console.log("transport helpers verified against corpus");
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
-            "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile",
+            "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "backendOperationLabel", "transportStateForProject",
@@ -504,7 +504,7 @@ console.log("connection action targeted captured project");
             "sortProjectsForDisplay", "applyProjectSearch", "dynamicProjectTabs",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
-            "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile",
+            "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit",
@@ -825,6 +825,43 @@ console.log("relay notifications deduped and labelled");
 """
         self.assertIn("relay notifications deduped and labelled", run_node(script))
 
+    def test_update_cockpit_start_stop_states_without_scope_errors(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["updateCockpit"])
+        script = r"""
+const elements = {};
+function fakeEl(id) {
+  if (!elements[id]) elements[id] = { id, hidden: true, textContent: '', title: '', disabled: false,
+    children: [], setAttribute() {}, append(...kids) { this.children.push(...kids); },
+    replaceChildren(...kids) { this.children = kids; } };
+  return elements[id];
+}
+function $(id) { return fakeEl(id); }
+const document = { createElement: (tag) => fakeEl(tag + Math.random()) };
+let previewProjects = [{ id: 'p1', name: 'Bot', pair_name: 'Development', planner: 'https://x/c/1',
+  pairs_raw: [{ id: 'slot1', slot: 'development', name: 'Development', planner_url: 'https://x/c/1', worker_session: 'ses_1' }],
+  active_pair_id: 'slot1' }];
+let engineState = { p1: { status: 'running', phase: 'waiting_for_worker', expected_speaker: 'worker',
+  pending_detail: null, counters: { cycle_count: 1, total_cycle_count: 9, turn_elapsed_seconds: 65, run_elapsed_seconds: 125 },
+  extraction: 'Idle', delivery: 'Idle', recent_activity: [], worker_observation: { state: 'busy' } } };
+let selectedProjectId = 'p1';
+let pageView = 'overview';
+let cardBusy = {}; let requestBusy = false;
+let lastStatusAt = Date.now();
+function projectFlowStates() { return [{ label: 'Planner', state: 'Delivered' }]; }
+function projectConfidence() { return 'Confirmed'; }
+function formatDurationHMS(s) { return '00:00:65'.replace('65', String(s)); }
+""" + "\n" + funcs["updateCockpit"] + r"""
+import assert from "node:assert/strict";
+updateCockpit();
+assert.equal(elements.cockpit_panel.hidden, false);
+assert.equal(elements.cockpit_start.disabled, true);
+assert.equal(elements.cockpit_stop.disabled, false);
+assert.match(elements.cockpit_counters.textContent, /Total 9/);
+console.log("cockpit start/stop states ok");
+"""
+        self.assertIn("cockpit start/stop states ok", run_node(script))
+
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")
         self.assertIn("name.textContent = project.name || '(unnamed project)'", source)
@@ -842,6 +879,9 @@ console.log("relay notifications deduped and labelled");
         self.assertIn("add_project_modal').addEventListener('keydown'", source)
         self.assertIn("'pairs', `Pairs (${(project.pairs_raw || []).length})`", source)
         self.assertIn('id="stop_all_projects"', source)
+        self.assertIn('id="cockpit_start"', source)
+        self.assertIn('id="cockpit_stop"', source)
+        self.assertIn("function updateSnapshotAge()", source)
         self.assertIn('id="page_endpoints"', source)
         self.assertIn('id="page_activity"', source)
         self.assertIn('id="page_attention"', source)

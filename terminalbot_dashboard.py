@@ -228,6 +228,24 @@ def _pair_journal_summary(runtime, planner_url, worker_session):
     return summary
 
 
+def _journal_unresolved_detail(runtime, planner_url, worker_session):
+    """Persisted uncertain operation for a binding, or None.
+
+    Lets status surface a held delivery for a project whose engine has
+    not been created in this process yet (lazy engines after restart),
+    instead of presenting it as cleanly stopped.
+    """
+    try:
+        identity = hashlib.sha256(f"{planner_url}\0{worker_session}".encode()).hexdigest()
+        data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        uncertain = data.get("uncertain") or data.get("unresolved")
+        if isinstance(uncertain, dict) and uncertain:
+            return uncertain
+        return {"reason": str(uncertain)} if uncertain else None
+    except Exception:
+        return None
+
+
 def _pair_journal_activity(runtime, planner_url, worker_session):
     """Last confirmed activity for a binding's journal, or 0."""
     return _pair_journal_summary(runtime, planner_url, worker_session)["last_confirmed_at"]
@@ -1113,18 +1131,29 @@ class App:
         try:
             engine = self.engines.get(project_id)
             if engine is None:
-                return {"project_id": project_id, "status": "stopped", "phase": "stopped",
+                project = next((entry for entry in self.projects if entry.get("id") == project_id), None)
+                pair = _active_pair_for_project(project) if project else {}
+                activity = (_pair_journal_summary(self.runtime, pair.get("planner_url"),
+                                                  pair.get("worker_session"))
+                            if _pair_is_configured(pair) else
+                            {"last_confirmed_at": 0, "journal_entries": 0, "exchanges": 0})
+                unresolved_detail = (_journal_unresolved_detail(
+                    self.runtime, pair.get("planner_url"), pair.get("worker_session"))
+                    if _pair_is_configured(pair) else None)
+                return {"project_id": project_id, "status": "stopped",
+                        "phase": "unresolved" if unresolved_detail else "stopped",
                         "phase_since": None, "phase_elapsed_seconds": None,
                         "busy": project_id in self._busy_projects, "pending": None,
-                        "unresolved": False, "recovery_open": 0,
+                        "unresolved": bool(unresolved_detail), "recovery_open": 0,
                         "counters": {"run_elapsed_seconds": None, "paused_seconds": 0.0,
                                      "paused": False, "cycle_count": 0,
-                                     "total_cycle_count": 0, "turn_count": 0,
+                                     "total_cycle_count": activity["exchanges"], "turn_count": 0,
                                      "turn_elapsed_seconds": None},
                         "recovery_requests": [],
                         "error": self._project_errors.get(project_id),
                         **self._binding_fields(project_id),
-                        **self._engine_detail_fields(None)}
+                        **self._engine_detail_fields(None),
+                        "unresolved_detail": unresolved_detail}
             reported = engine.status()
             pending = reported.get("pending") or {}
             open_recovery = [r for r in (engine.recovery_requests or [])

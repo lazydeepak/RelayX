@@ -88,6 +88,8 @@
         <span class="cockpit-counters sub" id="cockpit_counters"></span>
       </div>
       <div class="cockpit-actions" role="group" aria-label="Quick operator interventions">
+        <button type="button" class="btn small-btn primary" id="cockpit_start">Start</button>
+        <button type="button" class="btn small-btn danger" id="cockpit_stop">Stop</button>
         <button type="button" class="btn small-btn" id="cockpit_pause">Pause after current turn</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_refresh">Refresh Planner</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_open">Open Planner</button>
@@ -590,7 +592,10 @@ function updateAttentionPage() {
         title: `${pname} — ${eng.error}`, detail: 'Runtime error on the current pair.' });
     }
   }
-  if (countEl) countEl.textContent = `${items.length} open`;
+  if (countEl) {
+    const projectCount = new Set(items.map((item) => item.projectId)).size;
+    countEl.textContent = `${items.length} open item${items.length === 1 ? '' : 's'} across ${projectCount} pair${projectCount === 1 ? '' : 's'}`;
+  }
   if (!items.length) {
     const empty = document.createElement('div');
     empty.className = 'sub';
@@ -636,6 +641,14 @@ function updateAttentionPage() {
     row.append(title, detail, actions);
     return row;
   }));
+}
+function updateSnapshotAge() {
+  const snapshotEl = $('sidebar_snapshot_age');
+  if (!snapshotEl) return;
+  const ageMs = Date.now() - lastStatusAt;
+  snapshotEl.textContent = relativeTime(lastStatusAt);
+  if (snapshotEl.classList) snapshotEl.classList.toggle('stale', ageMs > 6000);
+  snapshotEl.title = ageMs > 6000 ? 'Status snapshot is stale — last successful poll was over 6s ago' : 'Last successful status poll';
 }
 function closeSidebarMobile() {
   const sidebar = $('console_sidebar');
@@ -774,13 +787,7 @@ function renderProjectNav() {
   }
   const runningCountEl = $('sidebar_running_count');
   if (runningCountEl) runningCountEl.textContent = `${counts.running || 0} / ${(previewProjects || []).length}`;
-  const snapshotEl = $('sidebar_snapshot_age');
-  if (snapshotEl) {
-    const ageMs = Date.now() - lastStatusAt;
-    snapshotEl.textContent = relativeTime(lastStatusAt);
-    if (snapshotEl.classList) snapshotEl.classList.toggle('stale', ageMs > 6000);
-    snapshotEl.title = ageMs > 6000 ? 'Status snapshot is stale — last successful poll was over 6s ago' : 'Last successful status poll';
-  }
+  updateSnapshotAge();
   const selectedProject = (previewProjects || []).find((project) => project.id === selectedProjectId) || null;
   const crumb = $('titlebar_crumb');
   if (crumb && !['overview', 'projects'].includes(pageView)) {
@@ -820,6 +827,7 @@ function renderProjectNav() {
       return { project, eng, pairs, matches,
                collapsed: !!sidebarCollapsedGroups[project.id],
                running: (eng.status === 'running' || eng.status === 'starting') ? 1 : 0,
+               configured: pairs.filter((pair) => pairConfigured(pair)).length,
                attention: projectAttention(eng) ? 1 : 0 };
     }).filter((group) => group.matches);
     groups.sort((a, b) => {
@@ -868,7 +876,7 @@ function renderProjectNav() {
         titleRow.append(chevron, groupName);
         const countRow = document.createElement('span');
         countRow.className = 'sidebar-group-count nav-label';
-        countRow.textContent = `${group.running} running${group.attention ? ` · ${group.attention} attention` : ''}`;
+        countRow.textContent = `${group.running} running · ${group.configured}/3 configured${group.attention ? ` · ${group.attention} attention` : ''}`;
         head.append(titleRow, countRow);
         head.onclick = (event) => {
           event.stopPropagation();
@@ -2229,6 +2237,20 @@ function updateCockpit() {
       exchanges ? `${exchanges} exchanges` : null,
     ].filter(Boolean).join(' · ');
   }
+  const busyNow = !!cardBusy[project.id] || !!requestBusy;
+  const startBtn = $('cockpit_start');
+  if (startBtn) {
+    startBtn.textContent = eng.status === 'starting' ? 'Starting…' : 'Start';
+    startBtn.disabled = busyNow || eng.status === 'running' || eng.status === 'starting';
+    startBtn.title = eng.status === 'running' || eng.status === 'starting'
+      ? 'Already running' : 'Capture Planner and Worker readiness before starting';
+  }
+  const stopBtn = $('cockpit_stop');
+  if (stopBtn) {
+    stopBtn.textContent = cardBusy[project.id] && eng.status === 'running' ? 'Stopping…' : 'Stop';
+    stopBtn.disabled = busyNow || !['running', 'paused', 'starting'].includes(eng.status);
+    stopBtn.title = 'Stop relay transport for this pair';
+  }
   const pauseBtn = $('cockpit_pause');
   if (pauseBtn) {
     const paused = eng.status === 'paused';
@@ -2433,6 +2455,7 @@ function renderActiveOverview() {
     const slotChip = document.createElement('span');
     slotChip.className = 'chip slot-chip';
     slotChip.textContent = project.pair_name || project.active_slot || '';
+    slotChip.title = displayName(project, previewProjects);
     if (!slotChip.textContent) slotChip.hidden = true;
     const chip = document.createElement('span');
     chip.className = 'chip ' + (eng.status === 'running' ? 'live' : eng.status === 'paused' ? 'warn' : projectAttention(eng) ? 'bad' : '');
@@ -3056,6 +3079,14 @@ if (mobilePairSelect) mobilePairSelect.onchange = () => {
   const [projectId, pairId] = String(mobilePairSelect.value || '').split(':');
   if (projectId) void selectSidebarPair(projectId, pairId || '');
 };
+const cockpitStartBtn = $('cockpit_start');
+if (cockpitStartBtn) cockpitStartBtn.onclick = () => {
+  if (selectedProjectId) startProject(selectedProjectId);
+};
+const cockpitStopBtn = $('cockpit_stop');
+if (cockpitStopBtn) cockpitStopBtn.onclick = () => {
+  if (selectedProjectId) stopProject(selectedProjectId);
+};
 const cockpitPauseBtn = $('cockpit_pause');
 if (cockpitPauseBtn) cockpitPauseBtn.onclick = () => {
   const id = selectedProjectId;
@@ -3120,6 +3151,7 @@ if (typeof document.querySelectorAll === 'function') {
     };
   });
 }
+setInterval(updateSnapshotAge, 1000);
 const sidebarConfigBtn = $('sidebar_configuration');
 if (sidebarConfigBtn) sidebarConfigBtn.onclick = () => {
   closeSidebarMobile();

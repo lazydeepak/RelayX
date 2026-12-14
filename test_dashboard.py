@@ -1137,6 +1137,35 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(status_pair["activity"],
                          {"last_confirmed_at": 0, "journal_entries": 0, "exchanges": 0})
 
+    def test_engine_summary_without_loaded_engine_surfaces_journal_unresolved_and_total(self):
+        app = self.app()
+        second = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/second-lazy",
+                                   "worker_session": "ses_second_lazy"})["project"]
+        pair = second["pairs"][0]
+        # Persist an uncertain journal + cycle ledger, then drop the engine
+        # as after a backend restart before this project was ever touched.
+        from terminalbot_runner import RelayRunner, _planner_cycle_key
+        journal_path = RelayRunner(self.tmp.name, pair["planner_url"], pair["worker_session"], self.adapters)._pair_journal_path()
+        journal_path.parent.mkdir(parents=True, exist_ok=True)
+        journal_path.write_text(json.dumps({
+            "planner_url": pair["planner_url"], "worker_session": pair["worker_session"],
+            "dispatched_raw_hashes": ["h1"], "uncertain": {
+                "operation_id": "op-lazy-1", "direction": "terminalbot_to_planner",
+                "stage": "submitting", "reason": "click timed out"},
+            "last_confirmed": {"confirmed_at": 123}}))
+        import hashlib
+        ledger_key = hashlib.sha256(_planner_cycle_key(pair["planner_url"]).encode()).hexdigest()
+        (Path(self.tmp.name) / f"planner-cycles-{ledger_key}.json").write_text(json.dumps({
+            "key": _planner_cycle_key(pair["planner_url"]), "planner_url": pair["planner_url"],
+            "total_cycle_count": 7, "counted_operation_ids": []}))
+        del app.engines[second["id"]]
+        summary = app._engine_summary(second["id"])
+        self.assertEqual(summary["status"], "stopped")
+        self.assertEqual(summary["phase"], "unresolved")
+        self.assertTrue(summary["unresolved"])
+        self.assertEqual(summary["unresolved_detail"]["operation_id"], "op-lazy-1")
+        self.assertEqual(summary["counters"]["total_cycle_count"], 7)
+
     def test_load_dedupes_duplicate_slot_bindings_within_project(self):
         path = Path(self.tmp.name) / "settings.json"
         path.write_text(json.dumps({"schema": 6, "selected_project_id": "p1", "projects": [{
