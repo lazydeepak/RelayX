@@ -1684,6 +1684,43 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertTrue(adapter.worker_state("ses_x")["busy"])
         self.assertNotIn(["session", "export"], calls)
 
+    def _worker_state_adapter(self, timing, paged):
+        def fake_process(command, **kwargs):
+            if command[1] == "api":
+                path = next((str(a) for a in command if str(a).startswith("/api/session/")), "")
+                if path.startswith("/api/session/ses_x/message"):
+                    return SimpleNamespace(returncode=0, stdout=json.dumps({"data": paged}), stderr="")
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"data": {"id": "ses_x", "time": timing}}), stderr="")
+            kwargs["stdout"].write(json.dumps({"messages": []}))
+            return SimpleNamespace(returncode=0, stderr="")
+        return LiveAdapters(self.tmp.name, runner=fake_process)
+
+    def test_worker_state_stale_busy_after_aborted_turn_is_not_busy(self):
+        # Regression (live 2026-12-15): an aborted Worker turn left
+        # busy>idle stamped forever, so a fresh run mistook an idle Worker
+        # for a running turn and never sent its Planner kickoff. A terminal
+        # error step is ground truth that the old turn is over.
+        adapter = self._worker_state_adapter(
+            {"updated": 13, "busy": 12, "idle": 8},
+            [{"id": "m2", "type": "assistant", "time": {"created": 20, "completed": 21},
+              "finish": "error", "error": {"type": "aborted", "message": "Step interrupted"},
+              "content": []},
+             {"id": "m1", "type": "assistant", "time": {"created": 6, "completed": 7},
+              "finish": "stop", "content": [{"type": "text", "text": "done"}]}])
+        state = adapter.worker_state("ses_x")
+        self.assertFalse(state["busy"])
+        self.assertEqual(state["latest"]["id"], "m1")
+        self.assertEqual(state["latest_completed"]["id"], "m1")
+
+    def test_worker_state_streaming_newest_assistant_is_busy_despite_idle_timing(self):
+        adapter = self._worker_state_adapter(
+            {"updated": 10, "busy": 7, "idle": 8},
+            [{"id": "m2", "type": "assistant", "time": {"created": 20},
+              "content": [{"type": "text", "text": "partial"}]}])
+        state = adapter.worker_state("ses_x")
+        self.assertTrue(state["busy"])
+        self.assertIsNone(state["latest"])
+
     def test_worker_state_falls_back_to_full_export_when_paged_read_fails(self):
         calls = []
         exported = {"messages": [{"type": "assistant", "info": {"id": "m1", "role": "assistant",

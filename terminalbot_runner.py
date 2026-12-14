@@ -644,6 +644,25 @@ class LiveAdapters:
             # Fast path failed; fall back to the full export so receipts never degrade.
             messages = self._worker_messages(session, updated)
         busy = bool(timing.get("busy") and timing.get("busy", 0) > timing.get("idle", 0))
+        # Session timing alone can lie after an aborted turn: OpenCode may
+        # leave busy>idle stamped forever (observed live: an aborted step on
+        # 2026-12-14 left busy=true for the next fresh run, which then
+        # skipped its Planner kickoff and waited on an idle Worker). The
+        # newest assistant message is ground truth for turn liveness: a
+        # terminal step (error/stop/length) means the turn is over, while a
+        # streaming step (no completion, no finish) means it is running.
+        newest = messages[-1] if messages else None
+        if isinstance(newest, dict):
+            info = newest.get("info") or {}
+            timing_of = newest.get("time") or info.get("time") or {}
+            finish = newest.get("finish", info.get("finish"))
+            error = newest.get("error", info.get("error"))
+            role = info.get("role", newest.get("type"))
+            if role == "assistant":
+                if finish == "error" or error or finish in ("stop", "length"):
+                    busy = False
+                elif timing_of.get("completed") is None and finish is None:
+                    busy = True
         latest = self._completed_worker_message(messages)
         return {"busy": busy, "latest": None if busy else latest, "latest_completed": latest,
                 "progress_marker": timing.get("updated")}
