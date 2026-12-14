@@ -101,6 +101,7 @@ let sidebarCollapsed = false;
 let lastStatusAt = Date.now();
 let sidebarQuery = '';
 let sidebarCollapsedGroups = {};
+let pageView = 'overview';
 let stopAllBusy = false;
 let draftEdits = {};
 let multiStarting = false;
@@ -293,6 +294,8 @@ console.log("transport helpers verified against corpus");
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile",
+            "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
+            "updateActivityPage", "updateAttentionPage",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
@@ -357,6 +360,7 @@ let sidebarCollapsed = false;
 let lastStatusAt = Date.now();
 let sidebarQuery = '';
 let sidebarCollapsedGroups = {};
+let pageView = 'projects';
 let stopAllBusy = false;
 let selectedForStart = new Set(); let multiStarting = false;
 function updateStartSelectedBar() {}
@@ -501,6 +505,8 @@ console.log("connection action targeted captured project");
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile",
+            "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
+            "updateActivityPage", "updateAttentionPage",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit",
         ])
         script = "\n".join(funcs.values()) + r'''
@@ -570,6 +576,7 @@ let sidebarCollapsed = false;
 let lastStatusAt = Date.now();
 let sidebarQuery = '';
 let sidebarCollapsedGroups = {};
+let pageView = 'overview';
 let stopAllBusy = false;
 let cardBusy = {}; let projectNotes = {};
 function getEdit() { return { name: "", planner_url: "", worker_session: "", auto_resume: false }; }
@@ -835,4 +842,8 @@ console.log("relay notifications deduped and labelled");
         self.assertIn("add_project_modal').addEventListener('keydown'", source)
         self.assertIn("'pairs', `Pairs (${(project.pairs_raw || []).length})`", source)
         self.assertIn('id="stop_all_projects"', source)
+        self.assertIn('id="page_endpoints"', source)
+        self.assertIn('id="page_activity"', source)
+        self.assertIn('id="page_attention"', source)
+        self.assertIn("function updateEndpointsPage()", source)
         self.assertIn("/api/stop_all", source)

@@ -49,16 +49,19 @@
     <button type="button" class="sidebar-fold-toggle" id="sidebar_fold_toggle" aria-expanded="true" aria-controls="workspace_navigation"><span class="nav-label" id="sidebar_fold_label">Fold navigation</span></button>
     <nav id="workspace_navigation" class="workspace-navigation" aria-label="Workspace sections">
       <div class="section-label">Monitor</div>
-      <button type="button" class="sidebar-nav-btn" data-nav-view="all"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
-      <button type="button" class="sidebar-nav-btn" data-nav-view="running"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Running</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
-      <button type="button" class="sidebar-nav-btn" data-nav-view="inactive"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Inactive</span></button>
-      <button type="button" class="sidebar-nav-btn" data-nav-view="attention"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="running"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Running</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="inactive"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Inactive</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="attention"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
       <div class="section-label">Work</div>
       <div class="sidebar-pairs-head"><span>Session pairs</span><span id="sidebar_pairs_count" class="sidebar-pairs-count"></span></div>
       <label class="sidebar-search"><span class="sr-only">Search projects or pairs</span><input id="sidebar_search" type="search" placeholder="Search projects or pairs" aria-label="Search projects or pairs"></label>
       <button type="button" id="sidebar_selected_hidden" class="sidebar-selected-hidden" hidden></button>
       <div id="sidebar_projects"></div>
       <button type="button" class="btn small-btn primary sidebar-add" id="nav_add_project">+ Add project</button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-label">Projects</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="endpoints"><span class="nav-label">Endpoints</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="activity"><span class="nav-label">Activity &amp; Evidence</span><span class="nav-badge" id="sidebar_activity_badge" hidden>0</span></button>
       <div class="section-label">Control</div>
       <button type="button" class="sidebar-nav-btn" id="sidebar_configuration"><span class="nav-label">Configuration</span></button>
       <button type="button" class="sidebar-nav-btn" id="sidebar_help"><span class="nav-label">How to use</span></button>
@@ -101,7 +104,7 @@
   </div>
 
   <!-- ACTIVE OVERVIEW · all running/paused/attention projects + transport queue -->
-  <section class="panel active-overview" aria-labelledby="active-overview-title">
+  <section class="panel active-overview" id="overview_section" aria-labelledby="active-overview-title">
     <div class="active-overview-head">
       <h2 class="panel-title" id="active-overview-title">Active automation</h2>
       <span class="sub" id="active_overview_summary">No project is active.</span>
@@ -136,8 +139,21 @@
     </div>
   </section>
 
+  <section class="panel page-section" id="page_endpoints" aria-labelledby="page-endpoints-title" hidden>
+    <div class="tab-panel-heading"><span><span class="panel-label">Work</span><br><span class="summary-title" id="page-endpoints-title">Endpoints</span></span><span class="sub">Fixed pair bindings per project — rotate from the project or here</span></div>
+    <div id="endpoints_list"></div>
+  </section>
+  <section class="panel page-section" id="page_activity" aria-labelledby="page-activity-title" hidden>
+    <div class="tab-panel-heading"><span><span class="panel-label">Evidence</span><br><span class="summary-title" id="page-activity-title">Activity &amp; Evidence</span></span><span class="sub" id="activity_transport_summary">Transport status unknown.</span></div>
+    <div id="activity_page_list"></div>
+  </section>
+  <section class="panel page-section" id="page_attention" aria-labelledby="page-attention-title" hidden>
+    <div class="tab-panel-heading"><span><span class="panel-label">Operator attention</span><br><span class="summary-title" id="page-attention-title">Action required</span></span><span class="sub" id="attention_page_count"></span></div>
+    <div id="attention_list"></div>
+  </section>
+
   <!-- Unified activity and operator guidance -->
-  <div class="secondary-grid">
+  <div class="secondary-grid" id="secondary_grid">
     <section class="panel activity-panel" aria-label="Dashboard sections">
       <div class="activity-tabs" role="tablist" aria-label="Dashboard sections">
         <button id="configuration_tab" class="activity-tab" type="button" role="tab" aria-label="Configuration" aria-controls="configuration_section" aria-selected="false" tabindex="-1">
@@ -239,6 +255,7 @@ let pinnedProjects = {};
 let cardSubtabPrefs = {};
 let sidebarCollapsed = false;
 let sidebarQuery = '';
+let pageView = 'overview';
 let sidebarCollapsedGroups = {};
 let lastStatusAt = Date.now();
 try {
@@ -252,6 +269,8 @@ try {
   cardExpandedPrefs = JSON.parse(localStorage.getItem('tb-ui03-expanded') || '{}');
   cardSubtabPrefs = JSON.parse(localStorage.getItem('tb-ui03-subtabs') || '{}');
   sidebarCollapsed = localStorage.getItem('tb-ui03-sidebar-collapsed') === '1';
+  const savedPage = localStorage.getItem('tb-ui03-page');
+  if (['overview', 'projects', 'endpoints', 'activity', 'attention', 'configuration', 'help'].includes(savedPage)) pageView = savedPage;
 } catch (e) { /* private mode / quota / node harness: in-memory defaults */ }
 function persistUi03(key, value) {
   try { localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value)); } catch (e) {}
@@ -374,6 +393,250 @@ function dynamicProjectTabs(projects, engines, currentNav) {
   }
   return dyn;
 }
+function applyPageVisibility() {
+  const overviewSection = $('overview_section');
+  if (overviewSection) overviewSection.hidden = !(pageView === 'overview' || pageView === 'projects');
+  const secondary = $('secondary_grid');
+  if (secondary) secondary.hidden = !(pageView === 'configuration' || pageView === 'help');
+  for (const [id, page] of [['page_endpoints', 'endpoints'], ['page_activity', 'activity'], ['page_attention', 'attention']]) {
+    const el = $(id);
+    if (el) el.hidden = pageView !== page;
+  }
+}
+async function openSlotConfiguration(projectId, pairId) {
+  closeSidebarMobile();
+  editingPairId = pairId || null;
+  delete draftEdits[projectId];
+  delete configMounts[projectId];
+  delete configMountStamps[projectId];
+  cardExpandedPrefs[projectId] = true;
+  persistUi03('tb-ui03-expanded', cardExpandedPrefs);
+  cardSubtabPrefs[projectId] = 'configuration';
+  persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+  pageView = 'projects';
+  persistUi03('tb-ui03-page', pageView);
+  if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+  if (selectedProjectId !== projectId) await selectProject(projectId);
+  renderProjectNav();
+  renderActiveOverview();
+  const row = typeof document.querySelector === 'function'
+    ? document.querySelector(`#active_overview_list [data-project-id="${projectId}"]`) : null;
+  if (row && row.scrollIntoView) row.scrollIntoView({ block: 'start' });
+}
+function updateEndpointsPage() {
+  const wrap = $('endpoints_list');
+  if (!wrap || typeof wrap.replaceChildren !== 'function') return;
+  const sections = [];
+  for (const project of previewProjects || []) {
+    const eng = engineState[project.id] || {};
+    const pairs = (project.pairs_raw && project.pairs_raw.length ? project.pairs_raw
+      : [{ id: project.active_pair_id || '', slot: project.active_slot || 'development',
+           name: project.pair_name || 'Development', title: project.pairTitle,
+           planner_url: project.planner, worker_session: project.worker }]);
+    const group = document.createElement('section');
+    group.className = 'endpoint-group';
+    group.setAttribute('aria-label', `Project ${project.name || 'project'} endpoints`);
+    const head = document.createElement('div');
+    head.className = 'endpoint-group-head';
+    const nameEl = document.createElement('strong');
+    nameEl.textContent = project.name || 'Project';
+    const meta = document.createElement('span');
+    meta.className = 'sub';
+    const slug = (((project.detail || {}).chatgpt_project || {}).slug || '');
+    meta.textContent = `${slug ? `GPT ${slug} · ` : ''}current: ${project.pair_name || project.active_slot || 'Development'}`;
+    head.append(nameEl, meta);
+    group.append(head);
+    for (const pair of pairs) {
+      const configured = pairConfigured(pair);
+      const isCurrent = pair.id === project.active_pair_id;
+      const rowEl = document.createElement('div');
+      rowEl.className = 'pair-slot-row endpoint-row' + (isCurrent ? ' current' : '');
+      const slotHead = document.createElement('div');
+      slotHead.className = 'pair-slot-head';
+      const slotName = document.createElement('h4');
+      slotName.className = 'pair-slot-title';
+      slotName.textContent = pair.name || pair.slot || 'Pair';
+      const stateChip = document.createElement('span');
+      stateChip.className = 'chip' + (isCurrent ? ' live' : '');
+      stateChip.textContent = isCurrent ? 'Current' : (configured ? 'Standby' : 'Not configured');
+      slotHead.append(slotName, stateChip);
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.textContent = configured
+        ? `${pair.title ? `“${pair.title}” · ` : ''}${pair.planner_url || ''} · Worker ${pair.worker_title ? `“${pair.worker_title}” ` : ''}${pair.worker_session || ''}`
+        : 'Not configured yet';
+      if (pair.planner_url) sub.title = pair.planner_url;
+      const actions = document.createElement('div');
+      actions.className = 'project-actions';
+      const busy = !!cardBusy[project.id] || !!requestBusy;
+      const runningNow = ['running', 'paused', 'starting'].includes(eng.status);
+      const configureBtn = document.createElement('button');
+      configureBtn.type = 'button';
+      configureBtn.className = 'btn ghost small-btn';
+      configureBtn.textContent = configured ? 'Rotate binding' : 'Configure pair';
+      configureBtn.disabled = busy || (runningNow && !isCurrent) || eng.status === 'paused' || eng.status === 'starting';
+      configureBtn.title = runningNow && !isCurrent
+        ? 'Stop this project before editing a standby pair'
+        : `${configured ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot} · ${project.name || 'project'}`;
+      configureBtn.onclick = (event) => {
+        event.stopPropagation();
+        void openSlotConfiguration(project.id, pair.id || '');
+      };
+      actions.append(configureBtn);
+      if (configured && !isCurrent) {
+        const activateBtn = document.createElement('button');
+        activateBtn.type = 'button';
+        activateBtn.className = 'btn small-btn';
+        activateBtn.textContent = 'Make current';
+        activateBtn.disabled = busy || runningNow;
+        activateBtn.title = runningNow
+          ? `Stop this project before making ${pair.name || pair.slot} current`
+          : `Make ${pair.name || pair.slot} the current pair for ${project.name || 'project'}`;
+        activateBtn.onclick = async (event) => {
+          event.stopPropagation();
+          const slot = {};
+          const result = await post('/api/projects/pair/activate', { project_id: project.id, pair_id: pair.id }, null, true, slot);
+          projectNotes[project.id] = result
+            ? `${pair.name || pair.slot} is now the current pair.`
+            : `Make current failed: ${slot.error || lastPostError || 'unknown error'}`;
+          if (result) { editingPairId = null; delete draftEdits[project.id]; }
+          renderActiveOverview();
+        };
+        actions.append(activateBtn);
+      }
+      rowEl.append(slotHead, sub, actions);
+      group.append(rowEl);
+    }
+    sections.push(group);
+  }
+  wrap.replaceChildren(...sections);
+}
+function updateActivityPage() {
+  const wrap = $('activity_page_list');
+  const summary = $('activity_transport_summary');
+  const badge = $('sidebar_activity_badge');
+  const anyRunning = (previewProjects || []).some((project) => {
+    const eng = engineState[project.id] || {};
+    return eng.status === 'running' || eng.status === 'starting';
+  });
+  if (badge) { badge.textContent = anyRunning ? 'LIVE' : ''; badge.hidden = !anyRunning; }
+  if (!wrap || typeof wrap.replaceChildren !== 'function') return;
+  const t = transportSnapshot;
+  const stale = !t || t.available === false || transportIsStale({ acceptedAtMs: transportAcceptedAtMs }, Date.now());
+  if (summary) {
+    if (stale) summary.textContent = 'Transport status unavailable or stale.';
+    else if (t.owner) {
+      summary.textContent = `Transport: ${t.owner.project_id || ''} · ${transportLabel(t.owner.operation, TRANSPORT_OP_LABELS)} · ${transportLabel(t.owner.stage, TRANSPORT_STAGE_LABELS)}`;
+    } else summary.textContent = 'No current transport owner.';
+  }
+  const groups = [];
+  for (const project of previewProjects || []) {
+    const eng = engineState[project.id] || {};
+    const group = document.createElement('section');
+    group.className = 'activity-page-group';
+    group.setAttribute('aria-label', `${displayName(project, previewProjects)} recent activity`);
+    const head = document.createElement('div');
+    head.className = 'sub pairs-panel-title';
+    head.textContent = `${displayName(project, previewProjects)} — recent activity`;
+    group.append(head);
+    const rows = (eng.recent_activity || []).slice(0, 6);
+    if (!rows.length) {
+      const empty = document.createElement('div');
+      empty.className = 'sub';
+      empty.textContent = 'No recent activity recorded.';
+      group.append(empty);
+    } else {
+      for (const row of rows) {
+        const wrapRow = document.createElement('div');
+        wrapRow.className = 'cockpit-activity-row';
+        const time = document.createElement('span');
+        time.className = 'cockpit-activity-time';
+        time.textContent = row.time || '';
+        const kind = document.createElement('span');
+        kind.className = 'cockpit-activity-kind';
+        kind.textContent = row.kind || 'Event';
+        const msg = document.createElement('span');
+        msg.className = 'cockpit-activity-msg';
+        msg.textContent = row.message || '';
+        wrapRow.append(time, kind, msg);
+        group.append(wrapRow);
+      }
+    }
+    groups.push(group);
+  }
+  wrap.replaceChildren(...groups);
+}
+function updateAttentionPage() {
+  const wrap = $('attention_list');
+  const countEl = $('attention_page_count');
+  if (!wrap || typeof wrap.replaceChildren !== 'function') return;
+  const items = [];
+  for (const project of previewProjects || []) {
+    const eng = engineState[project.id] || {};
+    const pname = displayName(project, previewProjects);
+    if (eng.unresolved) {
+      items.push({ projectId: project.id, tone: 'error',
+        title: `${pname} — Delivery unresolved`,
+        detail: (eng.unresolved_detail && eng.unresolved_detail.reason) || eng.extraction || 'Reconciliation required.' });
+    }
+    for (const req of eng.recovery_requests || []) {
+      if (req.status && req.status !== 'open') continue;
+      items.push({ projectId: project.id, tone: 'warning', recoveryId: req.id,
+        title: `${pname} — ${phaseLabel(req.phase || '') || 'Recovery needed'}`,
+        detail: `${req.issue || ''} · ${req.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged'}`.trim() });
+    }
+    if (eng.error) {
+      items.push({ projectId: project.id, tone: 'error',
+        title: `${pname} — ${eng.error}`, detail: 'Runtime error on the current pair.' });
+    }
+  }
+  if (countEl) countEl.textContent = `${items.length} open`;
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'sub';
+    empty.textContent = 'No operator attention items.';
+    wrap.replaceChildren(empty);
+    return;
+  }
+  wrap.replaceChildren(...items.map((item) => {
+    const row = document.createElement('div');
+    row.className = `attention-item${item.tone === 'error' ? ' tone-error' : ''}`;
+    const title = document.createElement('div');
+    title.className = 'attention-item-title';
+    title.textContent = item.title;
+    const detail = document.createElement('div');
+    detail.className = 'attention-item-detail';
+    detail.textContent = item.detail;
+    const actions = document.createElement('div');
+    actions.className = 'attention-item-actions';
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn ghost small-btn';
+    openBtn.textContent = 'Open project';
+    openBtn.onclick = (event) => {
+      event.stopPropagation();
+      void selectSidebarPair(item.projectId, '');
+    };
+    actions.append(openBtn);
+    if (item.recoveryId) {
+      const handleBtn = document.createElement('button');
+      handleBtn.type = 'button';
+      handleBtn.className = 'btn small-btn';
+      handleBtn.textContent = 'Mark handled';
+      handleBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const slot = {};
+        const result = await post('/api/recovery_dismiss', { id: item.recoveryId, project_id: item.projectId }, null, true, slot);
+        projectNotes[item.projectId] = result ? 'Recovery request marked handled.'
+          : `Recovery dismiss failed: ${slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+      };
+      actions.append(handleBtn);
+    }
+    row.append(title, detail, actions);
+    return row;
+  }));
+}
 function closeSidebarMobile() {
   const sidebar = $('console_sidebar');
   if (sidebar && sidebar.classList) sidebar.classList.remove('is-mobile-open');
@@ -390,6 +653,7 @@ async function selectSidebarPair(projectId, pairId) {
   persistUi03('tb-ui03-expanded', cardExpandedPrefs);
   cardSubtabPrefs[projectId] = 'pairs';
   persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+  pageView = 'projects'; persistUi03('tb-ui03-page', pageView);
   if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
   if (selectedProjectId !== projectId) await selectProject(projectId);
   renderProjectNav();
@@ -484,8 +748,11 @@ function renderProjectNav() {
     if (foldLabel) foldLabel.textContent = sidebarCollapsed ? 'Expand navigation' : 'Fold navigation';
   }
   if (typeof document.querySelectorAll === 'function') {
-    document.querySelectorAll('[data-nav-view]').forEach((btn) => {
-      if (btn.dataset.navView === navView) btn.setAttribute('aria-current', 'page');
+    document.querySelectorAll('[data-nav-view], [data-page-view]').forEach((btn) => {
+      const active = btn.dataset.pageView
+        ? (btn.dataset.pageView === pageView && (!btn.dataset.navView || btn.dataset.navView === navView))
+        : btn.dataset.navView === navView;
+      if (active) btn.setAttribute('aria-current', 'page');
       else if (btn.removeAttribute) btn.removeAttribute('aria-current');
     });
     document.querySelectorAll('[data-display-mode]').forEach((btn) => {
@@ -516,7 +783,9 @@ function renderProjectNav() {
   }
   const selectedProject = (previewProjects || []).find((project) => project.id === selectedProjectId) || null;
   const crumb = $('titlebar_crumb');
-  if (crumb) {
+  if (crumb && !['overview', 'projects'].includes(pageView)) {
+    crumb.textContent = { endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview';
+  } else if (crumb) {
     if (navView && navView.startsWith('project:')) {
       const byId = (previewProjects || []).find((project) => project.id === navView.slice('project:'.length));
       crumb.textContent = byId ? displayName(byId, previewProjects) : 'Overview';
@@ -528,9 +797,10 @@ function renderProjectNav() {
   }
   const mobileCurrent = $('mobile_nav_current');
   if (mobileCurrent) {
-    mobileCurrent.textContent = selectedProject
-      ? displayName(selectedProject, previewProjects)
-      : ({ all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview');
+    mobileCurrent.textContent = pageView !== 'projects'
+      ? ({ overview: selectedProject ? displayName(selectedProject, previewProjects) : 'Overview', endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview')
+      : (selectedProject && navView === 'all' ? displayName(selectedProject, previewProjects)
+        : ({ all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
   }
   const wrap = $('sidebar_projects');
   const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
@@ -683,6 +953,10 @@ function renderProjectNav() {
     }
   }
   updateMobilePairSelector();
+  applyPageVisibility();
+  updateEndpointsPage();
+  updateActivityPage();
+  updateAttentionPage();
   if (navScrollEl) navScrollEl.scrollTop = navScrollTop;
   const sortSel = $('project_sort');
   if (sortSel) sortSel.value = sortMode;
@@ -1931,7 +2205,7 @@ function updateCockpit() {
   const panel = $('cockpit_panel');
   if (!panel) return;
   const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
-  if (!project) { panel.hidden = true; return; }
+  if (!project || pageView !== 'overview') { panel.hidden = true; return; }
   const eng = engineState[project.id] || {};
   const pair = (project.pairs_raw || []).find((entry) => entry.id === project.active_pair_id) || {};
   panel.hidden = false;
@@ -2131,7 +2405,9 @@ function renderActiveOverview() {
   }
   const list = $('active_overview_list');
   if (!list) return;
-  const visible = applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
+  const visible = pageView === 'overview'
+    ? (previewProjects || []).filter((project) => project.id === selectedProjectId)
+    : applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
   const rows = sortProjectsForDisplay(visible, engineState, sortMode, pinnedProjects);
   list.className = 'active-overview-list mode-' + displayMode;
   if (!rows.length) {
@@ -2805,6 +3081,7 @@ if (typeof document.querySelectorAll === 'function') {
     btn.onclick = () => {
       navView = btn.dataset.navView;
       persistUi03('tb-ui03-nav', navView);
+      if (!btn.dataset.pageView) { pageView = 'projects'; persistUi03('tb-ui03-page', pageView); }
       closeSidebarMobile();
       renderProjectNav();
       renderActiveOverview();
@@ -2831,54 +3108,59 @@ if (consoleSidebarEl) consoleSidebarEl.addEventListener('keydown', (event) => {
   const toggle = $('mobile_nav_toggle');
   if (toggle && typeof toggle.focus === 'function') toggle.focus();
 });
+if (typeof document.querySelectorAll === 'function') {
+  document.querySelectorAll('[data-page-view]').forEach((btn) => {
+    btn.onclick = () => {
+      pageView = btn.dataset.pageView;
+      persistUi03('tb-ui03-page', pageView);
+      if (btn.dataset.navView) { navView = btn.dataset.navView; persistUi03('tb-ui03-nav', navView); }
+      closeSidebarMobile();
+      renderProjectNav();
+      renderActiveOverview();
+    };
+  });
+}
 const sidebarConfigBtn = $('sidebar_configuration');
 if (sidebarConfigBtn) sidebarConfigBtn.onclick = () => {
   closeSidebarMobile();
+  pageView = 'configuration'; persistUi03('tb-ui03-page', pageView);
   selectActivityTab('configuration', true);
+  renderProjectNav();
   const panel = $('configuration_section');
   if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'start' });
 };
 const sidebarHelpBtn = $('sidebar_help');
 if (sidebarHelpBtn) sidebarHelpBtn.onclick = () => {
   closeSidebarMobile();
+  pageView = 'help'; persistUi03('tb-ui03-page', pageView);
   selectActivityTab('help', true);
+  renderProjectNav();
   const panel = $('help_section');
   if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'start' });
 };
 const titlebarHome = $('titlebar_home');
 if (titlebarHome) titlebarHome.onclick = () => {
-  navView = 'all'; persistUi03('tb-ui03-nav', navView);
+  pageView = 'overview'; persistUi03('tb-ui03-page', pageView);
   renderProjectNav(); renderActiveOverview();
   if (window.scrollTo) window.scrollTo({ top: 0 });
 };
 const statusPillBtn = $('status-pill');
 if (statusPillBtn) statusPillBtn.onclick = () => {
+  pageView = 'projects'; persistUi03('tb-ui03-page', pageView);
   navView = 'running'; persistUi03('tb-ui03-nav', navView);
   renderProjectNav(); renderActiveOverview();
 };
 const titlebarAttention = $('titlebar_attention');
 if (titlebarAttention) titlebarAttention.onclick = () => {
-  navView = 'attention'; persistUi03('tb-ui03-nav', navView);
+  pageView = 'attention'; persistUi03('tb-ui03-page', pageView);
   renderProjectNav(); renderActiveOverview();
 };
 const titlebarActivity = $('titlebar_activity');
 if (titlebarActivity) titlebarActivity.onclick = () => {
-  const id = selectedProjectId;
-  if (id && (previewProjects || []).some((project) => project.id === id)) {
-    cardSubtabPrefs[id] = 'activity';
-    persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
-    cardExpandedPrefs[id] = true;
-    persistUi03('tb-ui03-expanded', cardExpandedPrefs);
-    if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
-    renderProjectNav();
-    renderActiveOverview();
-    const row = typeof document.querySelector === 'function'
-      ? document.querySelector(`#active_overview_list [data-project-id="${id}"]`) : null;
-    if (row && row.scrollIntoView) row.scrollIntoView({ block: 'start' });
-  } else {
-    const panel = $('transport_panel');
-    if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'start' });
-  }
+  pageView = 'activity'; persistUi03('tb-ui03-page', pageView);
+  closeSidebarMobile();
+  renderProjectNav();
+  renderActiveOverview();
 };
 if ($('stop_all_projects')) $('stop_all_projects').onclick = async () => {
   const ids = (previewProjects || [])
