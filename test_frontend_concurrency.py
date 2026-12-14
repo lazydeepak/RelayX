@@ -941,3 +941,15 @@ console.log("relay flow svg states ok");
         self.assertIn('id="sidebar_scrim"', source)
         self.assertIn("wrap.dataset.signature === signature", source)
         self.assertIn("is-hidden-by-page", source)
+        # Small-screen menu follows Bot's bottom-bar popover, not a side drawer:
+        # 60px+safe-area bottom toggle, panel anchored above it, 52px targets.
+        self.assertIn("viewport-fit=cover", source)
+        self.assertIn('id="mobile_nav_hint"', source)
+        self.assertIn("mobile-section-toggle__chevron", source)
+        self.assertIn("inset: auto 12px calc(68px + env(safe-area-inset-bottom, 0px)) 12px", css)
+        self.assertIn("height: calc(60px + env(safe-area-inset-bottom, 0px))", css)
+        self.assertIn(".console-body .console-sidebar.is-mobile-open", css)
+        self.assertIn("visibility: hidden; opacity: 0; pointer-events: none", css)
+        self.assertIn("min-height: 52px; justify-content: flex-start", css)
+        self.assertIn("min-height: 56px; padding: 10px 12px", css)
+        self.assertIn("flex-direction: row; flex-wrap: wrap; align-content: flex-start", css)

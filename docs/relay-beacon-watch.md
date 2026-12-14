@@ -10,8 +10,10 @@ design patterns only.
 
 ## Last reviewed
 
-- Bot HEAD: `0d53a917` (2026-12-14) — "readable 280px navigation pane,
-  main-rail hover expansion, Overview heading, header lifecycle controls"
+- Bot HEAD: `a8abbaab` (2026-12-15) — small-screen bottom-bar navigation
+  (`<=760px` fixed bottom menu bar; nav popover anchored above it, 52px
+  targets, 3-column grid / 2-column `<=400px`) re-checked for TerminalBot's
+  mobile sidebar adaptation. Previous baseline: `0d53a917` (2026-12-14).
 - Bot working tree also had uncommitted changes in
   `apps/web/src/App.tsx`, `components/dashboard/CoordinationPairsStrip.tsx`,
   and `apps/web/src/index.css` at review time — re-check before relying on them.
@@ -53,6 +55,7 @@ git diff --stat -- apps/web/src
 | Intervention ribbon (gated quick actions, queued guidance) | Not adopted (deferred) | Revisit after relay stability; needs backend intervention APIs |
 | Recent activity card (last 4, direction/outcome labels) | Adopted adapted: cockpit recent-activity rows (last 4) + Activity subtab full list | Keep outcome wording aligned with Bot labels |
 | Mobile selector (grouped dropdown + active-pair tabs, <=760px) | Adopted adapted: grouped select + active tabs with tone dots | Verify on a real phone-width viewport |
+| Mobile navigation (<=760px bottom bar + popover menu) | Adopted adapted: fixed 60px+safe-area bottom Menu/Close bar (chevron rotates); workspace panel anchors above it instead of a side drawer, page nav in 3-column 52px targets (2-column <=400px), pair search/groups as full-width 48–56px touch rows in a scrollable panel capped at `100dvh - 140px` | Verify tap targets/open-close on a real phone |
 | Verified-running predicate + snapshot freshness states | Partial: engine status + snapshot-age footer | Distinguish unverified/stale pair states in cards |
 | Slot-chip tooltips for truncated labels | Adopted (heading tooltip, pair subtitles) | Keep when adding truncated labels |
 

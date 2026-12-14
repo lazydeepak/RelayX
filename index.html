@@ -2,7 +2,7 @@
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Loopback-only dashboard for the TerminalBot Planner ↔ Worker relay.">
 <meta name="theme-color" content="#0a0d11" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f2f4f7" media="(prefers-color-scheme: light)">
@@ -73,7 +73,7 @@
       <p>Independent conversation relay — Planner composes, Worker implements, TerminalBot executes the handoff.</p>
     </div>
   </aside>
-  <button type="button" class="mobile-section-toggle" id="mobile_nav_toggle" aria-expanded="false" aria-controls="console_sidebar"><span id="mobile_nav_current">Overview</span><span>Menu</span></button>
+  <button type="button" class="mobile-section-toggle" id="mobile_nav_toggle" aria-expanded="false" aria-controls="console_sidebar"><span class="mobile-section-toggle__current" id="mobile_nav_current">Overview</span><span class="mobile-section-toggle__hint" id="mobile_nav_hint">Menu</span><span class="mobile-section-toggle__chevron" aria-hidden="true">⌄</span></button>
 <main>
   <div class="coord-mobile-selector" id="mobile_pair_selector">
     <label class="coord-mobile-selector__label" for="mobile_pair_select">Project / Pair</label>
@@ -664,6 +664,8 @@ function closeSidebarMobile() {
   if (sidebar && sidebar.classList) sidebar.classList.remove('is-mobile-open');
   const toggle = $('mobile_nav_toggle');
   if (toggle) toggle.setAttribute('aria-expanded', 'false');
+  const hint = $('mobile_nav_hint');
+  if (hint) hint.textContent = 'Menu';
   const scrim = $('sidebar_scrim');
   if (scrim) scrim.hidden = true;
 }
@@ -3185,6 +3187,8 @@ if (mobileNavToggle) mobileNavToggle.onclick = (event) => {
   if (!sidebarEl || !sidebarEl.classList) return;
   const open = sidebarEl.classList.toggle('is-mobile-open');
   mobileNavToggle.setAttribute('aria-expanded', String(!!open));
+  const hint = $('mobile_nav_hint');
+  if (hint) hint.textContent = open ? 'Close menu' : 'Menu';
   const scrim = $('sidebar_scrim');
   if (scrim) scrim.hidden = !open;
   if (open && event && event.detail === 0) {
