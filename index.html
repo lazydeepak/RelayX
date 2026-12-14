@@ -471,6 +471,8 @@ function updateMobilePairSelector() {
   tabsWrap.hidden = !snapshotCurrent || tabs.length === 0;
 }
 function renderProjectNav() {
+  const navScrollEl = $('workspace_navigation');
+  const navScrollTop = navScrollEl ? navScrollEl.scrollTop : 0;
   const counts = aggregateProjectCounts(engineState);
   const sidebar = $('console_sidebar');
   if (sidebar && sidebar.classList) sidebar.classList.toggle('is-collapsed', sidebarCollapsed);
@@ -675,6 +677,7 @@ function renderProjectNav() {
     }
   }
   updateMobilePairSelector();
+  if (navScrollEl) navScrollEl.scrollTop = navScrollTop;
   const sortSel = $('project_sort');
   if (sortSel) sortSel.value = sortMode;
 }
@@ -2090,6 +2093,7 @@ function updateRelayNotifications() {
 }
 function renderActiveOverview() {
   const focusCapture = captureListFocus($('active_overview_list'));
+  const scrollCapture = (typeof window !== 'undefined' && typeof window.scrollY === 'number') ? window.scrollY : null;
   const counts = aggregateProjectCounts(engineState);
   const summary = $('active_overview_summary');
   if (summary) summary.textContent = `${counts.running} running · ${counts.paused} paused · ${counts.attention} attention-required`;
@@ -2115,6 +2119,8 @@ function renderActiveOverview() {
   if (!rows.length) {
     list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No projects in this view.' }));
     restoreListFocus(list, focusCapture);
+    if (scrollCapture !== null && typeof window !== 'undefined' && typeof window.scrollTo === 'function'
+        && Math.abs(window.scrollY - scrollCapture) > 1) window.scrollTo(0, scrollCapture);
     return;
   }
   const items = rows.map((project) => {
@@ -2537,6 +2543,8 @@ function renderActiveOverview() {
     }
   }
   restoreListFocus(list, focusCapture);
+  if (scrollCapture !== null && typeof window !== 'undefined' && typeof window.scrollTo === 'function'
+      && Math.abs(window.scrollY - scrollCapture) > 1) window.scrollTo(0, scrollCapture);
 }
 function renderTransportPanel() {
   const ownerLine = $('transport_owner_line');
