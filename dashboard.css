@@ -1438,3 +1438,25 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 @media (max-width: 400px) {
   .console-body .console-sidebar .sidebar-nav-btn { flex-basis: 46%; }
 }
+
+/* Phone cockpit/titlebar overflow fixes (390px audit): the cockpit grid
+   track was sized by the nowrap identity line and action row min-content
+   (412px inside a 366px panel), clipping the right edge of the flow graphic,
+   actions and endpoint strip on phones. Pin the track to the panel width
+   and let items shrink/truncate, compress the titlebar actions to one row,
+   guarantee 44px cockpit targets, and drop the SVG micro-labels that
+   collide when the 640-unit flow graphic scales down to phone width. */
+.cockpit-panel { grid-template-columns: minmax(0, 1fr); }
+.cockpit-panel > *, .cockpit-head, .cockpit-identity, .cockpit-actions,
+.cockpit-flow, .cockpit-flow-caption, .cockpit-activity, .cockpit-details,
+.ovx-endpoint-strip { min-width: 0; }
+.cockpit-identity-line { min-width: 0; }
+@media (max-width: 760px) {
+  .console-titlebar .actions { display: flex; flex-wrap: nowrap; align-items: center; }
+  .console-titlebar .actions #stop_all_projects { flex: 0 0 auto; width: auto; min-height: 44px; }
+  .console-titlebar .theme-seg { flex: 1 1 auto; width: auto; min-width: 0; }
+  .console-titlebar .theme-seg button { flex: 1 1 0; min-height: 40px; }
+  .cockpit-actions .btn { min-height: 44px; height: auto; padding-block: 8px; }
+  .tb-node-stage, .tb-step, .tb-edge-caption { display: none; }
+  .tb-node-name { font-size: 17px; }
+}

@@ -953,3 +953,9 @@ console.log("relay flow svg states ok");
         self.assertIn("min-height: 52px; justify-content: flex-start", css)
         self.assertIn("min-height: 56px; padding: 10px 12px", css)
         self.assertIn("flex-direction: row; flex-wrap: wrap; align-content: flex-start", css)
+        # Phone cockpit must not size its grid track by nowrap min-content.
+        self.assertIn(".cockpit-panel { grid-template-columns: minmax(0, 1fr); }", css)
+        self.assertIn(".console-titlebar .actions { display: flex; flex-wrap: nowrap; align-items: center; }", css)
+        self.assertIn("#stop_all_projects { flex: 0 0 auto; width: auto; min-height: 44px; }", css)
+        self.assertIn(".console-titlebar .theme-seg { flex: 1 1 auto; width: auto; min-width: 0; }", css)
+        self.assertIn(".tb-node-stage, .tb-step, .tb-edge-caption { display: none; }", css)
