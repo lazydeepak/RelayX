@@ -531,6 +531,22 @@ class RelayRunnerTests(unittest.TestCase):
         runner._submit_and_confirm_planner(operation)
         self.assertEqual(len(adapters.sent_planner), 1)
 
+    def test_confirmed_planner_delivery_keeps_response_deadline(self):
+        # Regression (live 2026-12-15): _submit_and_confirm_planner's outer
+        # finally cleared planner_wait_deadline even after a confirmed
+        # delivery set it, so a silent Planner parked the relay in
+        # waiting_for_planner forever with the timeout recovery unreachable.
+        adapters = FakeAdapters()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             planner_ready_poll_interval=0.001, receipt_timeout=0.1)
+        operation = runner._new_operation("worker_to_planner", "worker-deadline", "worker report")
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_planner(operation)
+        self.assertEqual(len(adapters.sent_planner), 1)
+        deadline = runner.state["planner_wait_deadline"]
+        self.assertIsNotNone(deadline)
+        self.assertGreater(deadline, time.time())
+
     def test_wedged_planner_fences_instead_of_waiting_forever(self):
         class WedgedPage(FakeAdapters):
             def planner_readiness(self, url, expected_text=None):

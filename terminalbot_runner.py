@@ -2670,6 +2670,7 @@ class RelayRunner:
         busy_since = None
         busy_heartbeat_at = 0.0
         cleared_draft_sigs = set()
+        confirmed = False
         try:
             while not self.stop_event.is_set():
                 readiness = self._planner_readiness(operation["text"])
@@ -2726,6 +2727,7 @@ class RelayRunner:
                         receipt = self._planner_receipt(operation)
                         if receipt is not None:
                             self.confirm_delivery(operation, receipt)
+                            confirmed = True
                             self._note_transport_outcome("confirmed", "receipt_verified", transport_record)
                             return
                         operation["stage"] = "submitting"
@@ -2780,6 +2782,7 @@ class RelayRunner:
                                 transport_record)
                             raise
                         self.confirm_delivery(operation, receipt)
+                        confirmed = True
                         self._note_transport_outcome("confirmed", "receipt_verified", transport_record)
                         return
                     finally:
@@ -2846,9 +2849,15 @@ class RelayRunner:
                 if self.stop_event.wait(probe_interval):
                     return
         finally:
-            with self.lock:
-                self.state["planner_wait_deadline"] = None
-                self._save()
+            # A confirmed delivery sets the Planner-response deadline in
+            # confirm_delivery; clearing it here on the success exit would
+            # park the loop in waiting_for_planner forever (no timeout, no
+            # recovery) whenever Planner stayed silent. Only routes that
+            # never confirmed may clear it.
+            if not confirmed:
+                with self.lock:
+                    self.state["planner_wait_deadline"] = None
+                    self._save()
 
     def _wait_for_planner_receipt(self, operation):
         deadline = time.monotonic() + self.receipt_timeout
