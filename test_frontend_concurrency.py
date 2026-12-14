@@ -296,7 +296,7 @@ console.log("transport helpers verified against corpus");
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
-            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg", "backendOperationLabel", "transportStateForProject",
+            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
@@ -408,7 +408,7 @@ const botButtons = [];
 const collectBtns = (el) => { if (el.tag === "button") botButtons.push(el); (el.children || []).forEach(collectBtns); };
 collectBtns(botRow);
 const labels = botButtons.map((b) => b.textContent);
-for (const expected of ["Verify connection", "Open Planner", "Refresh Planner", "Activity", "Recovery (0)", "Configuration"]) {
+for (const expected of ["Verify connection", "Open Planner", "Refresh Planner", "Pair binding"]) {
   assert.ok(labels.includes(expected), `missing control ${expected}: ${labels}`);
 }
 // Running cards default expanded; manual collapse persists across re-render.
@@ -440,14 +440,17 @@ assert.equal($("transport_owner_line").textContent, "Unknown");
 // the open request to OdareHub; Configuration mounts the shared funnel.
 const odRow = list.children[1];
 const findBtn2 = (root, label) => { let f = null; const walk = (el) => { if (f) return; if (el.tag === "button" && el.textContent === label) { f = el; return; } (el.children || []).forEach(walk); }; walk(root); return f; };
-findBtn2(odRow, "Activity").onclick({ stopPropagation() {} });
-assert.match(allText($("active_overview_list")), /Worker response extracted/);
-const odRow2 = $("active_overview_list").children[1];
-findBtn2(odRow2, "Recovery (1)").onclick({ stopPropagation() {} });
-assert.match(allText($("active_overview_list")), /OdareHub planner readiness timed out/);
+pageView = 'activity';
+renderActiveOverview();
+assert.match(allText($("activity_page_list")), /Worker response extracted/);
+pageView = 'attention';
+renderActiveOverview();
+assert.match(allText($("attention_list")), /OdareHub planner readiness timed out/);
+pageView = 'projects';
+renderActiveOverview();
 assert.match(allText($("active_overview_list")), /Master Worker interventions/);
 const odRow3 = $("active_overview_list").children[1];
-findBtn2(odRow3, "Configuration").onclick({ stopPropagation() {} });
+findBtn2(odRow3, "Pair binding").onclick({ stopPropagation() {} });
 // Selecting the Configuration subtab auto-mounts the funnel (no extra click).
 const autoMount = findByDataConfigMount($("active_overview_list"), "proj-od");
 assert.ok(autoMount && autoMount.children.some((c) => String(c.textContent || "").startsWith("funnel:proj-od")));
@@ -507,7 +510,7 @@ console.log("connection action targeted captured project");
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
-            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg",
+            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails",
         ])
         script = "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -827,7 +830,7 @@ console.log("relay notifications deduped and labelled");
 
     def test_update_cockpit_start_stop_states_without_scope_errors(self):
         source = HTML.read_text(encoding="utf8")
-        funcs = extract_functions(source, ["updateCockpit"])
+        funcs = extract_functions(source, ["updateCockpit", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured"])
         script = r"""
 const elements = {};
 function fakeEl(id) {
@@ -851,7 +854,7 @@ let lastStatusAt = Date.now();
 function projectFlowStates() { return [{ label: 'Planner', state: 'Delivered' }]; }
 function projectConfidence() { return 'Confirmed'; }
 function formatDurationHMS(s) { return '00:00:65'.replace('65', String(s)); }
-""" + "\n" + funcs["updateCockpit"] + r"""
+""" + "\n" + "\n".join(funcs.values()) + r"""
 import assert from "node:assert/strict";
 updateCockpit();
 assert.equal(elements.cockpit_panel.hidden, false);
@@ -908,7 +911,7 @@ console.log("relay flow svg states ok");
         self.assertIn("/3 pairs", source)
         self.assertIn("exchanges", source)
         self.assertIn("btn.setAttribute('aria-label', `${project.name || 'Project'} · ${slotName}", source)
-        self.assertIn("Pairs in this project", source)
+        self.assertIn("Session pairs", source)
         self.assertIn("/api/projects/pair/activate", source)
         self.assertIn("Make current", source)
         self.assertIn("restoreListFocus(list, focusCapture)", source)
@@ -916,7 +919,9 @@ console.log("relay flow svg states ok");
         self.assertIn("counters.turn_elapsed_seconds", source)
         self.assertIn("aria-describedby', plannerErr.id", source)
         self.assertIn("add_project_modal').addEventListener('keydown'", source)
-        self.assertIn("'pairs', `Pairs (${(project.pairs_raw || []).length})`", source)
+        self.assertIn("'configuration', 'Pair binding'", source)
+        self.assertIn('id="cockpit_configure"', source)
+        self.assertIn('id="cockpit_details"', source)
         self.assertIn('id="stop_all_projects"', source)
         self.assertIn('id="cockpit_start"', source)
         self.assertIn('id="cockpit_stop"', source)

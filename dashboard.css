@@ -1257,3 +1257,7 @@ main, .active-overview-list { min-width: 0; }
 @keyframes tb-confirm-pulse { 0% { transform: scale(.84); opacity: .9; } 100% { transform: scale(1.22); opacity: 0; } }
 .tb-edge-caption { fill: var(--faint); font: 600 10px var(--font-mono); text-anchor: middle; }
 .cockpit-flow-caption { font-family: var(--font-mono); font-size: var(--text-xs); }
+
+.coord-mobile-selector.is-hidden-by-page { display: none !important; }
+.cockpit-details { display: grid; gap: 2px; min-width: 0; }
+.cockpit-detail-line { overflow-wrap: anywhere; }

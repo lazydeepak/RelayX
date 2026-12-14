@@ -94,12 +94,14 @@
         <button type="button" class="btn small-btn ghost" id="cockpit_refresh">Refresh Planner</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_open">Open Planner</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
+        <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure pair</button>
       </div>
     </div>
     <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
     <div class="cockpit-flow-caption sub" id="cockpit_flow_caption"></div>
     <div class="ovx-endpoint-strip" id="cockpit_endpoints" role="group" aria-label="Endpoint and evidence summary"></div>
     <div class="cockpit-activity" id="cockpit_activity" aria-label="Recent selected-pair activity"></div>
+    <div class="cockpit-details" id="cockpit_details"></div>
   </section>
   <div class="relay-notifications" id="relay_notifications" role="status" aria-live="polite" aria-label="Live relay phase and turn notifications">
     <span class="label">Live turn</span><span class="sub" id="relay_notifications_freshness"></span>
@@ -398,7 +400,7 @@ function dynamicProjectTabs(projects, engines, currentNav) {
 }
 function applyPageVisibility() {
   const overviewSection = $('overview_section');
-  if (overviewSection) overviewSection.hidden = !(pageView === 'overview' || pageView === 'projects');
+  if (overviewSection) overviewSection.hidden = pageView !== 'projects';
   const secondary = $('secondary_grid');
   if (secondary) secondary.hidden = !(pageView === 'configuration' || pageView === 'help');
   for (const [id, page] of [['page_endpoints', 'endpoints'], ['page_activity', 'activity'], ['page_attention', 'attention']]) {
@@ -454,6 +456,8 @@ function updateEndpointsPage() {
       const isCurrent = pair.id === project.active_pair_id;
       const rowEl = document.createElement('div');
       rowEl.className = 'pair-slot-row endpoint-row' + (isCurrent ? ' current' : '');
+      rowEl.setAttribute('data-project-id', project.id);
+      if (pair.id) rowEl.setAttribute('data-pair-id', pair.id);
       const slotHead = document.createElement('div');
       slotHead.className = 'pair-slot-head';
       const slotName = document.createElement('h4');
@@ -582,7 +586,9 @@ function updateAttentionPage() {
         title: `${pname} — Delivery unresolved`,
         detail: (eng.unresolved_detail && eng.unresolved_detail.reason) || eng.extraction || 'Reconciliation required.' });
     }
-    for (const req of eng.recovery_requests || []) {
+    const recoveryRequests = (eng.recovery_requests && eng.recovery_requests.length
+      ? eng.recovery_requests : (eng.recovery_history || []).filter((req) => req.status === 'open'));
+    for (const req of recoveryRequests) {
       if (req.status && req.status !== 'open') continue;
       items.push({ projectId: project.id, tone: 'warning', recoveryId: req.id,
         title: `${pname} — ${phaseLabel(req.phase || '') || 'Recovery needed'}`,
@@ -621,7 +627,7 @@ function updateAttentionPage() {
     openBtn.textContent = 'Open project';
     openBtn.onclick = (event) => {
       event.stopPropagation();
-      void selectSidebarPair(item.projectId, '');
+      void selectSidebarPair(item.projectId, '', 'projects');
     };
     actions.append(openBtn);
     if (item.recoveryId) {
@@ -657,26 +663,36 @@ function closeSidebarMobile() {
   const toggle = $('mobile_nav_toggle');
   if (toggle) toggle.setAttribute('aria-expanded', 'false');
 }
-async function selectSidebarPair(projectId, pairId) {
+async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
   closeSidebarMobile();
-  if (pairId) editingPairId = pairId;
+  editingPairId = pairId || null;
   delete draftEdits[projectId];
   delete configMounts[projectId];
   delete configMountStamps[projectId];
   cardExpandedPrefs[projectId] = true;
   persistUi03('tb-ui03-expanded', cardExpandedPrefs);
-  cardSubtabPrefs[projectId] = 'pairs';
-  persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
-  pageView = 'projects'; persistUi03('tb-ui03-page', pageView);
-  if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+  pageView = dest;
+  persistUi03('tb-ui03-page', pageView);
+  if (dest === 'projects') {
+    cardSubtabPrefs[projectId] = 'configuration';
+    persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+    if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+  }
   if (selectedProjectId !== projectId) await selectProject(projectId);
   renderProjectNav();
   renderActiveOverview();
-  const row = typeof document.querySelector === 'function'
-    ? document.querySelector(`#active_overview_list [data-project-id="${projectId}"]`) : null;
+  const selector = dest === 'endpoints' && pairId
+    ? `#endpoints_list [data-pair-id="${pairId}"]`
+    : dest === 'overview' ? '#cockpit_panel'
+    : `#active_overview_list [data-project-id="${projectId}"]`;
+  const row = typeof document.querySelector === 'function' ? document.querySelector(selector) : null;
   if (row && row.scrollIntoView) row.scrollIntoView({ block: 'start' });
 }
 function updateMobilePairSelector() {
+  const selectorEl = $('mobile_pair_selector');
+  if (selectorEl && selectorEl.classList) {
+    selectorEl.classList.toggle('is-hidden-by-page', !['overview', 'projects'].includes(pageView));
+  }
   const select = $('mobile_pair_select');
   const tabsWrap = $('mobile_pair_tabs');
   const note = $('mobile_pair_note');
@@ -742,7 +758,7 @@ function updateMobilePairSelector() {
       slotLabel.textContent = pair.name || pair.slot || 'Pair';
       text.append(projLabel, slotLabel);
       btn.append(dot, text);
-      btn.onclick = (event) => { event.stopPropagation(); void selectSidebarPair(project.id, pair.id || ''); };
+      btn.onclick = (event) => { event.stopPropagation(); void selectSidebarPair(project.id, pair.id || '', 'overview'); };
       return btn;
     }));
   }
@@ -2383,6 +2399,16 @@ function updateCockpit() {
     stopBtn.disabled = busyNow || !['running', 'paused', 'starting'].includes(eng.status);
     stopBtn.title = 'Stop relay transport for this pair';
   }
+  updateCockpitDetails(project, eng, pair);
+  const configureBtn = $('cockpit_configure');
+  if (configureBtn) {
+    const configuredPair = pairConfigured(pair);
+    configureBtn.textContent = configuredPair ? 'Rotate binding' : 'Configure pair';
+    configureBtn.disabled = !!cardBusy[project.id] || !!requestBusy || eng.status === 'paused' || eng.status === 'starting';
+    configureBtn.title = eng.status === 'paused'
+      ? 'Stop or resume this project before editing its binding'
+      : `${configuredPair ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot || 'Development'} · ${project.name || 'project'}`;
+  }
   const pauseBtn = $('cockpit_pause');
   if (pauseBtn) {
     const paused = eng.status === 'paused';
@@ -2494,6 +2520,26 @@ function updateCockpit() {
     }
   }
 }
+function updateCockpitDetails(project, eng, pair) {
+  const details = $('cockpit_details');
+  if (!details || typeof details.replaceChildren !== 'function') return;
+  const pendingStage = (eng.pending_detail && eng.pending_detail.stage) || null;
+  const lines = [
+    `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Confidence: ${projectConfidence(eng)}`,
+    `Relay health: ${eng.error ? 'Error' : projectAttention(eng) ? 'Attention required' : 'Healthy'} · ${eng.unresolved ? 'Unresolved delivery' : 'No unresolved delivery'} · ${eng.recovery_open ? `Recovery: ${eng.recovery_open} action${eng.recovery_open === 1 ? '' : 's'}` : 'No recovery actions'}`,
+  ];
+  const rows = lines.map((line) => {
+    const div = document.createElement('div');
+    div.className = 'sub cockpit-detail-line';
+    div.textContent = line;
+    return div;
+  });
+  if (typeof liveStateDetail === 'function') {
+    const liveState = liveStateDetail(project, eng);
+    if (liveState) rows.push(liveState);
+  }
+  details.replaceChildren(...rows);
+}
 function updateStopAllButton() {
   const btn = $('stop_all_projects');
   if (!btn) return;
@@ -2574,7 +2620,7 @@ function renderActiveOverview() {
   const list = $('active_overview_list');
   if (!list) return;
   const visible = pageView === 'overview'
-    ? (previewProjects || []).filter((project) => project.id === selectedProjectId)
+    ? []
     : applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
   const rows = sortProjectsForDisplay(visible, engineState, sortMode, pinnedProjects);
   list.className = 'active-overview-list mode-' + displayMode;
@@ -2711,12 +2757,13 @@ function renderActiveOverview() {
     connection.append(mk('Open Planner', () => connectionAction('open_planner', project.id, 'Planner tab opened'), busy));
     connection.append(mk('Refresh Planner', () => connectionAction('refresh_planner', project.id, 'Planner tab refreshed'), busy));
     // --- detail subtabs ---
-    const subtab = cardSubtabPrefs[project.id] || 'overview';
+    const prefSubtab = cardSubtabPrefs[project.id] || 'overview';
+    const subtab = (prefSubtab === 'configuration' || prefSubtab === 'overview') ? prefSubtab : 'overview';
     const subtabBar = document.createElement('div');
     subtabBar.className = 'active-subtabs';
     subtabBar.setAttribute('role', 'tablist');
     subtabBar.setAttribute('aria-label', `${pname} detail sections`);
-    for (const [key, label] of [['overview', 'Overview'], ['pairs', `Pairs (${(project.pairs_raw || []).length})`], ['activity', 'Activity'], ['recovery', `Recovery (${eng.recovery_open || 0})`], ['configuration', 'Configuration']]) {
+    for (const [key, label] of [['overview', 'Overview'], ['configuration', 'Pair binding']]) {
       const tabBtn = document.createElement('button');
       tabBtn.type = 'button';
       tabBtn.className = 'project-tab' + (subtab === key ? ' active' : '');
@@ -2727,7 +2774,7 @@ function renderActiveOverview() {
       tabBtn.setAttribute('aria-controls', `subtab-panel-${project.id}`);
       tabBtn.tabIndex = subtab === key ? 0 : -1;
       tabBtn.onkeydown = (event) => {
-        const keys = ['overview', 'pairs', 'activity', 'recovery', 'configuration'];
+        const keys = ['overview', 'configuration'];
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -2786,85 +2833,6 @@ function renderActiveOverview() {
         div.textContent = line;
         panel.append(div);
       }
-    } else if (subtab === 'activity') {
-      const entries = projectActivityCache[project.id] || eng.recent_activity || [];
-      if (entries.length) {
-        for (const entry of entries) {
-          const div = document.createElement('div');
-          div.className = 'sub';
-          div.textContent = `${entry.time || ''} · ${entry.kind || 'Event'} · ${entry.message || ''}`;
-          panel.append(div);
-        }
-      } else {
-        const empty = document.createElement('div');
-        empty.className = 'sub';
-        empty.textContent = 'No recent activity recorded.';
-        panel.append(empty);
-      }
-      const loadBtn = mk('Load full history', () => loadProjectActivity(project.id), busy);
-      panel.append(loadBtn);
-    } else if (subtab === 'recovery') {
-      const requests = eng.recovery_history && eng.recovery_history.length ? eng.recovery_history : (eng.recovery_requests || []);
-      const openReqs = requests.filter((req) => req.status === 'open');
-      const closedReqs = requests.filter((req) => req.status !== 'open');
-      const addRequest = (req, openItem) => {
-        const div = document.createElement('div');
-        div.className = 'recovery-item' + (openItem ? '' : ' closed');
-        const head = document.createElement('div');
-        head.className = 'recovery-item-head';
-        head.textContent = `${pname} · ${openItem ? 'Open' : 'Closed'} · ${req.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged'} · ${req.phase ? phaseLabel(req.phase) : 'Unknown phase'}`;
-        const issue = document.createElement('div');
-        issue.className = 'recovery-issue';
-        issue.textContent = req.issue || '';
-        const meta = document.createElement('div');
-        meta.className = 'sub';
-        meta.textContent = `agent status: ${req.agent_status || 'unknown'}${req.decision ? ` · decision: ${req.decision}` : ''}${req.note ? ` · ${req.note}` : ''}`;
-        div.append(head, issue, meta);
-        if (openItem) {
-          const actions = document.createElement('div');
-          actions.className = 'form-actions';
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn small-btn recovery-handle-btn';
-          btn.textContent = 'Mark handled';
-          btn.onclick = async (event) => {
-            event.stopPropagation();
-            const slot = {};
-            const result = await post('/api/recovery_dismiss', { id: req.id, project_id: project.id }, null, true, slot);
-            projectNotes[project.id] = result ? 'Recovery request marked handled.' : `Recovery dismiss failed: ${slot.error || 'unknown error'}`;
-            renderActiveOverview();
-          };
-          actions.append(btn);
-          div.append(actions);
-        }
-        panel.append(div);
-      };
-      if (openReqs.length) openReqs.forEach((req) => addRequest(req, true));
-      else {
-        const empty = document.createElement('div');
-        empty.className = 'sub';
-        empty.textContent = 'No open recovery requests.';
-        panel.append(empty);
-      }
-      for (const req of closedReqs) addRequest(req, false);
-      const masterTitle = document.createElement('div');
-      masterTitle.className = 'sub';
-      masterTitle.textContent = 'Master Worker interventions:';
-      panel.append(masterTitle);
-      const masterIssues = eng.master_issues || [];
-      if (masterIssues.length) {
-        for (const issue of masterIssues) {
-          const div = document.createElement('div');
-          div.className = 'sub';
-          div.textContent = `${issue.time ? new Date(issue.time * 1000).toLocaleTimeString() : ''} · ${issue.issue || ''}${issue.resolution ? ` · ${issue.resolution}` : ''}`;
-          panel.append(div);
-        }
-      } else {
-        const empty = document.createElement('div');
-        empty.className = 'sub';
-        empty.textContent = 'No Master Worker interventions recorded.';
-        panel.append(empty);
-      }
     } else if (subtab === 'configuration') {
       const detail = project.detail || {};
       const chatgpt = detail.chatgpt_project || {};
@@ -2892,90 +2860,6 @@ function renderActiveOverview() {
       mount.setAttribute('data-config-mount', project.id);
       panel.append(mount);
     }
-    const pairsSection = document.createElement('div');
-    pairsSection.className = 'project-pairs';
-    if ((project.pairs_raw || []).length) {
-      const pairsTitle = document.createElement('div');
-      pairsTitle.className = 'sub pairs-panel-title';
-      pairsTitle.textContent = `Pairs in this project (${project.pairs_raw.length}) — only the current pair runs`;
-      pairsSection.append(pairsTitle);
-      for (const pair of project.pairs_raw) {
-        const configured = pairConfigured(pair);
-        const isCurrent = pair.id === project.active_pair_id;
-        const slotRow = document.createElement('div');
-        slotRow.className = 'pair-slot-row' + (isCurrent ? ' current' : '');
-        const slotHead = document.createElement('div');
-        slotHead.className = 'pair-slot-head';
-        const slotName = document.createElement('h4');
-        slotName.className = 'pair-slot-title';
-        slotName.textContent = pair.name || pair.slot || 'Pair';
-        const stateChip = document.createElement('span');
-        stateChip.className = 'chip' + (isCurrent ? ' live' : '');
-        stateChip.textContent = isCurrent ? 'Current' : (configured ? 'Standby' : 'Not configured');
-        slotHead.append(slotName, stateChip);
-        const slotSub = document.createElement('div');
-        slotSub.className = 'sub';
-        if (configured) {
-          const conv = ((pair.planner_url || '').split('/c/')[1] || '').split(/[?#]/)[0];
-          const workerPart = pair.worker_title
-            ? `Worker “${pair.worker_title}” ${shortId(pair.worker_session)}…`
-            : `Worker ${shortId(pair.worker_session)}…`;
-          const activity = pair.activity || {};
-          slotSub.textContent = `${pair.title ? `“${pair.title}” · ` : ''}Planner c/${conv.slice(0, 8)}… · ${workerPart}${activity.exchanges ? ` · ${activity.exchanges} exchanges` : ''}${activity.last_confirmed_at ? ` · active ${relativeTime(activity.last_confirmed_at)}` : ''}`;
-        } else {
-          const slotPurpose = { development: 'main development work', misc: 'small tasks and UI work', reviewer: 'reviews plans with the Planner' }[pair.slot] || '';
-          slotSub.textContent = `Not configured yet${slotPurpose ? ` — ${slotPurpose}` : ''}`;
-        }
-        const slotActions = document.createElement('div');
-        slotActions.className = 'project-actions';
-        const configureBtn = document.createElement('button');
-        configureBtn.type = 'button';
-        configureBtn.className = 'btn ghost small-btn';
-        configureBtn.textContent = configured ? 'Rotate binding' : 'Configure pair';
-        const standbyBlocked = eng.status === 'running' && !isCurrent;
-        configureBtn.title = standbyBlocked
-          ? 'Stop this project before editing a standby pair'
-          : `${configured ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot} · ${project.name || 'project'}`;
-        configureBtn.disabled = busy || standbyBlocked || eng.status === 'paused' || eng.status === 'starting';
-        configureBtn.onclick = (event) => {
-          event.stopPropagation();
-          editingPairId = pair.id;
-          delete draftEdits[project.id];
-          delete configMounts[project.id];
-          delete configMountStamps[project.id];
-          cardSubtabPrefs[project.id] = 'configuration';
-          persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
-          if (selectedProjectId !== project.id) selectProject(project.id);
-          renderActiveOverview();
-        };
-        slotActions.append(configureBtn);
-        if (configured && !isCurrent) {
-          const activateBtn = document.createElement('button');
-          activateBtn.type = 'button';
-          activateBtn.className = 'btn small-btn';
-          activateBtn.textContent = 'Make current';
-          const runningNow = ['running', 'paused', 'starting'].includes(eng.status);
-          activateBtn.disabled = busy || runningNow;
-          activateBtn.title = runningNow
-            ? `Stop this project before making ${pair.name || pair.slot} current`
-            : `Make ${pair.name || pair.slot} the current pair for ${project.name || 'project'}`;
-          activateBtn.onclick = async (event) => {
-            event.stopPropagation();
-            const slot = {};
-            const result = await post('/api/projects/pair/activate', { project_id: project.id, pair_id: pair.id }, null, true, slot);
-            projectNotes[project.id] = result
-              ? `${pair.name || pair.slot} is now the current pair.`
-              : `Make current failed: ${slot.error || lastPostError || 'unknown error'}`;
-            if (result) { editingPairId = null; delete draftEdits[project.id]; }
-            renderActiveOverview();
-          };
-          slotActions.append(activateBtn);
-        }
-        slotRow.append(slotHead, slotSub, slotActions);
-        pairsSection.append(slotRow);
-      }
-    }
-    if (subtab === 'pairs' && pairsSection.children && pairsSection.children.length) panel.append(pairsSection);
     const liveState = liveStateDetail(project, eng);
     const bodyKids = [flow, readout, health, ...(liveState ? [liveState] : []), lifecycle, connection, subtabBar, panel];
     body.append(...bodyKids);
@@ -3240,6 +3124,11 @@ if (cockpitPauseBtn) cockpitPauseBtn.onclick = () => {
   const eng = engineState[id] || {};
   if (eng.status === 'paused') resumeProject(id);
   else if (eng.status === 'running') pauseProject(id);
+};
+const cockpitConfigureBtn = $('cockpit_configure');
+if (cockpitConfigureBtn) cockpitConfigureBtn.onclick = () => {
+  const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId);
+  if (project) void openSlotConfiguration(project.id, project.active_pair_id || '');
 };
 const cockpitRefreshBtn = $('cockpit_refresh');
 if (cockpitRefreshBtn) cockpitRefreshBtn.onclick = () => {
