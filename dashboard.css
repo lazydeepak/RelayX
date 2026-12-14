@@ -1261,3 +1261,34 @@ main, .active-overview-list { min-width: 0; }
 .coord-mobile-selector.is-hidden-by-page { display: none !important; }
 .cockpit-details { display: grid; gap: 2px; min-width: 0; }
 .cockpit-detail-line { overflow-wrap: anywhere; }
+
+/* ---------- Touch compatibility (coarse pointers) ---------- */
+html { -webkit-text-size-adjust: 100%; }
+button, a, input, select, textarea, summary, label { touch-action: manipulation; }
+.console-sidebar, .active-overview-list, .coord-mobile-tabs, .modal-overlay { overscroll-behavior: contain; }
+.chat-row-body { margin-top: 5px; }
+.active-row-body.is-collapsed { display: none; }
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .small-btn { min-height: 40px; height: auto; padding-block: 8px; }
+  .theme-seg button { min-height: 40px; height: auto; }
+  .sidebar-nav-btn, .sidebar-project-btn, .sidebar-group-head { min-height: 44px; }
+  .sidebar-pair-card { min-height: 48px; }
+  .session-row { min-height: 48px; padding-block: 10px; }
+  .project-tab { min-height: 40px; }
+  .sidebar-fold-toggle { min-height: 40px; }
+  .mobile-section-toggle { min-height: 48px; }
+  summary { min-height: 40px; display: flex; align-items: center; }
+  .coord-mobile-selector__select { min-height: 44px; }
+  .form input, .form select, .form textarea,
+  .project-grid input, .project-grid select,
+  .project-funnel input, .project-funnel select, .project-funnel textarea,
+  .sidebar-search input, #project_search, #project_sort { font-size: 16px; }
+}
+.tb-stop-halo-0 { stop-color: var(--accent); stop-opacity: .16; }
+.tb-stop-halo-1 { stop-color: var(--accent); stop-opacity: .05; }
+.tb-stop-halo-2 { stop-color: var(--accent); stop-opacity: 0; }
+.tb-stop-ring-0 { stop-color: var(--accent); }
+.tb-stop-ring-1 { stop-color: var(--ok); }
+.tb-stop-node-0 { stop-color: var(--panel-strong); }
+.tb-stop-node-1 { stop-color: var(--panel-solid); }

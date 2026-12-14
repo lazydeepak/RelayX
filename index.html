@@ -1169,7 +1169,7 @@ function render(data) {
     const heading = document.createElement('b');
     heading.textContent = `${message.direction === 'outgoing' ? 'TerminalBot → Recovery Agent' : 'Recovery Agent → TerminalBot'} · ${new Date(message.time*1000).toLocaleTimeString()} · ${message.status}`;
     const body = document.createElement('div');
-    body.style.marginTop = '5px';
+    body.className = 'chat-row-body';
     body.textContent = message.text;
     row.append(heading, body);
     return row;
@@ -2258,15 +2258,15 @@ function buildRelayFlowSvg(project, eng) {
     'aria-label': `${project.name || 'Project'} relay flow: ${states.map((node) => `${node.label} ${node.state}`).join(', ')}` });
   const defs = el('defs');
   const halo = el('radialGradient', { id: 'tbflow-halo' });
-  halo.append(el('stop', { offset: '0%', style: 'stop-color:var(--accent);stop-opacity:.16' }),
-    el('stop', { offset: '70%', style: 'stop-color:var(--accent);stop-opacity:.05' }),
-    el('stop', { offset: '100%', style: 'stop-color:var(--accent);stop-opacity:0' }));
+  halo.append(el('stop', { offset: '0%', className: 'tb-stop-halo-0' }),
+    el('stop', { offset: '70%', className: 'tb-stop-halo-1' }),
+    el('stop', { offset: '100%', className: 'tb-stop-halo-2' }));
   const ring = el('linearGradient', { id: 'tbflow-ring', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
-  ring.append(el('stop', { offset: '0%', style: 'stop-color:var(--accent)' }),
-    el('stop', { offset: '100%', style: 'stop-color:var(--ok)' }));
+  ring.append(el('stop', { offset: '0%', className: 'tb-stop-ring-0' }),
+    el('stop', { offset: '100%', className: 'tb-stop-ring-1' }));
   const nodeGrad = el('radialGradient', { id: 'tbflow-node', cx: '38%', cy: '32%', r: '75%' });
-  nodeGrad.append(el('stop', { offset: '0%', style: 'stop-color:var(--panel-strong)' }),
-    el('stop', { offset: '100%', style: 'stop-color:var(--panel-solid)' }));
+  nodeGrad.append(el('stop', { offset: '0%', className: 'tb-stop-node-0' }),
+    el('stop', { offset: '100%', className: 'tb-stop-node-1' }));
   defs.append(halo, ring, nodeGrad);
   svg.append(defs);
   const centers = [110, 320, 530];
@@ -2695,7 +2695,7 @@ function renderActiveOverview() {
     header.append(main, pinBtn, toggle);
     const body = document.createElement('div');
     body.className = 'active-row-body';
-    body.style.display = expanded ? '' : 'none';
+    body.className = 'active-row-body' + (expanded ? '' : ' is-collapsed');
     // --- flow (always visible) ---
     const flow = document.createElement('div');
     flow.className = 'active-flow';

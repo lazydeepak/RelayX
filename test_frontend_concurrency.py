@@ -412,13 +412,13 @@ for (const expected of ["Verify connection", "Open Planner", "Refresh Planner", 
   assert.ok(labels.includes(expected), `missing control ${expected}: ${labels}`);
 }
 // Running cards default expanded; manual collapse persists across re-render.
-assert.equal(botRow.children[1].style.display, "");
+assert.equal(botRow.children[1].className.includes('is-collapsed'), false);
 const toggle = botRow.children[0].children.find((el) => el.textContent === "Collapse");
 assert.ok(toggle, "collapse toggle present");
 toggle.onclick({ stopPropagation() {} });
 renderActiveOverview();
 const collapsedRow = $("active_overview_list").children[0];
-assert.equal(collapsedRow.children[1].style.display, "none");
+assert.equal(collapsedRow.children[1].className.includes('is-collapsed'), true);
 assert.equal(cardExpandedPrefs["proj-bot"], false);
 renderTransportPanel();
 assert.match($("transport_owner_line").textContent, /Current owner: Bot/);
@@ -923,6 +923,12 @@ console.log("relay flow svg states ok");
         self.assertIn('id="cockpit_configure"', source)
         self.assertIn('id="cockpit_details"', source)
         self.assertIn('id="stop_all_projects"', source)
+        self.assertNotIn('style="', source)
+        self.assertNotIn('.style.', source)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn("@media (pointer: coarse)", css)
+        self.assertIn(".active-row-body.is-collapsed", css)
+        self.assertIn(".chat-row-body", css)
         self.assertIn('id="cockpit_start"', source)
         self.assertIn('id="cockpit_stop"', source)
         self.assertIn("function updateSnapshotAge()", source)
