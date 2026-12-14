@@ -55,7 +55,7 @@ git diff --stat -- apps/web/src
 | Intervention ribbon (gated quick actions, queued guidance) | Not adopted (deferred) | Revisit after relay stability; needs backend intervention APIs |
 | Recent activity card (last 4, direction/outcome labels) | Adopted adapted: cockpit recent-activity rows (last 4) + Activity subtab full list | Keep outcome wording aligned with Bot labels |
 | Mobile selector (grouped dropdown + active-pair tabs, <=760px) | Adopted adapted: grouped select + active tabs with tone dots | Verify on a real phone-width viewport |
-| Mobile navigation (<=760px bottom bar + popover menu) | Adopted adapted: fixed 60px+safe-area bottom Menu/Close bar (chevron rotates); workspace panel anchors above it instead of a side drawer, page nav in 3-column 52px targets (2-column <=400px), pair search/groups as full-width 48–56px touch rows in a scrollable panel capped at `100dvh - 140px` | Verify tap targets/open-close on a real phone |
+| Mobile navigation (<=760px bottom bar + popover menu) | Adopted adapted: fixed 52px+safe-area bottom Menu/Close bar (chevron rotates; slimmed from 60px after real-phone feedback); workspace panel anchors above it instead of a side drawer, page nav in 3-column 52px targets (2-column <=400px), pair search/groups as full-width 48–56px touch rows in a scrollable panel capped at `100dvh - 140px` | Verify tap targets/open-close on a real phone |
 | Verified-running predicate + snapshot freshness states | Partial: engine status + snapshot-age footer | Distinguish unverified/stale pair states in cards |
 | Slot-chip tooltips for truncated labels | Adopted (heading tooltip, pair subtitles) | Keep when adding truncated labels |
 
