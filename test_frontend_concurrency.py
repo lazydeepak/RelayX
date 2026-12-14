@@ -299,7 +299,7 @@ console.log("transport helpers verified against corpus");
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
-            "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
+            "mountProjectConfig", "mountDraftConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
         ])
         consts = "\n".join([
@@ -365,7 +365,7 @@ let stopAllBusy = false;
 let selectedForStart = new Set(); let multiStarting = false;
 function updateStartSelectedBar() {}
 let projectActivityCache = {};
-function buildFunnel(project) { const el = new El("div"); el.textContent = "funnel:" + project.id; return el; }
+function buildFunnel(project) { const el = new El("div"); el.textContent = "funnel:" + (project ? project.id : "__draft__"); return el; }
 let searchText = ""; let pinnedProjects = {};
 function persistUi03() {}
 function selectActivityTab() {}
@@ -461,6 +461,18 @@ mountEl.children[0].marker = "keep-me";
 renderActiveOverview();
 const remounted = findByDataConfigMount($("active_overview_list"), "proj-od");
 assert.ok(remounted && remounted.children.some((child) => child.marker === "keep-me"));
+// Add-project draft must mount even with no project rows (Overview page):
+// regression for the empty "New project" shell seen on phones.
+pageView = 'overview';
+projectDraft = true;
+renderActiveOverview();
+assert.equal($("add_project_modal").hidden, false);
+assert.ok(configMounts['__draft__'], "draft funnel mounted on overview");
+assert.match(allText($("add_project_mount")), /funnel:__draft__/);
+projectDraft = false;
+delete configMounts['__draft__'];
+pageView = 'projects';
+renderActiveOverview();
 console.log("overview + transport render verified");
 '''
         self.assertIn("overview + transport render verified", run_node(script))

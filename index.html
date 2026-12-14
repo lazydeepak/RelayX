@@ -2640,6 +2640,13 @@ function renderActiveOverview() {
   }
   const list = $('active_overview_list');
   if (!list) return;
+  // Mount the Add-project draft funnel before the empty-rows early return:
+  // on Overview (and any empty filtered view) there are no project rows, but
+  // the modal above still needs its form — previously this left an empty
+  // "New project" shell that only worked from the Projects page.
+  if (projectDraft && !configMounts['__draft__'] && typeof mountDraftConfig === 'function') {
+    mountDraftConfig();
+  }
   const visible = pageView === 'overview'
     ? []
     : applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
