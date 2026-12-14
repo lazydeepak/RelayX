@@ -37,6 +37,10 @@
   </div>
 </header>
 <main>
+  <div class="relay-notifications" id="relay_notifications" role="status" aria-live="polite" aria-label="Live relay phase and turn notifications">
+    <span class="label">Live turn</span>
+    <div class="relay-notification-lines" id="relay_notification_lines"><div class="relay-notification-line">No pair is running.</div></div>
+  </div>
 
   <!-- ACTIVE OVERVIEW · all running/paused/attention projects + transport queue -->
   <section class="panel active-overview" aria-labelledby="active-overview-title">
@@ -414,6 +418,9 @@ function phaseLabel(phase) {
     planner_timeout: 'Planner · response window expired',
     planner_awaiting_authorization: 'Planner · awaiting authorization',
     planner_recovery_wait: 'Planner · local recovery waiting',
+    verifying: 'Verifying delivery receipt',
+    prepared: 'Prepared · waiting to send',
+    submitting: 'Submitting to Planner',
     worker_prompt_unavailable: 'Worker prompt not available · relay paused',
     unresolved: 'Delivery unresolved · durable fence; reconciliation required',
      starting: 'Starting · verifying connections',
@@ -1328,6 +1335,10 @@ function projectActiveSpeaker(eng) {
   const obs = (eng && eng.worker_observation) || {};
   if (obs.state === 'busy') return 'Worker · Busy';
   if (eng && eng.phase === 'waiting_for_planner_completion') return 'Planner · Working';
+  const pending = (eng && eng.pending_detail) || null;
+  if (eng && pending && pending.direction === 'worker_to_planner') {
+    return pending.submission_attempted ? 'Worker report · verifying' : 'Worker report · queued';
+  }
   if (obs.state === 'idle') return 'Worker · Idle';
   return 'Unknown';
 }
@@ -1349,7 +1360,12 @@ function currentActivityText(project, eng) {
   if (queued) return `Waiting for transport · Position ${queued.position}`;
   if (eng && eng.error) return 'Error';
   if (eng && eng.unresolved) return 'Unresolved delivery';
-  return phaseLabel((eng && eng.phase) || '') || (eng && eng.status) || 'Unknown';
+  const phaseText = phaseLabel((eng && eng.phase) || '') || (eng && eng.status) || 'Unknown';
+  const expectedText = eng && eng.expected_speaker
+    ? ` · Expected ${String(eng.expected_speaker).charAt(0).toUpperCase()}${String(eng.expected_speaker).slice(1)}` : '';
+  const stageText = eng && eng.pending_detail && eng.pending_detail.stage
+    ? ` · ${stageLabel(eng.pending_detail.stage)}` : '';
+  return `${phaseText}${expectedText}${stageText}`;
 }
 async function connectionAction(action, id, label) {
   if (!id || projectDraft || requestBusy || cardBusy[id]) return;
@@ -1444,12 +1460,51 @@ function restoreListFocus(list, capture) {
     try { target.setSelectionRange(capture.selection.start, capture.selection.end); } catch (e) {}
   }
 }
+function updateRelayNotifications() {
+  const strip = $('relay_notifications');
+  if (!strip) return;
+  const lines = [];
+  for (const project of previewProjects || []) {
+    const eng = engineState[project.id] || {};
+    const active = ['running', 'paused', 'starting'].includes(eng.status);
+    if (!active && !eng.unresolved && !eng.error && !(eng.recovery_open > 0)) continue;
+    const counters = eng.counters || {};
+    const parts = [displayName(project, previewProjects), phaseLabel(eng.phase || eng.status || 'Unknown')];
+    if (eng.expected_speaker) {
+      const expected = String(eng.expected_speaker);
+      parts.push(`Expected ${expected.charAt(0).toUpperCase()}${expected.slice(1)}`);
+    }
+    const stage = (eng.pending_detail && eng.pending_detail.stage) || eng.delivery || '';
+    if (stage && stage !== 'Idle') parts.push(stageLabel(stage));
+    if (counters.turn_elapsed_seconds != null) parts.push(`Turn ${formatDurationHMS(counters.turn_elapsed_seconds)}`);
+    parts.push(`Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'}`);
+    if (eng.extraction && eng.extraction !== 'Idle') parts.push(eng.extraction);
+    if (eng.unresolved) parts.push('Unresolved delivery');
+    lines.push(parts.join(' · '));
+  }
+  if (!lines.length) lines.push('No pair is running.');
+  const signature = lines.join('\n');
+  if (!strip.dataset) strip.dataset = {};
+  if (strip.dataset.signature === signature) return;
+  strip.dataset.signature = signature;
+  const container = $('relay_notification_lines');
+  if (container && typeof container.replaceChildren === 'function') {
+    strip.hidden = false;
+    container.replaceChildren(...lines.map((line) => {
+      const row = document.createElement('div');
+      row.className = 'relay-notification-line';
+      row.textContent = line;
+      return row;
+    }));
+  }
+}
 function renderActiveOverview() {
   const counts = aggregateProjectCounts(engineState);
   const summary = $('active_overview_summary');
   if (summary) summary.textContent = `${counts.running} running · ${counts.paused} paused · ${counts.attention} attention-required`;
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
   const selName = sel ? (sel.name || '') : '';
+  updateRelayNotifications();
   renderProjectNav();
   const addModal = $('add_project_modal');
   if (addModal) addModal.hidden = !projectDraft;
@@ -2191,8 +2246,48 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     pill.classList.toggle('paused', modeText === 'Paused');
     pill.classList.toggle('idle', modeText === 'Stopped');
     pillText.textContent = modeText;
-    pillPhase.textContent = `${runningCount} running · ${pausedCount} paused`;
-    pillPhase.title = 'Aggregate across all projects';
+    var primaryProject = null;
+    var primaryEngine = null;
+    var primaryLabel = '';
+    var projectsById = {};
+    ((data && data.projects) || []).forEach(function (project) { projectsById[project.id] = project; });
+    var ranked = Object.keys(engineMap).map(function (id) { return { id: id, eng: engineMap[id] }; })
+      .filter(function (entry) { return entry.eng; })
+      .sort(function (a, b) {
+        var rank = function (entry) {
+          if (entry.id === (data && data.selected_project_id) && entry.eng.status === 'running') return 0;
+          if (entry.eng.status === 'running') return 1;
+          if (entry.eng.status === 'starting') return 2;
+          if (entry.eng.status === 'paused') return 3;
+          if (entry.eng.error || entry.eng.unresolved || (entry.eng.recovery_open || 0) > 0) return 4;
+          return 5;
+        };
+        return rank(a) - rank(b);
+      });
+    if (ranked.length && ((data && data.selected_project_id && ranked[0].eng.status === 'running')
+        || ranked[0].eng.status === 'running' || ranked[0].eng.status === 'starting'
+        || ranked[0].eng.status === 'paused' || ranked[0].eng.error || ranked[0].eng.unresolved
+        || (ranked[0].eng.recovery_open || 0) > 0)) {
+      primaryEngine = ranked[0].eng;
+      primaryProject = projectsById[ranked[0].id] || null;
+    }
+    if (primaryEngine) {
+      var rawPair = primaryProject ? ((primaryProject.pairs || []).find(function (pair) {
+        return pair.id === primaryProject.active_pair_id;
+      }) || (primaryProject.pairs || [])[0] || {}) : {};
+      var rawLabel = (rawPair && (rawPair.name || rawPair.title)) || '';
+      primaryLabel = primaryProject
+        ? (rawLabel ? `${primaryProject.name || 'Project'} · ${rawLabel}` : (primaryProject.name || 'Project'))
+        : '';
+      pillPhase.textContent = typeof phaseLabel === 'function'
+        ? phaseLabel(primaryEngine.phase || primaryEngine.status || '')
+        : (primaryEngine.phase || primaryEngine.status || '');
+      pillPhase.title = `${primaryLabel} · ${runningCount} running · ${pausedCount} paused`;
+    } else {
+      pillPhase.textContent = (runningCount || pausedCount)
+        ? `${runningCount} running · ${pausedCount} paused` : 'Idle';
+      pillPhase.title = 'Aggregate across all projects';
+    }
     if (strip) strip.dataset.clear = (!data || !data.error || data.error === 'None reported') ? 'true' : 'false';
   };
 })();

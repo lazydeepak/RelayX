@@ -287,6 +287,7 @@ console.log("transport helpers verified against corpus");
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
+            "updateRelayNotifications",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
@@ -486,6 +487,7 @@ console.log("connection action targeted captured project");
             "sortProjectsForDisplay", "applyProjectSearch", "dynamicProjectTabs",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
+            "updateRelayNotifications",
         ])
         script = "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -760,6 +762,40 @@ assert.equal(pinBtn.focused, false);
 console.log("focus restored after rebuild");
 """
         self.assertIn("focus restored after rebuild", run_node(script))
+
+    def test_relay_notifications_dedupe_and_phase_label(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, [
+            "shortId", "shortPlanner", "pairLabel", "displayName", "phaseLabel",
+            "stageLabel", "formatDurationHMS", "updateRelayNotifications"])
+        script = r"""
+let replaceCalls = 0;
+const container = { children: [], replaceChildren(...kids) { replaceCalls++; this.children = kids; } };
+const strip = { dataset: {}, hidden: true };
+function $(id) { return id === 'relay_notifications' ? strip
+  : id === 'relay_notification_lines' ? container : null; }
+const document = { createElement: (tag) => ({ tagName: tag.toUpperCase(), className: '', textContent: '' }) };
+let previewProjects = [{ id: 'p1', name: 'Bot', pair_name: 'Development',
+  planner: 'https://chatgpt.com/c/abc12345', worker: 'ses_1' }];
+let engineState = { p1: { status: 'running', phase: 'verifying', expected_speaker: 'worker',
+  pending_detail: { direction: 'worker_to_planner', stage: 'prepared' },
+  counters: { turn_elapsed_seconds: 125, cycle_count: 0, total_cycle_count: 24 },
+  extraction: 'Worker response extracted', delivery: 'prepared' } };
+""" + "\n" + "\n".join(funcs.values()) + r"""
+import assert from "node:assert/strict";
+assert.equal(phaseLabel('verifying'), 'Verifying delivery receipt');
+updateRelayNotifications();
+assert.equal(replaceCalls, 1);
+assert.match(container.children[0].textContent, /Bot · Development · Verifying delivery receipt · Expected Worker · Prepared · Turn 00:02:05 · Cycle 0 · Total 24 · Worker response extracted/);
+updateRelayNotifications();
+assert.equal(replaceCalls, 1);
+engineState.p1.phase = 'waiting_for_worker';
+updateRelayNotifications();
+assert.equal(replaceCalls, 2);
+assert.match(container.children[0].textContent, /waiting for completion/);
+console.log("relay notifications deduped and labelled");
+"""
+        self.assertIn("relay notifications deduped and labelled", run_node(script))
 
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")

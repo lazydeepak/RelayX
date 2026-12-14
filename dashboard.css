@@ -725,6 +725,14 @@ body.relay-starting #runtime::before { background: var(--accent); opacity: 1; }
 }
 .errors-strip .label { color: var(--bad); }
 .errors-strip .value { color: var(--bad); font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
+.relay-notifications {
+  display: flex; align-items: center; gap: var(--space-3); padding: 9px var(--space-3);
+  border: var(--border-width) solid var(--hairline); border-left: 3px solid var(--accent);
+  border-radius: var(--radius-control); background: var(--panel-soft);
+}
+.relay-notifications .label { color: var(--accent); font-size: var(--text-xs); font-weight: 750; letter-spacing: .02em; white-space: nowrap; }
+.relay-notification-lines { display: grid; gap: 2px; min-width: 0; }
+.relay-notification-line { color: var(--text); font-size: var(--text-md); font-weight: 600; overflow-wrap: anywhere; }
 .relay-health { margin-top: -5px; }
 .relay-health .label { font-size: var(--text-xs); font-weight: 750; letter-spacing: .02em; }
 .relay-health .health-state { font-size: var(--text-base); font-weight: 750; letter-spacing: .04em; }
