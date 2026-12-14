@@ -29,6 +29,7 @@
     <div class="clock" id="clock">Local time</div>
   </div>
   <div class="actions">
+    <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled>Stop all</button>
     <div class="theme-seg" id="theme_seg" role="group" aria-label="Theme">
       <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
       <button type="button" data-theme="light" aria-pressed="false">Light</button>
@@ -38,7 +39,7 @@
 </header>
 <main>
   <div class="relay-notifications" id="relay_notifications" role="status" aria-live="polite" aria-label="Live relay phase and turn notifications">
-    <span class="label">Live turn</span>
+    <span class="label">Live turn</span><span class="sub" id="relay_notifications_freshness"></span>
     <div class="relay-notification-lines" id="relay_notification_lines"><div class="relay-notification-line">No pair is running.</div></div>
   </div>
 
@@ -162,6 +163,7 @@ let selectSeq = 0;
 let engineState = {};
 // Transport snapshot acceptance (t2b): ordering by (boot_id, snapshot_seq);
 // freshness by client monotonic receipt time. See acceptTransportSnapshot.
+let lastStatusNowText = '';
 let transportSnapshot = null;
 let transportBootId = null;
 let transportSnapshotSeq = null;
@@ -556,6 +558,7 @@ function render(data) {
     if ($('model_allowlist')) $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\n') : '';
   }
   $('clock').textContent = data.now || '';
+  lastStatusNowText = data.now || '';
   updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
   $('configuration_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
   // projects_state is owned by renderProjects (per-project status).
@@ -596,6 +599,7 @@ let projectNotes = {};
 let lastEditedProjectId = null;
 let editingPairId = null;
 let addProjectReturnFocus = null;
+let stopAllBusy = false;
 function pairConfigured(pair) { return !!(pair && pair.planner_url && pair.worker_session); }
 function getEdit(project, isDraft) {
   const key = isDraft ? '__draft__' : project.id;
@@ -1351,6 +1355,121 @@ function projectConfidence(eng) {
 function cardDefaultExpanded(eng) {
   return !!(eng && (eng.status === 'running' || eng.status === 'starting' || projectAttention(eng)));
 }
+// Human-readable backend operation derived only from actual engine
+// phase/stage/observation values already in the status payload; unknown
+// values fall back to the existing extraction text, never invented states.
+function backendOperationLabel(eng) {
+  if (!eng) return '—';
+  if (eng.unresolved) return 'Delivery unresolved; awaiting reconciliation';
+  const phase = eng.phase || '';
+  const stage = eng.pending_detail ? eng.pending_detail.stage : null;
+  const dir = eng.pending_detail ? eng.pending_detail.direction : eng.pending;
+  switch (phase) {
+    case 'starting': return 'Verifying connections';
+    case 'waiting_for_planner': return 'Polling Planner for a new response';
+    case 'waiting_for_planner_completion': return 'Observing Planner generation';
+    case 'processing_planner': return 'Extracting prompt from Planner response';
+    case 'waiting_for_worker': return eng.worker_observation && eng.worker_observation.busy ? 'Polling Worker status' : 'Waiting for Worker report';
+    case 'planner_recovery_wait': return 'Recovering Planner connection';
+    case 'worker_recovery_wait': return 'Recovering Worker connection';
+    case 'master_worker_resolving': return 'Recovery Agent resolving';
+    case 'planner_timeout': return 'Planner response window expired; recovering';
+    case 'planner_awaiting_authorization': return 'Waiting for owner authorization';
+    case 'worker_prompt_unavailable': return 'Worker prompt not available';
+    case 'planner_ready_timeout':
+    case 'planner_readiness_error': return 'Planner composer readiness failed';
+    default: break;
+  }
+  if (dir === 'planner_to_worker') {
+    if (stage === 'preparing') return 'Validating Worker destination';
+    if (stage === 'verifying') return 'Checking Worker receipt';
+    if (stage === 'submitting') return 'Submitting prompt to Worker';
+    return 'Delivering prompt to Worker';
+  }
+  if (dir === 'worker_to_planner' || dir === 'terminalbot_to_planner') {
+    if (stage === 'waiting_for_planner_ready') return 'Queued for Planner submission';
+    if (stage === 'verifying') return 'Checking Planner receipt';
+    if (stage === 'submitting') return 'Submitting report to Planner';
+    return 'Preparing Planner submission';
+  }
+  if (phase === 'delivering_to_worker') return 'Submitting prompt to Worker';
+  if (phase === 'delivering_to_planner') return 'Submitting report to Planner';
+  if (phase === 'paused') return 'Paused at safe boundary';
+  if (phase === 'stopped') return 'Not running';
+  return eng.extraction && eng.extraction !== 'Idle' ? eng.extraction : '—';
+}
+function transportStateForProject(projectId) {
+  const t = transportSnapshot;
+  if (!t || t.available === false || transportIsStale({ acceptedAtMs: transportAcceptedAtMs }, Date.now())) return 'Unavailable';
+  if (t.owner && t.owner.project_id === projectId) {
+    return `Owner · ${transportLabel(t.owner.operation, TRANSPORT_OP_LABELS)} · ${transportLabel(t.owner.stage, TRANSPORT_STAGE_LABELS)}`;
+  }
+  const queued = (t.pending || []).find((entry) => entry.project_id === projectId);
+  if (queued) {
+    const wait = (t.snapshot_at != null && queued.enqueued_at != null)
+      ? formatDurationHMS(Math.max(0, t.snapshot_at - queued.enqueued_at)) : null;
+    return `Queued #${queued.position}${wait ? ` · waiting ${wait}` : ''}`;
+  }
+  return 'Not required';
+}
+function liveStateWaitingReason(eng) {
+  if (eng.error) return `Error: ${eng.error}`;
+  if (eng.unresolved_detail && eng.unresolved_detail.reason) return String(eng.unresolved_detail.reason);
+  if (eng.planner_wait_seconds_remaining != null) return `Planner response window ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining`;
+  if (eng.pending_detail && eng.pending_detail.stage) return stageLabel(eng.pending_detail.stage);
+  if (eng.extraction && eng.extraction !== 'Idle') return eng.extraction;
+  return '—';
+}
+function liveStateRetryText(eng, projectId) {
+  if (eng.planner_wait_seconds_remaining != null) return `Planner wait ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining`;
+  const t = transportSnapshot;
+  const queued = t && Array.isArray(t.pending) ? t.pending.find((e) => e.project_id === projectId) : null;
+  if (queued) {
+    const wait = (t.snapshot_at != null && queued.enqueued_at != null) ? formatDurationHMS(Math.max(0, t.snapshot_at - queued.enqueued_at)) : null;
+    return `Transport queue #${queued.position}${wait ? ` · waiting ${wait}` : ''}`;
+  }
+  return '—';
+}
+function liveStateDetail(project, eng) {
+  const active = eng && (['running', 'paused', 'starting'].includes(eng.status) || eng.unresolved || eng.error);
+  if (!active) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'live-state-detail';
+  wrap.setAttribute('aria-label', `${displayName(project, previewProjects)} live state`);
+  const last = eng.recent_activity && eng.recent_activity[0];
+  const delivery = eng.unresolved
+    ? 'Unresolved — evidence preserved'
+    : (eng.pending_detail && eng.pending_detail.stage)
+      ? `${stageLabel(eng.pending_detail.stage)} · not yet confirmed`
+      : eng.last_confirmed_delivery ? 'Previous handoff confirmed' : (eng.delivery || '—');
+  const expected = eng.expected_speaker
+    ? String(eng.expected_speaker).charAt(0).toUpperCase() + String(eng.expected_speaker).slice(1) : '—';
+  const rows = [
+    ['Current turn', String(projectActiveSpeaker(eng) || '—')],
+    ['Phase', `${phaseLabel(eng.phase || '') || 'Unknown'}${eng.phase_elapsed_seconds != null ? ` · ${formatDurationHMS(eng.phase_elapsed_seconds)}` : ''}`],
+    ['Backend operation', backendOperationLabel(eng)],
+    ['Expected next', expected],
+    ['Browser transport', transportStateForProject(project.id)],
+    ['Delivery', delivery],
+    ['Waiting reason', liveStateWaitingReason(eng)],
+    ['Retry', liveStateRetryText(eng, project.id)],
+    ['Last transition', last && last.message ? `${last.time || ''} · ${String(last.message).slice(0, 140)}` : '—'],
+    ['Backend state identifier', eng.phase || '—', true],
+  ];
+  for (const [label, value, mono] of rows) {
+    const row = document.createElement('div');
+    row.className = 'live-state-row';
+    const lab = document.createElement('span');
+    lab.className = 'live-state-label';
+    lab.textContent = label;
+    const val = document.createElement('span');
+    val.className = 'live-state-value' + (mono ? ' mono' : '');
+    val.textContent = value;
+    row.append(lab, val);
+    wrap.append(row);
+  }
+  return wrap;
+}
 function currentActivityText(project, eng) {
   const t = transportSnapshot;
   if (t && t.owner && t.owner.project_id === project.id) {
@@ -1460,6 +1579,16 @@ function restoreListFocus(list, capture) {
     try { target.setSelectionRange(capture.selection.start, capture.selection.end); } catch (e) {}
   }
 }
+function updateStopAllButton() {
+  const btn = $('stop_all_projects');
+  if (!btn) return;
+  const active = (previewProjects || []).filter((project) => {
+    const eng = engineState[project.id] || {};
+    return ['running', 'paused', 'starting'].includes(eng.status);
+  }).length;
+  btn.disabled = !!stopAllBusy || !!projectDraft || active === 0;
+  btn.title = active ? `Stop all ${active} active pair(s)` : 'No running pairs to stop';
+}
 function updateRelayNotifications() {
   const strip = $('relay_notifications');
   if (!strip) return;
@@ -1476,13 +1605,22 @@ function updateRelayNotifications() {
     }
     const stage = (eng.pending_detail && eng.pending_detail.stage) || eng.delivery || '';
     if (stage && stage !== 'Idle') parts.push(stageLabel(stage));
+    const backendOp = backendOperationLabel(eng);
+    if (backendOp && backendOp !== '—') parts.push(backendOp);
+    if (eng.phase_elapsed_seconds != null) parts.push(`Phase ${formatDurationHMS(eng.phase_elapsed_seconds)}`);
+    const tstate = transportStateForProject(project.id);
+    if (tstate && tstate !== 'Not required') parts.push(`Transport: ${tstate}`);
     if (counters.turn_elapsed_seconds != null) parts.push(`Turn ${formatDurationHMS(counters.turn_elapsed_seconds)}`);
     parts.push(`Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'}`);
-    if (eng.extraction && eng.extraction !== 'Idle') parts.push(eng.extraction);
+    if (eng.extraction && eng.extraction !== 'Idle' && eng.extraction !== backendOp) parts.push(eng.extraction);
+    const lastActivity = eng.recent_activity && eng.recent_activity[0];
+    if (lastActivity && lastActivity.message) parts.push(`Last: ${String(lastActivity.message).slice(0, 80)}`);
     if (eng.unresolved) parts.push('Unresolved delivery');
     lines.push(parts.join(' · '));
   }
   if (!lines.length) lines.push('No pair is running.');
+  const fresh = $('relay_notifications_freshness');
+  if (fresh) fresh.textContent = lastStatusNowText ? `Observed ${lastStatusNowText}` : '';
   const signature = lines.join('\n');
   if (!strip.dataset) strip.dataset = {};
   if (strip.dataset.signature === signature) return;
@@ -1505,6 +1643,7 @@ function renderActiveOverview() {
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
   const selName = sel ? (sel.name || '') : '';
   updateRelayNotifications();
+  updateStopAllButton();
   renderProjectNav();
   const addModal = $('add_project_modal');
   if (addModal) addModal.hidden = !projectDraft;
@@ -1910,7 +2049,8 @@ function renderActiveOverview() {
       }
     }
     if (subtab === 'pairs' && pairsSection.children && pairsSection.children.length) panel.append(pairsSection);
-    const bodyKids = [flow, readout, health, lifecycle, connection, subtabBar, panel];
+    const liveState = liveStateDetail(project, eng);
+    const bodyKids = [flow, readout, health, ...(liveState ? [liveState] : []), lifecycle, connection, subtabBar, panel];
     body.append(...bodyKids);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
@@ -2139,6 +2279,25 @@ $('save_master').onclick = () => post('/api/settings', { master_worker_session: 
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
+if ($('stop_all_projects')) $('stop_all_projects').onclick = async () => {
+  const ids = (previewProjects || [])
+    .filter((project) => ['running', 'paused', 'starting'].includes((engineState[project.id] || {}).status))
+    .map((project) => project.id);
+  if (!ids.length || stopAllBusy || projectDraft) return;
+  if (!confirm(`Stop all ${ids.length} active pair(s)? Workers may finish, but their reports will not be forwarded.`)) return;
+  stopAllBusy = true;
+  updateStopAllButton();
+  const slot = {};
+  const result = await post('/api/stop_all', {}, null, true, slot);
+  stopAllBusy = false;
+  if (result) {
+    for (const id of ids) {
+      if (!(result.failed || []).some((entry) => entry.project_id === id)) projectNotes[id] = 'Stopped.';
+    }
+  }
+  updateStopAllButton();
+  renderActiveOverview();
+};
 if ($('add_project_close')) $('add_project_close').onclick = () => closeAddProjectModal();
 if ($('add_project_modal')) $('add_project_modal').addEventListener('click', (event) => {
   if (event.target && event.target.id === 'add_project_modal') closeAddProjectModal();

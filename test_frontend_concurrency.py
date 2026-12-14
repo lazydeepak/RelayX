@@ -97,6 +97,7 @@ let projectNotes = {};
 let funnelCollapsed = {};
 let projectEditing = false;
 let editingPairId = null;
+let stopAllBusy = false;
 let draftEdits = {};
 let multiStarting = false;
 globalThis.fetch = async () => { throw new Error("fetch not stubbed"); };
@@ -287,7 +288,8 @@ console.log("transport helpers verified against corpus");
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
-            "updateRelayNotifications",
+            "updateRelayNotifications", "updateStopAllButton", "backendOperationLabel", "transportStateForProject",
+            "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
@@ -341,10 +343,12 @@ let engineState = {
 let cardBusy = {}; let requestBusy = false; let projectDraft = false;
 let transportSnapshot = null; let transportBootId = null;
 let transportSnapshotSeq = null; let transportAcceptedAtMs = 0;
+let lastStatusNowText = "";
 let cardExpandedPrefs = {};
 let navView = "all"; let displayMode = "grid"; let sortMode = "lifecycle";
 let cardSubtabPrefs = {}; let configMounts = {}; let configMountStamps = {}; let sessionCache = {};
 let editingPairId = null;
+let stopAllBusy = false;
 let selectedForStart = new Set(); let multiStarting = false;
 function updateStartSelectedBar() {}
 let projectActivityCache = {};
@@ -487,7 +491,7 @@ console.log("connection action targeted captured project");
             "sortProjectsForDisplay", "applyProjectSearch", "dynamicProjectTabs",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
-            "updateRelayNotifications",
+            "updateRelayNotifications", "updateStopAllButton",
         ])
         script = "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -552,6 +556,7 @@ let previewSeeded = true, requestBusy = false, projectEditing = false, dirty = f
 let lastEditedProjectId = null;
 let draftEdits = {}, sessionCache = {}, sessionTried = {}, sessionAllMode = {};
 let editingPairId = null;
+let stopAllBusy = false;
 let cardBusy = {}; let projectNotes = {};
 function getEdit() { return { name: "", planner_url: "", worker_session: "", auto_resume: false }; }
 function projectNameOptions() { return []; }
@@ -767,7 +772,8 @@ console.log("focus restored after rebuild");
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, [
             "shortId", "shortPlanner", "pairLabel", "displayName", "phaseLabel",
-            "stageLabel", "formatDurationHMS", "updateRelayNotifications"])
+            "stageLabel", "formatDurationHMS", "updateRelayNotifications",
+            "backendOperationLabel", "transportStateForProject", "transportLabel"])
         script = r"""
 let replaceCalls = 0;
 const container = { children: [], replaceChildren(...kids) { replaceCalls++; this.children = kids; } };
@@ -775,6 +781,7 @@ const strip = { dataset: {}, hidden: true };
 function $(id) { return id === 'relay_notifications' ? strip
   : id === 'relay_notification_lines' ? container : null; }
 const document = { createElement: (tag) => ({ tagName: tag.toUpperCase(), className: '', textContent: '' }) };
+let transportSnapshot = null; let transportAcceptedAtMs = 0; let lastStatusNowText = '';
 let previewProjects = [{ id: 'p1', name: 'Bot', pair_name: 'Development',
   planner: 'https://chatgpt.com/c/abc12345', worker: 'ses_1' }];
 let engineState = { p1: { status: 'running', phase: 'verifying', expected_speaker: 'worker',
@@ -786,7 +793,7 @@ import assert from "node:assert/strict";
 assert.equal(phaseLabel('verifying'), 'Verifying delivery receipt');
 updateRelayNotifications();
 assert.equal(replaceCalls, 1);
-assert.match(container.children[0].textContent, /Bot · Development · Verifying delivery receipt · Expected Worker · Prepared · Turn 00:02:05 · Cycle 0 · Total 24 · Worker response extracted/);
+assert.match(container.children[0].textContent, /Bot · Development · Verifying delivery receipt · Expected Worker · Prepared · Preparing Planner submission · Transport: Unavailable · Turn 00:02:05 · Cycle 0 · Total 24 · Worker response extracted/);
 updateRelayNotifications();
 assert.equal(replaceCalls, 1);
 engineState.p1.phase = 'waiting_for_worker';
@@ -808,3 +815,5 @@ console.log("relay notifications deduped and labelled");
         self.assertIn("aria-describedby', plannerErr.id", source)
         self.assertIn("add_project_modal').addEventListener('keydown'", source)
         self.assertIn("'pairs', `Pairs (${(project.pairs_raw || []).length})`", source)
+        self.assertIn('id="stop_all_projects"', source)
+        self.assertIn("/api/stop_all", source)

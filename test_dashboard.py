@@ -374,6 +374,54 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(project["pairs"][0]["worker_session"], "ses_live_new")
         self.assertEqual(len(project["archived_pairs"]), 1)
 
+    def test_stop_all_stops_only_active_projects(self):
+        app = self.app()
+        second = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/second-stop",
+                                   "worker_session": "ses_second_stop"})["project"]
+        first_id = app.projects[0]["id"]
+        first_engine = app._engine_for(first_id)
+        second_engine = app._engine_for(second["id"])
+        first_engine.running = True
+        second_engine.running = True
+        def fake_stop(engine):
+            def _stop():
+                engine.running = False
+                return {"ok": True, "status": "stopped"}
+            return _stop
+        first_engine.stop = fake_stop(first_engine)
+        second_engine.stop = fake_stop(second_engine)
+        result = app.stop_all()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["stopped"], [first_id, second["id"]])
+        self.assertEqual(result["failed"], [])
+        self.assertFalse(first_engine.running)
+        self.assertFalse(second_engine.running)
+        # Second call is a no-op for already-stopped projects.
+        self.assertEqual(app.stop_all()["stopped"], [])
+
+    def test_stop_all_continues_after_one_failure(self):
+        app = self.app()
+        second = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/second-fail",
+                                   "worker_session": "ses_second_fail"})["project"]
+        first_id = app.projects[0]["id"]
+        first_engine = app._engine_for(first_id)
+        second_engine = app._engine_for(second["id"])
+        first_engine.running = True
+        second_engine.running = True
+        def broken_stop():
+            raise RuntimeError("stop exploded")
+        first_engine.stop = broken_stop
+        def ok_stop():
+            second_engine.running = False
+            return {"ok": True, "status": "stopped"}
+        second_engine.stop = ok_stop
+        result = app.stop_all()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["stopped"], [second["id"]])
+        self.assertEqual([entry["project_id"] for entry in result["failed"]], [first_id])
+        self.assertIn("stop exploded", result["failed"][0]["error"])
+        self.assertFalse(second_engine.running)
+
     def test_save_project_create_stays_stopped_only(self):
         app = self.app()
         app.relay.running = True
@@ -1280,6 +1328,17 @@ class DashboardTests(unittest.TestCase):
             self.assertFalse(any("old-payload-never-sent" in text for _, text in self.adapters.sent_worker))
         finally:
             app.mutate("stop")
+
+    def test_live_state_presentation_wiring(self):
+        html = (ROOT / "index.html").read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        for marker in ("relay_notifications_freshness", "function backendOperationLabel",
+                       "function transportStateForProject", "function liveStateDetail",
+                       "phase_elapsed_seconds", "Backend operation", "Browser transport",
+                       "Waiting reason", "Backend state identifier"):
+            self.assertIn(marker, html)
+        for marker in (".live-state-detail", ".live-state-row", ".live-state-value.mono"):
+            self.assertIn(marker, css)
 
     def test_activity_tab_registry_matches_dom_ids(self):
         # Guards the tab-rename bug class: the registry inside

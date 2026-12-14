@@ -1105,6 +1105,7 @@ class App:
             engine = self.engines.get(project_id)
             if engine is None:
                 return {"project_id": project_id, "status": "stopped", "phase": "stopped",
+                        "phase_since": None, "phase_elapsed_seconds": None,
                         "busy": project_id in self._busy_projects, "pending": None,
                         "unresolved": False, "recovery_open": 0,
                         "counters": {"run_elapsed_seconds": None, "paused_seconds": 0.0,
@@ -1122,6 +1123,8 @@ class App:
             counters = reported.get("counters") or {}
             return {"project_id": project_id, "status": reported.get("status"),
                     "phase": reported.get("phase"),
+                    "phase_since": reported.get("phase_since"),
+                    "phase_elapsed_seconds": reported.get("phase_elapsed_seconds"),
                     "busy": project_id in self._busy_projects,
                     "pending": pending.get("direction"),
                     "unresolved": bool(reported.get("unresolved")),
@@ -1142,6 +1145,7 @@ class App:
         except Exception as exc:
             engine = self.engines.get(project_id)
             return {"project_id": project_id, "status": "unknown",
+                    "phase": None, "phase_since": None, "phase_elapsed_seconds": None,
                     "error": self._project_errors.get(project_id) or str(exc),
                     **self._binding_fields(project_id, engine),
                     **self._engine_detail_fields(engine)}
@@ -1218,6 +1222,8 @@ class App:
             "last_confirmed_delivery": relay["last_confirmed_delivery"],
             "last_confirmed_turn": relay["last_confirmed_turn"],
             "planner_wait_seconds_remaining": wait_remaining,
+            "phase_since": relay.get("phase_since"),
+            "phase_elapsed_seconds": relay.get("phase_elapsed_seconds"),
         }
         return {"status": relay["status"], "expected_turn": relay["expected_speaker"],
                 "worker_observation": worker_observation,
@@ -2017,6 +2023,34 @@ class App:
                 pass
             return {"ok": False, "error": str(exc)}
 
+    def stop_all(self):
+        """Stop every active pair sequentially; one failure never blocks others."""
+        stopped = []
+        failed = []
+        for project in list(self.projects):
+            engine = self.engines.get(project["id"])
+            if engine is None:
+                continue
+            try:
+                status = engine.status().get("status")
+            except Exception:
+                status = "running" if getattr(engine, "running", False) else "stopped"
+            if status not in ("running", "paused", "starting"):
+                continue
+            try:
+                result = self.mutate("stop", {"project_id": project["id"]})
+                if isinstance(result, dict) and result.get("ok") is False:
+                    failed.append({"project_id": project["id"],
+                                   "error": result.get("warning") or result.get("error") or "Stop did not complete"})
+                else:
+                    stopped.append(project["id"])
+            except Exception as exc:
+                failed.append({"project_id": project["id"], "error": str(exc)})
+        message = f"Stopped {len(stopped)} active pair(s)"
+        if failed:
+            message += f"; {len(failed)} failed"
+        return {"ok": not failed, "stopped": stopped, "failed": failed, "message": message}
+
     def mutate(self, action, data=None):
         # Every mutating dashboard action targets one explicit project,
         # pinned at entry: later selection changes cannot redirect it.
@@ -2211,6 +2245,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/select": result = self.app().select_project(data.get("id"))
             elif path == "/api/projects/pair/activate": result = self.app().activate_pair(data.get("project_id"), data.get("pair_id"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
+            elif path == "/api/stop_all": result = self.app().stop_all()
             elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
