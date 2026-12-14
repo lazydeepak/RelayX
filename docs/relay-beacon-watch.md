@@ -1,0 +1,62 @@
+# Relay Beacon overview watchlist
+
+TerminalBot's dashboard UI shell is **inspired by** the Relay Beacon console in
+the Bot project (`/Users/lazydeepak/dev/Bot/apps/web`). Relay Beacon's overview
+is actively evolving; before changing TerminalBot UI, compare against the
+latest Bot revision and record the outcome here. Never copy Relay Beacon
+backend/React code wholesale — TerminalBot is a vanilla single-file dashboard
+with no build step and does not use Relay Beacon's authority service. Adopt
+design patterns only.
+
+## Last reviewed
+
+- Bot HEAD: `0d53a917` (2026-12-14) — "readable 280px navigation pane,
+  main-rail hover expansion, Overview heading, header lifecycle controls"
+- Bot working tree also had uncommitted changes in
+  `apps/web/src/App.tsx`, `components/dashboard/CoordinationPairsStrip.tsx`,
+  and `apps/web/src/index.css` at review time — re-check before relying on them.
+- TerminalBot baseline: sidebar shell `2889d6e`, live-turn strip `79f28f2`.
+
+## Review command
+
+```sh
+cd /Users/lazydeepak/dev/Bot
+git log --oneline <last-reviewed-hash>..HEAD -- \
+  apps/web/src/components/dashboard apps/web/src/App.tsx \
+  apps/web/src/index.css docs/client-ui-ux-schema.md \
+  tests/overview-ui.test.ts tests/coordination-pairs-strip.test.ts
+git diff --stat -- apps/web/src
+```
+
+## Watch paths in Bot
+
+- `apps/web/src/App.tsx` — titlebar, navigation pane, overview/coordination layout
+- `apps/web/src/components/dashboard/CoordinationPairsStrip.tsx` — grouped pair navigation
+- `apps/web/src/components/dashboard/OverviewActivity.tsx` — recent activity card
+- `apps/web/src/components/dashboard/OverviewInterventionRibbon.tsx` — quick interventions
+- `apps/web/src/components/dashboard/overview-presentation.ts` — verified-running predicate, participant summaries, observation freshness
+- `apps/web/src/components/dashboard/RelayFlow.tsx` — orbital/flow stage
+- `apps/web/src/index.css` — `console-*`, `ovx-*` styles, breakpoints
+- `docs/client-ui-ux-schema.md` — canonical UI/UX schema (read first on each review)
+
+## Feature mapping
+
+| Relay Beacon feature | TerminalBot status | Next action on review |
+|---|---|---|
+| Fixed pair slots (development/misc/reviewer) | Adopted (`0b7471b`) | Keep in sync; slot semantics changes land in Bot first |
+| Slim titlebar: status, attention bell, activity, stop-all | Adopted (`2889d6e`); attention is a view switch, not a drawer | Consider attention drawer if attention items grow |
+| Collapsible navigation pane | Adopted (224px / 68px rail) | Bot moved to readable 280px pane + hover expansion (`0d53a917`) — candidate adapt |
+| Project-grouped nav pane with search + group collapse | Partial: flat sidebar project list, search lives in main controls | Candidate adapt when project count grows |
+| Coordination cockpit promoted to Overview; fleet board in Projects | Partial: project cards + Pairs subtab; no capacity/qualification board | Watch capacity display ("2/3 configured" in sidebar sublabel) |
+| Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR) | Partial: live-state detail panel shows backend/transport/waiting/retry | Map worker observation + master state explicitly |
+| Intervention ribbon (gated quick actions, queued guidance) | Not adopted (deferred) | Revisit after relay stability; needs backend intervention APIs |
+| Recent activity card (last 4, direction/outcome labels) | Partial: Activity subtab full list + Live turn strip | Candidate compact card in Overview subtab |
+| Verified-running predicate + snapshot freshness states | Partial: engine status + snapshot-age footer | Distinguish unverified/stale pair states in cards |
+| Slot-chip tooltips for truncated labels | Adopted (heading tooltip, pair subtitles) | Keep when adding truncated labels |
+
+## Process
+
+1. Before TerminalBot UI work, run the review command above.
+2. For each new Bot change, record: adopt / adapt / skip + why.
+3. Update the mapping table and the "Last reviewed" hash in this file.
+4. Verify in the browser without contacting Planner/Worker or mutating live settings unless the operator explicitly asks.
