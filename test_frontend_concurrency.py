@@ -97,6 +97,8 @@ let projectNotes = {};
 let funnelCollapsed = {};
 let projectEditing = false;
 let editingPairId = null;
+let sidebarCollapsed = false;
+let lastStatusAt = Date.now();
 let stopAllBusy = false;
 let draftEdits = {};
 let multiStarting = false;
@@ -288,7 +290,7 @@ console.log("transport helpers verified against corpus");
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
-            "updateRelayNotifications", "updateStopAllButton", "backendOperationLabel", "transportStateForProject",
+            "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
@@ -348,6 +350,8 @@ let cardExpandedPrefs = {};
 let navView = "all"; let displayMode = "grid"; let sortMode = "lifecycle";
 let cardSubtabPrefs = {}; let configMounts = {}; let configMountStamps = {}; let sessionCache = {};
 let editingPairId = null;
+let sidebarCollapsed = false;
+let lastStatusAt = Date.now();
 let stopAllBusy = false;
 let selectedForStart = new Set(); let multiStarting = false;
 function updateStartSelectedBar() {}
@@ -491,7 +495,7 @@ console.log("connection action targeted captured project");
             "sortProjectsForDisplay", "applyProjectSearch", "dynamicProjectTabs",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
-            "updateRelayNotifications", "updateStopAllButton",
+            "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile",
         ])
         script = "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -556,6 +560,8 @@ let previewSeeded = true, requestBusy = false, projectEditing = false, dirty = f
 let lastEditedProjectId = null;
 let draftEdits = {}, sessionCache = {}, sessionTried = {}, sessionAllMode = {};
 let editingPairId = null;
+let sidebarCollapsed = false;
+let lastStatusAt = Date.now();
 let stopAllBusy = false;
 let cardBusy = {}; let projectNotes = {};
 function getEdit() { return { name: "", planner_url: "", worker_session: "", auto_resume: false }; }
@@ -807,7 +813,7 @@ console.log("relay notifications deduped and labelled");
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")
         self.assertIn("name.textContent = displayName(project, previewProjects)", source)
-        self.assertIn("`${displayName(project, previewProjects)} · ${status}`", source)
+        self.assertIn("btn.setAttribute('aria-label', `${displayName(project, previewProjects)} · ${statusText}`)", source)
         self.assertIn("Pairs in this project", source)
         self.assertIn("/api/projects/pair/activate", source)
         self.assertIn("Make current", source)

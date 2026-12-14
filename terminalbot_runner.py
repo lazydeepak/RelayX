@@ -3645,6 +3645,7 @@ Based on priorities and queue, prompt please."""
             "status": "running" if self.running else "stopped",
             "operator_intent": "unknown",
             "expected_speaker": None, "phase": None,
+            "phase_since": None, "phase_elapsed_seconds": None,
             "planner_wait_deadline": None, "pending": None, "unresolved": None,
             "last_confirmed_delivery": None, "last_confirmed_turn": None,
             "last_planner_id": None, "last_worker_id": None,
@@ -3682,10 +3683,17 @@ Based on priorities and queue, prompt please."""
                 self.state["total_cycle_count"] = total_cycle_count
             except (OSError, ValueError, TypeError, RuntimeError):
                 total_cycle_count = int(self.state.get("total_cycle_count") or 0)
+            phase = "unresolved" if unresolved else self.state.get("phase")
+            stamp = getattr(self, "_phase_stamp", None)
+            if stamp is None or stamp[0] != phase:
+                stamp = (phase, time.time())
+                self._phase_stamp = stamp
             return {"status": "running" if self.running else "stopped",
                     "operator_intent": operator_intent,
                     "expected_speaker": self.state.get("expected_speaker"),
-                    "phase": "unresolved" if unresolved else self.state.get("phase"),
+                    "phase": phase,
+                    "phase_since": stamp[1],
+                    "phase_elapsed_seconds": max(0.0, time.time() - stamp[1]),
                     "planner_wait_deadline": self.state.get("planner_wait_deadline"),
                     "pending": self.state.get("pending"), "unresolved": unresolved,
                     "last_confirmed_delivery": self.state.get("last_confirmed_delivery"),

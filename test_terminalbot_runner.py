@@ -1437,6 +1437,20 @@ class RelayRunnerTests(unittest.TestCase):
             self.assertFalse(runner._try_clear_attributed_stale_draft(op, set()), tamper)
             self.assertEqual(cleared, [], tamper)
 
+    def test_status_reports_phase_since_and_elapsed(self):
+        runner = self.make(FakeAdapters())
+        runner.state["phase"] = "waiting_for_planner"
+        first = runner.status()
+        self.assertEqual(first["phase"], "waiting_for_planner")
+        self.assertIsNotNone(first["phase_since"])
+        self.assertGreaterEqual(first["phase_elapsed_seconds"], 0)
+        since = first["phase_since"]
+        runner.state["phase"] = "waiting_for_worker"
+        second = runner.status()
+        self.assertEqual(second["phase"], "waiting_for_worker")
+        self.assertGreaterEqual(second["phase_since"], since)
+        self.assertLess(second["phase_elapsed_seconds"], 5)
+
     def test_engine_start_default_sends_no_kickoff(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
