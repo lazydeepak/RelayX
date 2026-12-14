@@ -820,7 +820,10 @@ console.log("relay notifications deduped and labelled");
 
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")
-        self.assertIn("name.textContent = displayName(project, previewProjects)", source)
+        self.assertIn("name.textContent = project.name || '(unnamed project)'", source)
+        self.assertIn("slotChip.className = 'chip slot-chip'", source)
+        self.assertIn("/3 pairs", source)
+        self.assertIn("exchanges", source)
         self.assertIn("btn.setAttribute('aria-label', `${project.name || 'Project'} · ${slotName}", source)
         self.assertIn("Pairs in this project", source)
         self.assertIn("/api/projects/pair/activate", source)

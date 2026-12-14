@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
 
-from terminalbot_runner import LiveAdapters, RelayRunner, _binding_id, _empty_state
+from terminalbot_runner import LiveAdapters, RelayRunner, _binding_id, _empty_state, _planner_cycle_key
 
 ROOT = Path(__file__).resolve().parent
 ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
@@ -208,15 +208,24 @@ def _pair_journal_summary(runtime, planner_url, worker_session):
     never active. Returns the last confirmed timestamp (seconds) and
     the dispatched-journal entry count used as activity volume.
     """
+    summary = {"last_confirmed_at": 0, "journal_entries": 0, "exchanges": 0}
     try:
         identity = hashlib.sha256(f"{planner_url}\0{worker_session}".encode()).hexdigest()
         data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
         confirmed = (data.get("last_confirmed") or {}).get("confirmed_at") or 0
         dispatched = data.get("dispatched_raw_hashes")
-        return {"last_confirmed_at": confirmed if isinstance(confirmed, (int, float)) else 0,
-                "journal_entries": len(dispatched) if isinstance(dispatched, list) else 0}
+        summary["last_confirmed_at"] = confirmed if isinstance(confirmed, (int, float)) else 0
+        summary["journal_entries"] = len(dispatched) if isinstance(dispatched, list) else 0
     except Exception:
-        return {"last_confirmed_at": 0, "journal_entries": 0}
+        pass
+    try:
+        ledger_identity = hashlib.sha256(_planner_cycle_key(planner_url).encode()).hexdigest()
+        ledger = json.loads((Path(runtime) / f"planner-cycles-{ledger_identity}.json").read_text(encoding="utf8"))
+        total = ledger.get("total_cycle_count")
+        summary["exchanges"] = total if isinstance(total, int) and not isinstance(total, bool) and total >= 0 else 0
+    except Exception:
+        pass
+    return summary
 
 
 def _pair_journal_activity(runtime, planner_url, worker_session):

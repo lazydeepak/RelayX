@@ -621,8 +621,13 @@ function renderProjectNav() {
               const phase = phaseLabel(eng.phase || eng.status || '');
               const next = eng.expected_speaker
                 ? ` · Next: ${String(eng.expected_speaker).charAt(0).toUpperCase()}${String(eng.expected_speaker).slice(1)}` : '';
-              statusLabel = `${phase}${next}`;
+              const up = eng.counters && eng.counters.run_elapsed_seconds != null
+                ? ` · up ${formatDurationHMS(eng.counters.run_elapsed_seconds)}` : '';
+              statusLabel = `${phase}${next}${up}`;
             } else if (isCurrent) { tone = 'stopped'; statusLabel = 'Stopped'; }
+            if (configured && pair.activity && pair.activity.exchanges > 0) {
+              statusLabel += ` · ${pair.activity.exchanges} exchanges`;
+            }
             else if (configured) { tone = 'standby'; statusLabel = 'Standby'; }
             else { tone = 'stopped'; statusLabel = 'Not configured'; }
             const selectedContext = isCurrent && project.id === selectedProjectId;
@@ -2134,8 +2139,12 @@ function renderActiveOverview() {
     main.className = 'active-row-main';
     const name = document.createElement('h3');
     name.className = 'active-row-title';
-    name.textContent = displayName(project, previewProjects);
+    name.textContent = project.name || '(unnamed project)';
     name.title = cardMetaText(project);
+    const slotChip = document.createElement('span');
+    slotChip.className = 'chip slot-chip';
+    slotChip.textContent = project.pair_name || project.active_slot || '';
+    if (!slotChip.textContent) slotChip.hidden = true;
     const chip = document.createElement('span');
     chip.className = 'chip ' + (eng.status === 'running' ? 'live' : eng.status === 'paused' ? 'warn' : projectAttention(eng) ? 'bad' : '');
     chip.textContent = eng.status === 'starting' ? 'Starting' : (eng.status ? eng.status[0].toUpperCase() + eng.status.slice(1) : 'Unknown');
@@ -2144,11 +2153,12 @@ function renderActiveOverview() {
     selChip.textContent = project.id === selectedProjectId ? 'Selected' : 'Not selected';
     const meta = document.createElement('div');
     meta.className = 'sub';
-    meta.textContent = `Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'} · Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)} · Turn ${formatDurationHMS(counters.turn_elapsed_seconds)}`;
+    const configuredCount = (project.pairs_raw || []).filter((pair) => pairConfigured(pair)).length;
+    meta.textContent = `Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'} · Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)} · Turn ${formatDurationHMS(counters.turn_elapsed_seconds)} · ${configuredCount}/3 pairs`;
     const activity = document.createElement('div');
     activity.className = 'sub';
     activity.textContent = currentActivityText(project, eng);
-    main.append(name, chip, selChip, meta, activity);
+    main.append(name, slotChip, chip, selChip, meta, activity);
     const pname = displayName(project, previewProjects);
     const busy = !!cardBusy[project.id] || requestBusy;
     const toggle = document.createElement('button');
@@ -2453,7 +2463,7 @@ function renderActiveOverview() {
             ? `Worker “${pair.worker_title}” ${shortId(pair.worker_session)}…`
             : `Worker ${shortId(pair.worker_session)}…`;
           const activity = pair.activity || {};
-          slotSub.textContent = `${pair.title ? `“${pair.title}” · ` : ''}Planner c/${conv.slice(0, 8)}… · ${workerPart}${activity.last_confirmed_at ? ` · active ${relativeTime(activity.last_confirmed_at)}` : ''}`;
+          slotSub.textContent = `${pair.title ? `“${pair.title}” · ` : ''}Planner c/${conv.slice(0, 8)}… · ${workerPart}${activity.exchanges ? ` · ${activity.exchanges} exchanges` : ''}${activity.last_confirmed_at ? ` · active ${relativeTime(activity.last_confirmed_at)}` : ''}`;
         } else {
           const slotPurpose = { development: 'main development work', misc: 'small tasks and UI work', reviewer: 'reviews plans with the Planner' }[pair.slot] || '';
           slotSub.textContent = `Not configured yet${slotPurpose ? ` — ${slotPurpose}` : ''}`;

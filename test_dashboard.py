@@ -1135,7 +1135,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(pair["conversation_title"], "Fake Conversation Title")
         status_pair = app.status()["projects"][0]["pairs"][0]
         self.assertEqual(status_pair["activity"],
-                         {"last_confirmed_at": 0, "journal_entries": 0})
+                         {"last_confirmed_at": 0, "journal_entries": 0, "exchanges": 0})
 
     def test_load_dedupes_duplicate_slot_bindings_within_project(self):
         path = Path(self.tmp.name) / "settings.json"
