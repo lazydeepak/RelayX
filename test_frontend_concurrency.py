@@ -937,3 +937,6 @@ console.log("relay flow svg states ok");
         self.assertIn('id="page_attention"', source)
         self.assertIn("function updateEndpointsPage()", source)
         self.assertIn("/api/stop_all", source)
+        self.assertIn('id="sidebar_scrim"', source)
+        self.assertIn("wrap.dataset.signature === signature", source)
+        self.assertIn("is-hidden-by-page", source)

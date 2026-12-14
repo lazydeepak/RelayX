@@ -41,6 +41,7 @@
   </div>
 </header>
 <div class="console-body">
+  <button type="button" class="sidebar-scrim" id="sidebar_scrim" aria-label="Close navigation" hidden></button>
   <aside class="console-sidebar" id="console_sidebar" aria-label="Workspace">
     <div class="brand-lockup">
       <span class="brand-mark" aria-hidden="true">◆</span>
@@ -260,6 +261,7 @@ let pinnedProjects = {};
 let cardSubtabPrefs = {};
 let sidebarCollapsed = false;
 let sidebarQuery = '';
+let sidebarProjectsSignature = '';
 let pageView = 'overview';
 let sidebarCollapsedGroups = {};
 let lastStatusAt = Date.now();
@@ -662,6 +664,8 @@ function closeSidebarMobile() {
   if (sidebar && sidebar.classList) sidebar.classList.remove('is-mobile-open');
   const toggle = $('mobile_nav_toggle');
   if (toggle) toggle.setAttribute('aria-expanded', 'false');
+  const scrim = $('sidebar_scrim');
+  if (scrim) scrim.hidden = true;
 }
 async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
   closeSidebarMobile();
@@ -830,7 +834,7 @@ function renderProjectNav() {
   const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
   if (wrap && typeof wrap.replaceChildren === 'function') {
     const needle = sidebarQuery.trim().toLowerCase();
-    const groups = (previewProjects || []).map((project) => {
+    let groups = (previewProjects || []).map((project) => {
       const eng = engineState[project.id] || {};
       const pairs = (project.pairs_raw && project.pairs_raw.length ? project.pairs_raw
         : [{ id: project.active_pair_id || '', slot: project.active_slot || 'development',
@@ -865,12 +869,27 @@ function renderProjectNav() {
       hiddenBtn.hidden = !show;
       hiddenBtn.textContent = show ? `Selected: ${displayName(selectedProject, previewProjects)} — show` : '';
     }
-    if (!groups.length) {
+    const signature = JSON.stringify(groups.map((group) => [
+      group.project.id, group.project.name, group.collapsed, group.running, group.attention,
+      group.eng.status, group.eng.phase, group.eng.error, group.eng.unresolved, group.eng.recovery_open,
+      group.pairs.map((pair) => [pair.id, pair.name, pair.slot, pair.title, pair.conversation_title,
+        pair.planner_url, pair.worker_title, pair.worker_session,
+        pair.activity && pair.activity.exchanges, pair.activity && pair.activity.last_confirmed_at]),
+    ])) + '|' + snapshotCurrent + '|' + selectedProjectId + '|' + needle;
+    if (!wrap.dataset) wrap.dataset = {};
+    if (wrap.dataset.signature === signature) {
+      groups = null;
+    }
+    if (groups === null) {
+      // Unchanged since last render: keep existing DOM (hover/focus stable).
+    } else if (!groups.length) {
+      wrap.dataset.signature = signature;
       const empty = document.createElement('div');
       empty.className = 'sub sidebar-empty';
       empty.textContent = needle ? 'No projects or pairs match this search.' : 'No session pairs configured.';
       wrap.replaceChildren(empty);
     } else {
+      wrap.dataset.signature = signature;
       wrap.replaceChildren(...groups.map((group) => {
         const project = group.project;
         const eng = group.eng;
@@ -3161,12 +3180,20 @@ if (sidebarFoldBtn) sidebarFoldBtn.onclick = () => {
   renderProjectNav();
 };
 const mobileNavToggle = $('mobile_nav_toggle');
-if (mobileNavToggle) mobileNavToggle.onclick = () => {
+if (mobileNavToggle) mobileNavToggle.onclick = (event) => {
   const sidebarEl = $('console_sidebar');
   if (!sidebarEl || !sidebarEl.classList) return;
   const open = sidebarEl.classList.toggle('is-mobile-open');
   mobileNavToggle.setAttribute('aria-expanded', String(!!open));
+  const scrim = $('sidebar_scrim');
+  if (scrim) scrim.hidden = !open;
+  if (open && event && event.detail === 0) {
+    const firstBtn = sidebarEl.querySelector ? sidebarEl.querySelector('[data-nav-view], .sidebar-nav-btn') : null;
+    if (firstBtn && typeof firstBtn.focus === 'function') firstBtn.focus();
+  }
 };
+const sidebarScrim = $('sidebar_scrim');
+if (sidebarScrim) sidebarScrim.onclick = () => closeSidebarMobile();
 const consoleSidebarEl = $('console_sidebar');
 if (consoleSidebarEl) consoleSidebarEl.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;

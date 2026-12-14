@@ -1292,3 +1292,60 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 .tb-stop-ring-1 { stop-color: var(--ok); }
 .tb-stop-node-0 { stop-color: var(--panel-strong); }
 .tb-stop-node-1 { stop-color: var(--panel-solid); }
+
+/* Audit fixes: mobile drawer labels, tablet rail hover expansion, titlebar squeeze */
+@media (max-width: 740px) {
+  .console-sidebar .brand-copy,
+  .console-sidebar .section-label,
+  .console-sidebar .sidebar-summary,
+  .console-sidebar .nav-label,
+  .console-sidebar .nav-badge,
+  .console-sidebar .sidebar-project-sub,
+  .console-sidebar .sidebar-pairs-head,
+  .console-sidebar .sidebar-search,
+  .console-sidebar .sidebar-selected-hidden,
+  .console-sidebar .sidebar-group-count { display: revert; }
+  .console-sidebar .sidebar-project-text { display: grid; }
+  .console-sidebar .sidebar-add { font-size: var(--text-base); }
+  .console-sidebar .sidebar-add::after { content: none; }
+  #titlebar_activity { display: none; }
+  .titlebar-crumb { max-width: 26vw; }
+  .status-pill .phase { max-width: 90px; }
+}
+@media (min-width: 741px) and (max-width: 1020px) {
+  .console-sidebar:hover,
+  .console-sidebar:focus-within {
+    width: 224px; flex-basis: 224px; margin-right: calc(68px - 224px);
+    position: sticky; z-index: 80; box-shadow: 12px 0 28px rgba(0, 0, 0, .45);
+  }
+  .console-sidebar:hover .brand-copy,
+  .console-sidebar:hover .section-label,
+  .console-sidebar:hover .sidebar-summary,
+  .console-sidebar:hover .nav-label,
+  .console-sidebar:hover .nav-badge,
+  .console-sidebar:hover .sidebar-project-sub,
+  .console-sidebar:hover .sidebar-pairs-head,
+  .console-sidebar:hover .sidebar-search,
+  .console-sidebar:hover .sidebar-group-count,
+  .console-sidebar:focus-within .brand-copy,
+  .console-sidebar:focus-within .section-label,
+  .console-sidebar:focus-within .sidebar-summary,
+  .console-sidebar:focus-within .nav-label,
+  .console-sidebar:focus-within .nav-badge,
+  .console-sidebar:focus-within .sidebar-project-sub,
+  .console-sidebar:focus-within .sidebar-pairs-head,
+  .console-sidebar:focus-within .sidebar-search,
+  .console-sidebar:focus-within .sidebar-group-count { display: revert; }
+  .console-sidebar:hover .sidebar-nav-btn,
+  .console-sidebar:hover .sidebar-project-btn,
+  .console-sidebar:focus-within .sidebar-nav-btn,
+  .console-sidebar:focus-within .sidebar-project-btn { justify-content: flex-start; padding-inline: 10px; }
+}
+.sidebar-scrim { display: none; }
+@media (max-width: 740px) {
+  .sidebar-scrim {
+    display: block; position: fixed; inset: 0; z-index: 890;
+    background: rgba(0, 0, 0, .45); border: 0; padding: 0; cursor: pointer;
+  }
+  .sidebar-scrim[hidden] { display: none !important; }
+}
