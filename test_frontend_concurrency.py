@@ -829,6 +829,8 @@ console.log("relay notifications deduped and labelled");
         self.assertIn("/api/projects/pair/activate", source)
         self.assertIn("Make current", source)
         self.assertIn("restoreListFocus(list, focusCapture)", source)
+        self.assertIn('id="cockpit_counters"', source)
+        self.assertIn("counters.turn_elapsed_seconds", source)
         self.assertIn("aria-describedby', plannerErr.id", source)
         self.assertIn("add_project_modal').addEventListener('keydown'", source)
         self.assertIn("'pairs', `Pairs (${(project.pairs_raw || []).length})`", source)

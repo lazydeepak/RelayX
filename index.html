@@ -82,6 +82,7 @@
       <div class="cockpit-identity">
         <h2 id="cockpit_title">Coordination</h2>
         <p class="cockpit-identity-line" id="cockpit_identity"></p>
+        <span class="cockpit-counters sub" id="cockpit_counters"></span>
       </div>
       <div class="cockpit-actions" role="group" aria-label="Quick operator interventions">
         <button type="button" class="btn small-btn" id="cockpit_pause">Pause after current turn</button>
@@ -1941,6 +1942,18 @@ function updateCockpit() {
     const line = `Project ${project.name || ''} / ${pair.name || pair.slot || ''} · ${pair.id || project.active_pair_id || ''}`;
     identity.textContent = line;
     identity.title = line;
+  }
+  const countersEl = $('cockpit_counters');
+  if (countersEl) {
+    const counters = eng.counters || {};
+    const exchanges = pair.activity && pair.activity.exchanges;
+    countersEl.textContent = [
+      counters.cycle_count != null ? `Cycle ${counters.cycle_count}` : null,
+      counters.total_cycle_count != null ? `Total ${counters.total_cycle_count}` : null,
+      counters.turn_elapsed_seconds != null ? `Turn ${formatDurationHMS(counters.turn_elapsed_seconds)}` : null,
+      counters.run_elapsed_seconds != null ? `Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)}` : null,
+      exchanges ? `${exchanges} exchanges` : null,
+    ].filter(Boolean).join(' · ');
   }
   const pauseBtn = $('cockpit_pause');
   if (pauseBtn) {
