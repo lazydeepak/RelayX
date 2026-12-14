@@ -411,6 +411,9 @@ const labels = botButtons.map((b) => b.textContent);
 for (const expected of ["Verify connection", "Open Planner", "Refresh Planner", "Pair binding"]) {
   assert.ok(labels.includes(expected), `missing control ${expected}: ${labels}`);
 }
+assert.match(findBtn(botRow, "Start").title, /Start fresh/);
+assert.match(findBtn(botRow, "Resume").title, /no fresh kickstart/);
+assert.match(findBtn(botRow, "Stop").title, /Resume is unavailable/);
 // Running cards default expanded; manual collapse persists across re-render.
 assert.equal(botRow.children[1].className.includes('is-collapsed'), false);
 const toggle = botRow.children[0].children.find((el) => el.textContent === "Collapse");
@@ -873,9 +876,25 @@ assert.equal(elements.cockpit_panel.hidden, false);
 assert.equal(elements.cockpit_start.disabled, true);
 assert.equal(elements.cockpit_stop.disabled, false);
 assert.match(elements.cockpit_counters.textContent, /Total 9/);
+// Start vs Resume stays explicit per state: paused offers Start fresh
+// (discards the remembered position) beside Resume turn flow (continues it).
+engineState.p1 = { ...engineState.p1, status: 'paused', phase: 'paused' };
+updateCockpit();
+assert.equal(elements.cockpit_start.textContent, 'Start fresh');
+assert.equal(elements.cockpit_start.disabled, false);
+assert.match(elements.cockpit_start.title, /discard the paused turn position/);
+assert.equal(elements.cockpit_pause.textContent, 'Resume turn flow');
+assert.match(elements.cockpit_pause.title, /no fresh kickstart/);
+engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped' };
+updateCockpit();
+assert.equal(elements.cockpit_start.textContent, 'Start fresh');
+assert.equal(elements.cockpit_pause.textContent, 'Pause unavailable');
+assert.equal(elements.cockpit_pause.disabled, true);
 console.log("cockpit start/stop states ok");
 """
         self.assertIn("cockpit start/stop states ok", run_node(script))
+        self.assertIn("Start and Resume are different", source)
+        self.assertIn("After Stop there is nothing to resume: use Start fresh.", source)
 
     def test_relay_flow_svg_states_and_edges(self):
         source = HTML.read_text(encoding="utf8")

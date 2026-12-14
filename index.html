@@ -196,7 +196,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed pairs (Development, Misc works, Reviewer); only the current pair runs, the others stay folded inside the project. A pair's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Pause drains the current Worker turn to a safe boundary; Resume checks session identity and activity before continuing. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed pairs (Development, Misc works, Reviewer); only the current pair runs, the others stay folded inside the project. A pair's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -2409,16 +2409,20 @@ function updateCockpit() {
   const busyNow = !!cardBusy[project.id] || !!requestBusy;
   const startBtn = $('cockpit_start');
   if (startBtn) {
-    startBtn.textContent = eng.status === 'starting' ? 'Starting…' : 'Start';
+    startBtn.textContent = eng.status === 'starting' ? 'Starting…'
+      : eng.status === 'running' ? 'Running' : 'Start fresh';
     startBtn.disabled = busyNow || eng.status === 'running' || eng.status === 'starting';
     startBtn.title = eng.status === 'running' || eng.status === 'starting'
-      ? 'Already running' : 'Capture Planner and Worker readiness before starting';
+      ? 'Already running — Stop or Pause to change state'
+      : eng.status === 'paused'
+        ? 'Start fresh — discard the paused turn position and begin a new session with a fresh Planner kickoff (evidence kept, never re-sent). Use Resume turn flow to continue the paused turn instead.'
+        : 'Start fresh — new session with a fresh Planner kickoff; Cycle resets, unconfirmed deliveries kept as evidence, never re-sent';
   }
   const stopBtn = $('cockpit_stop');
   if (stopBtn) {
     stopBtn.textContent = cardBusy[project.id] && eng.status === 'running' ? 'Stopping…' : 'Stop';
     stopBtn.disabled = busyNow || !['running', 'paused', 'starting'].includes(eng.status);
-    stopBtn.title = 'Stop relay transport for this pair';
+    stopBtn.title = 'Stop relay transport — ends the run; afterwards use Start fresh (Resume needs a paused turn)';
   }
   updateCockpitDetails(project, eng, pair);
   const configureBtn = $('cockpit_configure');
@@ -2436,8 +2440,8 @@ function updateCockpit() {
     pauseBtn.textContent = paused ? 'Resume turn flow'
       : eng.status === 'running' ? 'Pause after current turn' : 'Pause unavailable';
     pauseBtn.disabled = !(eng.status === 'running' || paused) || !!cardBusy[project.id] || !!requestBusy;
-    pauseBtn.title = paused ? 'Resume the remembered turn without a fresh kickstart'
-      : eng.status === 'running' ? 'Pause after the current turn'
+    pauseBtn.title = paused ? 'Resume turn flow — continue the remembered paused turn, no fresh kickstart; refused while a delivery is unresolved'
+      : eng.status === 'running' ? 'Pause after current turn — drains to a safe boundary, then Resume continues this exact turn'
       : 'LinkGuard becomes active when this relay is running';
   }
   for (const [buttonId, action] of [['cockpit_refresh', 'refresh_planner'], ['cockpit_open', 'open_planner'], ['cockpit_verify', 'verify']]) {
@@ -2768,7 +2772,11 @@ function renderActiveOverview() {
       btn.className = 'btn small-btn' + (label === 'Start' ? ' primary' : '');
       btn.textContent = label;
       btn.disabled = !!disabled;
-      btn.title = `${label} · ${pname}`;
+      const tip = { Start: 'Start fresh — new session + Planner kickoff; Cycle resets, paused turn position discarded',
+        Pause: 'Pause after current turn — drains to a safe boundary; Resume continues this turn',
+        Resume: 'Resume paused turn — continues the remembered turn, no fresh kickstart',
+        Stop: 'Stop — ends the run; afterwards use Start fresh, Resume is unavailable' }[label] || label;
+      btn.title = `${tip} · ${pname}`;
       btn.setAttribute('aria-label', `${label} ${pname}`);
       btn.onclick = (event) => { event.stopPropagation(); fn(); };
       return btn;
