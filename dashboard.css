@@ -1349,3 +1349,17 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   }
   .sidebar-scrim[hidden] { display: none !important; }
 }
+
+/* Titlebar must never clip/wrap over content: grow with rows, compress at small widths */
+.console-titlebar { height: auto; min-height: 48px; }
+@media (max-width: 1020px) {
+  .console-titlebar .clock { display: none; }
+  #titlebar_attention, #titlebar_activity { display: none; }
+  .titlebar-crumb { max-width: 30vw; }
+  .console-titlebar .status-pill .phase { max-width: 110px; }
+}
+@media (max-width: 740px) {
+  .console-titlebar { flex-wrap: wrap; padding-block: 8px; row-gap: 6px; }
+  .console-sidebar { top: 0; height: 100dvh; }
+  .titlebar-crumb { max-width: 44vw; }
+}

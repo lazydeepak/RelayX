@@ -929,6 +929,7 @@ console.log("relay flow svg states ok");
         self.assertIn("@media (pointer: coarse)", css)
         self.assertIn(".active-row-body.is-collapsed", css)
         self.assertIn(".chat-row-body", css)
+        self.assertIn(".console-titlebar { height: auto; min-height: 48px; }", css)
         self.assertIn('id="cockpit_start"', source)
         self.assertIn('id="cockpit_stop"', source)
         self.assertIn("function updateSnapshotAge()", source)
