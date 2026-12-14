@@ -1210,3 +1210,50 @@ main, .active-overview-list { min-width: 0; }
 .attention-item-detail { color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .attention-item-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .activity-page-group { display: grid; gap: 2px; }
+
+/* Animated relay-flow graphic (adapted from Bot RelayFlow presentation) */
+.tb-flow-svg { width: 100%; height: auto; display: block; }
+.tb-flow-halo { fill: url(#tbflow-halo); }
+.tb-flow-track { fill: none; stroke: var(--hairline); stroke-width: 1; }
+.tb-flow-standby { fill: none; stroke: var(--hairline-strong); stroke-width: 1; stroke-dasharray: 2 6; opacity: .7; }
+.tb-flow-core { fill: url(#tbflow-node); stroke: var(--muted); stroke-width: 1.5; }
+.tb-node--active .tb-flow-core { stroke: var(--accent); }
+.tb-node--good .tb-flow-core { stroke: var(--ok); }
+.tb-node--held .tb-flow-core { stroke: var(--warn); }
+.tb-node--error .tb-flow-core { stroke: var(--bad); }
+.tb-flow-orbit { transform-box: fill-box; transform-origin: center; animation: tb-orbit-spin 7s linear infinite; }
+.tb-flow-orbit__glow { fill: none; stroke: url(#tbflow-ring); stroke-width: 2; opacity: .30; }
+.tb-flow-orbit__trail { fill: none; stroke: url(#tbflow-ring); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 26 288; opacity: .75; }
+.tb-flow-orbit__arc { fill: none; stroke: url(#tbflow-ring); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 9 305; }
+.tb-flow-orbit__head-bloom { fill: var(--accent); opacity: .35; }
+.tb-flow-orbit__head { fill: var(--accent); }
+@keyframes tb-orbit-spin { to { transform: rotate(360deg); } }
+.tb-icon { stroke: var(--muted); fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tb-node--active .tb-icon { stroke: var(--accent); }
+.tb-node--good .tb-icon { stroke: var(--ok); }
+.tb-node--held .tb-icon { stroke: var(--warn); }
+.tb-node--error .tb-icon { stroke: var(--bad); }
+.tb-flow-check { fill: var(--ok); stroke: var(--panel); stroke-width: 1.5; }
+.tb-flow-check-mark { fill: none; stroke: #06281a; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tb-flow-question { fill: var(--warn); stroke: var(--panel); stroke-width: 1.5; }
+.tb-flow-question-mark { fill: #2b1d00; font: 700 11px var(--font-sans); text-anchor: middle; }
+.tb-node-name { fill: var(--text); font: 700 15px var(--font-sans); text-anchor: middle; }
+.tb-node-stage { fill: var(--faint); font: 600 9px var(--font-mono); letter-spacing: .14em; text-anchor: middle; }
+.tb-node-status { fill: var(--muted); font: 600 11px var(--font-sans); text-anchor: middle; }
+.tb-step { fill: var(--faint); font: 600 10px var(--font-mono); text-anchor: middle; }
+.tb-flow-edge-base { fill: none; stroke: var(--hairline-strong); stroke-width: 1.5; }
+.tb-flow-edge--active .tb-flow-edge-base { stroke: var(--accent); }
+.tb-flow-edge--held .tb-flow-edge-base { stroke: var(--warn); stroke-dasharray: 5 5; }
+.tb-flow-edge--error .tb-flow-edge-base { stroke: var(--bad); }
+.tb-flow-stream { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 10 14; opacity: .85; animation: tb-stream-move 1.1s linear infinite; }
+@keyframes tb-stream-move { to { stroke-dashoffset: -24; } }
+.tb-flow-arrow { fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tb-flow-edge--active .tb-flow-arrow { stroke: var(--accent); }
+.tb-flow-edge--held .tb-flow-arrow { stroke: var(--warn); }
+.tb-flow-edge--error .tb-flow-arrow { stroke: var(--bad); }
+.tb-flow-particle { fill: var(--accent); }
+.tb-flow-confirm-outer, .tb-flow-confirm-inner { fill: none; stroke: var(--ok); transform-box: fill-box; transform-origin: center; animation: tb-confirm-pulse 2.2s ease-out infinite; }
+.tb-flow-confirm-inner { animation-delay: .35s; opacity: .7; }
+@keyframes tb-confirm-pulse { 0% { transform: scale(.84); opacity: .9; } 100% { transform: scale(1.22); opacity: 0; } }
+.tb-edge-caption { fill: var(--faint); font: 600 10px var(--font-mono); text-anchor: middle; }
+.cockpit-flow-caption { font-family: var(--font-mono); font-size: var(--text-xs); }

@@ -296,7 +296,7 @@ console.log("transport helpers verified against corpus");
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
-            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "backendOperationLabel", "transportStateForProject",
+            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "loadProjectActivity", "renderActiveOverview",
@@ -507,7 +507,7 @@ console.log("connection action targeted captured project");
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
-            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit",
+            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg",
         ])
         script = "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -861,6 +861,45 @@ assert.match(elements.cockpit_counters.textContent, /Total 9/);
 console.log("cockpit start/stop states ok");
 """
         self.assertIn("cockpit start/stop states ok", run_node(script))
+
+    def test_relay_flow_svg_states_and_edges(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["projectFlowStates", "pendingDirectionTarget", "buildRelayFlowSvg"])
+        script = r"""
+class SvgNode {
+  constructor(tag) { this.tagName = tag; this.attrs = {}; this.children = []; this.textContent = ''; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  append(...kids) { this.children.push(...kids); }
+}
+const document = { createElementNS: (ns, tag) => new SvgNode(tag) };
+function flatten(node, out = []) {
+  out.push(node);
+  for (const child of node.children || []) flatten(child, out);
+  return out;
+}
+""" + "\n" + "\n".join(funcs.values()) + r"""
+import assert from "node:assert/strict";
+const project = { id: 'p1', name: 'Bot' };
+const eng = { status: 'running', phase: 'waiting_for_worker', expected_speaker: 'worker',
+  pending_detail: { direction: 'planner_to_worker', stage: 'verifying', submission_attempted: true },
+  last_confirmed_delivery: null, worker_observation: { state: 'busy' } };
+const svg = buildRelayFlowSvg(project, eng);
+assert.equal(svg.tagName, 'svg');
+assert.equal(svg.attrs.viewBox, '0 0 640 232');
+const all = flatten(svg);
+const texts = all.filter((n) => n.textContent).map((n) => n.textContent);
+assert.ok(texts.includes('Planner') && texts.includes('Worker'));
+assert.ok(texts.includes('PROMPT STAGE') && texts.includes('EXECUTION') && texts.includes('REVIEW STAGE'));
+assert.ok(all.some((n) => String(n.attrs.class || '').includes('tb-flow-edge--active')));
+assert.ok(all.some((n) => String(n.attrs.class || '').includes('tb-node--active')));
+assert.ok(all.some((n) => n.tagName === 'animateMotion'));
+const done = buildRelayFlowSvg(project, { ...eng, pending_detail: null, expected_speaker: 'planner',
+  last_confirmed_delivery: { direction: 'planner_to_worker' }, worker_observation: { state: 'idle' } });
+const doneAll = flatten(done);
+assert.ok(doneAll.some((n) => String(n.attrs.class || '').includes('tb-flow-check')));
+console.log("relay flow svg states ok");
+"""
+        self.assertIn("relay flow svg states ok", run_node(script))
 
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")

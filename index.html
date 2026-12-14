@@ -96,7 +96,8 @@
         <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
       </div>
     </div>
-    <div class="active-flow cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
+    <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
+    <div class="cockpit-flow-caption sub" id="cockpit_flow_caption"></div>
     <div class="ovx-endpoint-strip" id="cockpit_endpoints" role="group" aria-label="Endpoint and evidence summary"></div>
     <div class="cockpit-activity" id="cockpit_activity" aria-label="Recent selected-pair activity"></div>
   </section>
@@ -2209,6 +2210,137 @@ function restoreListFocus(list, capture) {
     try { target.setSelectionRange(capture.selection.start, capture.selection.end); } catch (e) {}
   }
 }
+function pendingDirectionTarget(eng) {
+  const direction = eng && eng.pending_detail && eng.pending_detail.direction;
+  if (direction === 'planner_to_worker') return 'worker';
+  if (direction === 'worker_to_planner') return 'planner';
+  return null;
+}
+function buildRelayFlowSvg(project, eng) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs = {}, text = null) => {
+    const node = document.createElementNS(NS, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key === 'className' ? 'class' : key, value);
+    if (text !== null) node.textContent = text;
+    return node;
+  };
+  const states = projectFlowStates(eng);
+  const pending = (eng && eng.pending_detail) || null;
+  const unresolved = !!(eng && eng.unresolved);
+  const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const toneFor = (state, index) => {
+    if (unresolved) return 'error';
+    if (['Delivered', 'Confirmed'].includes(state)) return 'good';
+    if (['Sending', 'Requesting prompt', 'Executing', 'Busy', 'Receiving payload', 'Verifying'].includes(state)
+      || (index === 1 && String(state).startsWith('Busy'))) return 'active';
+    if (String(state).startsWith('Queued') || String(state).startsWith('Busy')) return 'held';
+    if (['Expected', 'Waiting'].includes(state)) return 'info';
+    return 'idle';
+  };
+  const svg = el('svg', { className: 'tb-flow-svg', viewBox: '0 0 640 232', role: 'img',
+    'aria-label': `${project.name || 'Project'} relay flow: ${states.map((node) => `${node.label} ${node.state}`).join(', ')}` });
+  const defs = el('defs');
+  const halo = el('radialGradient', { id: 'tbflow-halo' });
+  halo.append(el('stop', { offset: '0%', style: 'stop-color:var(--accent);stop-opacity:.16' }),
+    el('stop', { offset: '70%', style: 'stop-color:var(--accent);stop-opacity:.05' }),
+    el('stop', { offset: '100%', style: 'stop-color:var(--accent);stop-opacity:0' }));
+  const ring = el('linearGradient', { id: 'tbflow-ring', x1: '0%', y1: '0%', x2: '100%', y2: '100%' });
+  ring.append(el('stop', { offset: '0%', style: 'stop-color:var(--accent)' }),
+    el('stop', { offset: '100%', style: 'stop-color:var(--ok)' }));
+  const nodeGrad = el('radialGradient', { id: 'tbflow-node', cx: '38%', cy: '32%', r: '75%' });
+  nodeGrad.append(el('stop', { offset: '0%', style: 'stop-color:var(--panel-strong)' }),
+    el('stop', { offset: '100%', style: 'stop-color:var(--panel-solid)' }));
+  defs.append(halo, ring, nodeGrad);
+  svg.append(defs);
+  const centers = [110, 320, 530];
+  const centerY = 106;
+  const stageNames = ['PROMPT STAGE', 'EXECUTION', 'REVIEW STAGE'];
+  const edgePath = (fromX, toX) => {
+    const startX = fromX + 58;
+    const endX = toX - 58;
+    const midX = (startX + endX) / 2;
+    return `M ${startX} ${centerY} C ${midX - 40} ${centerY - 34}, ${midX + 40} ${centerY - 34}, ${endX} ${centerY}`;
+  };
+  const drawEdge = (fromIndex, caption, active, held) => {
+    const fromX = centers[fromIndex];
+    const toX = centers[fromIndex + 1];
+    const path = edgePath(fromX, toX);
+    const midX = (fromX + toX) / 2;
+    const tone = held ? 'held' : unresolved ? 'error' : active ? 'active' : 'idle';
+    const group = el('g', { className: `tb-flow-edge tb-flow-edge--${tone}` });
+    group.append(el('path', { className: 'tb-flow-edge-base', d: path }));
+    if (active && !held && !unresolved) {
+      group.append(el('path', { className: 'tb-flow-stream', d: path }));
+      if (!reducedMotion) {
+        for (const begin of ['0s', '-1.4s']) {
+          const particle = el('circle', { className: 'tb-flow-particle', r: '3' });
+          const motion = el('animateMotion', { dur: '2.8s', begin, repeatCount: 'indefinite', path });
+          particle.append(motion);
+          group.append(particle);
+        }
+      }
+    }
+    const arrowX = toX - 58;
+    group.append(el('path', { className: 'tb-flow-arrow', d: `M ${arrowX - 8} ${centerY - 6} L ${arrowX} ${centerY} L ${arrowX - 8} ${centerY + 6}` }));
+    group.append(el('text', { className: 'tb-edge-caption', x: String(midX), y: '178' }, caption));
+    return group;
+  };
+  svg.append(drawEdge(0, 'Planner → Worker', pending && pending.direction === 'planner_to_worker', unresolved));
+  svg.append(drawEdge(1, 'Worker → Planner', pending && pending.direction === 'worker_to_planner', unresolved));
+  centers.forEach((x, index) => {
+    const node = states[index] || { label: '', state: 'Idle' };
+    const tone = toneFor(node.state, index);
+    const group = el('g', { className: `tb-node tb-node--${tone}` });
+    group.append(el('text', { className: 'tb-step', x: String(x), y: '26' }, `0${index + 1}`));
+    group.append(el('circle', { className: 'tb-flow-halo', cx: String(x), cy: String(centerY), r: '66' }));
+    group.append(el('circle', { className: 'tb-flow-track', cx: String(x), cy: String(centerY), r: '51' }));
+    if (tone === 'active' && !reducedMotion) {
+      const orbit = el('g', { className: 'tb-flow-orbit' });
+      orbit.append(el('circle', { className: 'tb-flow-orbit__glow', cx: String(x), cy: String(centerY), r: '50' }));
+      orbit.append(el('circle', { className: 'tb-flow-orbit__trail', cx: String(x), cy: String(centerY), r: '50',
+        transform: `rotate(-90 ${x} ${centerY})` }));
+      orbit.append(el('circle', { className: 'tb-flow-orbit__arc', cx: String(x), cy: String(centerY), r: '50',
+        transform: `rotate(-90 ${x} ${centerY})` }));
+      orbit.append(el('circle', { className: 'tb-flow-orbit__head-bloom', cx: String(x), cy: String(centerY - 50), r: '7' }));
+      orbit.append(el('circle', { className: 'tb-flow-orbit__head', cx: String(x), cy: String(centerY - 50), r: '3.6' }));
+      group.append(orbit);
+    } else {
+      group.append(el('circle', { className: 'tb-flow-standby', cx: String(x), cy: String(centerY), r: '51' }));
+    }
+    group.append(el('circle', { className: 'tb-flow-core', cx: String(x), cy: String(centerY), r: '39' }));
+    group.append(el('circle', { cx: String(x), cy: String(centerY), r: '33', fill: 'none', stroke: 'var(--hairline)', 'stroke-width': '1' }));
+    const icon = el('g', { className: 'tb-icon', transform: `translate(${x} ${centerY})` });
+    if (index === 1) {
+      icon.append(el('rect', { x: '-11', y: '-9', width: '22', height: '17', rx: '2' }));
+      icon.append(el('path', { d: 'M -6 -3 L -1 1 L -6 5' }));
+      icon.append(el('path', { d: 'M 1 5 L 7 5' }));
+    } else {
+      icon.append(el('path', { d: 'M -10 -8 L 10 -8 L 10 4 L 2 4 L -4 9 L -4 4 L -10 4 Z' }));
+    }
+    group.append(icon);
+    if (tone === 'good') {
+      const badgeX = x + 27;
+      const badgeY = centerY + 27;
+      if (!reducedMotion) {
+        group.append(el('circle', { className: 'tb-flow-confirm-outer', cx: String(x), cy: String(centerY), r: '61' }));
+        group.append(el('circle', { className: 'tb-flow-confirm-inner', cx: String(x), cy: String(centerY), r: '53' }));
+      }
+      group.append(el('circle', { className: 'tb-flow-check', cx: String(badgeX), cy: String(badgeY), r: '8' }));
+      group.append(el('path', { className: 'tb-flow-check-mark', d: `M ${badgeX - 4} ${badgeY} L ${badgeX - 1} ${badgeY + 3} L ${badgeX + 4} ${badgeY - 3}` }));
+    } else if (tone === 'held' || tone === 'error') {
+      const badgeX = x + 27;
+      const badgeY = centerY + 27;
+      group.append(el('circle', { className: 'tb-flow-question', cx: String(badgeX), cy: String(badgeY), r: '8' }));
+      group.append(el('text', { className: 'tb-flow-question-mark', x: String(badgeX), y: String(badgeY + 4) }, '?'));
+    }
+    group.append(el('text', { className: 'tb-node-name', x: String(x), y: '181' }, node.label));
+    group.append(el('text', { className: 'tb-node-stage', x: String(x), y: '199' }, stageNames[index] || ''));
+    group.append(el('text', { className: 'tb-node-status', x: String(x), y: '217' }, node.state));
+    svg.append(group);
+  });
+  return svg;
+}
 function updateCockpit() {
   const panel = $('cockpit_panel');
   if (!panel) return;
@@ -2267,24 +2399,38 @@ function updateCockpit() {
   }
   const flowEl = $('cockpit_flow');
   if (flowEl && typeof flowEl.replaceChildren === 'function') {
-    const nodes = [];
-    projectFlowStates(eng).forEach((node, index) => {
-      if (index > 0) {
-        const arrow = document.createElement('span');
-        arrow.className = 'active-flow-arrow';
-        arrow.textContent = '→';
-        nodes.push(arrow);
-      }
-      const cell = document.createElement('div');
-      cell.className = 'active-flow-node';
-      const label = document.createElement('strong');
-      label.textContent = node.label;
-      const state = document.createElement('span');
-      state.textContent = node.state;
-      cell.append(label, state);
-      nodes.push(cell);
-    });
-    flowEl.replaceChildren(...nodes);
+    if (typeof document.createElementNS === 'function') {
+      flowEl.replaceChildren(buildRelayFlowSvg(project, eng));
+    } else {
+      const nodes = [];
+      projectFlowStates(eng).forEach((node, index) => {
+        if (index > 0) {
+          const arrow = document.createElement('span');
+          arrow.className = 'active-flow-arrow';
+          arrow.textContent = '→';
+          nodes.push(arrow);
+        }
+        const cell = document.createElement('div');
+        cell.className = 'active-flow-node';
+        const label = document.createElement('strong');
+        label.textContent = node.label;
+        const state = document.createElement('span');
+        state.textContent = node.state;
+        cell.append(label, state);
+        nodes.push(cell);
+      });
+      flowEl.replaceChildren(...nodes);
+    }
+  }
+  const flowCaption = $('cockpit_flow_caption');
+  if (flowCaption) {
+    const expected = eng.expected_speaker
+      ? `${String(eng.expected_speaker).charAt(0).toUpperCase()}${String(eng.expected_speaker).slice(1)}`
+      : (pendingDirectionTarget(eng) || 'unavailable');
+    const detail = eng.unresolved
+      ? 'Delivery unresolved — held'
+      : (eng.extraction && eng.extraction !== 'Idle' ? eng.extraction : 'Relay evidence source not reported');
+    flowCaption.textContent = `Expected next · ${expected}   ${detail}`;
   }
   const endpoints = $('cockpit_endpoints');
   if (endpoints && typeof endpoints.replaceChildren === 'function') {
