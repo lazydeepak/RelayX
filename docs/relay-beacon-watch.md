@@ -45,12 +45,13 @@ git diff --stat -- apps/web/src
 |---|---|---|
 | Fixed pair slots (development/misc/reviewer) | Adopted (`0b7471b`) | Keep in sync; slot semantics changes land in Bot first |
 | Slim titlebar: status, attention bell, activity, stop-all | Adopted (`2889d6e`); attention is a view switch, not a drawer | Consider attention drawer if attention items grow |
-| Collapsible navigation pane | Adopted (224px / 68px rail) | Bot moved to readable 280px pane + hover expansion (`0d53a917`) — candidate adapt |
+| Collapsible navigation pane | Adopted adapted: 224px sidebar, 68px rail with hover/focus overlay expansion; Bot's separate 280px in-page pairs column is adapted as the grouped pane inside the sidebar | Re-check Bot pane width/hover behaviour each review |
 | Project-grouped nav pane with search + group collapse | Partial: flat sidebar project list, search lives in main controls | Candidate adapt when project count grows |
-| Coordination cockpit promoted to Overview; fleet board in Projects | Partial: project cards + Pairs subtab; no capacity/qualification board | Watch capacity display ("2/3 configured" in sidebar sublabel) |
+| Coordination cockpit promoted to Overview; fleet board in Projects | Adopted adapted: selected-pair cockpit panel (identity, flow, endpoint strip, quick actions, recent activity) above the fleet cards | Watch cockpit header density; fleet capacity display ("2/3 configured") still candidate |
 | Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR) | Partial: live-state detail panel shows backend/transport/waiting/retry | Map worker observation + master state explicitly |
 | Intervention ribbon (gated quick actions, queued guidance) | Not adopted (deferred) | Revisit after relay stability; needs backend intervention APIs |
-| Recent activity card (last 4, direction/outcome labels) | Partial: Activity subtab full list + Live turn strip | Candidate compact card in Overview subtab |
+| Recent activity card (last 4, direction/outcome labels) | Adopted adapted: cockpit recent-activity rows (last 4) + Activity subtab full list | Keep outcome wording aligned with Bot labels |
+| Mobile selector (grouped dropdown + active-pair tabs, <=760px) | Adopted adapted: grouped select + active tabs with tone dots | Verify on a real phone-width viewport |
 | Verified-running predicate + snapshot freshness states | Partial: engine status + snapshot-age footer | Distinguish unverified/stale pair states in cards |
 | Slot-chip tooltips for truncated labels | Adopted (heading tooltip, pair subtitles) | Keep when adding truncated labels |
 

@@ -1349,7 +1349,7 @@ class DashboardTests(unittest.TestCase):
         ids = set(re.findall(r'id="([^"]+)"', html))
         order = re.search(r"activityTabOrder = \[(.*?)\];", html, re.S).group(1)
         order_names = re.findall(r"'([^']+)'", order)
-        registry = re.search(r"const tabs = \[(.*?)\];", html, re.S).group(1)
+        registry = re.search(r"const tabs = \[(.*?)\];", html[html.index("function selectActivityTab"):], re.S).group(1)
         registry_names = re.findall(r"\['([^']+)'", registry)
         self.assertEqual(sorted(registry_names), sorted(order_names))
         for name in order_names:
