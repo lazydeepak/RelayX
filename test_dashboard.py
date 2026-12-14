@@ -1074,6 +1074,54 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(rotated["worker_session"], "ses_rotated")
         self.assertEqual(result["project"]["archived_pairs"][-1]["worker_session"], old_worker)
 
+    def test_worker_title_captured_on_save_and_status_activity(self):
+        app = self.app()
+        app.adapters.worker_session_identity = lambda sid: {
+            "session_id": sid, "opencode_project_id": "proj-x",
+            "directory": self.tmp.name, "title": "Dev Worker"}
+        result = app.save({"planner_url": "https://chatgpt.com/c/worker-title",
+                           "worker_session": "ses_wt"})
+        self.assertIn("Connection replaced", result["message"])
+        pair = app.projects[0]["pairs"][0]
+        self.assertEqual(pair["worker_title"], "Dev Worker")
+        self.assertEqual(pair["conversation_title"], "Fake Conversation Title")
+        status_pair = app.status()["projects"][0]["pairs"][0]
+        self.assertEqual(status_pair["activity"],
+                         {"last_confirmed_at": 0, "journal_entries": 0})
+
+    def test_load_dedupes_duplicate_slot_bindings_within_project(self):
+        path = Path(self.tmp.name) / "settings.json"
+        path.write_text(json.dumps({"schema": 6, "selected_project_id": "p1", "projects": [{
+            "id": "p1", "name": "Legacy", "auto_resume": False,
+            "pairs": [
+                {"id": "s-dev", "slot": "development", "name": "Development",
+                 "title": "Dev Conv", "planner_url": "https://chatgpt.com/c/dup1",
+                 "worker_session": "ses_a"},
+                {"id": "s-misc", "slot": "misc", "name": "Misc works",
+                 "title": "Dev Conv", "planner_url": "https://chatgpt.com/c/dup1",
+                 "worker_session": "ses_b"}]}]}))
+        app = self.app()
+        project = app.projects[0]
+        self.assertEqual(project["pairs"][0]["worker_session"], "ses_a")
+        self.assertIsNone(project["pairs"][1]["planner_url"])
+        self.assertEqual([row["worker_session"] for row in project["archived_pairs"]],
+                         ["ses_b"])
+
+    def test_standby_gizmo_mismatch_blocked_when_active_short(self):
+        app = self.app()
+        gizmo_a = ("https://chatgpt.com/g/g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-alpha"
+                   "/c/11111111-2222-3333-4444-555555555555")
+        gizmo_b = ("https://chatgpt.com/g/g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-beta"
+                   "/c/22222222-3333-4444-5555-666666666666")
+        created = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/dev-short",
+                                    "worker_session": "ses_devshort"})["project"]
+        app.save_project({"id": created["id"], "slot": "misc", "name": "Second",
+                          "planner_url": gizmo_a, "worker_session": "ses_ga"})
+        with self.assertRaises(PairValidationError) as ctx:
+            app.save_project({"id": created["id"], "slot": "reviewer", "name": "Second",
+                              "planner_url": gizmo_b, "worker_session": "ses_gb"})
+        self.assertIn("not this project's", ctx.exception.errors["planner_url"])
+
     def test_save_project_allows_second_conversation_in_same_gpt(self):
         app = self.app()
         added = app.save_project({"name": "Second", "worker_session": "ses_new",

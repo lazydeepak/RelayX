@@ -574,7 +574,8 @@ class LiveAdapters:
         location = info.get("location") if isinstance(info.get("location"), dict) else {}
         return {"session_id": info.get("id") or session,
                 "opencode_project_id": info.get("projectID"),
-                "directory": location.get("directory")}
+                "directory": location.get("directory"),
+                "title": str(info.get("title") or "").strip() or None}
 
     def _worker_messages(self, session, updated=None):
         cached = self._worker_cache.get(session)

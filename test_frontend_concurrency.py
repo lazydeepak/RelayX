@@ -343,6 +343,7 @@ let transportSnapshotSeq = null; let transportAcceptedAtMs = 0;
 let cardExpandedPrefs = {};
 let navView = "all"; let displayMode = "grid"; let sortMode = "lifecycle";
 let cardSubtabPrefs = {}; let configMounts = {}; let configMountStamps = {}; let sessionCache = {};
+let editingPairId = null;
 let selectedForStart = new Set(); let multiStarting = false;
 function updateStartSelectedBar() {}
 let projectActivityCache = {};
@@ -710,6 +711,12 @@ const slotted = { name: "Bot", pair_name: "Misc works", pairTitle: "Bot-worker 2
 assert.equal(displayName(slotted), "Bot · Misc works");
 assert.deepEqual(applyProjectSearch([titled, untitled], "bot-worker 2"), [titled]);
 assert.deepEqual(applyProjectSearch([titled, untitled], "ses_f664"), [titled]);
+const withStandby = { name: "Bot", pairTitle: null, planner: "https://chatgpt.com/c/active1",
+  worker: "ses_active", pairs_raw: [
+    { slot: "development", name: "Development", title: null, planner_url: "https://chatgpt.com/c/active1", worker_session: "ses_active" },
+    { slot: "reviewer", name: "Reviewer", title: "Plan Review", planner_url: "https://chatgpt.com/c/rev1", worker_session: "ses_rev" }] };
+assert.deepEqual(applyProjectSearch([withStandby], "plan review"), [withStandby]);
+assert.deepEqual(applyProjectSearch([withStandby], "reviewer"), [withStandby]);
 console.log("parallel pair names distinct and searchable");
 '''
         self.assertIn("parallel pair names distinct", run_node(script))
@@ -756,8 +763,8 @@ console.log("focus restored after rebuild");
 
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")
-        self.assertIn("name.textContent = displayName(project)", source)
-        self.assertIn("`${displayName(project)} · ${status}`", source)
+        self.assertIn("name.textContent = displayName(project, previewProjects)", source)
+        self.assertIn("`${displayName(project, previewProjects)} · ${status}`", source)
         self.assertIn("Pairs in this project", source)
         self.assertIn("/api/projects/pair/activate", source)
         self.assertIn("Make current", source)
