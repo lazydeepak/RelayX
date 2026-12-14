@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -934,6 +935,31 @@ class LiveAdapters:
         if payload.get("conversation_id") != expected_id:
             raise RuntimeError("Planner readiness check belongs to a different conversation")
         return payload
+
+    def read_planner_draft(self, url):
+        """Read the current Planner composer draft text (read-only)."""
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "draft", url],
+                             capture_output=True, text=True, timeout=30, env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or payload.get("ok") is not True:
+            raise RuntimeError(payload.get("reason") or "Planner draft read failed")
+        expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
+        if payload.get("conversation_id") != expected_id:
+            raise RuntimeError("Planner draft read belongs to a different conversation")
+        text = payload.get("text")
+        return text if isinstance(text, str) else None
+
+    def clear_planner_draft(self, url, normalized_sha):
+        """Clear the composer only if its normalized hash matches expected."""
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "clear-draft", url, normalized_sha],
+                             capture_output=True, text=True, timeout=30, env=os.environ.copy())
+        payload = self._json(result)
+        expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
+        if payload.get("conversation_id") not in (None, expected_id):
+            raise RuntimeError("Planner draft clear belongs to a different conversation")
+        if "cleared" in payload:
+            return payload.get("cleared") is True
+        raise RuntimeError(payload.get("reason") or "Planner draft clear failed")
 
     def _planner_snapshot(self, url, operation, require_complete):
         result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), operation, url],
@@ -2335,6 +2361,117 @@ class RelayRunner:
             self._event("extract", "Completed Worker response extracted; queued until Planner is ready")
         self._submit_and_confirm_planner(operation)
 
+    @staticmethod
+    def _normalize_planner_text(value):
+        text = unicodedata.normalize("NFC", str(value or ""))
+        text = text.replace("\u00a0", " ").replace("\r\n", "\n").replace("\r", "\n")
+        return re.sub(r"\s+", " ", text).strip()
+
+    @staticmethod
+    def _planner_text_matches(left, right):
+        expected = RelayRunner._normalize_planner_text(left)
+        observed = RelayRunner._normalize_planner_text(right)
+        if expected == observed:
+            return True
+        if min(len(expected), len(observed)) < 512:
+            return False
+        return re.sub(r"\s+", "", expected) == re.sub(r"\s+", "", observed)
+
+    def _note_deferred(self, operation, reason):
+        """Log a submission deferral once per (operation, reason) per minute."""
+        reason = str(reason or "Planner not ready").strip() or "Planner not ready"
+        signature = (operation.get("operation_id"), reason)
+        now = time.monotonic()
+        logged = getattr(self, "_deferred_log", None)
+        if logged and logged[0] == signature and now - logged[1] < 60.0:
+            return
+        self._deferred_log = (signature, now)
+        self._event("wait", f"Submission deferred ({reason}); retrying after Planner readiness", "info")
+
+    def _attributed_stale_draft(self, operation):
+        """Return (draft_sha256, clearable_sha256|None) for the current draft.
+
+        Attribution requires an exact normalized-payload match against a
+        recorded TerminalBot operation in this pair's journal (same pair
+        binding by construction; retained-evidence integrity also required
+        (operation_id, a Planner-bound direction, and a payload_sha256
+        matching the retained text; planner/worker fields checked when an
+        entry carries them). Prefix-only matches never count. When the
+        matched entry is the live uncertain record, delivery evidence is
+        verified first: a matching user bubble preserves the draft.
+        """
+        read = getattr(self.adapters, "read_planner_draft", None)
+        if not callable(read):
+            return None, None
+        draft = read(self.planner_url)
+        if not isinstance(draft, str) or not self._normalize_planner_text(draft):
+            return None, None
+        draft_sha = hashlib.sha256(self._normalize_planner_text(draft).encode("utf8")).hexdigest()
+        if self._planner_text_matches(draft, operation.get("text") or ""):
+            return draft_sha, None
+        journal = self._read_pair_journal()
+        entries = []
+        uncertain = journal.get("uncertain")
+        if isinstance(uncertain, dict):
+            entries.append((uncertain, True))
+        for key in ("superseded_uncertain", "superseded_awaiting_worker"):
+            for entry in journal.get(key) or []:
+                if isinstance(entry, dict):
+                    entries.append((entry, False))
+        matched_uncertain = None
+        for entry, is_uncertain in entries:
+            if not entry.get("operation_id"):
+                continue
+            if entry.get("direction") not in ("worker_to_planner", "terminalbot_to_planner"):
+                continue
+            entry_text = entry.get("text")
+            if not entry_text:
+                continue
+            # Retained-evidence integrity: the recorded payload hash must
+            # prove this text is the operation's exact watermarked payload.
+            if entry.get("payload_sha256") != hashlib.sha256(entry_text.encode("utf8")).hexdigest():
+                continue
+            if entry.get("planner_url") and entry.get("planner_url") != self.planner_url:
+                continue
+            if entry.get("worker_session") and entry.get("worker_session") != self.worker_session:
+                continue
+            if self._planner_text_matches(entry_text, draft):
+                matched_uncertain = is_uncertain
+                break
+        if matched_uncertain is None:
+            return draft_sha, None
+        if matched_uncertain:
+            try:
+                messages = self.adapters.verify_delivery(self.planner_url, require_complete=False)
+            except Exception:
+                return draft_sha, None
+            if any(self._planner_text_matches(str(m.get("text") or ""), draft)
+                   for m in messages if isinstance(m, dict)):
+                return draft_sha, None
+        return draft_sha, draft_sha
+
+    def _try_clear_attributed_stale_draft(self, operation, attempted):
+        clear = getattr(self.adapters, "clear_planner_draft", None)
+        if not callable(clear):
+            return False
+        try:
+            draft_sha, clearable_sha = self._attributed_stale_draft(operation)
+        except Exception:
+            return False
+        if not draft_sha or draft_sha in attempted:
+            return False
+        attempted.add(draft_sha)
+        if not clearable_sha:
+            return False
+        try:
+            cleared = clear(self.planner_url, clearable_sha)
+        except Exception:
+            return False
+        if not cleared:
+            return False
+        self._event("wait", "Cleared attributable stale TerminalBot draft (exact payload + binding match; no delivery evidence); resuming submission", "info")
+        return True
+
     def _planner_readiness(self, expected_text=None):
         check = getattr(self.adapters, "planner_readiness", None)
         if check:
@@ -2513,6 +2650,7 @@ class RelayRunner:
         last_change = time.monotonic()
         busy_since = None
         busy_heartbeat_at = 0.0
+        cleared_draft_sigs = set()
         try:
             while not self.stop_event.is_set():
                 readiness = self._planner_readiness(operation["text"])
@@ -2581,8 +2719,9 @@ class RelayRunner:
                         self._set_operation(operation, "submitting")
                         self._record_attempt(operation)
                         try:
-                            self.adapters.submit_message(self.planner_url, operation["text"])
-                        except PlannerNotReady:
+                            submitted = self.adapters.submit_message(self.planner_url, operation["text"])
+                        except PlannerNotReady as exc:
+                            self._note_deferred(operation, str(exc))
                             self._note_transport_outcome("deferred", "planner_not_ready", transport_record)
                             # The final DOM guard caught a race after the read-only
                             # readiness poll. No click occurred, so wait and retry only
@@ -2611,6 +2750,8 @@ class RelayRunner:
                         operation["stage"] = "verifying"
                         self._set_operation(operation, "verifying")
                         self._note_transport_stage("verifying")
+                        if isinstance(submitted, dict) and submitted.get("filled_verified"):
+                            self._event("delivery", "Payload filled; complete normalized composer content verified; verifying delivery receipt", "info")
                         try:
                             receipt = self._wait_for_planner_receipt(operation)
                         except Exception:
@@ -2641,6 +2782,13 @@ class RelayRunner:
                 else:
                     busy_since = None
                     probe_interval = self.planner_ready_poll_interval
+                    if "different unsent draft" in (readiness.get("reason") or ""):
+                        if self._try_clear_attributed_stale_draft(operation, cleared_draft_sigs):
+                            probe_snapshot = None
+                            last_change = time.monotonic()
+                            if self.stop_event.wait(probe_interval):
+                                return
+                            continue
                     # Wedged page: not busy, not ready, and nothing in the DOM
                     # changed for planner_stall_timeout. Fence as unanswerable;
                     # never infer delivery safety from an empty page.
@@ -2674,6 +2822,8 @@ class RelayRunner:
                         if heartbeat_due:
                             busy_heartbeat_at = time.monotonic()
                 last_wait_phase = phase
+                if not busy:
+                    self._note_deferred(operation, readiness.get("reason") or phase)
                 if self.stop_event.wait(probe_interval):
                     return
         finally:

@@ -19,7 +19,7 @@ import {fillPlannerComposer} from './chatgpt_composer.mjs';
 const id='6ae4d33a-bee0-83ec-9308-7d48b781c915';
 const text='Response **as-is**\nsecond line 👋';
 const calls=[];
-const composer={count:async()=>1,waitFor:async o=>calls.push(['wait',o.state]),isEditable:async()=>true,click:async()=>calls.push(['click']),payload:null,evaluate:async (fn)=>text};
+const composer={count:async()=>1,waitFor:async o=>calls.push(['wait',o.state]),isEditable:async()=>true,click:async()=>calls.push(['click']),payload:null,evaluate:async (fn)=>{ if (String(fn).includes('activeElement')) return true; return composer.payload||''; }};
 const page={locator:s=>{assert.match(s,/form\[data-chatgpt-composer\]/);assert.match(s,new RegExp(id));assert.match(s,/contenteditable=.*role/);return composer},keyboard:{press:async x=>calls.push(['press',x]),insertText:async x=>{composer.payload=x;calls.push(['insertText',x])}},waitForTimeout:async ms=>calls.push(['waitTimeout',ms])};
 let submits=0;
 const receipt=await fillPlannerComposer({page,conversationId:id,text,transport:async c=>{submits++;assert.equal(c.payload,text);return {confirmed:true,destination_message_id:'fake-planner-user-1'}}});
@@ -363,6 +363,90 @@ assert.equal(transported,1);
 console.log('generic fallback passed');"""
         self.assertIn("generic fallback passed", self.run_node(script))
 
+    def test_wait_for_send_ready_polls_until_enabled(self):
+        script = r"""import assert from 'node:assert/strict';
+import {waitForPlannerSendReady} from './chatgpt_composer.mjs';
+let checks=0;
+const send={isVisible:async()=>true,isEnabled:async()=>{checks++;return checks>=3;}};
+const r=await waitForPlannerSendReady(send,{timeoutMs:5000,pollMs:1});
+assert.deepEqual(r,{visible:true,enabled:true});
+assert.equal(checks,3);
+const never={isVisible:async()=>true,isEnabled:async()=>false};
+assert.deepEqual(await waitForPlannerSendReady(never,{timeoutMs:25,pollMs:5}),{visible:true,enabled:false});
+const hidden={isVisible:async()=>false,isEnabled:async()=>true};
+assert.deepEqual(await waitForPlannerSendReady(hidden,{timeoutMs:25,pollMs:5}),{visible:false,enabled:false});
+console.log('send ready poll passed');"""
+        self.assertIn("send ready poll passed", self.run_node(script))
+
+    def test_fill_preserves_foreign_draft_and_skips_exact_refill(self):
+        script = r"""import assert from 'node:assert/strict';
+import {fillPlannerComposer} from './chatgpt_composer.mjs';
+const make=(initial)=>{
+  const state={current:initial,calls:[]};
+  const composer={count:async()=>1,waitFor:async()=>{},isEditable:async()=>true,
+    evaluate:async(fn)=>{ if(String(fn).includes('activeElement')) return true; return state.current; }};
+  const page={locator:()=>composer,
+    keyboard:{press:async x=>{state.calls.push(['press',x]); if(x==='Backspace') state.current='';},
+              insertText:async x=>{state.calls.push(['insertText',x]); state.current=x;}},
+    waitForTimeout:async()=>{}, bringToFront:async()=>{}};
+  return {state,composer,page};
+};
+let s=make('Owner private draft, do not touch.');
+let transported=0;
+await assert.rejects(
+  fillPlannerComposer({page:s.page,conversationId:'c-foreign',text:'Worker payload to send.',transport:async()=>{transported++;}}),
+  /foreign draft/);
+assert.equal(transported,0);
+assert.equal(s.state.current,'Owner private draft, do not touch.');
+assert.equal(s.state.calls.filter(c=>c[0]==='insertText').length,0);
+s=make('Worker payload to send.');
+transported=0;
+const receipt=await fillPlannerComposer({page:s.page,conversationId:'c-exact',text:'Worker payload to send.',transport:async()=>{transported++;return {ok:true};}});
+assert.equal(receipt.ok,true);
+assert.equal(transported,1);
+assert.equal(s.state.calls.filter(c=>c[0]==='insertText').length,0);
+assert.equal(s.state.calls.filter(c=>c[0]==='press').length,0);
+console.log('fill draft classification passed');"""
+        self.assertIn("fill draft classification passed", self.run_node(script))
+
+    def test_script_click_requires_absence_proof(self):
+        script = r"""import assert from 'node:assert/strict';
+import {clickPlannerSendButton} from './chatgpt_composer.mjs';
+const make=(recheckResult)=>{
+  const calls=[];
+  const send={
+    scrollIntoViewIfNeeded:async()=>{},
+    isVisible:async()=>true,isEnabled:async()=>true,
+    click:async(opts)=>{calls.push(['click',opts||{}]); throw Error('locator.click: Timeout 15000ms exceeded.');},
+    evaluate:async()=>{calls.push(['evaluate']); return '';},
+  };
+  return {calls,send,composer:{evaluate:async()=>'original payload'},page:{bringToFront:async()=>{}},
+          safeguards:{recheck:async()=>recheckResult}};
+};
+let s=make({ok:true});
+const result=await clickPlannerSendButton(s.send,s.composer,s.page,'original payload',s.safeguards);
+assert.deepEqual(result,{forced:true,scriptClick:true});
+assert.deepEqual(s.calls.map(c=>c[0]),['click','click','evaluate']);
+s=make({ok:false,reason:'already-submitted'});
+await assert.rejects(clickPlannerSendButton(s.send,s.composer,s.page,'original payload',s.safeguards),'Timeout');
+assert.deepEqual(s.calls.map(c=>c[0]),['click']);
+// First proof passes (forced rung fires); second proof finds the bubble:
+// the script rung must not fire — the first click may have landed.
+const calls2=[]; let rechecks=0;
+const send2={
+  scrollIntoViewIfNeeded:async()=>{},
+  isVisible:async()=>true,isEnabled:async()=>true,
+  click:async(opts)=>{calls2.push(['click',opts||{}]); throw Error('locator.click: Timeout');},
+  evaluate:async()=>{calls2.push(['evaluate']); return '';},
+};
+await assert.rejects(clickPlannerSendButton(send2,{evaluate:async()=>'original payload'},{bringToFront:async()=>{}},'original payload',{
+  recheck:async()=>{rechecks++; return rechecks===1?{ok:true}:{ok:false,reason:'already-submitted'};}
+}),'Timeout');
+assert.deepEqual(calls2.map(c=>c[0]),['click','click']);
+assert.equal(rechecks,2);
+console.log('script click safeguard passed');"""
+        self.assertIn("script click safeguard passed", self.run_node(script))
+
     def test_submit_path_wiring_is_ordered_and_evidenced(self):
         # send_chatgpt.js needs a live browser + chatgpt_dom and cannot run
         # here; this pins the wiring contract instead: focus before refresh,
@@ -375,7 +459,7 @@ console.log('generic fallback passed');"""
         assert "verifyComposerBeforeSend(composer, page, text)" in source
         assert "describeSendEvidence({" in source
         assert "submissionAttempted = true" in source
-        click = source.index("await clickPlannerSendButton(send, composer, page, text)")
+        click = source.index("await clickPlannerSendButton(send, composer, page, text, {")
         verify = source.index("verifyComposerBeforeSend(composer, page, text)")
         assert verify < click, "re-verification must precede the click"
         assert "document.visibilityState === 'visible'" in source

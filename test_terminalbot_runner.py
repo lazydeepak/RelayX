@@ -1349,6 +1349,94 @@ class RelayRunnerTests(unittest.TestCase):
         finally:
             runner.stop()
 
+    def _journal_with_uncertain(self, runner, text):
+        journal = runner._read_pair_journal()
+        journal["uncertain"] = {"operation_id": "op-old-stale", "direction": "worker_to_planner",
+                                "source_id": "worker-old", "text": text,
+                                "payload_sha256": hashlib.sha256(text.encode("utf8")).hexdigest(),
+                                "planner_url": runner.planner_url,
+                                "worker_session": runner.worker_session}
+        runner._write_pair_journal(journal)
+
+    def test_deferred_log_is_rate_limited_per_reason(self):
+        runner = self.make(FakeAdapters())
+        op = {"operation_id": "op-deferred"}
+        runner._note_deferred(op, "send disabled")
+        runner._note_deferred(op, "send disabled")
+        runner._note_deferred(op, "composer changed")
+        messages = [row["message"] for row in runner.state["activity"]]
+        self.assertEqual(sum("Submission deferred" in m for m in messages), 2)
+        runner._deferred_log = (runner._deferred_log[0], time.monotonic() - 61)
+        runner._note_deferred(op, "composer changed")
+        messages = [row["message"] for row in runner.state["activity"]]
+        self.assertEqual(sum("Submission deferred" in m for m in messages), 3)
+
+    def test_attributed_stale_draft_cleared_once(self):
+        old = "[Relay abc 2026-12-13T00:00:00Z] stale worker report payload"
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        self._journal_with_uncertain(runner, old)
+        adapters.read_planner_draft = lambda url: old
+        cleared = []
+        adapters.clear_planner_draft = lambda url, sha: cleared.append((url, sha)) or True
+        op = runner._new_operation("worker_to_planner", "worker-new", "fresh report")
+        attempted = set()
+        self.assertTrue(runner._try_clear_attributed_stale_draft(op, attempted))
+        self.assertEqual(len(cleared), 1)
+        self.assertEqual(len(cleared[0][1]), 64)
+        self.assertFalse(runner._try_clear_attributed_stale_draft(op, attempted))
+        self.assertEqual(len(cleared), 1)
+
+    def test_unattributed_and_prefix_drafts_preserved(self):
+        old = "[Relay abc 2026-12-13T00:00:00Z] stale worker report payload"
+        for draft in ("Owner private words entirely.", old + " owner added more"):
+            adapters = FakeAdapters()
+            runner = self.make(adapters)
+            self._journal_with_uncertain(runner, old)
+            adapters.read_planner_draft = lambda url, d=draft: d
+            cleared = []
+            adapters.clear_planner_draft = lambda url, sha: cleared.append(sha) or True
+            op = runner._new_operation("worker_to_planner", "worker-new", "fresh report")
+            self.assertFalse(runner._try_clear_attributed_stale_draft(op, set()))
+            self.assertEqual(cleared, [])
+
+    def test_uncertain_draft_with_delivery_bubble_preserved(self):
+        old = "[Relay abc 2026-12-13T00:00:00Z] stale worker report payload"
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        self._journal_with_uncertain(runner, old)
+        adapters.read_planner_draft = lambda url: old
+        adapters.planner_messages = [{"id": "m-old", "text": old, "role": "user"}]
+        cleared = []
+        adapters.clear_planner_draft = lambda url, sha: cleared.append(sha) or True
+        op = runner._new_operation("worker_to_planner", "worker-new", "fresh report")
+        self.assertFalse(runner._try_clear_attributed_stale_draft(op, set()))
+        self.assertEqual(cleared, [])
+
+    def test_stale_draft_requires_retained_evidence_integrity(self):
+        old = "[Relay abc 2026-12-13T00:00:00Z] stale worker report payload"
+        for tamper in ("missing_sha", "corrupt_sha", "wrong_direction", "wrong_pair"):
+            adapters = FakeAdapters()
+            runner = self.make(adapters)
+            self._journal_with_uncertain(runner, old)
+            journal = runner._read_pair_journal()
+            entry = journal["uncertain"]
+            if tamper == "missing_sha":
+                entry.pop("payload_sha256", None)
+            elif tamper == "corrupt_sha":
+                entry["payload_sha256"] = "0" * 64
+            elif tamper == "wrong_direction":
+                entry["direction"] = "planner_to_worker"
+            else:
+                entry["planner_url"] = "https://chatgpt.com/c/someone-else"
+            runner._write_pair_journal(journal)
+            adapters.read_planner_draft = lambda url: old
+            cleared = []
+            adapters.clear_planner_draft = lambda url, sha: cleared.append(sha) or True
+            op = runner._new_operation("worker_to_planner", "worker-new", "fresh report")
+            self.assertFalse(runner._try_clear_attributed_stale_draft(op, set()), tamper)
+            self.assertEqual(cleared, [], tamper)
+
     def test_engine_start_default_sends_no_kickoff(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)

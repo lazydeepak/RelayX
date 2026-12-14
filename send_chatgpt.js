@@ -1,8 +1,9 @@
 import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, clickPlannerSendButton, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -10,8 +11,8 @@ let browser;
 let submissionAttempted = false;
 
 try {
-  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title'].includes(operation) || !url) {
-    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title and a Planner conversation URL');
+  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title', 'draft', 'clear-draft'].includes(operation) || !url) {
+    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title|draft|clear-draft and a Planner conversation URL');
   }
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
@@ -78,6 +79,37 @@ try {
       title = await page.title().catch(() => '');
     }
     out({ ok: true, conversation_id: expectedId, opened: openedTab, title });
+  } else if (operation === 'draft') {
+    // Read-only composer draft snapshot for attributed stale-draft checks.
+    const composer = await findPlannerComposer(page, expectedId);
+    let draftText = null;
+    if (composer && await composer.count() === 1) {
+      draftText = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+    }
+    out({ ok: true, conversation_id: expectedId, text: draftText });
+  } else if (operation === 'clear-draft') {
+    // Clear only when the draft's normalized hash matches the caller's
+    // expected hash (attributed TerminalBot-owned stale draft); any
+    // mismatch preserves the draft untouched.
+    const composer = await findPlannerComposer(page, expectedId);
+    if (!composer || await composer.count() !== 1) {
+      out({ ok: false, cleared: false, conversation_id: expectedId, reason: 'Planner composer not found uniquely; preserved' }, 1);
+    } else {
+      const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+      const actualSha = current === null ? null
+        : createHash('sha256').update(normalizePlannerText(current), 'utf8').digest('hex');
+      if (actualSha === null || actualSha !== text) {
+        out({ ok: false, cleared: false, conversation_id: expectedId, reason: 'Draft hash mismatch; preserved' }, 1);
+      } else {
+        await page.bringToFront().catch(() => {});
+        await focusComposer(composer, page).catch(() => {});
+        await page.keyboard.press('ControlOrMeta+a').catch(() => {});
+        await page.keyboard.press('Backspace').catch(() => {});
+        const after = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+        const cleared = after !== null && !normalizePlannerText(after);
+        out({ ok: cleared, cleared, conversation_id: expectedId });
+      }
+    }
   } else if (operation === 'readiness') {
     out({ ok: true, conversation_id: expectedId,
       ...await plannerReadiness(page, expectedId, { allowDraft: Boolean(text), expectedText: text }) });
@@ -110,18 +142,21 @@ try {
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation changed before submit');
       const send = page.locator(plannerComposerFormSelector(expectedId))
         .locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
-      try {
-        // Large reports can take longer to hydrate the exact form's send
-        // control. Keep waiting before any click; do not fall back to Enter.
-        await send.waitFor({ state: 'visible', timeout: 60000 });
-      } catch {
-        await clearComposerIfUnchanged(composer, text);
+      // Wait for the button to become actionable (visible AND enabled)
+      // within one bounded window before deciding to defer: visibility
+      // alone is insufficient, and a momentarily disabled Send must not
+      // cause a correct payload to be cleared and repasted.
+      const sendReady = await waitForPlannerSendReady(send);
+      if (!sendReady.visible || !sendReady.enabled) {
+        await clearComposerIfOurs(composer, page, text).catch(() => {});
         return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
-          reason: 'Planner send control is not ready; no send was attempted' };
+          reason: sendReady.visible
+            ? 'Planner send button still disabled after complete fill; submission deferred'
+            : 'Planner send control not visible after complete fill; submission deferred' };
       }
       const afterFill = await plannerReadiness(page, expectedId, { allowDraft: true, expectedText: text });
-      if (!afterFill.ready || !await send.isEnabled()) {
-        await clearComposerIfUnchanged(composer, text);
+      if (!afterFill.ready) {
+        await clearComposerIfOurs(composer, page, text).catch(() => {});
         return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
           reason: afterFill.reason || 'Planner became busy before send; no send was attempted' };
       }
@@ -137,7 +172,35 @@ try {
       // reports an error, so the caller must treat the outcome as uncertain.
       submissionAttempted = true;
       try {
-        await clickPlannerSendButton(send, composer, page, text);
+        await clickPlannerSendButton(send, composer, page, text, {
+          // Absence proof for any fallback rung: exact identity, complete
+          // payload still in composer, button actionable, and no user
+          // bubble carrying this payload (a prior click that landed).
+          recheck: async () => {
+            if (conversationIdFromUrl(page.url()) !== expectedId) return { ok: false, reason: 'identity' };
+            // Bounded observation window: an accepted submission may lag
+            // bubble render / composer clear by moments, so a single
+            // instant's bubble absence does not prove non-dispatch.
+            // Only a full window with the payload intact in the composer
+            // and no matching user bubble establishes absence; anything
+            // else keeps the caller's uncertain-delivery handling.
+            const deadline = Date.now() + 5000;
+            for (;;) {
+              const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+              if (current === null || !plannerTextMatches(current, text)) return { ok: false, reason: 'incomplete' };
+              const bubbles = await readUserMessages(page).catch(() => null);
+              if (bubbles && bubbles.some((b) => plannerTextMatches(b.text || '', text))) {
+                return { ok: false, reason: 'already-submitted' };
+              }
+              if (Date.now() >= deadline) break;
+              await page.waitForTimeout(500);
+            }
+            if (conversationIdFromUrl(page.url()) !== expectedId) return { ok: false, reason: 'identity' };
+            if (!await send.isVisible().catch(() => false)
+                || !await send.isEnabled().catch(() => false)) return { ok: false, reason: 'not-actionable' };
+            return { ok: true };
+          },
+        });
       } catch (clickError) {
         // A failed click is the ambiguous case: distinguish a clean
         // pre-submission failure from an uncertain one with observed
@@ -164,7 +227,7 @@ try {
           throw (evidenceError && evidenceError.cause === clickError) ? evidenceError : clickError;
         }
       }
-      return { ok: true, submitted: true, submission_attempted: true, conversation_id: expectedId };
+      return { ok: true, submitted: true, submission_attempted: true, filled_verified: true, conversation_id: expectedId };
       }});
       if (receipt.not_ready) out(receipt, 1);
       else out(receipt);
@@ -206,15 +269,6 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
   return { ready, busy, streaming: Boolean(snapshot.streaming), latest_message_is_assistant: Boolean(snapshot.latest_message_is_assistant),
     composer_count: count, composer_visible: visible, composer_editable: editable,
     composer_has_draft: hasDraft, composer_matches_expected: composerMatchesExpected, reason };
-}
-
-async function clearComposerIfUnchanged(composer, text) {
-  const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
-  if (current !== null && plannerTextMatches(current, text)) {
-    await focusComposer(composer, composer.page()).catch(() => {});
-    await composer.page().keyboard.press('ControlOrMeta+a').catch(() => {});
-    await composer.page().keyboard.press('Backspace').catch(() => {});
-  }
 }
 
 async function readUserMessages(page) {
