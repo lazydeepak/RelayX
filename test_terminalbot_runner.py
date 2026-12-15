@@ -565,6 +565,28 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIsNotNone(deadline)
         self.assertGreater(deadline, time.time())
 
+    def test_planner_timeout_event_fires_once_on_transition(self):
+        runner = self.make(FakeAdapters())
+        runner.state["phase"] = "waiting_for_planner"
+        runner.state["planner_wait_deadline"] = time.time() - 1
+        runner._wait_for_planner("waiting_for_planner")
+        runner._wait_for_planner("waiting_for_planner")
+        events = [a for a in runner.state["activity"] if a["kind"] == "timeout"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(runner.state["phase"], "planner_timeout")
+
+    def test_prompt_scan_parks_in_waiting_not_timeout(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-scan-1", "text": "NEXT: TASK: prose only",
+                            "writing_blocks": [], "role": "assistant", "completed": True}
+        runner = self.make(adapters)
+        runner._planner_turn()
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
+        self.assertIsNotNone(runner.state["planner_wait_deadline"])
+        self.assertGreater(runner.state["planner_wait_deadline"], time.time())
+        runner._planner_turn()
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
+
     def test_wedged_planner_fences_instead_of_waiting_forever(self):
         class WedgedPage(FakeAdapters):
             def planner_readiness(self, url, expected_text=None):

@@ -2165,6 +2165,14 @@ class RelayRunner:
             if self._prompt_scan_id == msg["id"]:
                 if now < (self._prompt_scan_deadline or 0):
                     self._note_activity()
+                    # Park in waiting_for_planner until the scan deadline
+                    # instead of leaving planner_timeout set: the loop tail
+                    # triggers Planner recovery on that phase every tick,
+                    # which would refresh-spin for the whole scan window.
+                    with self.lock:
+                        self.state["phase"] = "waiting_for_planner"
+                        self.state["planner_wait_deadline"] = self._prompt_scan_deadline
+                        self._save()
                     return
                 self._prompt_scan_id = None
                 self._prompt_scan_deadline = None
@@ -2172,6 +2180,10 @@ class RelayRunner:
                 self._prompt_scan_id = msg["id"]
                 self._prompt_scan_deadline = now + self.prompt_scan_window
                 self._note_activity()
+                with self.lock:
+                    self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_wait_deadline"] = self._prompt_scan_deadline
+                    self._save()
                 self._event("extract", "No prompt in completed Planner reply yet; re-scanning the same turn briefly", "info")
                 return
         # A complete structured writing block is the dispatch payload. Its
@@ -2291,8 +2303,12 @@ class RelayRunner:
                 self._save()
             return
         if now >= deadline:
-            self.state["phase"] = "planner_timeout"
-            self._event("timeout", f"No new completed Planner message within the configured {int(self.planner_wait_timeout)}-second response window", "warning")
+            # Emit the timeout event only on the transition into
+            # planner_timeout; re-emitting every tick while parked there
+            # spams the recovery path (refresh on every loop iteration).
+            if self.state.get("phase") != "planner_timeout":
+                self.state["phase"] = "planner_timeout"
+                self._event("timeout", f"No new completed Planner message within the configured {int(self.planner_wait_timeout)}-second response window", "warning")
             return
         self.state["phase"] = phase
         if changed:
