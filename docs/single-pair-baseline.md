@@ -46,8 +46,11 @@ not drift.
 
 Rotate the Planner URL (manual binding rotation on the current slot) when
 exchanges approach roughly 150–200, or earlier if Planner replies visibly
-degrade/stall. Automatic "max length nears" monitoring remains a deferred
-separate story and is not in this baseline. Worker rotation is not routine.
+degrade/stall. The cockpit counters show a soft "Planner rotation due"
+reminder at ~150 exchanges (2026-12-15). Automatic "max length nears"
+monitoring remains a deferred separate story and is not in this baseline.
+Worker rotation is not routine. The Planner response window is 300s
+(refresh-probe recovery), shortened from 600s on 2026-12-15.
 
 ## Explicitly out of baseline
 

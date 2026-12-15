@@ -1104,7 +1104,7 @@ class LiveAdapters:
 
 class RelayRunner:
     def __init__(self, runtime, planner_url, worker_session, adapters, interval=5.0,
-                 on_event=None, planner_wait_timeout=600.0, receipt_timeout=600.0,
+                 on_event=None, planner_wait_timeout=300.0, receipt_timeout=600.0,
                  receipt_poll_interval=120.0, planner_ready_timeout=600.0,
                  planner_ready_poll_interval=5.0, *, master_worker_session=None,
                  master_opencode_bin="opencode", master_runner=subprocess.run,
@@ -1584,6 +1584,12 @@ class RelayRunner:
             return self.interval
         if (self.state.get("phase") in ("waiting_for_planner_completion", "master_worker_resolving",
                                         "planner_recovery_wait", "worker_recovery_wait")):
+            return self.interval
+        # A pending Planner response deadline is an outstanding expectation:
+        # poll at the fast cadence so a completed reply is noticed within
+        # seconds instead of after the 120s idle ramp.
+        if (self.state.get("expected_speaker") == "planner"
+                and self.state.get("planner_wait_deadline") is not None):
             return self.interval
         # Don't ramp while awaiting Worker completion and Worker is demonstrably
         # active (busy or has recent progress marker).
@@ -2286,7 +2292,7 @@ class RelayRunner:
             return
         if now >= deadline:
             self.state["phase"] = "planner_timeout"
-            self._event("timeout", "No new completed Planner message within the configured ten-minute response window", "warning")
+            self._event("timeout", f"No new completed Planner message within the configured {int(self.planner_wait_timeout)}-second response window", "warning")
             return
         self.state["phase"] = phase
         if changed:

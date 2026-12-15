@@ -560,6 +560,7 @@ class RelayRunnerTests(unittest.TestCase):
         runner._begin_operation(operation)
         runner._submit_and_confirm_planner(operation)
         self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertEqual(runner.planner_wait_timeout, 300.0)
         deadline = runner.state["planner_wait_deadline"]
         self.assertIsNotNone(deadline)
         self.assertGreater(deadline, time.time())
@@ -590,6 +591,12 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner._idle_interval(), 120.0)
         # Anything live forces the fast cadence.
         runner.state["pending"] = {"operation_id": "x"}
+        self.assertEqual(runner._idle_interval(), runner.interval)
+        # A pending Planner response deadline is also an outstanding
+        # expectation: stay fast instead of ramping to the idle heartbeat.
+        runner.state["pending"] = None
+        runner.state["expected_speaker"] = "planner"
+        runner.state["planner_wait_deadline"] = time.time() + 60
         self.assertEqual(runner._idle_interval(), runner.interval)
 
     def test_graceful_pause_drains_worker_report_before_next_dispatch(self):

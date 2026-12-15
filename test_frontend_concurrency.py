@@ -890,6 +890,10 @@ updateCockpit();
 assert.equal(elements.cockpit_start.textContent, 'Start fresh');
 assert.equal(elements.cockpit_pause.textContent, 'Pause unavailable');
 assert.equal(elements.cockpit_pause.disabled, true);
+// Soft rotation reminder at ~150 exchanges on the current conversation.
+previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
+updateCockpit();
+assert.match(elements.cockpit_counters.textContent, /Planner rotation due/);
 console.log("cockpit start/stop states ok");
 """
         self.assertIn("cockpit start/stop states ok", run_node(script))
