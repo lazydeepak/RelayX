@@ -189,6 +189,42 @@ console.log("last click wins");
 '''
         self.assertIn("last click wins", run_node(script))
 
+    def test_slot_configuration_preserves_target_across_project_select(self):
+        # Regression: openSlotConfiguration/selectSidebarPair set
+        # editingPairId before awaiting selectProject, whose success path
+        # clears it — the save then lost pair_id and the backend silently
+        # targeted the active (development) pair instead of the slot the
+        # operator opened (e.g. Reviewer configured into Development).
+        funcs = extract_functions(self.source, ["showResult", "post", "selectProject",
+                                                 "openSlotConfiguration", "selectSidebarPair"])
+        script = STUB_PRELUDE + r'''
+function closeSidebarMobile() {}
+function persistUi03() {}
+function renderProjectNav() {}
+function renderActiveOverview() {}
+let configMounts = {}; let configMountStamps = {};
+let cardExpandedPrefs = {}; let cardSubtabPrefs = {};
+let navView = 'projects';
+globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
+''' + "\n" + "\n".join(
+            [funcs["showResult"], funcs["post"], funcs["selectProject"],
+             funcs["openSlotConfiguration"], funcs["selectSidebarPair"]]) + r'''
+import assert from "node:assert/strict";
+selectedProjectId = "proj-a";
+editingPairId = null;
+await openSlotConfiguration("proj-b", "pair-rev");
+assert.equal(selectedProjectId, "proj-b");
+assert.equal(editingPairId, "pair-rev");
+selectedProjectId = "proj-a";
+editingPairId = null; cockpitPairId = null;
+await selectSidebarPair("proj-b", "pair-misc", 'overview');
+assert.equal(selectedProjectId, "proj-b");
+assert.equal(editingPairId, "pair-misc");
+assert.equal(cockpitPairId, "pair-misc");
+console.log("slot target survives project select");
+'''
+        self.assertIn("slot target survives project select", run_node(script))
+
     def test_overlapping_status_refresh_is_serialized(self):
         funcs = extract_functions(self.source, ["refresh"])
         prelude = STUB_PRELUDE.replace(

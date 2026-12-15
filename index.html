@@ -500,7 +500,6 @@ function applyPageVisibility() {
 }
 async function openSlotConfiguration(projectId, pairId) {
   closeSidebarMobile();
-  editingPairId = pairId || null;
   delete draftEdits[projectId];
   delete configMounts[projectId];
   delete configMountStamps[projectId];
@@ -512,6 +511,10 @@ async function openSlotConfiguration(projectId, pairId) {
   persistUi03('tb-ui03-page', pageView);
   if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
   if (selectedProjectId !== projectId) await selectProject(projectId);
+  // Assign after selectProject: a successful selection clears
+  // editingPairId, which would otherwise drop the slot target and
+  // retarget the save to the project's active (development) pair.
+  editingPairId = pairId || null;
   renderProjectNav();
   renderActiveOverview();
   const row = typeof document.querySelector === 'function'
@@ -810,8 +813,6 @@ function closeSidebarMobile() {
 }
 async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
   closeSidebarMobile();
-  editingPairId = pairId || null;
-  if (pairId && dest === 'overview') cockpitPairId = pairId;
   delete draftEdits[projectId];
   delete configMounts[projectId];
   delete configMountStamps[projectId];
@@ -825,6 +826,10 @@ async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
     if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
   }
   if (selectedProjectId !== projectId) await selectProject(projectId);
+  // Assign after selectProject (see openSlotConfiguration): a successful
+  // selection clears editingPairId/cockpitPairId.
+  editingPairId = pairId || null;
+  if (pairId && dest === 'overview') cockpitPairId = pairId;
   renderProjectNav();
   renderActiveOverview();
   const selector = dest === 'endpoints' && pairId

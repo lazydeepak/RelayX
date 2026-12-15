@@ -1855,8 +1855,6 @@ class App:
                         raise PairValidationError({
                             "planner_url": "All three fixed pairs for this project are "
                                            "already configured; rotate a binding instead."})
-            is_current = bool(effective is not None and target_pair is not None
-                              and target_pair.get("id") == self._active_pair(effective).get("id"))
             target_status = (_engine_status_for(target_pair.get("id"))
                              if effective is not None and target_pair is not None else None)
             if target_status not in (None, "stopped", "running"):
