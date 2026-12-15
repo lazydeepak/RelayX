@@ -50,7 +50,11 @@ degrade/stall. The cockpit counters show a soft "Planner rotation due"
 reminder at ~150 exchanges (2026-12-15). Automatic "max length nears"
 monitoring remains a deferred separate story and is not in this baseline.
 Worker rotation is not routine. The Planner response window is 300s
-(refresh-probe recovery), shortened from 600s on 2026-12-15.
+(refresh-probe recovery), shortened from 600s on 2026-12-15. ChatGPT's
+temporary conversation-load limit is classified separately
+(`load_limited`): the relay backs off (300s doubling to an 1800s cap)
+instead of refresh-looping, pending reports are preserved, and delivery
+resumes only after the conversation loads again.
 
 ## Explicitly out of baseline
 

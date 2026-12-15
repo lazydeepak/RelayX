@@ -498,6 +498,13 @@ class LiveAdapters:
             "completed": data.get("completion_status") == "completed",
             "conversation_id": data.get("conversation_id") or expected_id,
             "diagnostics": data.get("diagnostics") or {}, "all_turns": data.get("all_turns") or [],
+            # ChatGPT's temporary conversation-load limit renders a banner
+            # instead of the conversation. That is neither a promptless
+            # reply nor a generation in progress: classify it separately so
+            # callers back off instead of refresh-looping (see _planner_turn).
+            "load_limited": any(
+                "temporary limit" in str(b).lower()
+                for b in (((data.get("diagnostics") or {}).get("tab_state") or {}).get("errorBanners") or [])),
             "turn": turn,
         }
 
@@ -1163,6 +1170,8 @@ class RelayRunner:
         self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
         self.planner_recovery_attempts = 0
         self.planner_recovery_requests = set()
+        self._load_limit_backoff = 300.0
+        self._load_limit_noted = False
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
         self._kickoff_pending = False
@@ -2120,6 +2129,32 @@ class RelayRunner:
 
     def _planner_turn(self):
         msg = self.adapters.planner_latest(self.planner_url)
+        if msg and msg.get("load_limited"):
+            # Conversation itself is not loading (ChatGPT temporary limit):
+            # prompt presence cannot be judged. Park until the backoff
+            # deadline instead of classifying this as a promptless reply or
+            # letting timeout recovery refresh/reload in a tight loop.
+            # Any pending operation/report stays preserved untouched. An
+            # already-set future deadline is kept (never extended per tick);
+            # once it expires, fall through so _wait_for_planner fires the
+            # timeout and recovery refreshes exactly once per backoff.
+            backoff = getattr(self, "_load_limit_backoff", 300.0)
+            existing_deadline = self.state.get("planner_wait_deadline")
+            if not existing_deadline or time.time() < existing_deadline:
+                with self.lock:
+                    self.state["phase"] = "waiting_for_planner"
+                    if not existing_deadline:
+                        self.state["planner_wait_deadline"] = time.time() + backoff
+                    self._save()
+                if not getattr(self, "_load_limit_noted", False):
+                    self._load_limit_noted = True
+                    self._event("wait", f"Planner conversation load temporarily limited; backing off {int(backoff)}s before retry (pending delivery preserved)", "warning")
+                return
+            # Backoff expired: fall through to the normal wait/timeout path
+            # below (recovery will refresh once and double the backoff).
+        else:
+            self._load_limit_noted = False
+            self._load_limit_backoff = 300.0
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
             self._wait_for_planner("waiting_for_planner_completion")
             return
@@ -3037,6 +3072,19 @@ Based on priorities and queue, prompt please."""
                         raise
                     reopen(self.planner_url)
             latest = self.adapters.planner_latest(self.planner_url)
+            if latest and latest.get("load_limited"):
+                # Still load-limited after refresh: double the backoff
+                # (300s -> 1800s cap) and park. Refreshing on every retry
+                # is what trips/extends the limit; pending stays preserved.
+                self._load_limit_backoff = min(
+                    max(getattr(self, "_load_limit_backoff", 300.0) * 2, 600.0), 1800.0)
+                self._load_limit_noted = True
+                with self.lock:
+                    self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_wait_deadline"] = time.time() + self._load_limit_backoff
+                    self._save()
+                self._event("wait", f"Planner conversation still load-limited after refresh; backing off {int(self._load_limit_backoff)}s", "warning")
+                return
             readiness = self._planner_readiness()
             latest_blocks = latest.get("writing_blocks") if latest else None
             latest_prompts = [block.strip() for block in latest_blocks

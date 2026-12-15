@@ -587,6 +587,51 @@ class RelayRunnerTests(unittest.TestCase):
         runner._planner_turn()
         self.assertEqual(runner.state["phase"], "waiting_for_planner")
 
+    def test_extract_classifies_temporary_chat_load_limit(self):
+        url = "https://chatgpt.com/c/conv1"
+        def fake_extract(payload):
+            def fake_process(command, **kwargs):
+                return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+            return LiveAdapters(self.tmp.name, runner=fake_process).planner_latest(url)
+        limited = fake_extract({
+            "conversation_url": url, "message_identifier": None, "extracted_text": "",
+            "writing_blocks": [], "latest_message_is_assistant": False,
+            "completion_status": "error", "conversation_id": "conv1",
+            "diagnostics": {"tab_state": {"errorBanners": [
+                "A temporary limit is preventing this chat from loading. Try again later."]}},
+            "all_turns": []})
+        self.assertTrue(limited["load_limited"])
+        normal = fake_extract({
+            "conversation_url": url, "message_identifier": "m1", "extracted_text": "hello",
+            "writing_blocks": [], "latest_message_is_assistant": True,
+            "completion_status": "completed", "conversation_id": "conv1",
+            "diagnostics": {"tab_state": {"errorBanners": []}}, "all_turns": []})
+        self.assertFalse(normal["load_limited"])
+
+    def test_planner_load_limit_parks_with_backoff_without_dispatch(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-limited-1", "text": "", "writing_blocks": [],
+                            "role": "other", "completed": False, "load_limited": True}
+        runner = self.make(adapters)
+        runner._planner_turn()
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
+        deadline = runner.state["planner_wait_deadline"]
+        self.assertIsNotNone(deadline)
+        self.assertGreater(deadline, time.time())
+        self.assertLessEqual(deadline, time.time() + 301)
+        self.assertEqual(adapters.sent_planner, [])
+        # A second tick inside the backoff neither extends the deadline nor
+        # re-emits the notice.
+        runner._planner_turn()
+        self.assertEqual(runner.state["planner_wait_deadline"], deadline)
+        waits = [a for a in runner.state["activity"] if "load temporarily limited" in a["message"]]
+        self.assertEqual(len(waits), 1)
+        # Once the backoff deadline expires the turn falls through to the
+        # normal timeout path so recovery refreshes exactly once per window.
+        runner.state["planner_wait_deadline"] = time.time() - 1
+        runner._planner_turn()
+        self.assertEqual(runner.state["phase"], "planner_timeout")
+
     def test_wedged_planner_fences_instead_of_waiting_forever(self):
         class WedgedPage(FakeAdapters):
             def planner_readiness(self, url, expected_text=None):
