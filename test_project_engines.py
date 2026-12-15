@@ -107,7 +107,7 @@ class ProjectEnginesTests(unittest.TestCase):
             thread.join(timeout=30)
             self.assertFalse(thread.is_alive())
         self.assertIs(first[0], second[0])
-        self.assertIs(app.engines[selected], first[0])
+        self.assertIs(app._engine_for(selected), first[0])
 
     def test_engine_for_unknown_project_raises(self):
         app = self.app()
@@ -131,8 +131,9 @@ class ProjectEnginesTests(unittest.TestCase):
         first = app._engine_for(selected)
         second = app._engine_for(other)
         self.assertIsNot(first, second)
-        self.assertEqual(first._lock_path, pathlib.Path(app.runtime) / f"automation-{selected}.lock")
-        self.assertEqual(second._lock_path, pathlib.Path(app.runtime) / f"automation-{other}.lock")
+        self.assertEqual(first._lock_path, pathlib.Path(app.runtime) / f"automation-{first.pair_id}.lock")
+        self.assertEqual(second._lock_path, pathlib.Path(app.runtime) / f"automation-{second.pair_id}.lock")
+        self.assertNotEqual(first._lock_path, second._lock_path)
         self.assertEqual(app._host_lock_path(), pathlib.Path(app.runtime) / "automation.lock")
 
     # -- host ownership ----------------------------------------------------
@@ -160,7 +161,7 @@ class ProjectEnginesTests(unittest.TestCase):
         app = App(self.tmp.name, adapters=BrokenVerifyAdapters(), dev_root=self.devroot)
         with self.assertRaises(RuntimeError):
             app.mutate("start", {"project_id": app.selected_project_id})
-        engine = app.engines[app.selected_project_id]
+        engine = app._engine_for(app.selected_project_id)
         self.assertIsNone(engine._lock_fd)
         self.assertIsNone(app._host_lock_fd)
         self.assertEqual(app._host_admissions, set())
@@ -221,7 +222,7 @@ class ProjectEnginesTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
         self.assertFalse(errors, errors)
         try:
-            self.assertTrue(app.engines[app.selected_project_id].running)
+            self.assertTrue(app._engine_for(app.selected_project_id).running)
         finally:
             try:
                 app.mutate("stop", {"project_id": app.selected_project_id})
@@ -236,7 +237,7 @@ class ProjectEnginesTests(unittest.TestCase):
         app.save_project({"id": selected, "name": "EngineB",
                           "planner_url": "https://chatgpt.com/c/rotated",
                           "worker_session": "ses_rotated"})
-        after = app.engines[selected]
+        after = app._engine_for(selected)
         self.assertIsNot(before, after)
         self.assertEqual((after.planner_url, after.worker_session),
                          ("https://chatgpt.com/c/rotated", "ses_rotated"))
@@ -339,7 +340,7 @@ class ProjectEnginesTests(unittest.TestCase):
         (app.runtime / "dispatched_hashes.json").write_text(json.dumps(["deadbeef"]), encoding="utf8")
         try:
             app.mutate("start", {"project_id": app.selected_project_id})
-            self.assertTrue(app.engines[app.selected_project_id].running)
+            self.assertTrue(app._engine_for(app.selected_project_id).running)
         finally:
             try:
                 app.mutate("stop", {"project_id": app.selected_project_id})
@@ -409,14 +410,14 @@ class ProjectLifecycleTests(unittest.TestCase):
         app, selected, other = self.two_project_app()
         try:
             app.mutate("start", {"project_id": app.selected_project_id})
-            running_engine = app.engines[selected]
+            running_engine = app._engine_for(selected)
             self.assertTrue(running_engine.running)
             result = app.select_project(other)
             self.assertTrue(result["ok"])
             self.assertEqual(app.selected_project_id, other)
             self.assertTrue(running_engine.running)
-            self.assertIs(app.engines[selected], running_engine)
-            self.assertFalse(app.engines[other].running)
+            self.assertIs(app._engine_for(selected), running_engine)
+            self.assertFalse(app._engine_for(other).running)
             app.mutate("stop", {"project_id": selected})
             self.assertFalse(running_engine.running)
         finally:
@@ -426,17 +427,17 @@ class ProjectLifecycleTests(unittest.TestCase):
         app, selected, other = self.two_project_app()
         try:
             app.mutate("start", {"project_id": selected})
-            self._wait_until(lambda: app.engines[selected].running, message="project did not start")
+            self._wait_until(lambda: app._engine_for(selected).running, message="project did not start")
             self._assert_idle(app, other, "other project engine ran on start")
             app.mutate("pause", {"project_id": selected})
-            self._wait_until(lambda: not app.engines[selected].running, message="project did not pause")
-            self.assertFalse(app.engines[other].running)
+            self._wait_until(lambda: not app._engine_for(selected).running, message="project did not pause")
+            self.assertFalse(app._engine_for(other).running)
             other_pair_before = dict((next(p for p in app.projects if p["id"] == other).get("pairs") or [{}])[0])
             resumed = app.mutate("resume", {"project_id": selected})
             if resumed.get("ok"):
-                self._wait_until(lambda: app.engines[selected].running, message="project did not resume")
+                self._wait_until(lambda: app._engine_for(selected).running, message="project did not resume")
             app.mutate("stop", {"project_id": selected})
-            self.assertFalse(app.engines[selected].running)
+            self.assertFalse(app._engine_for(selected).running)
             self._assert_idle(app, other, "other project engine ran")
             other_pair_after = (next(p for p in app.projects if p["id"] == other).get("pairs") or [{}])[0]
             self.assertEqual(other_pair_after.get("planner_url"), other_pair_before.get("planner_url"))
@@ -450,7 +451,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.assertEqual(app.selected_project_id, other)
         try:
             app.mutate("start", {"project_id": selected})
-            self._wait_until(lambda: app.engines[selected].running, message="project did not start")
+            self._wait_until(lambda: app._engine_for(selected).running, message="project did not start")
             self.assertEqual(app.selected_project_id, other)
             self._assert_idle(app, other, "non-selected project engine ran")
         finally:
@@ -494,7 +495,7 @@ class ProjectLifecycleTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
         self.assertFalse(errors, errors)
         try:
-            self.assertTrue(app.engines[selected].running)
+            self.assertTrue(app._engine_for(selected).running)
         finally:
             for pid in (selected, other):
                 try:
@@ -511,7 +512,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         other = next(p["id"] for p in app.projects if p["id"] != selected)
         with self.assertRaises(RuntimeError):
             app.mutate("start", {"project_id": selected})
-        self.assertFalse(app.engines[selected].running)
+        self.assertFalse(app._engine_for(selected).running)
         app.select_project(other)
         saved = app.save_project({"id": other, "name": "EngineB",
                                   "planner_url": "https://chatgpt.com/c/engine-b2",
@@ -526,7 +527,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         app.save_project({"id": selected, "name": "EngineB",
                           "planner_url": "https://chatgpt.com/c/rotated",
                           "worker_session": "ses_rotated"})
-        self.assertIs(app.engines[other], other_engine)
+        self.assertIs(app._engine_for(other), other_engine)
         current_other = next(p for p in app.projects if p["id"] == other)
         self.assertEqual((current_other.get("pairs") or [{}])[0].get("planner_url"),
                          other_pair_before.get("planner_url"))
@@ -548,7 +549,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         app, selected, other = self.two_project_app()
         try:
             app.mutate("start", {"project_id": selected})
-            self._wait_until(lambda: app.engines[selected].running, message="project did not start")
+            self._wait_until(lambda: app._engine_for(selected).running, message="project did not start")
             payload = app.status()
             self.assertEqual(payload["engines"][selected]["status"], "running")
             self.assertEqual(payload["engines"][other]["status"], "stopped")
@@ -574,7 +575,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         app, selected, other = self.two_project_app()
         try:
             app.mutate("start", {"project_id": selected})
-            self._wait_until(lambda: app.engines[selected].running, message="project did not start")
+            self._wait_until(lambda: app._engine_for(selected).running, message="project did not start")
             ok = app.mutate("verify", {"project_id": other})
             self.assertTrue(ok["ok"])
             with self.assertRaises(ValueError):
@@ -603,9 +604,9 @@ class ProjectLifecycleTests(unittest.TestCase):
                                     "dispatched_raw_hashes": []})
         restarted = App(self.tmp.name, adapters=self.adapters, dev_root=self.devroot)
         try:
-            self._wait_until(lambda: restarted.engines[other].running,
+            self._wait_until(lambda: restarted._engine_for(other).running,
                              message="clean project did not resume")
-            self.assertFalse(restarted.engines[selected].running)
+            self.assertFalse(restarted._engine_for(selected).running)
         finally:
             for eng in list(restarted.engines.values()):
                 try:
@@ -671,7 +672,7 @@ class ProjectLifecycleTests(unittest.TestCase):
             holder.wait(timeout=30)
         try:
             app.mutate("start", {"project_id": app.selected_project_id})
-            self.assertTrue(app.engines[app.selected_project_id].running)
+            self.assertTrue(app._engine_for(app.selected_project_id).running)
         finally:
             try:
                 app.mutate("stop", {"project_id": app.selected_project_id})
@@ -713,7 +714,7 @@ class ProjectLifecycleTests(unittest.TestCase):
             self.assertFalse(thread.is_alive())
         self.assertFalse(errors, errors)
         try:
-            self.assertTrue(app.engines[selected].running)
+            self.assertTrue(app._engine_for(selected).running)
         finally:
             try:
                 app.mutate("stop", {"project_id": selected})
@@ -753,7 +754,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.assertTrue(str(outcomes.get("save", "")).startswith("ValueError"), outcomes)
         current = next(p for p in app.projects if p["id"] == selected)
         self.assertFalse((current.get("pairs") or [{}])[0].get("planner_url", "").endswith("/c/rotated"))
-        self.assertIs(app.engines[selected], before)
+        self.assertIs(app._engine_for(selected), before)
 
     def test_persistence_failure_rolls_back(self):
         app, selected, other = self.two_project_app()
@@ -780,7 +781,7 @@ class ProjectLifecycleTests(unittest.TestCase):
             self.assertEqual(((current.get("pairs") or [{}])[0].get("planner_url"),
                               (current.get("pairs") or [{}])[0].get("worker_session")), old_url)
             self.assertEqual((app.runtime / "settings.json").read_bytes(), before_bytes)
-            self.assertIs(app.engines[selected], engine_before)
+            self.assertIs(app._engine_for(selected), engine_before)
             saved = app.save_project({"id": selected, "name": names[selected],
                                       "planner_url": "https://chatgpt.com/c/rotated",
                                       "worker_session": "ses_rotated"})

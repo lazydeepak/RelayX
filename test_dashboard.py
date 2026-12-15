@@ -392,7 +392,8 @@ class DashboardTests(unittest.TestCase):
         second_engine.stop = fake_stop(second_engine)
         result = app.stop_all()
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["stopped"], [first_id, second["id"]])
+        # stopped carries pair ids (one per slot stopped).
+        self.assertEqual(result["stopped"], [first_engine.pair_id, second_engine.pair_id])
         self.assertEqual(result["failed"], [])
         self.assertFalse(first_engine.running)
         self.assertFalse(second_engine.running)
@@ -417,21 +418,32 @@ class DashboardTests(unittest.TestCase):
         second_engine.stop = ok_stop
         result = app.stop_all()
         self.assertFalse(result["ok"])
-        self.assertEqual(result["stopped"], [second["id"]])
+        self.assertEqual(result["stopped"], [second_engine.pair_id])
         self.assertEqual([entry["project_id"] for entry in result["failed"]], [first_id])
+        self.assertEqual([entry["pair_id"] for entry in result["failed"]], [first_engine.pair_id])
         self.assertIn("stop exploded", result["failed"][0]["error"])
         self.assertFalse(second_engine.running)
 
     def test_save_project_create_stays_stopped_only(self):
+        # Multi-slot/multi-project: creating a project while another
+        # project's relay runs no longer needs the old global stop.
+        # The new project's engine stays stopped, selection moves to
+        # it, and the previously running engine is untouched.
         app = self.app()
+        original_relay = app.relay
+        original_id = app.selected_project_id
         app.relay.running = True
         try:
-            with self.assertRaises(ValueError):
-                app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/x",
-                                  "worker_session": "ses_x"})
+            created = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/x",
+                                        "worker_session": "ses_x"})["project"]
+            was_running = original_relay.running
         finally:
-            app.relay.running = False
-        self.assertEqual(len(app.projects), 1)
+            original_relay.running = False
+        self.assertEqual(len(app.projects), 2)
+        self.assertNotEqual(created["id"], original_id)
+        self.assertTrue(was_running)
+        self.assertIsNot(app.relay, original_relay)
+        self.assertFalse(app.relay.running)
 
     def test_save_project_rejects_unknown_and_nonselected_ids_without_mutation(self):
         app = self.app()
@@ -1179,7 +1191,7 @@ class DashboardTests(unittest.TestCase):
         (Path(self.tmp.name) / f"planner-cycles-{ledger_key}.json").write_text(json.dumps({
             "key": _planner_cycle_key(pair["planner_url"]), "planner_url": pair["planner_url"],
             "total_cycle_count": 7, "counted_operation_ids": []}))
-        del app.engines[second["id"]]
+        del app.engines[pair["id"]]
         summary = app._engine_summary(second["id"])
         self.assertEqual(summary["status"], "stopped")
         self.assertEqual(summary["phase"], "unresolved")

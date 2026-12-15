@@ -552,7 +552,7 @@ class DashboardTransportContractTests(unittest.TestCase):
             "project_id": selected, "planner_url": pair["planner_url"],
             "worker_session": pair["worker_session"],
             "binding_id": _binding_id(pair["planner_url"], pair["worker_session"]),
-            "generation": app.engines[selected]._master_epoch,
+            "generation": app._engine_for(selected)._master_epoch,
             "operation": "submit", "operation_id": "op-contract-1",
             "coalesce_key": "op-contract-1"})
         self.assertIsInstance(record, dict)

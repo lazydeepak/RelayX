@@ -88,7 +88,7 @@ class IntegrationHttpTransportTests(unittest.TestCase):
                 "project_id": selected, "planner_url": pair_sel["planner_url"],
                 "worker_session": pair_sel["worker_session"],
                 "binding_id": _binding_id(pair_sel["planner_url"], pair_sel["worker_session"]),
-                "generation": app.engines[selected]._master_epoch,
+                "generation": app._engine_for(selected)._master_epoch,
                 "operation": "submit", "operation_id": "op-http-1",
                 "coalesce_key": "op-http-1"})
             self.assertIsInstance(record, dict)
@@ -260,17 +260,17 @@ class IntegrationHttpTransportTests(unittest.TestCase):
             posted, code = api("/api/pause", {"project_id": selected})
             self.assertTrue(posted.get("ok"), posted)
             self.assertTrue(wait_for(
-                lambda: not app.engines[selected].running
-                and app.engines[selected].state.get("phase") == "paused", 30))
-            self.assertTrue(app.engines[other].running)
+                lambda: not app._engine_for(selected).running
+                and app._engine_for(selected).state.get("phase") == "paused", 30))
+            self.assertTrue(app._engine_for(other).running)
             # Resume it, then stop it: the other is unaffected throughout.
             posted, code = api("/api/resume", {"project_id": selected})
             self.assertTrue(posted.get("ok"), posted)
-            self.assertTrue(wait_for(lambda: app.engines[selected].running, 30))
+            self.assertTrue(wait_for(lambda: app._engine_for(selected).running, 30))
             posted, code = api("/api/stop", {"project_id": selected})
             self.assertTrue(posted.get("ok"), posted)
-            self.assertFalse(app.engines[selected].running)
-            self.assertTrue(app.engines[other].running)
+            self.assertFalse(app._engine_for(selected).running)
+            self.assertTrue(app._engine_for(other).running)
         finally:
             self.stop_all(app)
             server.shutdown(); thread.join(); server.server_close()
@@ -306,7 +306,7 @@ class ProducerConsumerBridgeTests(unittest.TestCase):
                 "project_id": selected, "planner_url": pair_sel["planner_url"],
                 "worker_session": pair_sel["worker_session"],
                 "binding_id": _binding_id(pair_sel["planner_url"], pair_sel["worker_session"]),
-                "generation": app.engines[selected]._master_epoch, "operation": "submit",
+                "generation": app._engine_for(selected)._master_epoch, "operation": "submit",
                 "operation_id": "op-bridge-1", "coalesce_key": "op-bridge-1"})
             self.assertIsInstance(record, dict)
 

@@ -244,10 +244,10 @@ class LifecycleOwnershipTests(unittest.TestCase):
             for pid in (selected, other):
                 self.assertTrue(isinstance(outcomes[pid], dict) and outcomes[pid].get("ok"),
                                 outcomes[pid])
-            self.assertTrue(app.engines[selected].running)
-            self.assertTrue(app.engines[other].running)
-            self.assertIsNot(app.engines[selected], app.engines[other])
-            self.assertEqual(app.engines[selected].planner_url,
+            self.assertTrue(app._engine_for(selected).running)
+            self.assertTrue(app._engine_for(other).running)
+            self.assertIsNot(app._engine_for(selected), app._engine_for(other))
+            self.assertEqual(app._engine_for(selected).planner_url,
                              next(p for p in app.projects if p["id"] == selected)["pairs"][0]["planner_url"])
         finally:
             self.stop_all(app)
@@ -257,16 +257,16 @@ class LifecycleOwnershipTests(unittest.TestCase):
         try:
             self.assertTrue(app.mutate("start", {"project_id": selected})["ok"])
             self.assertTrue(app.mutate("start", {"project_id": other})["ok"])
-            engine_a = app.engines[selected]
+            engine_a = app._engine_for(selected)
             # A zero-timeout Stop observes the live loop without killing it.
             first = engine_a.stop(timeout=0)
             self.assertEqual(first.get("status"), "stopping")
-            self.assertTrue(app.engines[other].running)
+            self.assertTrue(app._engine_for(other).running)
             # The full Stop then ends the loop; the other project is untouched
             # and the process lock is retained while it runs.
             self.assertTrue(app.mutate("stop", {"project_id": selected})["ok"])
             self.assertFalse(engine_a.running)
-            self.assertTrue(app.engines[other].running)
+            self.assertTrue(app._engine_for(other).running)
             self.assertIsNotNone(app._host_lock_fd)
             self.assertTrue(app.mutate("stop", {"project_id": other})["ok"])
             self.assertIsNone(app._host_lock_fd)
@@ -287,8 +287,8 @@ class LifecycleOwnershipTests(unittest.TestCase):
             self.assertTrue(app.mutate("start", {"project_id": selected})["ok"])
             self.assertTrue(app.mutate("start", {"project_id": other})["ok"])
             self.assertTrue(app.mutate("pause", {"project_id": selected})["ok"])
-            self.wait_until(lambda: not app.engines[selected].running
-                            and app.engines[selected].state.get("phase") == "paused",
+            self.wait_until(lambda: not app._engine_for(selected).running
+                            and app._engine_for(selected).state.get("phase") == "paused",
                             message="pause did not settle")
             self.assertTrue(app.mutate("stop", {"project_id": other})["ok"])
             saved = json.loads((Path(self.tmp.name) / "settings.json").read_text(encoding="utf8"))
@@ -296,8 +296,8 @@ class LifecycleOwnershipTests(unittest.TestCase):
             self.assertFalse(flags[selected])
             self.assertFalse(flags[other])
             journals = {}
-            for pid, engine in app.engines.items():
-                journals[pid] = engine._read_pair_journal().get("operator_intent", {}).get("value")
+            for engine in app.engines.values():
+                journals[engine.project_id] = engine._read_pair_journal().get("operator_intent", {}).get("value")
             self.assertEqual(journals[selected], "paused")
             self.assertEqual(journals[other], "stopped")
         finally:
@@ -321,14 +321,14 @@ class LifecycleOwnershipTests(unittest.TestCase):
             self.assertTrue(app.mutate("start", {"project_id": selected})["ok"])
             self.assertTrue(app.mutate("start", {"project_id": other})["ok"])
             self.assertTrue(app.mutate("pause", {"project_id": selected})["ok"])
-            self.wait_until(lambda: not app.engines[selected].running
-                            and app.engines[selected].state.get("phase") == "paused",
+            self.wait_until(lambda: not app._engine_for(selected).running
+                            and app._engine_for(selected).state.get("phase") == "paused",
                             message="pause did not settle")
-            self.assertTrue(app.engines[other].running)
+            self.assertTrue(app._engine_for(other).running)
             resumed = app.mutate("resume", {"project_id": selected})
             self.assertTrue(resumed.get("ok"), resumed)
-            self.wait_until(lambda: app.engines[selected].running, message="resume did not start")
-            self.assertTrue(app.engines[other].running)
+            self.wait_until(lambda: app._engine_for(selected).running, message="resume did not start")
+            self.assertTrue(app._engine_for(other).running)
         finally:
             self.stop_all(app)
 

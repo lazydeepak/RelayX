@@ -711,14 +711,24 @@ class App:
         self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
         self.lock = threading.RLock()
         self.operation_busy = False
-        # MP-02A: project-keyed engine registry. self.relay always mirrors
-        # engines[selected_project_id]; single-project call sites are untouched.
+        # Pair-keyed engine registry: every configured slot (pair) of a
+        # project owns its own engine, so several slots of one project can
+        # run at once (each with its own lock file) alongside other
+        # projects. self.relay always mirrors the selected project's
+        # active-pair engine; _engine_for(project_id) resolves that same
+        # active pair for legacy single-pair call sites. Status keeps a
+        # legacy per-project summary (active pair) under "engines" and
+        # adds the full per-pair map under "pair_engines".
         self.engines = {}
         # MP-02B: per-project operation state. operation_busy is retained
         # for structural guards; lifecycle concurrency is tracked per
-        # project so one project's operation never blocks another's.
+        # project so one project's operation never blocks another's, and
+        # per pair (_busy_pairs) so two slots of one project can be
+        # started/stopped in parallel too.
         self._busy_projects = set()
+        self._busy_pairs = set()
         self._project_errors = {}
+        self._pair_errors = {}
         # Fallback identity for transport snapshots when the adapters object
         # cannot produce one (t2b unavailable representation).
         self._transport_boot_id = secrets.token_hex(16)
@@ -727,7 +737,8 @@ class App:
         # Held while any engine runs or an admission is in flight; released
         # only when every engine is quiesced, so a competing process can
         # never overlap this one on the same runtime. Admissions are tracked
-        # per project so one project's admission never blocks another's.
+        # per pair (key = pair_id) so one slot's admission never blocks
+        # another slot's or project's.
         self._host_lock_fd = None
         self._host_admissions = set()
         self.csrf = secrets.token_urlsafe(32)
@@ -827,59 +838,85 @@ class App:
             return bool(entry and project_id and entry[0] == project_id)
 
     def _restore_pending_runs(self):
-        """Restart loops for journal-preserved, never-submitted reports."""
+        """Restart loops for journal-preserved, never-submitted reports.
+
+        Every configured slot is checked independently: a queued report
+        preserved by one pair (active or standby) restarts only that
+        pair's loop, exactly once, under that pair's own lock file.
+        """
         for project in list(self.projects):
-            try:
-                relay = self._engine_for(project["id"])
-            except Exception:
-                continue
-            if getattr(relay, "_restored_pending", None):
+            for pair in list(project.get("pairs") or []):
+                if not _pair_is_configured(pair):
+                    continue
                 try:
-                    relay.restore_pending_run()
-                except Exception as exc:
-                    self.last_error = f"Pending report restore failed; staying paused: {exc}"
+                    relay = self._engine_for(project["id"], pair_id=pair.get("id"))
+                except Exception:
+                    continue
+                if getattr(relay, "_restored_pending", None):
+                    try:
+                        relay.restore_pending_run()
+                    except Exception as exc:
+                        self.last_error = f"Pending report restore failed; staying paused: {exc}"
 
     def _maybe_auto_resume(self):
         """Resume automation after a dashboard restart, but only with the
-        operator's per-project opt-in AND a verified clean boundary.
+        operator's opt-in AND a verified clean boundary.
 
-        Each configured project is evaluated independently: one project's
-        doubt never blocks another's resume. Any doubt leaves that relay
-        paused and records a warning; nothing is re-sent or retried.
-        Stop/Pause remain the operator's escape hatch and continue to reset
-        the opt-in, per the documented policy."""
-        for project in [p for p in self.projects if p.get("auto_resume")]:
-            relay = None
-            try:
-                relay = self._engine_for(project["id"])
-            except Exception as exc:
-                self.last_error = f"Auto-resume skipped; staying paused: pair engine unavailable ({exc})"
-                continue
-            if relay.running:
-                continue
-            try:
-                journal = relay._read_pair_journal()
-            except Exception as exc:
-                relay._event("auto_resume", f"Auto-resume skipped; staying paused: pair journal unreadable ({exc})", "warning")
-                continue
-            if bool(journal.get("emergency_stopped")) or relay.emergency_stopped:
-                relay._event("auto_resume", "Auto-resume skipped; staying paused: an Emergency Stop hold is in place", "warning")
-                continue
-            if relay._unsafe_operation() or relay.state.get("pending") or relay.state.get("unresolved"):
-                relay._event("auto_resume",
-                             "Auto-resume skipped; staying paused: an operation or delivery is unreconciled",
-                             "warning")
-                continue
-            try:
-                self._host_begin_admission(project["id"])
+        Opt-in is per slot: a pair's own auto_resume flag when set, else
+        the project's flag for its active pair. A pair whose journal
+        intent was "running" when the dashboard stopped also resumes
+        (it never received a Stop/Pause). Each configured pair is
+        evaluated independently: one pair's doubt never blocks another
+        pair's resume, and slots of one project resume in parallel.
+        Any doubt leaves that relay paused and records a warning;
+        nothing is re-sent or retried. Stop/Pause remain the operator's
+        escape hatch and reset that pair's opt-in."""
+        for project in list(self.projects):
+            active_pair = self._active_pair(project)
+            for pair in list(project.get("pairs") or []):
+                if not _pair_is_configured(pair):
+                    continue
+                pair_key = pair.get("id") or project["id"]
+                is_active = pair.get("id") == active_pair.get("id")
+                pair_optin = pair.get("auto_resume")
+                opted_in = bool(pair_optin) if pair_optin is not None else bool(
+                    project.get("auto_resume") and is_active)
+                relay = None
                 try:
-                    relay.start()
-                finally:
-                    self._host_end_admission(project["id"])
-            except Exception as exc:
-                relay._event("auto_resume", f"Auto-resume could not start automation; staying paused: {exc}", "error")
-                continue
-            relay._event("auto_resume", "Auto-resume: automation restarted on dashboard startup (boundary verified clean)")
+                    relay = self._engine_for(project["id"], pair_id=pair_key)
+                except Exception as exc:
+                    if opted_in:
+                        self.last_error = f"Auto-resume skipped; staying paused: pair engine unavailable ({exc})"
+                    continue
+                if relay.running:
+                    continue
+                try:
+                    journal = relay._read_pair_journal()
+                except Exception as exc:
+                    if opted_in:
+                        relay._event("auto_resume", f"Auto-resume skipped; staying paused: pair journal unreadable ({exc})", "warning")
+                    continue
+                intent = (journal.get("operator_intent") or {}).get("value")
+                if not opted_in and intent != "running":
+                    continue
+                if bool(journal.get("emergency_stopped")) or relay.emergency_stopped:
+                    relay._event("auto_resume", "Auto-resume skipped; staying paused: an Emergency Stop hold is in place", "warning")
+                    continue
+                if relay._unsafe_operation() or relay.state.get("pending") or relay.state.get("unresolved"):
+                    relay._event("auto_resume",
+                                 "Auto-resume skipped; staying paused: an operation or delivery is unreconciled",
+                                 "warning")
+                    continue
+                try:
+                    self._host_begin_admission(pair_key)
+                    try:
+                        relay.start()
+                    finally:
+                        self._host_end_admission(pair_key)
+                except Exception as exc:
+                    relay._event("auto_resume", f"Auto-resume could not start automation; staying paused: {exc}", "error")
+                    continue
+                relay._event("auto_resume", "Auto-resume: automation restarted on dashboard startup (boundary verified clean)")
 
     def _selected_project(self):
         return next(p for p in self.projects if p.get("id") == self.selected_project_id)
@@ -952,15 +989,34 @@ class App:
             except FileNotFoundError: pass
 
     def _make_relay(self):
-        # All engines are built through the project registry so every relay
-        # carries its project's lock file and is reachable by project id.
+        # All engines are built through the pair registry so every relay
+        # carries its own slot's lock file and is reachable by pair id.
+        # The mirror relay is the selected project's active pair.
         return self._engine_for(self.selected_project_id, rebuild=True)
 
     def _project_lock_path(self, project_id):
         return self.runtime / f"automation-{project_id}.lock"
 
-    def _engine_for(self, project_id, rebuild=False):
-        """Locked get-or-create of a project's engine (MP-02A).
+    def _pair_lock_path(self, project_id, pair_id=None):
+        # One flock file per configured slot: two slots of the same
+        # project (or a slot and another project) must never contend on
+        # one lock file, because flock is per file, not per process.
+        if pair_id:
+            return self.runtime / f"automation-{pair_id}.lock"
+        return self._project_lock_path(project_id)
+
+    def _engine_for(self, project_id, rebuild=False, pair_id=None):
+        """Locked get-or-create of a project's engine (active pair).
+
+        Legacy single-pair entry point: resolves the project's active
+        pair (or the explicitly named pair) and delegates to
+        _engine_for_pair, so existing call sites keep working while
+        slots run independently underneath.
+        """
+        return self._engine_for_pair(project_id, pair_id=pair_id, rebuild=rebuild)
+
+    def _engine_for_pair(self, project_id, pair_id=None, rebuild=False):
+        """Locked get-or-create of one slot's engine.
 
         Creation only reads local journal/ledger files — no provider I/O —
         so holding App.lock here is safe. Revalidates the pair before
@@ -970,39 +1026,59 @@ class App:
             project = next((p for p in self.projects if p.get("id") == project_id), None)
             if project is None:
                 raise ValueError("Unknown project")
-            pair = self._active_pair(project)
+            if pair_id:
+                pair = self._pair_for(project, pair_id=pair_id)
+                if pair is None:
+                    raise ValueError("Unknown pair for this project")
+            else:
+                pair = self._active_pair(project)
+            if not _pair_is_configured(pair):
+                raise ValueError("Pair slot is not configured")
             settings = validate_settings(pair)
-            engine = self.engines.get(project_id)
+            key = pair.get("id") or project_id
+            engine = self.engines.get(key)
+            if engine is None and not pair_id and project_id in self.engines:
+                # Adoption fallback: a manually injected legacy
+                # project-keyed engine (tests/tools) with a matching
+                # binding is re-keyed to its pair instead of replaced.
+                legacy = self.engines.get(project_id)
+                if ((getattr(legacy, "planner_url", None), getattr(legacy, "worker_session", None))
+                        == (settings["planner_url"], settings["worker_session"])):
+                    engine = legacy
+                    self.engines[key] = engine
+                    del self.engines[project_id]
             if (engine is not None and not rebuild
                     and (engine.planner_url, engine.worker_session)
                     == (settings["planner_url"], settings["worker_session"])):
                 engine.project_id = project_id
+                engine.pair_id = key
                 return engine
-            if rebuild and engine is not None and project_id in self._host_admissions:
-                raise ValueError("Admission in progress for this project; retry")
+            if rebuild and engine is not None and key in self._host_admissions:
+                raise ValueError("Admission in progress for this pair; retry")
             if engine is not None and engine.running:
-                raise ValueError("Project engine is running; replace the binding instead of rebuilding")
+                raise ValueError("Pair engine is running; replace the binding instead of rebuilding")
             engine = RelayRunner(self.runtime, settings["planner_url"], settings["worker_session"],
                                  self.adapters, on_event=self._record_event,
                                  master_worker_session=self.master_worker_session,
                                  approved_worker_models=self.model_allowlist,
-                                 lock_path=self._project_lock_path(project_id),
+                                 lock_path=self._pair_lock_path(project_id, key),
                                  project_id=project_id,
-                                 master_token_hook=self._register_master_token)
-            self.engines[project_id] = engine
+                                 master_token_hook=self._register_master_token,
+                                 pair_id=key)
+            self.engines[key] = engine
             return engine
 
     def _host_lock_path(self):
         return self.runtime / "automation.lock"
 
-    def _host_begin_admission(self, project_id):
+    def _host_begin_admission(self, admission_key):
         """Claim process-level runtime ownership for an execution admission.
 
         Short critical section (non-blocking flock only): safe under
         App.lock. Raises if another TerminalBot process owns the runtime,
         including a legacy single-pair process holding the same file.
-        Admissions are tracked per project so concurrent projects each
-        hold their own admission."""
+        Admissions are tracked per pair key so concurrent slots/projects
+        each hold their own admission."""
         with self.lock:
             if self._host_lock_fd is None:
                 fd = os.open(self._host_lock_path(), os.O_CREAT | os.O_RDWR, 0o600)
@@ -1012,11 +1088,11 @@ class App:
                     os.close(fd)
                     raise ValueError("Another TerminalBot automation loop already owns this runtime")
                 self._host_lock_fd = fd
-            self._host_admissions.add(project_id)
+            self._host_admissions.add(admission_key)
 
-    def _host_end_admission(self, project_id):
+    def _host_end_admission(self, admission_key):
         with self.lock:
-            self._host_admissions.discard(project_id)
+            self._host_admissions.discard(admission_key)
             self._host_release_if_idle()
 
     def _engine_quiesced(self, engine):
@@ -1049,14 +1125,19 @@ class App:
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
 
-    def _binding_fields(self, project_id, engine=None):
+    def _binding_fields(self, project_id, engine=None, pair=None):
         """Binding identity + execution generation for t2b correlation.
 
         Historical-vs-current labeling compares a transport outcome's
-        (binding_id, generation) against these live values.
+        (binding_id, generation) against these live values. The pair is
+        resolved explicitly first, then via the engine's own pair_id,
+        then the project's active pair (legacy).
         """
         project = next((p for p in self.projects if p.get("id") == project_id), None)
-        pair = _active_pair_for_project(project) if project else {}
+        if pair is None and engine is not None and getattr(engine, "pair_id", None):
+            pair = self._pair_for(project, pair_id=engine.pair_id) if project else None
+        if pair is None:
+            pair = _active_pair_for_project(project) if project else {}
         pair_fields = {"pair_id": pair.get("id"), "pair_slot": pair.get("slot"),
                        "pair_name": pair.get("name")}
         if engine is not None:
@@ -1166,14 +1247,37 @@ class App:
             "delivery": delivery,
         }
 
-    def _engine_summary(self, project_id):
-        """Compact per-project lifecycle snapshot for the status fan-out
-        (MP-02B). Never raises: one broken engine must not break status."""
+    def _engine_summary(self, project_id, pair_id=None):
+        """Compact per-pair lifecycle snapshot for the status fan-out.
+
+        With pair_id omitted this is the project's active-pair summary
+        (the legacy "engines" entry). Never raises: one broken engine
+        must not break status.
+        """
+        project = next((entry for entry in self.projects if entry.get("id") == project_id), None)
+        pair = None
+        if project is not None:
+            pair = (self._pair_for(project, pair_id=pair_id) if pair_id
+                    else _active_pair_for_project(project))
+        pair = pair if isinstance(pair, dict) else {}
+        pair_key = pair.get("id") or pair_id or project_id
+        is_active = bool(project is not None and pair.get("id")
+                         and pair.get("id") == _active_pair_for_project(project).get("id"))
+        busy = pair_key in getattr(self, "_busy_pairs", set()) or (
+            project_id in self._busy_projects and is_active)
+        error = self._pair_errors.get(pair_key) if getattr(self, "_pair_errors", None) else None
+        if error is None and is_active:
+            error = self._project_errors.get(project_id)
         try:
-            engine = self.engines.get(project_id)
+            engine = self.engines.get(pair_key)
+            if engine is None and not pair_id:
+                # Legacy project-keyed injection fallback (manual/test).
+                legacy = self.engines.get(project_id)
+                if legacy is not None and (
+                        getattr(legacy, "planner_url", None) == pair.get("planner_url")
+                        and getattr(legacy, "worker_session", None) == pair.get("worker_session")):
+                    engine = legacy
             if engine is None:
-                project = next((entry for entry in self.projects if entry.get("id") == project_id), None)
-                pair = _active_pair_for_project(project) if project else {}
                 activity = (_pair_journal_summary(self.runtime, pair.get("planner_url"),
                                                   pair.get("worker_session"))
                             if _pair_is_configured(pair) else
@@ -1181,18 +1285,18 @@ class App:
                 unresolved_detail = (_journal_unresolved_detail(
                     self.runtime, pair.get("planner_url"), pair.get("worker_session"))
                     if _pair_is_configured(pair) else None)
-                return {"project_id": project_id, "status": "stopped",
+                return {"project_id": project_id, "pair_id": pair.get("id"), "status": "stopped",
                         "phase": "unresolved" if unresolved_detail else "stopped",
                         "phase_since": None, "phase_elapsed_seconds": None,
-                        "busy": project_id in self._busy_projects, "pending": None,
+                        "busy": busy, "pending": None,
                         "unresolved": bool(unresolved_detail), "recovery_open": 0,
                         "counters": {"run_elapsed_seconds": None, "paused_seconds": 0.0,
                                      "paused": False, "cycle_count": 0,
                                      "total_cycle_count": activity["exchanges"], "turn_count": 0,
                                      "turn_elapsed_seconds": None},
                         "recovery_requests": [],
-                        "error": self._project_errors.get(project_id),
-                        **self._binding_fields(project_id),
+                        "error": error,
+                        **self._binding_fields(project_id, pair=pair),
                         **self._engine_detail_fields(None),
                         "unresolved_detail": unresolved_detail}
             reported = engine.status()
@@ -1200,11 +1304,11 @@ class App:
             open_recovery = [r for r in (engine.recovery_requests or [])
                              if isinstance(r, dict) and r.get("status") == "open"]
             counters = reported.get("counters") or {}
-            return {"project_id": project_id, "status": reported.get("status"),
+            return {"project_id": project_id, "pair_id": pair.get("id"), "status": reported.get("status"),
                     "phase": reported.get("phase"),
                     "phase_since": reported.get("phase_since"),
                     "phase_elapsed_seconds": reported.get("phase_elapsed_seconds"),
-                    "busy": project_id in self._busy_projects,
+                    "busy": busy,
                     "pending": pending.get("direction"),
                     "unresolved": bool(reported.get("unresolved")),
                     "recovery_open": len(open_recovery),
@@ -1218,15 +1322,16 @@ class App:
                         "turn_elapsed_seconds": counters.get("turn_elapsed_seconds"),
                     },
                     "recovery_requests": [dict(r) for r in open_recovery],
-                    "error": self._project_errors.get(project_id),
-                    **self._binding_fields(project_id, engine),
+                    "error": error,
+                    **self._binding_fields(project_id, engine, pair=pair),
                     **self._engine_detail_fields(engine, reported)}
         except Exception as exc:
-            engine = self.engines.get(project_id)
-            return {"project_id": project_id, "status": "unknown",
+            engine = self.engines.get(pair_key) or self.engines.get(project_id)
+            return {"project_id": project_id, "pair_id": pair.get("id"), "status": "unknown",
                     "phase": None, "phase_since": None, "phase_elapsed_seconds": None,
-                    "error": self._project_errors.get(project_id) or str(exc),
-                    **self._binding_fields(project_id, engine),
+                    "busy": busy,
+                    "error": error or str(exc),
+                    **self._binding_fields(project_id, engine, pair=pair),
                     **self._engine_detail_fields(engine)}
 
     def _transport_snapshot(self):
@@ -1250,14 +1355,14 @@ class App:
     def timeline(self):
         return self.relay.status()["activity"]
 
-    def project_activity(self, project_id, limit=100):
-        """Complete retained activity for one project, on demand (UI-03).
+    def project_activity(self, project_id, limit=100, pair_id=None):
+        """Complete retained activity for one pair, on demand (UI-03).
 
         Routine polling carries only bounded recent previews in summaries;
         full history is fetched here on operator request and never
-        truncated in storage.
+        truncated in storage. pair_id omitted = the active pair (legacy).
         """
-        engine = self._engine_for(project_id)
+        engine = self._engine_for(project_id, pair_id=pair_id)
         try:
             limit = int(limit)
         except (TypeError, ValueError):
@@ -1324,7 +1429,14 @@ class App:
                 # Errors and holds belong only to this process/session.
                 "error": self.last_error,
                 "timeline": relay["activity"], "projects": self._projects_with_pair_activity(), "selected_project_id": self.selected_project_id,
+                # Legacy per-project map: the active pair's summary.
                 "engines": {p["id"]: self._engine_summary(p["id"]) for p in self.projects},
+                # Full per-slot map keyed by pair_id: every configured
+                # slot of every project, running independently.
+                "pair_engines": {pair["id"]: self._engine_summary(p["id"], pair.get("id"))
+                                   for p in self.projects
+                                   for pair in (p.get("pairs") or [])
+                                   if _pair_is_configured(pair) and pair.get("id")},
                 "transport": self._transport_snapshot(),
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
                 "history_retention_days": self.history_retention_days,
@@ -1402,7 +1514,7 @@ class App:
         staged_worker_title = ((staged_detail.get("worker") or {}).get("title")
                                or self._candidate_worker_title(data, settings))
         if live:
-            self._host_begin_admission(pid)
+            self._host_begin_admission(baseline[0] or pid)
         try:
             with self.lock:
                 if self.selected_project_id != pid:
@@ -1438,7 +1550,7 @@ class App:
             with self.lock:
                 self._busy_projects.discard(pid)
             if live:
-                self._host_end_admission(pid)
+                self._host_end_admission(baseline[0] or pid)
         self.last_error = None
         detail = project.get("detail") or {}
         title = pair.get("title")
@@ -1706,21 +1818,22 @@ class App:
         requested_pair_id = data.get("pair_id")
         requested_slot = str(data.get("slot") or "").strip().lower() or None
 
-        def _engine_running(pid):
-            engine = self.engines.get(pid)
+        def _engine_status_for(pair_key):
+            engine = self.engines.get(pair_key) if pair_key else None
             if engine is None:
-                return False
+                return None
             try:
-                return engine.status().get("status") == "running"
+                return engine.status().get("status")
             except Exception:
-                return bool(getattr(engine, "running", False))
+                return "running" if getattr(engine, "running", False) else "stopped"
 
         # Lock discipline (MP-02A): validate and reserve under App.lock,
         # run provider reads outside it, then revalidate and commit under
         # App.lock again — so a blocked provider call never holds the
         # global mutex. The live swap runs outside the lock, bracketed by
-        # host-runtime admission. Live swap is only for the current pair;
-        # editing a standby pair needs the project stopped (phase 1).
+        # host-runtime admission. Editing is per slot: a running target
+        # pair live-swaps its own engine, a stopped target pair edits in
+        # place, and other slots of the project keep running untouched.
         with self.lock:
             matched = None
             effective = existing
@@ -1744,15 +1857,14 @@ class App:
                                            "already configured; rotate a binding instead."})
             is_current = bool(effective is not None and target_pair is not None
                               and target_pair.get("id") == self._active_pair(effective).get("id"))
-            engine_running = _engine_running(effective["id"]) if effective is not None else False
-            if effective is not None and engine_running and not is_current:
-                raise ValueError("Stop this project before editing a standby pair")
-            live = bool(effective is not None and is_current and engine_running)
+            target_status = (_engine_status_for(target_pair.get("id"))
+                             if effective is not None and target_pair is not None else None)
+            if target_status not in (None, "stopped", "running"):
+                raise ValueError("Stop this pair before editing its binding")
+            live = bool(effective is not None and target_status == "running")
             if live:
                 if effective["id"] in self._busy_projects or self.operation_busy:
                     raise ValueError("Another dashboard operation is already in progress on this project")
-            else:
-                self._ensure_unlocked()
             auto_resume = bool(data.get("auto_resume", effective.get("auto_resume") if effective else False))
             self._check_connection_duplicate(
                 settings, exclude_pair_id=target_pair.get("id") if target_pair else None,
@@ -1778,8 +1890,9 @@ class App:
         staged_detail = self._fetch_replace_detail(previous_detail, settings)
         staged_worker_title = ((staged_detail.get("worker") or {}).get("title")
                                or self._candidate_worker_title(data, settings))
+        admission_key = (baseline[1] if baseline and baseline[1] else busy_pid)
         if live:
-            self._host_begin_admission(busy_pid)
+            self._host_begin_admission(admission_key)
         try:
             with self.lock:
                 effective_id = project_id or (matched["id"] if matched else None)
@@ -1809,6 +1922,8 @@ class App:
                     self._check_gpt_continuity(current, settings)
                     try:
                         current["auto_resume"] = auto_resume
+                        if target_current is not None:
+                            target_current["auto_resume"] = auto_resume
                         changed = self._apply_connection_replace(
                             current, settings, pair=target_current,
                             title=staged_title, detail=staged_detail,
@@ -1842,7 +1957,12 @@ class App:
                         raise
                     self.selected_project_id = selected
                     self.settings = validate_settings(self._selected_pair())
-                    self.relay = self._make_relay()
+                    # Rebuild only the edited slot's idle engine; other
+                    # slots (running or paused) keep their engines. The
+                    # mirror relay then resolves to the active pair.
+                    if target_current is not None:
+                        self._engine_for_pair(selected, pair_id=target_current.get("id"), rebuild=True)
+                    self.relay = self._engine_for(selected)
                 else:
                     try:
                         self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
@@ -1853,14 +1973,18 @@ class App:
                         raise
                     self.settings = validate_settings(self._selected_pair())
             if live:
-                # Running current pair: swap the relay onto the new
-                # destinations without rebuilding or touching selection.
+                # Running target pair: swap ITS relay onto the new
+                # destinations without rebuilding or touching selection
+                # or any other slot's engine.
                 detail = project.get("detail") or {}
                 title = target_current.get("title") if target_current else None
                 note = "; previous binding archived" if changed else ""
                 if title:
                     note += f'; pair titled "{title}"'
-                swapped = self.relay.swap_connection(self.settings["planner_url"], self.settings["worker_session"])
+                target_engine = self.engines.get(target_current.get("id")) if target_current else None
+                if target_engine is None:
+                    target_engine = self._engine_for_pair(project["id"], pair_id=target_current.get("id"))
+                swapped = target_engine.swap_connection(settings["planner_url"], settings["worker_session"])
                 if not swapped.get("ok"):
                     raise RuntimeError(swapped.get("warning") or "Connection swap did not complete")
                 self.last_error = None
@@ -1872,14 +1996,16 @@ class App:
                 if busy_pid is not None:
                     self._busy_projects.discard(busy_pid)
             if live:
-                self._host_end_admission(busy_pid)
+                self._host_end_admission(admission_key)
 
     def activate_pair(self, project_id, pair_id):
-        """Make one configured slot the project's current pair.
+        """Make one configured slot the project's current (default) pair.
 
-        Phase 1 is stop-first: a running/paused engine is refused rather
-        than live-swapped. The previously current slot stays configured
-        as standby (its binding is not archived or deleted).
+        Current is a default/cockpit pointer, not an exclusive run
+        grant: every configured slot runs independently, so activating
+        a pair never stops, pauses, or rebuilds any engine — a running
+        pair keeps running and simply becomes the default. The
+        previously current slot stays configured with its own engine.
         """
         if not project_id or not pair_id:
             raise ValueError("Project and pair are required")
@@ -1908,14 +2034,6 @@ class App:
                 raise ValueError(
                     f"Pair belongs to ChatGPT project '{new_gpt.get('slug')}', not this "
                     f"project's '{established_gpt.get('slug')}'.")
-            engine = self.engines.get(project_id)
-            if engine is not None:
-                try:
-                    engine_status = engine.status().get("status")
-                except Exception:
-                    engine_status = "running" if getattr(engine, "running", False) else "stopped"
-                if engine_status != "stopped":
-                    raise ValueError("Stop this project before activating another pair")
             baseline = (pair.get("id"), pair.get("planner_url"), pair.get("worker_session"),
                         project.get("active_pair_id"))
             self._busy_projects.add(project_id)
@@ -1945,9 +2063,10 @@ class App:
                     raise
                 if project_id == self.selected_project_id:
                     self.settings = validate_settings(self._active_pair(project))
-                    self.relay = self._engine_for(project_id, rebuild=True)
-                else:
-                    self._engine_for(project_id, rebuild=True)
+                    # Mirror to the newly current pair's EXISTING engine
+                    # (created idle if never built): a running engine for
+                    # this pair keeps running; no engine is rebuilt.
+                    self.relay = self._engine_for_pair(project_id, pair_id=pair.get("id"))
                 self.last_error = None
                 return {"ok": True, "project": project}
         finally:
@@ -2053,9 +2172,9 @@ class App:
                 return {"ok": True,
                         "conversation_title": self._read_conversation_title(settings["planner_url"]),
                         **result}
-            engine = self._engine_for(target_id)
+            engine = self._engine_for_pair(target_id, pair_id=stored_pair.get("id"))
             if engine.status()["status"] != "stopped":
-                raise ValueError("Stop automation before verifying this project")
+                raise ValueError("Stop this pair before verifying it")
             result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
             if result.get("ok") is not True: raise RuntimeError(result.get("error") or "Connection verification failed")
             self.last_error = None
@@ -2097,44 +2216,59 @@ class App:
         except Exception as exc:
             self.last_error = str(exc)
             try:
-                self._engine_for(target_id)._event("verify", str(exc), "error")
+                pair_hint = (data or {}).get("pair_id") if isinstance(data, dict) else None
+                self._engine_for_pair(target_id, pair_id=pair_hint)._event("verify", str(exc), "error")
             except Exception:
                 pass
             return {"ok": False, "error": str(exc)}
 
     def stop_all(self):
-        """Stop every active pair sequentially; one failure never blocks others."""
+        """Stop every running slot sequentially; one failure never blocks others.
+
+        Iterates configured pairs (not projects): several slots of one
+        project in one Stop-all each stop individually. The stopped
+        list carries pair ids (each entry's project is in pair_engines);
+        failed entries carry both project_id and pair_id.
+        """
         stopped = []
         failed = []
+        targets = []
         for project in list(self.projects):
-            engine = self.engines.get(project["id"])
-            if engine is None:
-                continue
+            for pair in list(project.get("pairs") or []):
+                if not _pair_is_configured(pair):
+                    continue
+                engine = self.engines.get(pair.get("id"))
+                if engine is None:
+                    continue
+                try:
+                    status = engine.status().get("status")
+                except Exception:
+                    status = "running" if getattr(engine, "running", False) else "stopped"
+                if status not in ("running", "paused", "starting"):
+                    continue
+                targets.append((project["id"], pair.get("id")))
+        for project_id, pair_id in targets:
             try:
-                status = engine.status().get("status")
-            except Exception:
-                status = "running" if getattr(engine, "running", False) else "stopped"
-            if status not in ("running", "paused", "starting"):
-                continue
-            try:
-                result = self.mutate("stop", {"project_id": project["id"]})
+                result = self.mutate("stop", {"project_id": project_id, "pair_id": pair_id})
                 if isinstance(result, dict) and result.get("ok") is False:
-                    failed.append({"project_id": project["id"],
+                    failed.append({"project_id": project_id, "pair_id": pair_id,
                                    "error": result.get("warning") or result.get("error") or "Stop did not complete"})
                 else:
-                    stopped.append(project["id"])
+                    stopped.append(pair_id)
             except Exception as exc:
-                failed.append({"project_id": project["id"], "error": str(exc)})
+                failed.append({"project_id": project_id, "pair_id": pair_id, "error": str(exc)})
         message = f"Stopped {len(stopped)} active pair(s)"
         if failed:
             message += f"; {len(failed)} failed"
         return {"ok": not failed, "stopped": stopped, "failed": failed, "message": message}
 
     def mutate(self, action, data=None):
-        # Every mutating dashboard action targets one explicit project,
+        # Every mutating dashboard action targets one explicit project
+        # and, when pair_id is given, one explicit slot of that project,
         # pinned at entry: later selection changes cannot redirect it.
-        # Lifecycle concurrency is tracked per project so one project's
-        # operation never blocks another's (MP-02B).
+        # Omitted pair_id means the project's active pair (legacy).
+        # Lifecycle concurrency is tracked per pair so one slot's (or
+        # project's) operation never blocks another's (MP-02B + slots).
         data = data or {}
         if action == "verify" and str(data.get("planner_url") or "").strip() and not data.get("project_id"):
             # Draft/candidate verify (Add-project funnel Verify button):
@@ -2160,19 +2294,33 @@ class App:
         project = next((p for p in self.projects if p.get("id") == project_id), None)
         if project is None:
             raise ValueError("Unknown project")
+        requested_pair_id = data.get("pair_id") or None
+        if requested_pair_id:
+            pair = self._pair_for(project, pair_id=requested_pair_id)
+            if pair is None:
+                raise ValueError("Unknown pair for this project")
+        else:
+            pair = self._active_pair(project)
+        pair_key = pair.get("id") or project_id
+        is_active_pair = pair.get("id") == self._active_pair(project).get("id")
         with self.lock:
-            if project_id in self._busy_projects:
-                # Record the rejection for per-project attribution: a
-                # repeated click while an operation is in flight must be
-                # visible in status, not silently dropped (MP-02E.5).
+            if pair_key in self._busy_pairs or project_id in self._busy_projects:
+                # Record the rejection for per-pair/project attribution:
+                # a repeated click while an operation is in flight must
+                # be visible in status, not silently dropped (MP-02E.5).
+                # A manually pinned project busy (save/activate in
+                # flight) still blocks every slot of that project.
                 message = "Another dashboard operation is already in progress on this project"
+                self._pair_errors[pair_key] = message
                 self._project_errors[project_id] = message
                 self.last_error = message
                 raise ValueError(message)
-            self._busy_projects.add(project_id)
-        self._project_errors.pop(project_id, None)
+            self._busy_pairs.add(pair_key)
+        self._pair_errors.pop(pair_key, None)
+        if is_active_pair:
+            self._project_errors.pop(project_id, None)
         try:
-            engine = self._engine_for(project_id)
+            engine = self._engine_for_pair(project_id, pair_id=pair_key)
             if action == "verify":
                 result = self.verify(data, project_id=project_id)
                 if not result.get("ok"):
@@ -2182,7 +2330,8 @@ class App:
                 self.adapters.refresh_planner(engine.planner_url,
                                               owner=self._transport_owner(engine, "refresh", project_id))
                 engine._event("verify", "Planner tab refreshed by operator")
-                return {"ok": True, "planner_refreshed": True,
+                return {"ok": True, "planner_refreshed": True, "project_id": project_id,
+                        "pair_id": pair_key,
                         "message": "Planner tab reloaded; conversation identity re-verified"}
             if action == "open_planner":
                 result = self.adapters.open_planner(engine.planner_url,
@@ -2190,63 +2339,100 @@ class App:
                 engine._event("open", "Planner tab opened by operator")
                 message = ("Planner tab opened in TerminalBot's browser and brought to the front" if result.get("opened")
                            else "Planner tab was already open in TerminalBot's browser; brought to the front")
-                return {"ok": True, **result, "message": message}
+                return {"ok": True, **result, "project_id": project_id,
+                        "pair_id": pair_key, "message": message}
             if action == "start":
-                self._host_begin_admission(project_id)
+                self._host_begin_admission(pair_key)
                 try:
                     engine.start(kickoff=True, heal=True)
                 finally:
-                    self._host_end_admission(project_id)
+                    self._host_end_admission(pair_key)
                 self.last_error = None
-                return {"ok": True, "status": "running", "warning": "Live ChatGPT/OpenCode messaging is enabled"}
+                return {"ok": True, "status": "running", "project_id": project_id,
+                        "pair_id": pair_key,
+                        "warning": "Live ChatGPT/OpenCode messaging is enabled"}
             if action == "stop":
                 result = engine.stop()
-                self._disable_project_auto_resume(project_id)
+                self._disable_pair_auto_resume(project_id, pair_key)
                 if not result["ok"]: self.last_error = result.get("warning")
-                return result
+                return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "pause":
                 result = engine.graceful_pause()
-                self._disable_project_auto_resume(project_id)
-                return result
+                self._disable_pair_auto_resume(project_id, pair_key)
+                return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "emergency_stop":
                 result = engine.stop()
-                self._disable_project_auto_resume(project_id)
-                return result
+                self._disable_pair_auto_resume(project_id, pair_key)
+                return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "resume":
-                self._host_begin_admission(project_id)
+                self._host_begin_admission(pair_key)
                 try:
                     result = engine.resume()
                 finally:
-                    self._host_end_admission(project_id)
+                    self._host_end_admission(pair_key)
                 if not result["ok"]: self.last_error = result.get("error") or result.get("status")
-                return result
+                return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "approve_stop":
                 result = engine.approve_stop()
-                return result
+                return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "recovery_dismiss":
                 result = engine.dismiss_recovery(data.get("id"), data.get("note"))
-                return {**result, "message": "Recovery request marked handled; delivery state was not changed"}
+                return {**result, "project_id": project_id, "pair_id": pair_key,
+                        "message": "Recovery request marked handled; delivery state was not changed"}
             raise ValueError("Unsupported operation")
         except Exception as exc:
             self.last_error = str(exc)
-            self._project_errors[project_id] = str(exc)
+            self._pair_errors[pair_key] = str(exc)
+            if is_active_pair:
+                self._project_errors[project_id] = str(exc)
             raise
         finally:
             with self.lock:
-                self._busy_projects.discard(project_id)
+                self._busy_pairs.discard(pair_key)
             # Quiescing paths (stop/pause/emergency, failed admissions) drop
             # process ownership when no engine runs; live engines retain it.
             self._host_release_if_idle()
 
     def _transport_owner(self, engine, operation, project_id=None):
-        """t2b identity for an operator browser action on one project."""
+        """t2b identity for an operator browser action on one slot."""
         planner_url = getattr(engine, "planner_url", "") or ""
         worker_session = getattr(engine, "worker_session", "") or ""
         return {"project_id": project_id or getattr(engine, "project_id", None) or self.selected_project_id,
+                "pair_id": getattr(engine, "pair_id", None),
                 "planner_url": planner_url, "worker_session": worker_session,
                 "binding_id": _binding_id(planner_url, worker_session),
                 "generation": getattr(engine, "_master_epoch", 0),
                 "operation": operation, "operation_id": None, "coalesce_key": None}
+
+    def _disable_pair_auto_resume(self, project_id, pair_id=None):
+        """Stop/Pause opt-out scoped to one slot.
+
+        Sets that pair's auto_resume flag off. The project-level flag
+        (the active pair's default) turns off only when the stopped
+        pair IS the active pair, so stopping a standby slot never
+        disarms another slot's restart resume.
+        """
+        if not pair_id:
+            return self._disable_project_auto_resume(project_id)
+        projects = []
+        for project in self.projects:
+            if project.get("id") != project_id:
+                projects.append(project)
+                continue
+            copied = dict(project)
+            copied_pairs = []
+            is_active = pair_id == _active_pair_for_project(project).get("id")
+            for pair in project.get("pairs") or []:
+                if pair.get("id") == pair_id:
+                    pair = {**pair, "auto_resume": False}
+                copied_pairs.append(pair)
+            copied["pairs"] = copied_pairs
+            if is_active:
+                copied["auto_resume"] = False
+            projects.append(copied)
+        self._write_projects(projects, self.selected_project_id,
+                             self.master_worker_session, self.model_allowlist, self.history_retention_days)
+        self.projects = projects
 
     def _disable_project_auto_resume(self, project_id):
         projects = [{**p, "auto_resume": False} if p["id"] == project_id else p
@@ -2284,7 +2470,8 @@ class Handler(BaseHTTPRequestHandler):
                 from urllib.parse import unquote
                 project_id = unquote(path[len("/api/projects/"):-len("/activity")])
                 query = dict(parse_qsl(urlparse(self.path).query))
-                return self.json(200, self.app().project_activity(project_id, query.get("limit", 100)))
+                return self.json(200, self.app().project_activity(
+                    project_id, query.get("limit", 100), pair_id=query.get("pair_id") or None))
             if path == "/api/dev_projects":
                 return self.json(200, self.app().dev_projects())
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
@@ -2366,7 +2553,10 @@ def main():
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally:
-        app.relay.stop(); server.server_close()
+        for engine in list(app.engines.values()):
+            try: engine.stop()
+            except Exception: pass
+        server.server_close()
 
 
 if __name__ == "__main__": main()

@@ -1219,9 +1219,9 @@ class RelayRunner:
                  worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
                  idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
-                 project_id=None, master_token_hook=None):
+                 project_id=None, master_token_hook=None, pair_id=None):
         self.runtime = Path(runtime)
-        # Per-project lock file when the dashboard runs parallel project
+        # Per-pair lock file when the dashboard runs parallel slot
         # engines; defaults to the legacy global lock so standalone use
         # (and all existing tests) behave exactly as before.
         self._lock_path = Path(lock_path) if lock_path is not None else self.runtime / "automation.lock"
@@ -1229,6 +1229,10 @@ class RelayRunner:
         # Dashboard-assigned project identity for transport attribution;
         # standalone runners leave it None (owner records stay partial).
         self.project_id = project_id
+        # Dashboard-assigned pair (fixed slot) identity: one project owns
+        # three slots and each configured slot runs its own engine, so
+        # attribution and lock ownership are per pair, not only per project.
+        self.pair_id = pair_id
         self.master_token_hook = master_token_hook
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
         self.planner_wait_timeout = planner_wait_timeout
