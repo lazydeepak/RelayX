@@ -471,7 +471,7 @@ class DashboardTests(unittest.TestCase):
         app = self.app()
         for action in ("start", "stop", "pause", "resume", "refresh_planner",
                        "open_planner", "emergency_stop", "approve_stop"):
-            with self.assertRaisesRegex(ValueError, "project_id is required"), self.subTest(action=action):
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "project_id is required"):
                 app.mutate(action)
         with self.assertRaisesRegex(ValueError, "project_id is required"):
             app.mutate("recovery_dismiss", {"id": "missing"})

@@ -47,4 +47,9 @@ Each Start begins fresh: prior uncertain evidence is archived in the pair journa
 python3 -m unittest discover -v
 python3 -m py_compile terminalbot.py terminalbot_dashboard.py terminalbot_runner.py test_dashboard.py test_terminalbot_runner.py
 node --check send_chatgpt.js
+ruff check .                  # Python lint (F,I rules in pyproject.toml)
+npm run lint:js               # ESLint on the JS adapters
+npm run typecheck             # TypeScript checkJs on chatgpt_composer.mjs
+gitleaks detect --source .    # secret scan over git history
+npm audit                     # JS dependency vulnerabilities
 ```
