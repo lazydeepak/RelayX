@@ -1611,6 +1611,31 @@ function showFunnelError(key, message) {
     try { el.scrollIntoView({ block: 'nearest' }); } catch (e) {}
   }
 }
+// Duplicate-binding guard (shared by the Planner-field live hint and
+// the Save pre-check): a URL/worker already bound to ANOTHER configured
+// slot is reported by its slot + project name and blocks the save.
+// The slot being edited is never retargeted implicitly.
+function duplicateBindingMessage(projectId, values, onlyField) {
+  const normalizeUrl = (url) => String(url || '').trim().toLowerCase().replace(/\/+$/, '');
+  const project = (previewProjects || []).find((entry) => entry.id === projectId) || null;
+  const targetPairId = editingPairId || (project ? project.active_pair_id : null);
+  for (const proj of previewProjects || []) {
+    for (const pair of proj.pairs_raw || []) {
+      if (!pairConfigured(pair)) continue;
+      if (proj.id === projectId && pair.id === targetPairId) continue;
+      const where = `${pair.name || pair.slot || 'Pair'} slot of ${proj.name || 'project'}`;
+      if ((!onlyField || onlyField === 'planner_url') && values.planner_url
+          && normalizeUrl(pair.planner_url) === normalizeUrl(values.planner_url)) {
+        return `Planner URL is already bound to the ${where}. Use a different conversation, or edit that slot instead.`;
+      }
+      if ((!onlyField || onlyField === 'worker_session') && values.worker_session
+          && (pair.worker_session || '').trim() === (values.worker_session || '').trim()) {
+        return `Worker session is already bound to the ${where}. Pick a different session, or edit that slot instead.`;
+      }
+    }
+  }
+  return '';
+}
 async function commitProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
   const edit = draftEdits[key] || { name: '', planner_url: '', worker_session: '', auto_resume: false };
@@ -1619,6 +1644,13 @@ async function commitProject(projectId, isDraft) {
   if (!values.name || !values.planner_url || !values.worker_session) {
     projectNotes[key] = 'Pick a project folder, then fill the Planner URL and Worker session.';
     showFunnelError(key, projectNotes[key]);
+    renderProjects();
+    return;
+  }
+  const dupMessage = duplicateBindingMessage(isDraft ? null : projectId, values, null);
+  if (dupMessage) {
+    projectNotes[key] = dupMessage;
+    showFunnelError(key, dupMessage);
     renderProjects();
     return;
   }
@@ -1895,6 +1927,56 @@ function buildFunnel(project, isDraft, card) {
     ? `${targetSlotLabel} · GPT ${slotGptSlug || gpt} · /dev/${edit.name || '—'} · pair binding`
     : `GPT ${gpt} · ${dir} · OpenCode project ${ocp} · ${detail.verified_at ? `verified ${new Date(detail.verified_at * 1000).toLocaleString()}` : 'not yet verified'}`;
   s1.append(facts);
+  // Step 1b — slot is a first-class field like the folder: the binding
+  // below edits exactly the selected slot. Changing it reloads the
+  // Planner/Worker fields from that slot (unsaved edits ask first), so
+  // the target can never silently drift to the active pair.
+  if (!isDraft && project) {
+    const slotLabelEl = document.createElement('label');
+    slotLabelEl.className = 'project-field';
+    const slotHint = document.createElement('span');
+    slotHint.className = 'project-errors';
+    slotHint.textContent = 'Slot — Planner/Worker below edit this pair';
+    const slotSelect = document.createElement('select');
+    slotSelect.setAttribute('aria-label', 'Pair slot');
+    slotSelect.dataset.field = 'pair_id';
+    slotSelect.disabled = !previewSeeded || requestBusy;
+    for (const pair of (project.pairs_raw || [])) {
+      const opt = document.createElement('option');
+      opt.value = pair.id || '';
+      opt.textContent = `${pair.name || pair.slot || 'Pair'}${pair.id === project.active_pair_id ? ' (current)' : ''}${pairConfigured(pair) ? '' : ' — not configured'}`;
+      slotSelect.append(opt);
+    }
+    const shownPairId = targetPair ? targetPair.id : (project.active_pair_id || '');
+    slotSelect.value = shownPairId;
+    const slotErr = document.createElement('span');
+    slotErr.className = 'project-errors';
+    slotErr.dataset.error = 'pair_id';
+    slotErr.id = `funnel-slot-error-${key}`;
+    slotSelect.setAttribute('aria-describedby', slotErr.id);
+    slotSelect.onchange = () => {
+      const nextId = slotSelect.value || null;
+      if (nextId === shownPairId) return;
+      const base = targetPair ? targetPair
+        : { planner_url: project.planner || '', worker_session: project.worker || '' };
+      const editNow = draftEdits[key] || {};
+      const dirtyEdit = (editNow.planner_url || '') !== (base.planner_url || '')
+        || (editNow.worker_session || '') !== (base.worker_session || '');
+      if (dirtyEdit && typeof confirm === 'function'
+          && !confirm('Switch slot and discard unsaved Planner/Worker edits for this slot?')) {
+        slotSelect.value = shownPairId;
+        return;
+      }
+      editingPairId = nextId;
+      delete draftEdits[key];
+      projectEditing = false; dirty = false; lastEditedProjectId = null;
+      delete sessionCache[key]; delete sessionTried[key];
+      renderProjects();
+      if (configMounts[project.id]) mountProjectConfig(project.id, true);
+    };
+    slotLabelEl.append(slotHint, slotSelect, slotErr);
+    s1.append(slotLabelEl);
+  }
   const autoRow = document.createElement('div');
   autoRow.className = 'project-row';
   const autoBtn = document.createElement('button');
@@ -1948,6 +2030,8 @@ function buildFunnel(project, isDraft, card) {
   plannerInput.disabled = !previewSeeded || requestBusy;
   plannerInput.oninput = () => {
     edit.planner_url = plannerInput.value;
+    plannerErr.textContent = duplicateBindingMessage(
+      isDraft ? null : project.id, { planner_url: plannerInput.value }, 'planner_url');
     if (edit.planner_title_url && edit.planner_title_url !== plannerInput.value.trim()) {
       delete edit.planner_title;
       delete edit.planner_title_url;

@@ -745,6 +745,7 @@ console.log("specific field errors surfaced");
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, [
             "funnelErrorElement", "showFunnelError", "commitProject",
+            "duplicateBindingMessage", "pairConfigured",
         ])
         script = r'''
 const errEl = { textContent: "", scrollIntoView() { this.scrolled = true; } };
@@ -756,6 +757,7 @@ let draftEdits = { __draft__: { name: "Bot", planner_url: "", worker_session: ""
 let projectNotes = {}, previewProjects = [], pinnedProjects = {};
 let configMounts = {}, configMountStamps = {};
 let lastEditedProjectId = null, projectEditing = false, dirty = false, projectDraft = true;
+let editingPairId = null;
 let lastPostError = null;
 function renderProjects() {}
 async function refresh() {}
@@ -1139,6 +1141,103 @@ assert.deepEqual(calls[2], ["post", "/api/projects/pair/activate", { project_id:
 console.log("multi-slot endpoints rows verified");
 '''
         self.assertIn("multi-slot endpoints rows verified", run_node(script))
+
+    def test_duplicate_binding_message_names_matched_slot(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["pairConfigured", "duplicateBindingMessage"])
+        script = r'''
+let editingPairId = "pair-misc";
+let previewProjects = [{
+  id: "bot", name: "Bot", active_pair_id: "pair-dev",
+  pairs_raw: [
+    { id: "pair-dev", slot: "development", name: "Development",
+      planner_url: "https://chatgpt.com/c/dev1", worker_session: "ses_dev" },
+    { id: "pair-misc", slot: "misc", name: "Misc works",
+      planner_url: "https://chatgpt.com/c/misc1", worker_session: "ses_misc" },
+    { id: "pair-rev", slot: "reviewer", name: "Reviewer", planner_url: null, worker_session: null },
+  ],
+}];
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+// Editing Misc with Dev's URL: names the Development slot, never retargets.
+const dupUrl = duplicateBindingMessage("bot",
+  { planner_url: "https://chatgpt.com/c/dev1/", worker_session: "ses_new" }, null);
+assert.match(dupUrl, /Development slot of Bot/);
+assert.match(dupUrl, /already bound/);
+// Editing Misc with Dev's worker names it too.
+assert.match(duplicateBindingMessage("bot",
+  { planner_url: "https://chatgpt.com/c/other", worker_session: "ses_dev" }, null),
+  /Worker session is already bound to the Development slot of Bot/);
+// The slot's own current binding is not a duplicate of itself.
+assert.equal(duplicateBindingMessage("bot",
+  { planner_url: "https://chatgpt.com/c/misc1", worker_session: "ses_misc" }, null), "");
+editingPairId = "pair-dev";
+assert.equal(duplicateBindingMessage("bot",
+  { planner_url: "https://chatgpt.com/c/dev1", worker_session: "ses_dev" }, null), "");
+// Draft (no project): any configured slot's URL counts.
+editingPairId = null;
+assert.match(duplicateBindingMessage(null,
+  { planner_url: "https://chatgpt.com/c/misc1" }, "planner_url"), /Misc works slot of Bot/);
+console.log("duplicate binding messages verified");
+'''
+        self.assertIn("duplicate binding messages verified", run_node(script))
+
+    def test_commit_project_blocks_duplicate_without_posting(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, [
+            "pairConfigured", "duplicateBindingMessage", "funnelErrorElement",
+            "showFunnelError", "commitProject",
+        ])
+        script = r'''
+const calls = [];
+async function post(path, data) { calls.push([path, data]); return { ok: true }; }
+function renderProjects() {}
+async function refresh() {}
+function persistUi03() {}
+function findByDataConfigMount() { return null; }
+function $(id) { return { textContent: "" }; }
+let lastPostError = null;
+let lastEditedProjectId = null;
+let projectDraft = true;
+let projectEditing = true;
+let dirty = true;
+let editingPairId = "pair-misc";
+let configMounts = {};
+let pinnedProjects = {};
+let projectNotes = {};
+let previewProjects = [{
+  id: "bot", name: "Bot", active_pair_id: "pair-dev",
+  pairs_raw: [
+    { id: "pair-dev", slot: "development", name: "Development",
+      planner_url: "https://chatgpt.com/c/dev1", worker_session: "ses_dev" },
+    { id: "pair-misc", slot: "misc", name: "Misc works",
+      planner_url: "https://chatgpt.com/c/misc1", worker_session: "ses_misc" },
+  ],
+}];
+let draftEdits = { bot: { name: "Bot", planner_url: "https://chatgpt.com/c/dev1",
+  worker_session: "ses_new", auto_resume: false } };
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+// Pasting Dev's URL into the Misc edit: blocked locally, no POST at all.
+await commitProject("bot", false);
+assert.equal(calls.length, 0);
+assert.match(projectNotes.bot, /Development slot of Bot/);
+// The matching slot's own edit (same URL again) saves with its pair_id.
+editingPairId = "pair-dev";
+draftEdits.bot = { name: "Bot", planner_url: "https://chatgpt.com/c/dev1",
+  worker_session: "ses_dev", auto_resume: false };
+await commitProject("bot", false);
+assert.equal(calls.length, 1);
+assert.equal(calls[0][1].pair_id, "pair-dev");
+console.log("commit duplicate block verified");
+'''
+        self.assertIn("commit duplicate block verified", run_node(script))
+
+    def test_funnel_has_dedicated_slot_selector(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("slotSelect.setAttribute('aria-label', 'Pair slot')", source)
+        self.assertIn("Slot — Planner/Worker below edit this pair", source)
+        self.assertIn("duplicateBindingMessage(isDraft ? null : projectId, values, null)", source)
 
 
 if __name__ == "__main__":

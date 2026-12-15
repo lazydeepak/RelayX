@@ -1789,10 +1789,15 @@ class App:
             for pair in project.get("pairs") or []:
                 if pair.get("id") == exclude_pair_id or not _pair_is_configured(pair):
                     continue
+                # Name the matched slot + project so the operator can
+                # tell a duplicate from a rotation: saving is blocked
+                # (never silently retargeted to the matched slot).
+                where = (f"{pair.get('name') or pair.get('slot') or 'another'} slot "
+                         f"of project {project.get('name') or 'another project'}")
                 if normalize_planner_url(pair["planner_url"]) == normalize_planner_url(settings["planner_url"]):
-                    errors["planner_url"] = "Planner URL is already used"
+                    errors["planner_url"] = f"Planner URL is already used by the {where}"
                 if pair["worker_session"].strip() == settings["worker_session"].strip():
-                    errors["worker_session"] = "Worker session ID is already used"
+                    errors["worker_session"] = f"Worker session ID is already used by the {where}"
         if errors: raise PairValidationError(errors)
 
     @staticmethod

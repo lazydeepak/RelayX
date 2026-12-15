@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 
-from terminalbot_dashboard import App
+from terminalbot_dashboard import App, PairValidationError
 from test_dashboard import FakeAdapters
 
 
@@ -262,6 +262,34 @@ class MultiSlotTests(unittest.TestCase):
                             message="stop_all did not stop both slots")
         finally:
             self.stop_all_engines(app)
+
+    def test_duplicate_binding_names_matched_slot_and_blocks_save(self):
+        # Pasting one slot's Planner URL (or worker) into another slot's
+        # edit must name the matched slot + project and block the save —
+        # never silently retarget the edit onto the matched slot.
+        app, pid, dev_id, misc_id = self.two_slot_app()
+        with self.assertRaises(PairValidationError) as caught:
+            app.save_project({
+                "id": pid, "slot": "misc", "pair_id": misc_id, "name": "EngineA",
+                "planner_url": "https://chatgpt.com/c/dev-main",
+                "worker_session": "ses_brand_new_worker",
+            })
+        self.assertIn("Development slot of project EngineA",
+                      caught.exception.errors["planner_url"])
+        with self.assertRaises(PairValidationError) as caught_worker:
+            app.save_project({
+                "id": pid, "slot": "misc", "pair_id": misc_id, "name": "EngineA",
+                "planner_url": "https://chatgpt.com/c/misc-other",
+                "worker_session": "ses_dev",
+            })
+        self.assertIn("Development slot of project EngineA",
+                      caught_worker.exception.errors["worker_session"])
+        # Nothing was saved: Misc still holds its original binding.
+        project = next(p for p in app.projects if p["id"] == pid)
+        misc_slot = next(pair for pair in project["pairs"] if pair["id"] == misc_id)
+        self.assertEqual(misc_slot["worker_session"], "ses_misc")
+        self.assertTrue(misc_slot["planner_url"].endswith("/c/misc-main"))
+        self.assertEqual(project["active_pair_id"], dev_id)
 
     def test_status_pair_engines_cover_all_configured_slots(self):
         app, pid, dev_id, misc_id = self.two_slot_app()

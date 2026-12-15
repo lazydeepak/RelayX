@@ -944,8 +944,8 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(PairValidationError) as caught:
             app.save_project({"name": "Second", "planner_url": bot_url,
                               "worker_session": "ses_brand_new"})
-        self.assertEqual(caught.exception.errors["planner_url"],
-                         "Planner URL is already used")
+        self.assertIn("Planner URL is already used by the Development slot",
+                      caught.exception.errors["planner_url"])
 
     def test_worker_sessions_lists_newest_first(self):
         app = self.app()
