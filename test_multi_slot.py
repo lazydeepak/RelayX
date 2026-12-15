@@ -81,6 +81,10 @@ class MultiSlotTests(unittest.TestCase):
             self.assertIsNot(dev, misc)
             self.assertEqual(dev.pair_id, dev_id)
             self.assertEqual(misc.pair_id, misc_id)
+            self.assertEqual(dev.slot, "development")
+            self.assertEqual(misc.slot, "misc")
+            self.assertIn("This slot is Development", dev._startup_kickoff_text())
+            self.assertIn("This slot is Misc works", misc._startup_kickoff_text())
             self.assertNotEqual(dev._lock_path, misc._lock_path)
 
             self.assertTrue(app.mutate("start", {"project_id": pid, "pair_id": dev_id})["ok"])

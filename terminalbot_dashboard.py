@@ -1052,6 +1052,7 @@ class App:
                     == (settings["planner_url"], settings["worker_session"])):
                 engine.project_id = project_id
                 engine.pair_id = key
+                engine.slot = pair.get("slot")
                 return engine
             if rebuild and engine is not None and key in self._host_admissions:
                 raise ValueError("Admission in progress for this pair; retry")
@@ -1064,7 +1065,7 @@ class App:
                                  lock_path=self._pair_lock_path(project_id, key),
                                  project_id=project_id,
                                  master_token_hook=self._register_master_token,
-                                 pair_id=key)
+                                 pair_id=key, slot=pair.get("slot"))
             self.engines[key] = engine
             return engine
 

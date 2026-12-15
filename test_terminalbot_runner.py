@@ -1539,6 +1539,29 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
+    def test_start_kickoff_text_is_slot_aware(self):
+        url = "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/conv"
+        adapters = FakeAdapters()
+
+        def kickoff(slot):
+            runner = RelayRunner(self.tmp.name, url, "ses_one", adapters,
+                                 interval=.01, watermark=False, slot=slot)
+            return runner._startup_kickoff_text()
+
+        development = kickoff("development")
+        self.assertIn("This slot is Development", development)
+        self.assertIn("Let's start working for bot", development)
+        misc = kickoff("misc")
+        self.assertIn("This slot is Misc works", misc)
+        self.assertIn("misc scope", misc)
+        reviewer = kickoff("reviewer")
+        self.assertIn("This slot is Reviewer", reviewer)
+        self.assertIn("review, verify, and test", reviewer)
+        # No slot (standalone legacy runners) keeps the generic kickoff.
+        generic = kickoff(None)
+        self.assertNotIn("This slot is", generic)
+        self.assertIn("Let's start working for bot", generic)
+
     def test_start_consumes_prompt_generating_at_fast_probe_even_if_extract_sees_completed(self):
         # Regression: extracts stability-poll, so a reply generating at Start
         # can complete during admission and look preexisting (baselined +

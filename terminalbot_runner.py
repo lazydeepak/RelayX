@@ -1219,7 +1219,7 @@ class RelayRunner:
                  worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
                  idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
-                 project_id=None, master_token_hook=None, pair_id=None):
+                 project_id=None, master_token_hook=None, pair_id=None, slot=None):
         self.runtime = Path(runtime)
         # Per-pair lock file when the dashboard runs parallel slot
         # engines; defaults to the legacy global lock so standalone use
@@ -1232,7 +1232,10 @@ class RelayRunner:
         # Dashboard-assigned pair (fixed slot) identity: one project owns
         # three slots and each configured slot runs its own engine, so
         # attribution and lock ownership are per pair, not only per project.
+        # `slot` is the fixed slot key (development/misc/reviewer) and
+        # shapes the fresh-start kickoff so each Planner knows its role.
         self.pair_id = pair_id
+        self.slot = slot
         self.master_token_hook = master_token_hook
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
         self.planner_wait_timeout = planner_wait_timeout
@@ -3250,9 +3253,20 @@ class RelayRunner:
         match = re.search(r"/g-p-[0-9a-fA-F]{10,}-([^/?#]+)", urlparse(url or "").path)
         return match.group(1).replace("-", " ") if match else "this project"
 
+    # One role line per fixed slot: the relay rules below are shared,
+    # but a Reviewer/Misc Planner must not read the kickoff as a generic
+    # Development work stream.
+    _SLOT_KICKOFF_LINES = {
+        "development": "This slot is Development: the main implementation work stream for this project.",
+        "misc": "This slot is Misc works: miscellaneous, non-core tasks for this project as defined in this conversation. Keep to misc scope unless the owner directs otherwise.",
+        "reviewer": "This slot is Reviewer: the review work stream for this project. Direct the worker to review, verify, and test changes; do not start new implementation work unless the owner directs it here.",
+    }
+
     def _startup_kickoff_text(self):
         project = self._project_name_from_url(self.planner_url)
-        return f"""Let's start working for {project}, I will work as relay between you/planner and worker. Follow rules for being in relay automation with worker.
+        slot_line = self._SLOT_KICKOFF_LINES.get(str(getattr(self, "slot", "") or "").lower())
+        slot_text = f"\n{slot_line}" if slot_line else ""
+        return f"""Let's start working for {project}, I will work as relay between you/planner and worker.{slot_text} Follow rules for being in relay automation with worker.
 1. Don't fall into loops with worker.
 2. Answer with prompt only for worker report.
 3. Manage job queues and priorities.
