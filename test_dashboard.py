@@ -479,6 +479,16 @@ class DashboardTests(unittest.TestCase):
             app.mutate("start", {"project_id": "missing-project"})
         self.assertEqual(app.status()["status"], "stopped")
 
+    def test_master_token_scopes_dashboard_calls_to_one_project(self):
+        app = self.app()
+        app._register_master_token("tok-a", app.selected_project_id)
+        self.assertTrue(app._validate_master_token("tok-a", app.selected_project_id))
+        self.assertFalse(app._validate_master_token("tok-a", "other-project"))
+        self.assertFalse(app._validate_master_token("tok-a", None))
+        self.assertFalse(app._validate_master_token("wrong", app.selected_project_id))
+        app._master_tokens["tok-a"] = (app.selected_project_id, time.time() - 1)
+        self.assertFalse(app._validate_master_token("tok-a", app.selected_project_id))
+
     def test_planner_tab_actions_report_action_result_message(self):
         app = self.app()
         refreshed = app.mutate("refresh_planner", {"project_id": app.selected_project_id})

@@ -799,7 +799,48 @@ class App:
                 self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days)
         self.relay = self._make_relay()
+        self._restore_pending_runs()
         self._maybe_auto_resume()
+
+    def _register_master_token(self, token, project_id):
+        """Register a per-delegation Master token scoped to one project.
+
+        FH-CLOSE-02: the escalating engine registers its delegation issue
+        id against its own project_id when a Master delegation launches.
+        Dashboard calls carrying X-TerminalBot-Master-Token must pin that
+        exact project or are rejected (403) before any mutation. Calls
+        without the header are Owner calls and keep the existing explicit
+        project_id requirement from App.mutate.
+        """
+        if not token or not project_id:
+            return
+        tokens = getattr(self, "_master_tokens", None)
+        if tokens is None:
+            tokens = self._master_tokens = {}
+        with self.lock:
+            tokens[token] = (project_id, time.time() + 1800)
+
+    def _validate_master_token(self, token, project_id):
+        tokens = getattr(self, "_master_tokens", {}) or {}
+        with self.lock:
+            entry = tokens.get(token)
+            if entry and entry[1] <= time.time():
+                tokens.pop(token, None)
+                entry = None
+            return bool(entry and project_id and entry[0] == project_id)
+
+    def _restore_pending_runs(self):
+        """Restart loops for journal-preserved, never-submitted reports."""
+        for project in list(self.projects):
+            try:
+                relay = self._engine_for(project["id"])
+            except Exception:
+                continue
+            if getattr(relay, "_restored_pending", None):
+                try:
+                    relay.restore_pending_run()
+                except Exception as exc:
+                    self.last_error = f"Pending report restore failed; staying paused: {exc}"
 
     def _maybe_auto_resume(self):
         """Resume automation after a dashboard restart, but only with the
@@ -816,6 +857,8 @@ class App:
                 relay = self._engine_for(project["id"])
             except Exception as exc:
                 self.last_error = f"Auto-resume skipped; staying paused: pair engine unavailable ({exc})"
+                continue
+            if relay.running:
                 continue
             try:
                 journal = relay._read_pair_journal()
@@ -947,7 +990,8 @@ class App:
                                  master_worker_session=self.master_worker_session,
                                  approved_worker_models=self.model_allowlist,
                                  lock_path=self._project_lock_path(project_id),
-                                 project_id=project_id)
+                                 project_id=project_id,
+                                 master_token_hook=self._register_master_token)
             self.engines[project_id] = engine
             return engine
 
@@ -2289,6 +2333,9 @@ class Handler(BaseHTTPRequestHandler):
             if size < 0 or size > self.MAX_POST_BYTES:
                 return self.json(413, {"error": "request body too large"})
             data = json.loads(self.rfile.read(size) or b"{}")
+            master_token = self.headers.get("X-TerminalBot-Master-Token")
+            if master_token is not None and not self.app()._validate_master_token(master_token, data.get("project_id")):
+                return self.json(403, {"error": "Master delegation token does not authorize this project"})
             path = urlparse(self.path).path
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/projects/save": result = self.app().save_project(data)
