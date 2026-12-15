@@ -672,7 +672,7 @@ class RelayRunnerTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
             if "verify-refresh" in command:
                 return SimpleNamespace(returncode=0, stdout=json.dumps(
-                    {"ok": True, "conversation_id": "conv1", "messages": []}), stderr="")
+                    {"ok": True, "conversation_id": "conv1", "messages": [{"id": "u1", "text": "hi"}]}), stderr="")
             if "submit" in command:
                 return SimpleNamespace(returncode=0, stdout=json.dumps(
                     {"ok": True, "submitted": True, "submission_attempted": True,
@@ -680,7 +680,9 @@ class RelayRunnerTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout="{}", stderr="")
         adapter = LiveAdapters(self.tmp.name, runner=fake_process)
         url = "https://chatgpt.com/c/conv1"
+        adapter._last_reload_at["conv1"] = time.time()
         self.assertTrue(adapter.planner_latest(url)["load_limited"])
+        self.assertNotIn("conv1", adapter._last_reload_at)
         calls.clear()
         with self.assertRaises(RuntimeError):
             adapter.refresh_planner(url)
@@ -711,6 +713,40 @@ class RelayRunnerTests(unittest.TestCase):
         journal = runner._read_pair_journal()
         self.assertFalse(journal["prompt_recovery"]["attempted"])
         self.assertFalse(journal["prompt_recovery"]["exhausted"])
+
+    def test_recovery_does_not_reopen_after_refresh_when_conversation_rendered(self):
+        adapters = FakeAdapters()
+        refresh_calls, reopen_calls = [], []
+        adapters.refresh_planner = lambda url: refresh_calls.append(url)
+        adapters.reopen_planner = lambda url: reopen_calls.append(url)
+        adapters.planner_readiness = lambda url, expected_text=None: {
+            "ready": False, "busy": False, "streaming": False,
+            "latest_message_is_assistant": True, "reason": "composer not visible"}
+        runner = self.make(adapters)
+        runner.state["last_planner_id"] = adapters.planner["id"]
+        runner._trigger_planner_recovery()
+        runner._trigger_planner_recovery()
+        self.assertEqual(len(refresh_calls), 2)
+        self.assertEqual(reopen_calls, [])
+        self.assertEqual(runner.state["phase"], "planner_recovery_wait")
+
+    def test_restart_restores_unsubmitted_queued_report_exactly_once(self):
+        adapters = FakeAdapters()
+        first = self.make(adapters)
+        op = first._new_operation("worker_to_planner", "worker-report-1", "exact report text")
+        first._begin_operation(op)
+        op["stage"] = "waiting_for_planner_ready"
+        first._set_operation(op, "waiting_for_planner_ready")
+        second = self.make(adapters)
+        self.assertIsNotNone(second._restored_pending)
+        self.assertEqual(second._restored_pending["operation_id"], op["operation_id"])
+        try:
+            self.assertTrue(second.restore_pending_run())
+            self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+            self.assertEqual(adapters.sent_planner[0][1], "exact report text")
+            self.assertFalse(second.restore_pending_run())
+        finally:
+            second.stop()
 
     def test_wedged_planner_fences_instead_of_waiting_forever(self):
         class WedgedPage(FakeAdapters):

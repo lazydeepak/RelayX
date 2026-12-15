@@ -413,6 +413,7 @@ class LiveAdapters:
         self._reload_lock = threading.Lock()
         self._load_limit_until = {}
         self._last_reload_at = {}
+        self._last_verified_at = {}
 
     @staticmethod
     def _conversation_key(url):
@@ -434,10 +435,21 @@ class LiveAdapters:
         with self._reload_lock:
             self._last_reload_at[self._conversation_key(url)] = time.time()
 
-    def _reload_recently(self, url, window=120.0):
+    def _note_verified(self, url):
         with self._reload_lock:
-            last = self._last_reload_at.get(self._conversation_key(url), 0)
-        return bool(last and time.time() - last <= window)
+            self._last_verified_at[self._conversation_key(url)] = time.time()
+
+    def _reload_recently(self, url, window=120.0):
+        # Freshness requires evidence AFTER the reload: a verified
+        # extract/readiness observation at or after the reload time.
+        # A bare timestamp must not skip the submit reload when the tab
+        # has since navigated, failed to hydrate, or become load-limited.
+        key = self._conversation_key(url)
+        with self._reload_lock:
+            last_reload = self._last_reload_at.get(key, 0)
+            last_verified = self._last_verified_at.get(key, 0)
+        return bool(last_reload and last_verified >= last_reload
+                    and time.time() - last_reload <= window)
 
     def acquire_transport(self, owner, valid=None, hold_timeout=None):
         """Hold exclusive browser transport ownership (see _BrowserTransport).
@@ -529,11 +541,15 @@ class LiveAdapters:
         load_limited = any(
             "temporary limit" in str(b).lower()
             for b in (((data.get("diagnostics") or {}).get("tab_state") or {}).get("errorBanners") or []))
+        conv_key = self._conversation_key(url)
         with self._reload_lock:
             if load_limited:
-                self._load_limit_until[self._conversation_key(url)] = time.time() + 300.0
+                self._load_limit_until[conv_key] = time.time() + 300.0
+                self._last_reload_at.pop(conv_key, None)
             else:
-                self._load_limit_until.pop(self._conversation_key(url), None)
+                self._load_limit_until.pop(conv_key, None)
+                if data.get("extracted_text") or data.get("all_turns"):
+                    self._last_verified_at[conv_key] = time.time()
         return {
             "id": data.get("message_identifier"), "text": data.get("extracted_text", ""),
             "writing_blocks": data.get("writing_blocks") if isinstance(data.get("writing_blocks"), list) else [],
@@ -920,13 +936,20 @@ class LiveAdapters:
         record = self.acquire_transport(identity)
         if record is False:
             raise RuntimeError("Planner refresh coalesced with an identical live transport")
+        # Revalidate inside transport ownership: a concurrent extract may
+        # have established a load-limit cooldown after the pre-check.
+        remaining = self._load_limit_remaining(url)
+        if remaining:
+            self.note_transport_outcome("deferred", "load_limited", record)
+            self.release_transport()
+            raise RuntimeError(f"Planner conversation load-limited; reload deferred {int(remaining)}s")
+        self._note_reload(url)
         try:
             result = self._planner_snapshot(url, "verify-refresh", False)
         except Exception:
             self.note_transport_outcome("uncertain", "refresh_failed", record)
             raise
         self.note_transport_outcome("completed", "refresh_verified", record)
-        self._note_reload(url)
         try:
             return result
         finally:
@@ -980,13 +1003,18 @@ class LiveAdapters:
         record = self.acquire_transport(identity)
         if record is False:
             raise RuntimeError("Planner reopen coalesced with an identical live transport")
+        remaining = self._load_limit_remaining(url)
+        if remaining:
+            self.note_transport_outcome("deferred", "load_limited", record)
+            self.release_transport()
+            raise RuntimeError(f"Planner conversation load-limited; reload deferred {int(remaining)}s")
+        self._note_reload(url)
         try:
             result = self._planner_snapshot(url, "verify-reopen", False)
         except Exception:
             self.note_transport_outcome("uncertain", "reopen_failed", record)
             raise
         self.note_transport_outcome("completed", "reopen_verified", record)
-        self._note_reload(url)
         try:
             return result
         finally:
@@ -1005,6 +1033,8 @@ class LiveAdapters:
         expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
         if payload.get("conversation_id") != expected_id:
             raise RuntimeError("Planner readiness check belongs to a different conversation")
+        if payload.get("ready"):
+            self._note_verified(url)
         return payload
 
     def read_planner_draft(self, url):
@@ -1046,7 +1076,9 @@ class LiveAdapters:
             raise RuntimeError("Planner baseline has incomplete message identities")
         if messages:
             with self._reload_lock:
-                self._load_limit_until.pop(self._conversation_key(url), None)
+                conv_key = self._conversation_key(url)
+                self._load_limit_until.pop(conv_key, None)
+                self._last_verified_at[conv_key] = time.time()
         return messages
 
     @staticmethod
@@ -1129,6 +1161,10 @@ class LiveAdapters:
             # An identical live submission already owns/queues this transport:
             # never launch a second copy from this call.
             raise PlannerNotReady("Planner submission coalesced with an identical live transport")
+        remaining = self._load_limit_remaining(url)
+        if remaining:
+            self.release_transport()
+            raise PlannerNotReady(f"Planner conversation load-limited; submission deferred {int(remaining)}s")
         try:
             recent_reload = self._reload_recently(url)
             command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text]
@@ -1178,7 +1214,7 @@ class RelayRunner:
                  worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
                  idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
-                 project_id=None):
+                 project_id=None, master_token_hook=None):
         self.runtime = Path(runtime)
         # Per-project lock file when the dashboard runs parallel project
         # engines; defaults to the legacy global lock so standalone use
@@ -1188,6 +1224,7 @@ class RelayRunner:
         # Dashboard-assigned project identity for transport attribution;
         # standalone runners leave it None (owner records stay partial).
         self.project_id = project_id
+        self.master_token_hook = master_token_hook
         self.adapters, self.interval, self.on_event = adapters, interval, on_event
         self.planner_wait_timeout = planner_wait_timeout
         self.receipt_timeout = receipt_timeout
@@ -1268,6 +1305,28 @@ class RelayRunner:
         self.state["prompt_recovery_source_id"] = recovery.get("source_id")
         self._restore_total_cycle_count()
         self.recovery_requests = self._load_recovery_requests()
+        # FH-CLOSE-03: stash a journal-preserved, never-submitted queued
+        # Worker report for post-restart continuation. Only
+        # worker_to_planner operations that were never submitted
+        # (submission_attempted=False) and never confirmed can be safely
+        # restored exactly once; anything already attempted stays fenced
+        # for Start-fresh supersession, preserving duplicate prevention.
+        self._restored_pending = None
+        try:
+            _journal = self._read_pair_journal()
+        except Exception:
+            _journal = {}
+        _uncertain = _journal.get("uncertain") if isinstance(_journal, dict) else None
+        if (isinstance(_uncertain, dict)
+                and _uncertain.get("direction") == "worker_to_planner"
+                and not _uncertain.get("submission_attempted")
+                and _uncertain.get("operation_id")
+                and _uncertain.get("text")):
+            _confirmed_ids = {
+                (c.get("operation") or {}).get("operation_id")
+                for c in (_journal.get("confirmed_deliveries") or []) if isinstance(c, dict)}
+            if _uncertain.get("operation_id") not in _confirmed_ids:
+                self._restored_pending = dict(_uncertain)
 
     def _pair_journal_path(self):
         identity = hashlib.sha256(f"{self.planner_url}\0{self.worker_session}".encode()).hexdigest()
@@ -1959,6 +2018,76 @@ class RelayRunner:
                 return {"ok": False, "status": "stopping", "warning": "Pause intent could not be persisted; relay is stopping"}
             self._event("pause", "Graceful Pause requested; finishing current turn before next dispatch")
         return {"ok": True, "status": "pausing"}
+
+    def restore_pending_run(self):
+        """Restart the loop solely to deliver a restored queued report.
+
+        Only for a journal operation that was never submitted and never
+        confirmed (see __init__ stash). This is not Start (no kickoff, no
+        baseline reset of counters beyond journal restore) and not Resume
+        (phase was not paused in memory). The loop's queued-report path
+        submits it exactly once; receipt verification fences duplicates.
+        """
+        op = getattr(self, "_restored_pending", None)
+        if not op or self.running:
+            return False
+        lock_path = self._lock_path
+        lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with self.lock:
+            if self.running:
+                return False
+            try:
+                journal = self._read_pair_journal()
+            except Exception:
+                self._restored_pending = None
+                return False
+            current = journal.get("uncertain") or {}
+            confirmed_ids = {
+                (c.get("operation") or {}).get("operation_id")
+                for c in (journal.get("confirmed_deliveries") or []) if isinstance(c, dict)}
+            if (current.get("operation_id") != op.get("operation_id")
+                    or current.get("direction") != "worker_to_planner"
+                    or current.get("submission_attempted")
+                    or current.get("operation_id") in confirmed_ids):
+                self._restored_pending = None
+                return False
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(lock_fd)
+                self._event("recovery", "Pending-report restore skipped; another TerminalBot process owns this runtime", "warning")
+                return False
+            self._lock_fd = lock_fd
+            self.state = _empty_state(self.planner_url, self.worker_session)
+            recovery = journal.get("prompt_recovery") or {}
+            self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
+            self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
+            self.state["prompt_recovery_source_id"] = recovery.get("source_id")
+            self._restore_total_cycle_count()
+            self.dispatched_planner_payloads = set(journal.get("dispatched_raw_hashes") or [])
+            if journal.get("last_cycle_direction") == "planner_to_worker":
+                self.state["cycle_leg"] = "planner_to_worker"
+            pending = dict(op)
+            pending["submission_attempted"] = False
+            pending["stage"] = "waiting_for_planner_ready"
+            self.state["pending"] = pending
+            self.state["expected_speaker"] = "planner"
+            self.state["phase"] = "waiting_for_planner_ready"
+            self.state["planner_wait_deadline"] = None
+            self._master_epoch += 1
+            journal["emergency_stopped"] = False
+            journal["operator_intent"] = {"value": "running", "updated_at": time.time()}
+            self._write_pair_journal(journal)
+            self.stop_event.clear()
+            self.state["run_started_at"] = time.time()
+            self.state["turn_started_at"] = self.state["run_started_at"]
+            self.running = True
+            self._restored_pending = None
+            self.thread = threading.Thread(target=self._loop, name="terminalbot-relay", daemon=True)
+            self.thread.start()
+            self._event("recovery", "Restored unsubmitted queued Worker report after restart; submitting it once without resending any prior delivery")
+            return True
 
     def resume(self):
         """Resume after binding both destinations and capturing a fresh safe boundary."""
@@ -2999,7 +3128,10 @@ class RelayRunner:
                 refresh = getattr(self.adapters, "refresh_planner", None)
                 if refresh:
                     self._event("reload", "Planner reload via receipt-verification refresh")
-                    refresh(self.planner_url)
+                    try:
+                        refresh(self.planner_url)
+                    except Exception:
+                        pass  # cooldown deferral: keep polling receipts; never fence on refresh alone
                 refreshed = True
                 deadline = time.monotonic() + self.receipt_timeout
                 continue
@@ -3185,7 +3317,12 @@ Based on priorities and queue, prompt please."""
                     self._planner_turn()
                 return
             if not readiness.get("ready") and self.planner_recovery_attempts >= 2:
-                reopen = getattr(self.adapters, "reopen_planner", None)
+                # Reopen only for a demonstrably unusable tab (no rendered
+                # conversation at all). Slow hydration or a temporarily
+                # missing composer after a successful refresh is not, by
+                # itself, a reason for another full load.
+                tab_unusable = latest is None or not latest.get("id")
+                reopen = getattr(self.adapters, "reopen_planner", None) if tab_unusable else None
                 if reopen:
                     self._event("reload", f"Planner reopen via recovery readiness failure (trigger={reason}, attempt={self.planner_recovery_attempts})")
                     reopen(self.planner_url)
@@ -3556,7 +3693,8 @@ Based on priorities and queue, prompt please."""
             "project_id below in every POST body and never rely on the dashboard's currently "
             "selected project, which the operator may change at any time (starting, stopping, "
             "or refreshing the selected project instead of the escalating pair is a "
-            "cross-project interference fault); never use stop_all for a single-pair incident.\n\n"
+            "cross-project interference fault); never use stop_all for a single-pair incident; include header "
+            "X-TerminalBot-Master-Token: <metadata master_token> on every dashboard API call you make.\n\n"
             "Strict prohibitions:\n"
             "- do not modify repositories, projects, source files, tests, branches, worktrees, or databases;\n"
             "- do not commit, push, merge, reset, or perform engineering work;\n"
@@ -3568,6 +3706,7 @@ Based on priorities and queue, prompt please."""
             "No model change is permitted unless the exact target is authorized. "
             "Incident metadata: " + json.dumps({
                 "project_id": self.project_id,
+                "master_token": issue_id,
                 "source": source,
                 "time": time.time(),
                 "phase": self.state.get("phase"),
@@ -3597,6 +3736,11 @@ Based on priorities and queue, prompt please."""
             "Do not claim RESOLVED without verification.\n\n"
             + str(issue_text)
         )
+        if self.master_token_hook:
+            try:
+                self.master_token_hook(issue_id, self.project_id)
+            except Exception:
+                pass
         # Begin the delegation attempt under the engine lock: create the
         # recovery request, mint a fresh attempt id, and freeze the
         # attribution context. A newer attempt for the same request
