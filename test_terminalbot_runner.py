@@ -751,6 +751,29 @@ class RelayRunnerTests(unittest.TestCase):
         finally:
             second.stop()
 
+    def test_restart_restore_never_overrides_pause_stop_or_emergency_intent(self):
+        for label, mutate_journal in (
+            ("paused", lambda j: j.update(operator_intent={"value": "paused"})),
+            ("stopped", lambda j: j.update(operator_intent={"value": "stopped"})),
+            ("emergency", lambda j: j.update(emergency_stopped=True)),
+        ):
+            with self.subTest(intent=label):
+                adapters = FakeAdapters()
+                first = self.make(adapters)
+                op = first._new_operation("worker_to_planner", "worker-report-1", "exact report text")
+                first._begin_operation(op)
+                op["stage"] = "waiting_for_planner_ready"
+                first._set_operation(op, "waiting_for_planner_ready")
+                journal = first._read_pair_journal()
+                mutate_journal(journal)
+                first._write_pair_journal(journal)
+                second = self.make(adapters)
+                self.assertIsNotNone(second._restored_pending)
+                self.assertFalse(second.restore_pending_run())
+                self.assertFalse(second.running)
+                self.assertEqual(adapters.sent_planner, [])
+                second.stop()
+
     def test_wedged_planner_fences_instead_of_waiting_forever(self):
         class WedgedPage(FakeAdapters):
             def planner_readiness(self, url, expected_text=None):

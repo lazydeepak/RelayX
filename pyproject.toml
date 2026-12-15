@@ -3,4 +3,17 @@ target-version = "py39"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["F", "I"]
+select = ["F", "I", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests legitimately use assert, urlopen against the local test server,
+# subprocess helpers, and silent cleanup suppression.
+"test_*.py" = ["S101", "S108", "S110", "S112", "S310", "S603", "S607"]
+# S110: best-effort cleanup suppression (logging there may itself fail).
+# S603: list-form subprocess of the operator-configured OpenCode binary, no shell.
+"terminalbot_runner.py" = ["S110", "S603"]
+# S110/S112: best-effort suppression/skip in cleanup and engine-restore loops.
+# S607: list-form ["npm", "install", ...] runtime bootstrap, no shell.
+# S104: false positive — compares args.host to "0.0.0.0" for the display URL;
+# the default bind is 127.0.0.1 (see --host help in main()).
+"terminalbot_dashboard.py" = ["S104", "S110", "S112", "S607"]

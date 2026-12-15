@@ -2056,6 +2056,14 @@ class RelayRunner:
                     or current.get("operation_id") in confirmed_ids):
                 self._restored_pending = None
                 return False
+            intent = (journal.get("operator_intent") or {}).get("value")
+            if journal.get("emergency_stopped") or intent in ("paused", "stopped"):
+                # Operator Pause/Stop (and Emergency Stop) is authoritative:
+                # a queued report must never silently restart automation
+                # after a restart. The operation stays in the journal as
+                # uncertain evidence for explicit Start/Resume to handle.
+                self._restored_pending = None
+                return False
             lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
