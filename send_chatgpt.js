@@ -128,8 +128,12 @@ try {
     // Refresh before feeding: the owner may have talked to Planner from
     // another device, invisible to this tab until reload. Reload first so
     // the readiness guard sees the newest state (including any owner turn
-    // now generating) instead of feeding a stale page.
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+    // now generating) instead of feeding a stale page. The caller may pass
+    // --no-reload when it just refreshed+verified this conversation within
+    // the freshness window; identity and readiness guards below still run.
+    if (!process.argv.slice(5).includes('--no-reload')) {
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
+    }
     if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');
     await page.locator(plannerComposerSelector(expectedId)).first()
       .waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});

@@ -403,6 +403,41 @@ class LiveAdapters:
         # Reads (verify_delivery, readiness, title) stay unlocked: they are
         # focus-free and receipt matching fences transient observations.
         self._transport = _BrowserTransport()
+        # Shared reload coordination (FH-03): per-conversation load-limit
+        # expiry and last full-reload time, shared by every engine using
+        # this adapter instance. DOM-only probes (extract/readiness) never
+        # consult this; only actual reload paths (refresh/reopen/submit)
+        # check it, so projects cannot bypass each other's cooldowns while
+        # healthy polling stays fast. Transport ownership is never held
+        # across a cooldown: guards raise before acquiring it.
+        self._reload_lock = threading.Lock()
+        self._load_limit_until = {}
+        self._last_reload_at = {}
+
+    @staticmethod
+    def _conversation_key(url):
+        parts = urlparse(url or "").path.rstrip("/").split("/")
+        return parts[-1] if len(parts) >= 2 and parts[-2] == "c" else (url or "")
+
+    def _load_limit_remaining(self, url):
+        key = self._conversation_key(url)
+        with self._reload_lock:
+            until = self._load_limit_until.get(key, 0)
+        return max(0.0, until - time.time()) if until else 0.0
+
+    def _check_reload_allowed(self, url):
+        remaining = self._load_limit_remaining(url)
+        if remaining:
+            raise RuntimeError(f"Planner conversation load-limited; reload deferred {int(remaining)}s")
+
+    def _note_reload(self, url):
+        with self._reload_lock:
+            self._last_reload_at[self._conversation_key(url)] = time.time()
+
+    def _reload_recently(self, url, window=120.0):
+        with self._reload_lock:
+            last = self._last_reload_at.get(self._conversation_key(url), 0)
+        return bool(last and time.time() - last <= window)
 
     def acquire_transport(self, owner, valid=None, hold_timeout=None):
         """Hold exclusive browser transport ownership (see _BrowserTransport).
@@ -491,6 +526,14 @@ class LiveAdapters:
         if not expected_id or conv_id(data.get("conversation_url")) != expected_id:
             raise RuntimeError("Planner extractor observed a different conversation")
         turn = next((m for m in reversed(data.get("all_turns", [])) if m.get("id")), None)
+        load_limited = any(
+            "temporary limit" in str(b).lower()
+            for b in (((data.get("diagnostics") or {}).get("tab_state") or {}).get("errorBanners") or []))
+        with self._reload_lock:
+            if load_limited:
+                self._load_limit_until[self._conversation_key(url)] = time.time() + 300.0
+            else:
+                self._load_limit_until.pop(self._conversation_key(url), None)
         return {
             "id": data.get("message_identifier"), "text": data.get("extracted_text", ""),
             "writing_blocks": data.get("writing_blocks") if isinstance(data.get("writing_blocks"), list) else [],
@@ -502,9 +545,7 @@ class LiveAdapters:
             # instead of the conversation. That is neither a promptless
             # reply nor a generation in progress: classify it separately so
             # callers back off instead of refresh-looping (see _planner_turn).
-            "load_limited": any(
-                "temporary limit" in str(b).lower()
-                for b in (((data.get("diagnostics") or {}).get("tab_state") or {}).get("errorBanners") or [])),
+            "load_limited": load_limited,
             "turn": turn,
         }
 
@@ -872,6 +913,7 @@ class LiveAdapters:
         Page reloads are focus-affecting browser work, so they run under
         shared transport ownership like every other mutation.
         """
+        self._check_reload_allowed(url)
         identity = {"planner_url": url, "operation": "refresh"}
         if owner:
             identity.update(owner)
@@ -884,6 +926,7 @@ class LiveAdapters:
             self.note_transport_outcome("uncertain", "refresh_failed", record)
             raise
         self.note_transport_outcome("completed", "refresh_verified", record)
+        self._note_reload(url)
         try:
             return result
         finally:
@@ -930,6 +973,7 @@ class LiveAdapters:
         Tab close/create activates tabs, so this runs under shared transport
         ownership like the other focus-affecting operations.
         """
+        self._check_reload_allowed(url)
         identity = {"planner_url": url, "operation": "reopen"}
         if owner:
             identity.update(owner)
@@ -942,6 +986,7 @@ class LiveAdapters:
             self.note_transport_outcome("uncertain", "reopen_failed", record)
             raise
         self.note_transport_outcome("completed", "reopen_verified", record)
+        self._note_reload(url)
         try:
             return result
         finally:
@@ -999,6 +1044,9 @@ class LiveAdapters:
         messages = payload.get("messages")
         if not isinstance(messages, list) or (require_complete and any(not row.get("id") for row in messages)):
             raise RuntimeError("Planner baseline has incomplete message identities")
+        if messages:
+            with self._reload_lock:
+                self._load_limit_until.pop(self._conversation_key(url), None)
         return messages
 
     @staticmethod
@@ -1071,6 +1119,9 @@ class LiveAdapters:
         evidence reported by the adapter is preserved in the raised error
         so a failed or ambiguous click stays diagnosable.
         """
+        remaining = self._load_limit_remaining(url)
+        if remaining:
+            raise PlannerNotReady(f"Planner conversation load-limited; submission deferred {int(remaining)}s")
         identity = {"planner_url": url, "operation": "submit"}
         if owner:
             identity.update(owner)
@@ -1079,9 +1130,17 @@ class LiveAdapters:
             # never launch a second copy from this call.
             raise PlannerNotReady("Planner submission coalesced with an identical live transport")
         try:
-            result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text],
+            recent_reload = self._reload_recently(url)
+            command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text]
+            if recent_reload:
+                command.append("--no-reload")
+            result = self.runner(command,
                                  capture_output=True, text=True, timeout=600, env=os.environ.copy())
+            if not recent_reload:
+                self._note_reload(url)
         except subprocess.TimeoutExpired as exc:
+            if not recent_reload:
+                self._note_reload(url)
             raise PlannerSubmissionError("Planner submit process timed out; send outcome is uncertain", True) from exc
         finally:
             # Only releases this call's nesting level; an engine-held outer
@@ -1093,6 +1152,7 @@ class LiveAdapters:
         if result.returncode or payload.get("submitted") is not True:
             raise PlannerSubmissionError(self._submission_reason(payload),
                                          payload.get("submission_attempted", payload.get("submitted") is True))
+        payload["reload_skipped"] = recent_reload
         return payload
 
     @staticmethod
@@ -1875,6 +1935,7 @@ class RelayRunner:
         thread.join(timeout)
         with self.lock:
             if thread.is_alive():
+                self._event("stop", "Stop timed out joining relay loop; an adapter operation may still be running and will fence as uncertain if interrupted", "warning")
                 return {"ok": False, "status": "stopping", "warning": "Current adapter call has not returned; state is retained"}
             self.running = False
             self.state["run_ended_at"] = time.time()
@@ -2038,7 +2099,7 @@ class RelayRunner:
                             and not queued.get("submission_attempted")
                             and (self.state.get("planner_wait_deadline") is None
                                  or time.time() >= self.state.get("planner_wait_deadline"))):
-                        self._trigger_planner_recovery()
+                        self._trigger_planner_recovery(reason="queued_report_deadline")
                         self.stop_event.wait(self.interval)
                         continue
                     if self._kickoff_pending:
@@ -2111,7 +2172,7 @@ class RelayRunner:
                             self._save()
                 if self.state.get("phase") == "planner_timeout":
                     if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
-                        self._trigger_planner_recovery()
+                        self._trigger_planner_recovery(reason="planner_response_timeout")
                 self.stop_event.wait(self._idle_interval())
         finally:
             with self.lock:
@@ -2276,6 +2337,14 @@ class RelayRunner:
         self.state["prompt_recovery_attempted"] = False
         self.state["prompt_recovery_exhausted"] = False
         self.state["prompt_recovery_source_id"] = None
+        try:
+            # Keep durable state in step with memory: a previous turn's
+            # exhausted record must not suppress the one-time re-ask for a
+            # future promptless turn after a restart (FH-05). Same-turn
+            # restart before acceptance keeps the journal record untouched.
+            self._record_prompt_recovery(False, False)
+        except Exception:
+            pass
         operation = self._new_operation("planner_to_worker", msg["id"], prompts[0])
         operation["raw_payload_sha256"] = prompt_digest
         self._begin_operation(operation)
@@ -2798,6 +2867,8 @@ class RelayRunner:
                         self._record_attempt(operation)
                         try:
                             submitted = self.adapters.submit_message(self.planner_url, operation["text"])
+                            if isinstance(submitted, dict) and submitted.get("reload_skipped"):
+                                self._event("reload", "Planner reload skipped before feeding (fresh refresh within 120s)")
                         except PlannerNotReady as exc:
                             self._note_deferred(operation, str(exc))
                             self._note_transport_outcome("deferred", "planner_not_ready", transport_record)
@@ -2927,6 +2998,7 @@ class RelayRunner:
                     raise RuntimeError("Planner submission outcome is uncertain; unique receipt not observed after two verification windows and a page refresh")
                 refresh = getattr(self.adapters, "refresh_planner", None)
                 if refresh:
+                    self._event("reload", "Planner reload via receipt-verification refresh")
                     refresh(self.planner_url)
                 refreshed = True
                 deadline = time.monotonic() + self.receipt_timeout
@@ -3050,7 +3122,7 @@ Based on priorities and queue, prompt please."""
         self._begin_operation(operation)
         self._submit_and_confirm_planner(operation)
 
-    def _trigger_planner_recovery(self):
+    def _trigger_planner_recovery(self, reason="recovery"):
         """Recover Planner locally before escalating to the Recovery Agent."""
         if self.stop_event.is_set():
             return
@@ -3059,29 +3131,15 @@ Based on priorities and queue, prompt please."""
                                   or queued_operation.get("submission_attempted"))):
             return
         self.planner_recovery_attempts += 1
-        # Pre-refresh load-limit gate: if the conversation is already known
-        # to be load-limited, do not reload it again — each reload is a
-        # fresh conversation load that trips/extends the 429. Park with a
-        # doubled backoff instead; pending delivery stays preserved.
-        try:
-            precheck = self.adapters.planner_latest(self.planner_url)
-        except Exception:
-            precheck = None
-        if precheck and precheck.get("load_limited"):
-            current_backoff = getattr(self, "_load_limit_backoff", 300.0)
-            if getattr(self, "_load_limit_noted", False):
-                current_backoff = min(max(current_backoff * 2, 600.0), 1800.0)
-            self._load_limit_backoff = current_backoff
-            self._load_limit_noted = True
-            with self.lock:
-                self.state["phase"] = "waiting_for_planner"
-                self.state["planner_wait_deadline"] = time.time() + current_backoff
-                self._save()
-            self._event("wait", f"Planner conversation load-limited; skipping refresh/reopen and backing off {int(current_backoff)}s (pending delivery preserved)", "warning")
-            return
+        # NOTE: no pre-refresh skip here. When recovery runs, its backoff
+        # deadline has already expired, so this refresh is the single
+        # permitted reload attempt for the window; the shared adapter
+        # guard still blocks it if a concurrent extract just observed the
+        # load limit, and the post-refresh check below parks doubled.
         try:
             refresh = getattr(self.adapters, "refresh_planner", None)
             if refresh:
+                self._event("reload", f"Planner reload via recovery refresh (trigger={reason}, attempt={self.planner_recovery_attempts})")
                 try:
                     refresh(self.planner_url)
                 except Exception:
@@ -3090,6 +3148,7 @@ Based on priorities and queue, prompt please."""
                     reopen = getattr(self.adapters, "reopen_planner", None)
                     if not reopen:
                         raise
+                    self._event("reload", f"Planner reopen via recovery (trigger={reason}, attempt={self.planner_recovery_attempts})")
                     reopen(self.planner_url)
             latest = self.adapters.planner_latest(self.planner_url)
             if latest and latest.get("load_limited"):
@@ -3128,6 +3187,7 @@ Based on priorities and queue, prompt please."""
             if not readiness.get("ready") and self.planner_recovery_attempts >= 2:
                 reopen = getattr(self.adapters, "reopen_planner", None)
                 if reopen:
+                    self._event("reload", f"Planner reopen via recovery readiness failure (trigger={reason}, attempt={self.planner_recovery_attempts})")
                     reopen(self.planner_url)
                     latest = self.adapters.planner_latest(self.planner_url)
                     readiness = self._planner_readiness()

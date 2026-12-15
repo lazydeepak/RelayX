@@ -143,7 +143,7 @@ class ProjectEnginesTests(unittest.TestCase):
         fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             with self.assertRaises(ValueError):
-                app.mutate("start")
+                app.mutate("start", {"project_id": app.selected_project_id})
             self.assertIsNone(app._host_lock_fd)
             self.assertEqual(app._host_admissions, set())
             # A failed admission leaves other work usable.
@@ -159,7 +159,7 @@ class ProjectEnginesTests(unittest.TestCase):
     def test_failed_start_releases_locks(self):
         app = App(self.tmp.name, adapters=BrokenVerifyAdapters(), dev_root=self.devroot)
         with self.assertRaises(RuntimeError):
-            app.mutate("start")
+            app.mutate("start", {"project_id": app.selected_project_id})
         engine = app.engines[app.selected_project_id]
         self.assertIsNone(engine._lock_fd)
         self.assertIsNone(app._host_lock_fd)
@@ -173,7 +173,7 @@ class ProjectEnginesTests(unittest.TestCase):
         first = app._engine_for(selected)
         second = app._engine_for(other)
         try:
-            app.mutate("start")
+            app.mutate("start", {"project_id": app.selected_project_id})
             self.assertTrue(first.running)
             self.assertIsNotNone(app._host_lock_fd)
             second.start(kickoff=True, heal=True)
@@ -183,7 +183,7 @@ class ProjectEnginesTests(unittest.TestCase):
                 second.stop()
         finally:
             try:
-                app.mutate("stop")
+                app.mutate("stop", {"project_id": app.selected_project_id})
             except Exception:
                 pass
             if first.running:
@@ -198,7 +198,7 @@ class ProjectEnginesTests(unittest.TestCase):
 
         def start_blocked():
             try:
-                app.mutate("start")
+                app.mutate("start", {"project_id": app.selected_project_id})
             except Exception as exc:  # noqa: BLE001 - recorded for assertion
                 errors.append(exc)
 
@@ -224,7 +224,7 @@ class ProjectEnginesTests(unittest.TestCase):
             self.assertTrue(app.engines[app.selected_project_id].running)
         finally:
             try:
-                app.mutate("stop")
+                app.mutate("stop", {"project_id": app.selected_project_id})
             except Exception:
                 pass
 
@@ -338,11 +338,11 @@ class ProjectEnginesTests(unittest.TestCase):
                                                            encoding="utf8")
         (app.runtime / "dispatched_hashes.json").write_text(json.dumps(["deadbeef"]), encoding="utf8")
         try:
-            app.mutate("start")
+            app.mutate("start", {"project_id": app.selected_project_id})
             self.assertTrue(app.engines[app.selected_project_id].running)
         finally:
             try:
-                app.mutate("stop")
+                app.mutate("stop", {"project_id": app.selected_project_id})
             except Exception:
                 pass
         archived = sorted(p.name for p in (app.runtime / "evidence-archive").iterdir())
@@ -408,7 +408,7 @@ class ProjectLifecycleTests(unittest.TestCase):
     def test_select_while_running_changes_nothing(self):
         app, selected, other = self.two_project_app()
         try:
-            app.mutate("start")
+            app.mutate("start", {"project_id": app.selected_project_id})
             running_engine = app.engines[selected]
             self.assertTrue(running_engine.running)
             result = app.select_project(other)
@@ -666,17 +666,17 @@ class ProjectLifecycleTests(unittest.TestCase):
                     time.sleep(0.05)
             self.assertTrue(held, "external holder did not take the lock")
             with self.assertRaises(ValueError):
-                app.mutate("start")
+                app.mutate("start", {"project_id": app.selected_project_id})
             self.assertIsNone(app._host_lock_fd)
         finally:
             holder.kill()
             holder.wait(timeout=30)
         try:
-            app.mutate("start")
+            app.mutate("start", {"project_id": app.selected_project_id})
             self.assertTrue(app.engines[app.selected_project_id].running)
         finally:
             try:
-                app.mutate("stop")
+                app.mutate("stop", {"project_id": app.selected_project_id})
             except Exception:
                 pass
 

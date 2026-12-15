@@ -54,7 +54,12 @@ Worker rotation is not routine. The Planner response window is 300s
 temporary conversation-load limit is classified separately
 (`load_limited`): the relay backs off (300s doubling to an 1800s cap)
 instead of refresh-looping, pending reports are preserved, and delivery
-resumes only after the conversation loads again.
+resumes only after the conversation loads again. Reloads are coordinated
+through a shared per-conversation adapter gate (refresh/reopen/submit
+reloads are deferred while load-limited, and a submit right after a fresh
+refresh skips its reload), every automated reload is activity-logged with
+its initiating mechanism, and operational dashboard mutations must pin
+an explicit `project_id` (no selected-project fallback).
 
 ## Explicitly out of baseline
 

@@ -6,7 +6,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from terminalbot_runner import LiveAdapters, RelayRunner
+from terminalbot_runner import LiveAdapters, PlannerNotReady, RelayRunner
 from test_dashboard import FakeAdapters
 
 
@@ -638,7 +638,10 @@ class RelayRunnerTests(unittest.TestCase):
         runner._planner_turn()
         self.assertEqual(runner.state["phase"], "planner_timeout")
 
-    def test_recovery_skips_refresh_when_already_load_limited(self):
+    def test_recovery_refreshes_once_then_parks_when_still_load_limited(self):
+        # At backoff expiry recovery gets exactly one refresh attempt; if
+        # the conversation is still load-limited afterwards it parks with
+        # the doubled backoff instead of reopening/retrying in a loop.
         adapters = FakeAdapters()
         adapters.planner = {"id": "planner-limited-1", "text": "", "writing_blocks": [],
                             "role": "other", "completed": False, "load_limited": True}
@@ -649,10 +652,65 @@ class RelayRunnerTests(unittest.TestCase):
         runner._load_limit_backoff = 300.0
         before = time.time()
         runner._trigger_planner_recovery()
-        self.assertEqual(refresh_calls, [])
+        self.assertEqual(refresh_calls, [runner.planner_url])
         self.assertEqual(runner.state["phase"], "waiting_for_planner")
         self.assertGreaterEqual(runner.state["planner_wait_deadline"], before + 590)
         self.assertLessEqual(runner.state["planner_wait_deadline"], time.time() + 601)
+
+    def test_adapter_reload_guard_and_submit_skip_after_fresh_refresh(self):
+        calls = []
+        def fake_process(command, **kwargs):
+            calls.append(list(command))
+            if "extract_chatgpt.js" in str(command[1]):
+                payload = {"conversation_url": "https://chatgpt.com/c/conv1",
+                           "message_identifier": None, "extracted_text": "",
+                           "writing_blocks": [], "latest_message_is_assistant": False,
+                           "completion_status": "error", "conversation_id": "conv1",
+                           "diagnostics": {"tab_state": {"errorBanners": [
+                               "A temporary limit is preventing this chat from loading. Try again later."]}},
+                           "all_turns": []}
+                return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+            if "verify-refresh" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps(
+                    {"ok": True, "conversation_id": "conv1", "messages": []}), stderr="")
+            if "submit" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps(
+                    {"ok": True, "submitted": True, "submission_attempted": True,
+                     "filled_verified": True, "conversation_id": "conv1"}), stderr="")
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        url = "https://chatgpt.com/c/conv1"
+        self.assertTrue(adapter.planner_latest(url)["load_limited"])
+        calls.clear()
+        with self.assertRaises(RuntimeError):
+            adapter.refresh_planner(url)
+        with self.assertRaises(PlannerNotReady):
+            adapter.submit_message(url, "hi")
+        self.assertEqual(calls, [])
+        adapter._load_limit_until["conv1"] = time.time() - 1
+        adapter.refresh_planner(url)
+        self.assertIn("conv1", adapter._last_reload_at)
+        calls.clear()
+        payload = adapter.submit_message(url, "hello")
+        self.assertTrue(payload["reload_skipped"])
+        self.assertIn("--no-reload", calls[-1])
+        calls.clear()
+        adapter._last_reload_at.clear()
+        payload = adapter.submit_message(url, "hello again")
+        self.assertFalse(payload["reload_skipped"])
+        self.assertNotIn("--no-reload", calls[-1])
+        self.assertIn("conv1", adapter._last_reload_at)
+
+    def test_structured_prompt_acceptance_clears_journal_prompt_recovery(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner._record_prompt_recovery(True, True, "old-promptless-src")
+        adapters.planner = {"id": "planner-structured", "text": "do it",
+                            "writing_blocks": ["do it"], "role": "assistant", "completed": True}
+        runner._planner_turn()
+        journal = runner._read_pair_journal()
+        self.assertFalse(journal["prompt_recovery"]["attempted"])
+        self.assertFalse(journal["prompt_recovery"]["exhausted"])
 
     def test_wedged_planner_fences_instead_of_waiting_forever(self):
         class WedgedPage(FakeAdapters):
