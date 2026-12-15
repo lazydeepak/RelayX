@@ -55,6 +55,27 @@ separate story and is not in this baseline. Worker rotation is not routine.
 - Reviewer (or any second slot) running in parallel within a project.
 - Automatic Planner rotation.
 
+## Multi-project addendum (2026-12-15 afternoon)
+
+Multi-project parallel running is now the operating mode; the
+within-project rule is unchanged (exactly one current slot per project,
+Misc/Reviewer standby — no multi-slot parallel within a project).
+
+- Bot Development and OdareHub Development run concurrently on their
+  per-project engines over the shared serial browser transport.
+- Bot Development was rotated live to Bot-Dev-1
+  (`c/6b201b52-f178-83e8-9bf0-d80efc734f20`, same Worker session) on
+  2026-12-15; the previous conversation is archived history. That
+  Planner needed one in-conversation guidance message to emit structured
+  "Next Worker prompt" writing blocks instead of `NEXT:`/`TASK:` prose;
+  after guidance it cycles normally.
+- Evidence by ~14:18 JST: Bot completed 4 cycles on the new URL while
+  OdareHub advanced 47 -> 52 in parallel, with no unresolved deliveries
+  or errors. Long Worker turns (15+ minutes, e.g. Bot verification
+  tasks) are normal progress, not stalls.
+- The single-pair snapshot above remains the historical record of the
+  first accepted baseline.
+
 ## Changing the baseline
 
 Switching the running pair/project, rotating a binding, or changing
