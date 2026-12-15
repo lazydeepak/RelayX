@@ -683,6 +683,9 @@ class RelayRunnerTests(unittest.TestCase):
         adapter._last_reload_at["conv1"] = time.time()
         self.assertTrue(adapter.planner_latest(url)["load_limited"])
         self.assertNotIn("conv1", adapter._last_reload_at)
+        first_until = adapter._load_limit_until["conv1"]
+        self.assertTrue(adapter.planner_latest(url)["load_limited"])
+        self.assertEqual(adapter._load_limit_until["conv1"], first_until)
         calls.clear()
         with self.assertRaises(RuntimeError):
             adapter.refresh_planner(url)

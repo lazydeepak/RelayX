@@ -544,7 +544,12 @@ class LiveAdapters:
         conv_key = self._conversation_key(url)
         with self._reload_lock:
             if load_limited:
-                self._load_limit_until[conv_key] = time.time() + 300.0
+                # Set the expiry only on transition into the limited state.
+                # Rolling it forward on every poll would keep the guard
+                # permanently closed (refresh could never be attempted again
+                # even after ChatGPT's window lifts); the runner-level
+                # backoff (300s doubling to 1800s) governs retry cadence.
+                self._load_limit_until.setdefault(conv_key, time.time() + 300.0)
                 self._last_reload_at.pop(conv_key, None)
             else:
                 self._load_limit_until.pop(conv_key, None)
