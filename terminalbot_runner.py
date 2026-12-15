@@ -3059,6 +3059,26 @@ Based on priorities and queue, prompt please."""
                                   or queued_operation.get("submission_attempted"))):
             return
         self.planner_recovery_attempts += 1
+        # Pre-refresh load-limit gate: if the conversation is already known
+        # to be load-limited, do not reload it again — each reload is a
+        # fresh conversation load that trips/extends the 429. Park with a
+        # doubled backoff instead; pending delivery stays preserved.
+        try:
+            precheck = self.adapters.planner_latest(self.planner_url)
+        except Exception:
+            precheck = None
+        if precheck and precheck.get("load_limited"):
+            current_backoff = getattr(self, "_load_limit_backoff", 300.0)
+            if getattr(self, "_load_limit_noted", False):
+                current_backoff = min(max(current_backoff * 2, 600.0), 1800.0)
+            self._load_limit_backoff = current_backoff
+            self._load_limit_noted = True
+            with self.lock:
+                self.state["phase"] = "waiting_for_planner"
+                self.state["planner_wait_deadline"] = time.time() + current_backoff
+                self._save()
+            self._event("wait", f"Planner conversation load-limited; skipping refresh/reopen and backing off {int(current_backoff)}s (pending delivery preserved)", "warning")
+            return
         try:
             refresh = getattr(self.adapters, "refresh_planner", None)
             if refresh:
@@ -3435,6 +3455,7 @@ Based on priorities and queue, prompt please."""
                 "Resolution protocol for a promptless Planner reply:\n"
                 "- RESOLVED requires evidence that the Planner reply contains exactly one dispatchable Worker prompt: a structured writing block, or a standalone 'Next Worker prompt' section. Name that evidence.\n"
                 "- Prose task text (for example 'NEXT:' / 'TASK:' blocks) is NOT dispatchable. Never execute it yourself, never forward it as a Worker job, and never treat it as resolved.\n"
+                "- If the Planner tab shows a temporary load-limit banner, the conversation is not loading at all: do not refresh or reopen it repeatedly, do not treat the absence of a prompt as a promptless reply, and report UNRESOLVED (cooldown/operator guidance needed) while leaving pending evidence untouched.\n"
                 "- If no structured prompt exists, the correct verdict is UNRESOLVED: state that the operator must guide the Planner to emit the next Worker prompt as a writing block (or under a standalone 'Next Worker prompt' heading); the relay accepts a later structured reply. Do not invent a prompt.\n"
                 "- Use STOP_AUTOMATION only if the Planner repeatedly cannot produce a structured prompt even after guidance.\n\n"),
             "worker-stall": (
@@ -3476,7 +3497,8 @@ Based on priorities and queue, prompt please."""
             "- do not commit, push, merge, reset, or perform engineering work;\n"
             "- do not replace the Worker session or terminate shared OpenCode processes;\n"
             "- do not invent, shorten, replay, or duplicate a Worker task/report/delivery;\n"
-            "- preserve unresolved evidence before any lifecycle action.\n\n"
+            "- preserve unresolved evidence before any lifecycle action;\n"
+            "- do not repeatedly refresh or reopen a Planner tab showing a temporary load-limit banner; report UNRESOLVED and stop touching that tab.\n\n"
             f"Approved Worker model list: {approved_models}. "
             "No model change is permitted unless the exact target is authorized. "
             "Incident metadata: " + json.dumps({

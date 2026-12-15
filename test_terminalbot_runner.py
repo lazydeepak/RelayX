@@ -515,6 +515,8 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn("NOT dispatchable", payload)
         self.assertIn("operator must guide the Planner", payload)
         self.assertIn("writing block", payload)
+        self.assertIn("temporary load-limit", payload)
+        self.assertIn("do not repeatedly refresh or reopen", payload)
 
     def test_self_healed_worker_stall_closes_the_operator_call(self):
         runner = self.make(FakeAdapters())
@@ -631,6 +633,22 @@ class RelayRunnerTests(unittest.TestCase):
         runner.state["planner_wait_deadline"] = time.time() - 1
         runner._planner_turn()
         self.assertEqual(runner.state["phase"], "planner_timeout")
+
+    def test_recovery_skips_refresh_when_already_load_limited(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-limited-1", "text": "", "writing_blocks": [],
+                            "role": "other", "completed": False, "load_limited": True}
+        refresh_calls = []
+        adapters.refresh_planner = lambda url: refresh_calls.append(url)
+        runner = self.make(adapters)
+        runner._load_limit_noted = True
+        runner._load_limit_backoff = 300.0
+        before = time.time()
+        runner._trigger_planner_recovery()
+        self.assertEqual(refresh_calls, [])
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
+        self.assertGreaterEqual(runner.state["planner_wait_deadline"], before + 590)
+        self.assertLessEqual(runner.state["planner_wait_deadline"], time.time() + 601)
 
     def test_wedged_planner_fences_instead_of_waiting_forever(self):
         class WedgedPage(FakeAdapters):
