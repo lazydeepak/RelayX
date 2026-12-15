@@ -102,7 +102,7 @@ export async function focusComposer(composer, page) {
  * with a precise reason. */
 export async function waitForPlannerSendReady(send, { timeoutMs = 60000, pollMs = 250 } = {}) {
   const deadline = Date.now() + timeoutMs;
-  let visible = false, enabled = false;
+  let visible, enabled;
   for (;;) {
     visible = await send.isVisible().catch(() => false);
     enabled = visible ? await send.isEnabled().catch(() => false) : false;
@@ -147,7 +147,7 @@ export async function clickPlannerSendButton(send, composer, page, text, safegua
     try {
       await send.click({ force: true, timeout: 15000 });
       return { forced: true };
-    } catch (forceError) {
+    } catch {
       // Script-click rung only with caller-supplied absence proof.
       if (!safeguards || typeof safeguards.recheck !== 'function') throw firstError;
       if (!await recheck()) throw firstError;
@@ -264,7 +264,7 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
   // Wait until the composer holds the complete payload, not just a prefix:
   // a truncated send would still act on the Planner. Bounded like before.
   const deadline = Date.now() + Math.min(60000, 10000 + text.length * 2);
-  let current = '';
+  let current;
   for (;;) {
     await page.waitForTimeout(250);
     current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => '');

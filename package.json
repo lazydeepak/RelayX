@@ -6,6 +6,14 @@
   "scripts": {
     "dev": "./serve-tailnet.sh",
     "dev:local": "python3 terminalbot.py",
-    "test": "python3 -m pytest test_dashboard.py test_chatgpt_composer.py test_terminalbot_runner.py -q"
+    "test": "python3 -m pytest test_dashboard.py test_chatgpt_composer.py test_terminalbot_runner.py -q",
+    "lint:js": "eslint send_chatgpt.js chatgpt_composer.mjs",
+    "typecheck": "tsc --noEmit -p jsconfig.json"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "typescript": "^7.0.2"
   }
 }

@@ -1,0 +1,16 @@
+{
+  // checkJs on the self-contained composer module only. send_chatgpt.js is
+  // excluded until ./chatgpt_dom.js (currently only in the standalone
+  // adapters runtime dir) is synced into this repo; ESLint still checks it.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "noImplicitAny": false,
+    "skipLibCheck": true
+  },
+  "include": ["chatgpt_composer.mjs"]
+}

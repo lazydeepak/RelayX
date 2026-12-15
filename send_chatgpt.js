@@ -33,7 +33,7 @@ try {
     for (const candidate of pageCandidates) {
       try {
         if (await candidate.evaluate(() => document.visibilityState === 'visible')) { page = candidate; break; }
-      } catch {}
+      } catch { /* stale/closed tab: try the next candidate */ }
     }
   }
   let openedTab = false;
@@ -75,7 +75,7 @@ try {
       try {
         await page.waitForFunction(() => document.title && document.title.length > 0,
           null, { polling: 500, timeout: 10000 });
-      } catch {}
+      } catch { /* title may stay empty; re-read below and return as-is */ }
       title = await page.title().catch(() => '');
     }
     out({ ok: true, conversation_id: expectedId, opened: openedTab, title });
@@ -211,7 +211,6 @@ try {
         // evidence (target identity, composer state, button state, thread
         // snapshot). Never silently retry: the caller treats this as
         // uncertain, never as proof of non-delivery.
-        let clickEvidence = null;
         try {
           const composerText = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
           const bubbles = await readUserMessages(page).catch(() => null);
@@ -222,7 +221,6 @@ try {
             buttonEnabled: await send.isEnabled().catch(() => null),
             userMessages: bubbles, error: clickError,
           });
-          clickEvidence = described.evidence;
           const failure = new Error(described.summary);
           failure.cause = clickError;
           failure.evidence = described.evidence;
