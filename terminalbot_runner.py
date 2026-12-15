@@ -3491,7 +3491,12 @@ Based on priorities and queue, prompt please."""
             "confirmed and the target is authorized by the operator/model policy;\n"
             "- stop, pause, start, resume, or restart automation for this selected pair when required;\n"
             "- if a completed Worker report was missed during restart, forward that exact report to Planner "
-            "once after checking the delivery journal and verifying no receipt exists.\n\n"
+            "once after checking the delivery journal and verifying no receipt exists;\n"
+            "- pin every dashboard API call to the escalating pair: include the metadata "
+            "project_id below in every POST body and never rely on the dashboard's currently "
+            "selected project, which the operator may change at any time (starting, stopping, "
+            "or refreshing the selected project instead of the escalating pair is a "
+            "cross-project interference fault).\n\n"
             "Strict prohibitions:\n"
             "- do not modify repositories, projects, source files, tests, branches, worktrees, or databases;\n"
             "- do not commit, push, merge, reset, or perform engineering work;\n"
@@ -3502,6 +3507,7 @@ Based on priorities and queue, prompt please."""
             f"Approved Worker model list: {approved_models}. "
             "No model change is permitted unless the exact target is authorized. "
             "Incident metadata: " + json.dumps({
+                "project_id": self.project_id,
                 "source": source,
                 "time": time.time(),
                 "phase": self.state.get("phase"),

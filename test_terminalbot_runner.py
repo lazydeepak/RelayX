@@ -506,7 +506,8 @@ class RelayRunnerTests(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout=json.dumps({"type": "text", "sessionID": "ses_master",
                 "part": {"type": "text", "text": "UNRESOLVED"}}), stderr="")
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", FakeAdapters(),
-                             master_worker_session="ses_master", master_runner=master)
+                             master_worker_session="ses_master", master_runner=master,
+                             project_id="proj-pin")
         runner._delegate_to_master("Planner reply verbatim: NEXT: TASK: do the thing",
                                    source="planner-prompt", dedup_key="planner-prompt:test")
         self.assertEqual(len(calls), 1)
@@ -517,6 +518,8 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn("writing block", payload)
         self.assertIn("temporary load-limit", payload)
         self.assertIn("do not repeatedly refresh or reopen", payload)
+        self.assertIn("pin every dashboard API call", payload)
+        self.assertIn('"project_id": "proj-pin"', payload)
 
     def test_self_healed_worker_stall_closes_the_operator_call(self):
         runner = self.make(FakeAdapters())
