@@ -462,18 +462,30 @@ class DashboardTests(unittest.TestCase):
     def test_start_verifies_the_current_connection_without_a_separate_ui_gate(self):
         app = self.app()
         app.save({"planner_url": "https://chatgpt.com/c/new", "worker_session": "ses_new"})
-        result = app.mutate("start")
+        result = app.mutate("start", {"project_id": app.selected_project_id})
         self.assertTrue(result["ok"])
         self.assertTrue(any(row["kind"] == "start" for row in app.timeline()))
-        app.mutate("stop")
+        app.mutate("stop", {"project_id": app.selected_project_id})
+
+    def test_mutate_operational_actions_require_explicit_project_id(self):
+        app = self.app()
+        for action in ("start", "stop", "pause", "resume", "refresh_planner",
+                       "open_planner", "emergency_stop", "approve_stop"):
+            with self.assertRaisesRegex(ValueError, "project_id is required"), self.subTest(action=action):
+                app.mutate(action)
+        with self.assertRaisesRegex(ValueError, "project_id is required"):
+            app.mutate("recovery_dismiss", {"id": "missing"})
+        with self.assertRaisesRegex(ValueError, "Unknown project"):
+            app.mutate("start", {"project_id": "missing-project"})
+        self.assertEqual(app.status()["status"], "stopped")
 
     def test_planner_tab_actions_report_action_result_message(self):
         app = self.app()
-        refreshed = app.mutate("refresh_planner")
+        refreshed = app.mutate("refresh_planner", {"project_id": app.selected_project_id})
         self.assertTrue(refreshed["ok"])
         self.assertIn("Planner tab reloaded", refreshed["message"])
         self.assertIn("re-verified", refreshed["message"])
-        opened = app.mutate("open_planner")
+        opened = app.mutate("open_planner", {"project_id": app.selected_project_id})
         self.assertTrue(opened["ok"])
         self.assertIn("Planner tab", opened["message"])
         self.assertIn("brought to the front", opened["message"])
@@ -577,7 +589,7 @@ class DashboardTests(unittest.TestCase):
         operation["submission_attempted"] = True
         app.relay._record_attempt(operation)
         journal = app.relay._pair_journal_path()
-        result = app.mutate("start")
+        result = app.mutate("start", {"project_id": app.selected_project_id})
         self.assertTrue(result["ok"])
         data = json.loads(journal.read_text(encoding="utf8"))
         self.assertFalse(data.get("uncertain"))
@@ -585,7 +597,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual([row["source_id"] for row in archived], ["planner-ui32"])
         # Nothing was re-dispatched to the Worker.
         self.assertEqual(self.adapters.sent_worker, [])
-        app.mutate("stop")
+        app.mutate("stop", {"project_id": app.selected_project_id})
         # Reset was removed: TerminalBot only waits, it has no hold to clear.
         with self.assertRaisesRegex(ValueError, "Unsupported operation"):
             app.mutate("refresh")
@@ -600,7 +612,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(request["status"], "open")
         self.assertEqual(request["assignee"], "operator")
         self.assertEqual(request["agent_status"], "not-configured")
-        result = app.mutate("recovery_dismiss", {"id": request["id"]})
+        result = app.mutate("recovery_dismiss", {"id": request["id"], "project_id": app.selected_project_id})
         self.assertTrue(result["ok"])
         closed = app.status()["recovery_requests"][0]
         self.assertEqual(closed["status"], "closed")
@@ -609,7 +621,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.status()["status"], "stopped")
         self.assertEqual(self.adapters.sent_worker, [])
         with self.assertRaisesRegex(ValueError, "Unknown recovery request"):
-            app.mutate("recovery_dismiss", {"id": "missing"})
+            app.mutate("recovery_dismiss", {"id": "missing", "project_id": app.selected_project_id})
 
     def test_stop_disables_selected_project_auto_resume_without_clearing_delivery_fence(self):
         app = self.app()
@@ -617,7 +629,7 @@ class DashboardTests(unittest.TestCase):
         operation = app.relay._new_operation("planner_to_worker", "planner-stop", "task")
         operation.update({"destination_baseline_ids": [], "submission_attempted": True})
         app.relay._record_attempt(operation)
-        result = app.mutate("stop")
+        result = app.mutate("stop", {"project_id": app.selected_project_id})
         self.assertTrue(result["ok"])
         self.assertFalse(app.projects[0]["auto_resume"])
         self.assertEqual(app.relay._unsafe_operation()["operation_id"], operation["operation_id"])
@@ -625,7 +637,7 @@ class DashboardTests(unittest.TestCase):
     def test_pause_disables_selected_auto_resume(self):
         app = self.app()
         app.projects[0]["auto_resume"] = True
-        result = app.mutate("pause")
+        result = app.mutate("pause", {"project_id": app.selected_project_id})
         self.assertTrue(result["ok"])
         self.assertFalse(app.projects[0]["auto_resume"])
         settings = json.loads(Path(self.tmp.name, "settings.json").read_text(encoding="utf8"))
@@ -1324,7 +1336,7 @@ class DashboardTests(unittest.TestCase):
     def test_connection_replace_while_running_swaps_live(self):
         app = self.app()
         app.relay.interval = 0.01
-        self.assertTrue(app.mutate("start")["ok"])
+        self.assertTrue(app.mutate("start", {"project_id": app.selected_project_id})["ok"])
         try:
             self.assertEqual(app.status()["status"], "running")
             # Settle first: planting while the kickoff is still in flight
@@ -1356,7 +1368,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual([row["operation_id"] for row in archived], ["op-old"])
             self.assertFalse(any("old-payload-never-sent" in text for _, text in self.adapters.sent_worker))
         finally:
-            app.mutate("stop")
+            app.mutate("stop", {"project_id": app.selected_project_id})
 
     def test_live_state_presentation_wiring(self):
         html = (ROOT / "index.html").read_text(encoding="utf8")
@@ -1419,7 +1431,7 @@ class DashboardTests(unittest.TestCase):
             verified = json.loads(urlopen(request).read())
             self.assertTrue(verified["ok"])
             self.assertEqual(app.relay.status()["status"], "stopped")
-            request = Request(base + "/api/start", data=b"{}", method="POST", headers={
+            request = Request(base + "/api/start", data=json.dumps({"project_id": app.selected_project_id}).encode(), method="POST", headers={
                 "Content-Type": "application/json", "Origin": base, "X-CSRF-Token": csrf})
             self.assertTrue(json.loads(urlopen(request).read())["ok"])
             self.adapters.planner = {"id": "planner-1", "text": "hello", "role": "assistant", "completed": True}
@@ -1430,7 +1442,7 @@ class DashboardTests(unittest.TestCase):
             state = json.loads(urlopen(base + "/api/status").read())
             self.assertEqual(state["status"], "running")
             self.assertTrue(any(x["kind"] == "delivery" and "Planner → Worker" in x["message"] for x in state["timeline"]))
-            request = Request(base + "/api/stop", data=b"{}", method="POST", headers={
+            request = Request(base + "/api/stop", data=json.dumps({"project_id": app.selected_project_id}).encode(), method="POST", headers={
                 "Content-Type": "application/json", "Origin": base, "X-CSRF-Token": csrf})
             self.assertTrue(json.loads(urlopen(request).read())["ok"])
         finally:

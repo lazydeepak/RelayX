@@ -2103,6 +2103,18 @@ class App:
             if not result.get("ok"):
                 raise ValueError(result.get("error") or "Connection verification failed")
             return {"message": "Planner conversation and Worker session identities verified", **result}
+        # Automated/operational mutations must pin their target project.
+        # The selected-project fallback below is retained only so unknown
+        # actions keep their existing error path; it must never silently
+        # retarget a mutation to whichever project is selected (observed
+        # live: a Recovery Agent session acting on the selected project
+        # started/stopped Bot while resolving an OdareHub escalation).
+        _PINNED = {"start", "stop", "pause", "resume", "refresh_planner",
+                   "open_planner", "emergency_stop", "approve_stop", "recovery_dismiss"}
+        if action in _PINNED and not data.get("project_id"):
+            raise ValueError(f"project_id is required for {action}; automated mutations must pin their target project")
+        if action == "verify" and not data.get("project_id"):
+            raise ValueError("project_id is required to verify a stored connection")
         project_id = data.get("project_id") or self.selected_project_id
         project = next((p for p in self.projects if p.get("id") == project_id), None)
         if project is None:

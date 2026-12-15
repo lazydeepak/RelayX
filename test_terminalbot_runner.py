@@ -520,6 +520,7 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn("do not repeatedly refresh or reopen", payload)
         self.assertIn("pin every dashboard API call", payload)
         self.assertIn('"project_id": "proj-pin"', payload)
+        self.assertIn("never use stop_all for a single-pair incident", payload)
 
     def test_self_healed_worker_stall_closes_the_operator_call(self):
         runner = self.make(FakeAdapters())
