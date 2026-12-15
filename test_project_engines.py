@@ -12,14 +12,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-import tempfile
 import unittest
 
 from terminalbot_dashboard import App, PairValidationError
-from test_dashboard import FakeAdapters
 from terminalbot_runner import LiveAdapters, _planner_cycle_key
+from test_dashboard import FakeAdapters
 
 
 class BlockingVerifyAdapters(FakeAdapters):
@@ -521,7 +521,6 @@ class ProjectLifecycleTests(unittest.TestCase):
     def test_binding_replace_is_project_local(self):
         app, selected, other = self.two_project_app()
         other_engine = app._engine_for(other)
-        other_before = (other_engine.planner_url, other_engine.worker_session)
         other_pair_before = dict((next(p for p in app.projects if p["id"] == other).get("pairs") or [{}])[0])
         app.select_project(selected)
         app.save_project({"id": selected, "name": "EngineB",
@@ -645,7 +644,6 @@ class ProjectLifecycleTests(unittest.TestCase):
                 pass
 
     def test_subprocess_exclusion(self):
-        import subprocess
         app = self.app()
         code = ("import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600);"
                 "fcntl.flock(fd, fcntl.LOCK_EX); time.sleep(120)")
@@ -810,8 +808,6 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.assertEqual(app.selected_project_id, other)
 
     def test_debug_log_failure_path_is_shared_and_harmless(self):
-        import subprocess
-        from terminalbot_runner import LiveAdapters
         calls = []
 
         def fake_run(cmd, **kwargs):

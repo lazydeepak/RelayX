@@ -27,9 +27,9 @@ identity, never by response content.
 
 import itertools
 import json
+import tempfile
 import threading
 import time
-import tempfile
 import unittest
 from types import SimpleNamespace
 
@@ -39,7 +39,6 @@ from terminalbot_runner import (
     _master_session_states,
 )
 from test_dashboard import FakeAdapters
-
 
 _mid_seq = itertools.count(1)
 
@@ -519,7 +518,6 @@ class MasterIsolationTests(unittest.TestCase):
                              master_runner=slow_master)
         # Occupy the shared session lock so the delegation below queues.
         coordination = _master_session_state("ses_master_shared")
-        first_done = {}
 
         def occupy():
             with coordination["lock"]:

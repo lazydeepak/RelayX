@@ -1,16 +1,16 @@
 import json
 import os
-import tempfile
 import tarfile
+import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from terminalbot import App, DEFAULT_PORT, make_server, validate_settings
-from terminalbot_runner import LiveAdapters, RelayRunner, PlannerNotReady, _BrowserTransport
+from terminalbot import DEFAULT_PORT, App, make_server, validate_settings
 from terminalbot_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch_extractor_source
+from terminalbot_runner import LiveAdapters, PlannerNotReady, RelayRunner, _BrowserTransport
 
 
 class FakeAdapters:
@@ -952,7 +952,6 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("boom", result["error"])
 
     def test_worker_sessions_endpoint_serves_chooser(self):
-        import http.client
         app = self.app(); server = make_server(app, port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         try:
@@ -1322,7 +1321,6 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(app.status()["projects"][0]["name"], "Legacy Label")
 
     def test_dev_projects_endpoint_lists_folders(self):
-        import http.client
         app = self.app(); server = make_server(app, port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         try:
@@ -1758,8 +1756,9 @@ class MultiProjectHttpTests(unittest.TestCase):
         self.assertNotIn('currentLockReason', html)
 
     def test_ui_backend_selection_guard_contract(self):
-        from terminalbot_dashboard import App as _App
         import inspect
+
+        from terminalbot_dashboard import App as _App
         source = inspect.getsource(_App._save_project) + inspect.getsource(_App.select_project)
         self.assertIn("Selection changed during save", source)
         self.assertIn("_busy_projects", source)

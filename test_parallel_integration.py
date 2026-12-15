@@ -23,9 +23,9 @@ Covered:
 
 import json
 import os
+import tempfile
 import threading
 import time
-import tempfile
 import unittest
 import uuid
 from pathlib import Path

@@ -1965,7 +1965,7 @@ class RelayRunner:
                 self._event("error", f"Connection swap failed after rebinding ({exc}); relay is stopped, Start to recover", "error")
                 self._release_runtime_lock()
                 raise
-            self._event("swap", f"Destinations replaced live; re-baselined on the new Planner conversation and Worker session")
+            self._event("swap", "Destinations replaced live; re-baselined on the new Planner conversation and Worker session")
             self._master_epoch += 1  # MP-02D: rebinding starts a new generation.
             return {"ok": True, "status": "running",
                     "planner_url": self.planner_url, "worker_session": self.worker_session}

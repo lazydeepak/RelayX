@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
 
-from terminalbot_runner import LiveAdapters, RelayRunner, _binding_id, _empty_state, _planner_cycle_key
+from terminalbot_runner import LiveAdapters, RelayRunner, _binding_id, _planner_cycle_key
 
 ROOT = Path(__file__).resolve().parent
 ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
@@ -264,9 +264,6 @@ def _dedupe_slot_bindings(project):
     pairs = project.get("pairs") or []
     ordered = sorted(pairs, key=lambda pair: [slot for slot, _n in PAIR_SLOTS].index(pair.get("slot"))
                      if pair.get("slot") in PAIR_SLOT_KEYS else len(PAIR_SLOTS))
-    resident = {(normalize_planner_url(pair.get("planner_url") or ""),
-                 str(pair.get("worker_session") or "").strip())
-                for pair in pairs if _pair_is_configured(pair)}
     for pair in ordered:
         if not _pair_is_configured(pair):
             continue

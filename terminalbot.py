@@ -3,4 +3,4 @@
 from terminalbot_dashboard import *  # noqa: F401,F403
 
 if __name__ == "__main__":
-    main()
+    main()  # noqa: F405 -- re-exported by the star import above

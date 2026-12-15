@@ -11,18 +11,17 @@ one shared transport, and no automatic duplicate after an ambiguous
 submission (single submit attempt, uncertain — never blindly resent).
 """
 
-import threading
-import time
-import tempfile
-import unittest
-
 import hashlib
 import json
 import os
+import tempfile
+import threading
+import time
+import unittest
 from pathlib import Path
 
 from terminalbot_dashboard import App
-from terminalbot_runner import LiveAdapters, RelayRunner, PlannerSubmissionError, _binding_id
+from terminalbot_runner import LiveAdapters, PlannerSubmissionError, RelayRunner, _binding_id
 from test_dashboard import FakeAdapters
 
 

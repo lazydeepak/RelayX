@@ -10,9 +10,9 @@ a finally block.
 
 import json
 import os
+import tempfile
 import threading
 import time
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
