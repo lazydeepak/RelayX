@@ -196,7 +196,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed pairs (Development, Misc works, Reviewer); only the current pair runs, the others stay folded inside the project. A pair's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed pairs (Development, Misc works, Reviewer); every configured slot runs independently — several slots of one project (for example Development and Misc works) can run at the same time, each with its own Start/Pause/Resume/Stop; the current pair is only the default the cockpit and legacy controls act on. A pair's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -238,6 +238,13 @@ let lastPostError = null;
 let cardBusy = {};
 let selectSeq = 0;
 let engineState = {};
+// Per-slot engine summaries keyed by pair_id (data.pair_engines): every
+// configured fixed slot runs independently, so several slots of one
+// project can be running at once. engineState above stays the legacy
+// per-project ACTIVE-pair summary. cockpitPairId is the slot the
+// Overview cockpit is showing (null = the project's active pair).
+let pairEngineState = {};
+let cockpitPairId = null;
 // Transport snapshot acceptance (t2b): ordering by (boot_id, snapshot_seq);
 // freshness by client monotonic receipt time. See acceptTransportSnapshot.
 let lastStatusNowText = '';
@@ -287,6 +294,87 @@ function projectRunning(id) { const s = engineState[id]; return !!s && s.status 
 function projectPaused(id) { const s = engineState[id]; return !!s && s.status === 'paused'; }
 function projectBusy(id) { const s = engineState[id]; return !!s && !!s.busy; }
 function projectError(id) { const s = engineState[id]; return (s && s.error) || null; }
+function pairEngine(pairId) {
+  return pairId ? (pairEngineState[pairId] || null) : null;
+}
+function isPairPaused(eng) {
+  return !!eng && (eng.status === 'paused' || eng.phase === 'paused'
+    || !!(eng.counters && eng.counters.paused));
+}
+function pairEngFor(project, pair) {
+  if (!project) return null;
+  if (pair && pair.id) {
+    const byPair = pairEngineState[pair.id];
+    if (byPair) return byPair;
+    if (pair.id === project.active_pair_id) return engineState[project.id] || null;
+    return null;
+  }
+  return engineState[project.id] || null;
+}
+function engineForPairByIds(projectId, pairId) {
+  const project = (previewProjects || []).find((entry) => entry.id === projectId) || null;
+  if (pairId) {
+    const byPair = pairEngine(pairId);
+    if (byPair) return byPair;
+    if (project && pairId === project.active_pair_id) return engineState[projectId] || null;
+    return null;
+  }
+  return engineState[projectId] || null;
+}
+function projectPairEngines(project) {
+  const out = {};
+  for (const pair of (project.pairs_raw || [])) {
+    if (!pairConfigured(pair)) continue;
+    const eng = pairEngFor(project, pair);
+    if (eng) out[pair.id] = eng;
+  }
+  if (!Object.keys(out).length) {
+    const legacy = engineState[project.id];
+    if (legacy) out[project.active_pair_id || ''] = legacy;
+  }
+  return out;
+}
+function projectRunningPairCount(project) {
+  return Object.values(projectPairEngines(project))
+    .filter((eng) => eng.status === 'running' || eng.status === 'starting').length;
+}
+// Per-project aggregate map for nav/filter/sort helpers, which take an
+// engines-by-project map: a project counts as running when ANY of its
+// slots runs (even a standby slot), and attention when any slot needs it.
+function projectEngineMap() {
+  const map = {};
+  for (const project of (previewProjects || [])) {
+    const list = Object.values(projectPairEngines(project));
+    const activePair = (project.pairs_raw || []).find((entry) => entry.id === project.active_pair_id) || null;
+    const base = pairEngFor(project, activePair)
+      || list.find((eng) => eng.status === 'running')
+      || list.find(isPairPaused)
+      || list[0] || engineState[project.id] || null;
+    if (!base) continue;
+    const running = list.find((eng) => eng.status === 'running' || eng.status === 'starting');
+    const paused = list.find((eng) => isPairPaused(eng));
+    map[project.id] = { ...base,
+      status: running ? running.status : (paused ? 'paused' : base.status),
+      error: base.error || (list.find((eng) => eng.error) || {}).error || null,
+      unresolved: list.some((eng) => eng.unresolved),
+      recovery_open: list.reduce((sum, eng) => sum + (eng.recovery_open || 0), 0) };
+  }
+  return map;
+}
+function pairPayload(projectId, pairId) {
+  const payload = { project_id: projectId };
+  if (pairId) payload.pair_id = pairId;
+  return payload;
+}
+async function activatePair(projectId, pairId, slotLabel) {
+  const slot = {};
+  const result = await post('/api/projects/pair/activate', { project_id: projectId, pair_id: pairId }, null, true, slot);
+  projectNotes[projectId] = result
+    ? `${slotLabel || 'Pair'} is now the current pair. Other running slots keep running.`
+    : `Make current failed: ${slot.error || lastPostError || 'unknown error'}`;
+  if (result) { editingPairId = null; delete draftEdits[projectId]; }
+  renderActiveOverview();
+}
 let activityTabInitialized = false;
 let activityTab = 'journal';
 const activityTabStorageKey = 'tb-activity-tab';
@@ -456,6 +544,10 @@ function updateEndpointsPage() {
     for (const pair of pairs) {
       const configured = pairConfigured(pair);
       const isCurrent = pair.id === project.active_pair_id;
+      const pairEng = pairEngFor(project, pair) || {};
+      const pairBusy = !!cardBusy[project.id] || !!requestBusy;
+      const pairPaused = isPairPaused(pairEng);
+      const pairRunning = pairEng.status === 'running' || pairEng.status === 'starting';
       const rowEl = document.createElement('div');
       rowEl.className = 'pair-slot-row endpoint-row' + (isCurrent ? ' current' : '');
       rowEl.setAttribute('data-project-id', project.id);
@@ -469,6 +561,14 @@ function updateEndpointsPage() {
       stateChip.className = 'chip' + (isCurrent ? ' live' : '');
       stateChip.textContent = isCurrent ? 'Current' : (configured ? 'Standby' : 'Not configured');
       slotHead.append(slotName, stateChip);
+      if (configured && pair.id && ((typeof pairEngineState !== 'undefined' && pairEngineState[pair.id]) || isCurrent)) {
+        const runChip = document.createElement('span');
+        runChip.className = 'chip' + (pairRunning ? ' live' : pairPaused ? ' warn' : '');
+        runChip.textContent = pairEng.status === 'starting' ? 'Starting'
+          : pairPaused ? 'Paused'
+          : pairEng.status ? pairEng.status[0].toUpperCase() + pairEng.status.slice(1) : 'Stopped';
+        slotHead.append(runChip);
+      }
       const sub = document.createElement('div');
       sub.className = 'sub';
       sub.textContent = configured
@@ -477,39 +577,58 @@ function updateEndpointsPage() {
       if (pair.planner_url) sub.title = pair.planner_url;
       const actions = document.createElement('div');
       actions.className = 'project-actions';
-      const busy = !!cardBusy[project.id] || !!requestBusy;
-      const runningNow = ['running', 'paused', 'starting'].includes(eng.status);
+      const busy = pairBusy;
       const configureBtn = document.createElement('button');
       configureBtn.type = 'button';
       configureBtn.className = 'btn ghost small-btn';
       configureBtn.textContent = configured ? 'Rotate binding' : 'Configure pair';
-      configureBtn.disabled = busy || (runningNow && !isCurrent) || eng.status === 'paused' || eng.status === 'starting';
-      configureBtn.title = runningNow && !isCurrent
-        ? 'Stop this project before editing a standby pair'
+      // Slots edit independently: a running slot live-swaps its own
+      // binding; only a PAUSED slot must be stopped/resumed first.
+      configureBtn.disabled = busy || pairPaused || pairEng.status === 'starting';
+      configureBtn.title = pairPaused
+        ? 'Stop or resume this pair before editing its binding'
         : `${configured ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot} · ${project.name || 'project'}`;
       configureBtn.onclick = (event) => {
         event.stopPropagation();
         void openSlotConfiguration(project.id, pair.id || '');
       };
       actions.append(configureBtn);
+      if (configured && pair.id) {
+        const mkPairBtn = (label, fn, disabled, title) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn small-btn' + (label === 'Start' ? ' primary' : '');
+          btn.textContent = label;
+          btn.disabled = !!disabled;
+          btn.title = title;
+          btn.setAttribute('aria-label', `${label} ${pair.name || pair.slot || 'pair'} · ${project.name || 'project'}`);
+          btn.onclick = (event) => { event.stopPropagation(); fn(); };
+          return btn;
+        };
+        const slotNameText = `${pair.name || pair.slot || 'Pair'} · ${project.name || 'project'}`;
+        actions.append(mkPairBtn('Start', () => startProject(project.id, pair.id),
+          busy || pairEng.status === 'running' || pairEng.status === 'starting',
+          `Start fresh — ${slotNameText}`));
+        actions.append(mkPairBtn('Pause', () => pauseProject(project.id, pair.id),
+          busy || pairEng.status !== 'running',
+          `Pause after current turn — ${slotNameText}`));
+        actions.append(mkPairBtn('Resume', () => resumeProject(project.id, pair.id),
+          busy || !pairPaused,
+          `Resume paused turn — ${slotNameText}`));
+        actions.append(mkPairBtn('Stop', () => stopProject(project.id, pair.id),
+          busy || !(pairRunning || pairPaused),
+          `Stop — ${slotNameText}`));
+      }
       if (configured && !isCurrent) {
         const activateBtn = document.createElement('button');
         activateBtn.type = 'button';
         activateBtn.className = 'btn small-btn';
         activateBtn.textContent = 'Make current';
-        activateBtn.disabled = busy || runningNow;
-        activateBtn.title = runningNow
-          ? `Stop this project before making ${pair.name || pair.slot} current`
-          : `Make ${pair.name || pair.slot} the current pair for ${project.name || 'project'}`;
-        activateBtn.onclick = async (event) => {
+        activateBtn.disabled = busy;
+        activateBtn.title = `Make ${pair.name || pair.slot} the current pair for ${project.name || 'project'} (other running slots keep running)`;
+        activateBtn.onclick = (event) => {
           event.stopPropagation();
-          const slot = {};
-          const result = await post('/api/projects/pair/activate', { project_id: project.id, pair_id: pair.id }, null, true, slot);
-          projectNotes[project.id] = result
-            ? `${pair.name || pair.slot} is now the current pair.`
-            : `Make current failed: ${slot.error || lastPostError || 'unknown error'}`;
-          if (result) { editingPairId = null; delete draftEdits[project.id]; }
-          renderActiveOverview();
+          void activatePair(project.id, pair.id, pair.name || pair.slot);
         };
         actions.append(activateBtn);
       }
@@ -524,10 +643,8 @@ function updateActivityPage() {
   const wrap = $('activity_page_list');
   const summary = $('activity_transport_summary');
   const badge = $('sidebar_activity_badge');
-  const anyRunning = (previewProjects || []).some((project) => {
-    const eng = engineState[project.id] || {};
-    return eng.status === 'running' || eng.status === 'starting';
-  });
+  const anyRunning = (previewProjects || []).some((project) =>
+    Object.values(projectPairEngines(project)).some((eng) => eng.status === 'running' || eng.status === 'starting'));
   if (badge) { badge.textContent = anyRunning ? 'LIVE' : ''; badge.hidden = !anyRunning; }
   if (!wrap || typeof wrap.replaceChildren !== 'function') return;
   const t = transportSnapshot;
@@ -540,7 +657,6 @@ function updateActivityPage() {
   }
   const groups = [];
   for (const project of previewProjects || []) {
-    const eng = engineState[project.id] || {};
     const group = document.createElement('section');
     group.className = 'activity-page-group';
     group.setAttribute('aria-label', `${displayName(project, previewProjects)} recent activity`);
@@ -548,14 +664,30 @@ function updateActivityPage() {
     head.className = 'sub pairs-panel-title';
     head.textContent = `${displayName(project, previewProjects)} — recent activity`;
     group.append(head);
-    const rows = (eng.recent_activity || []).slice(0, 6);
-    if (!rows.length) {
+    // One activity stream per running/configured slot; with only the
+    // legacy active summary available this degrades to that pair alone.
+    const slotRows = [];
+    const pairList = (project.pairs_raw && project.pairs_raw.length)
+      ? project.pairs_raw.filter((pair) => pairConfigured(pair)) : [];
+    if (pairList.length) {
+      for (const pair of pairList) {
+        const peng = pairEngFor(project, pair);
+        if (!peng) continue;
+        for (const row of (peng.recent_activity || []).slice(0, 4)) {
+          slotRows.push({ ...row, slotLabel: pair.name || pair.slot || '' });
+        }
+      }
+    } else {
+      const eng = engineState[project.id] || {};
+      for (const row of (eng.recent_activity || []).slice(0, 6)) slotRows.push(row);
+    }
+    if (!slotRows.length) {
       const empty = document.createElement('div');
       empty.className = 'sub';
       empty.textContent = 'No recent activity recorded.';
       group.append(empty);
     } else {
-      for (const row of rows) {
+      for (const row of slotRows) {
         const wrapRow = document.createElement('div');
         wrapRow.className = 'cockpit-activity-row';
         const time = document.createElement('span');
@@ -563,7 +695,7 @@ function updateActivityPage() {
         time.textContent = row.time || '';
         const kind = document.createElement('span');
         kind.className = 'cockpit-activity-kind';
-        kind.textContent = row.kind || 'Event';
+        kind.textContent = row.slotLabel ? `${row.slotLabel} · ${row.kind || 'Event'}` : (row.kind || 'Event');
         const msg = document.createElement('span');
         msg.className = 'cockpit-activity-msg';
         msg.textContent = row.message || '';
@@ -581,29 +713,34 @@ function updateAttentionPage() {
   if (!wrap || typeof wrap.replaceChildren !== 'function') return;
   const items = [];
   for (const project of previewProjects || []) {
-    const eng = engineState[project.id] || {};
     const pname = displayName(project, previewProjects);
-    if (eng.unresolved) {
-      items.push({ projectId: project.id, tone: 'error',
-        title: `${pname} — Delivery unresolved`,
-        detail: (eng.unresolved_detail && eng.unresolved_detail.reason) || eng.extraction || 'Reconciliation required.' });
-    }
-    const recoveryRequests = (eng.recovery_requests && eng.recovery_requests.length
-      ? eng.recovery_requests : (eng.recovery_history || []).filter((req) => req.status === 'open'));
-    for (const req of recoveryRequests) {
-      if (req.status && req.status !== 'open') continue;
-      items.push({ projectId: project.id, tone: 'warning', recoveryId: req.id,
-        title: `${pname} — ${phaseLabel(req.phase || '') || 'Recovery needed'}`,
-        detail: `${req.issue || ''} · ${req.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged'}`.trim() });
-    }
-    if (eng.error) {
-      items.push({ projectId: project.id, tone: 'error',
-        title: `${pname} — ${eng.error}`, detail: 'Runtime error on the current pair.' });
+    const pairEngines = projectPairEngines(project);
+    for (const [pairId, eng] of Object.entries(pairEngines)) {
+      const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
+      const slotLabel = pair.name || pair.slot || '';
+      const titlePrefix = slotLabel ? `${pname} · ${slotLabel}` : pname;
+      if (eng.unresolved) {
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error',
+          title: `${titlePrefix} — Delivery unresolved`,
+          detail: (eng.unresolved_detail && eng.unresolved_detail.reason) || eng.extraction || 'Reconciliation required.' });
+      }
+      const recoveryRequests = (eng.recovery_requests && eng.recovery_requests.length
+        ? eng.recovery_requests : (eng.recovery_history || []).filter((req) => req.status === 'open'));
+      for (const req of recoveryRequests) {
+        if (req.status && req.status !== 'open') continue;
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'warning', recoveryId: req.id,
+          title: `${titlePrefix} — ${phaseLabel(req.phase || '') || 'Recovery needed'}`,
+          detail: `${req.issue || ''} · ${req.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged'}`.trim() });
+      }
+      if (eng.error) {
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error',
+          title: `${titlePrefix} — ${eng.error}`, detail: 'Runtime error on this pair.' });
+      }
     }
   }
   if (countEl) {
-    const projectCount = new Set(items.map((item) => item.projectId)).size;
-    countEl.textContent = `${items.length} open item${items.length === 1 ? '' : 's'} across ${projectCount} pair${projectCount === 1 ? '' : 's'}`;
+    const pairCount = new Set(items.map((item) => `${item.projectId}:${item.pairId || ''}`)).size;
+    countEl.textContent = `${items.length} open item${items.length === 1 ? '' : 's'} across ${pairCount} pair${pairCount === 1 ? '' : 's'}`;
   }
   if (!items.length) {
     const empty = document.createElement('div');
@@ -629,7 +766,7 @@ function updateAttentionPage() {
     openBtn.textContent = 'Open project';
     openBtn.onclick = (event) => {
       event.stopPropagation();
-      void selectSidebarPair(item.projectId, '', 'projects');
+      void selectSidebarPair(item.projectId, item.pairId || '', 'projects');
     };
     actions.append(openBtn);
     if (item.recoveryId) {
@@ -640,7 +777,9 @@ function updateAttentionPage() {
       handleBtn.onclick = async (event) => {
         event.stopPropagation();
         const slot = {};
-        const result = await post('/api/recovery_dismiss', { id: item.recoveryId, project_id: item.projectId }, null, true, slot);
+        const dismissPayload = { id: item.recoveryId, project_id: item.projectId };
+        if (item.pairId) dismissPayload.pair_id = item.pairId;
+        const result = await post('/api/recovery_dismiss', dismissPayload, null, true, slot);
         projectNotes[item.projectId] = result ? 'Recovery request marked handled.'
           : `Recovery dismiss failed: ${slot.error || lastPostError || 'unknown error'}`;
         renderActiveOverview();
@@ -672,6 +811,7 @@ function closeSidebarMobile() {
 async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
   closeSidebarMobile();
   editingPairId = pairId || null;
+  if (pairId && dest === 'overview') cockpitPairId = pairId;
   delete draftEdits[projectId];
   delete configMounts[projectId];
   delete configMountStamps[projectId];
@@ -730,15 +870,16 @@ function updateMobilePairSelector() {
   const tabs = [];
   if (snapshotCurrent) {
     for (const project of previewProjects || []) {
-      const eng = engineState[project.id] || {};
-      let tone = null;
-      if (eng.unresolved) tone = 'held';
-      else if (projectAttention(eng)) tone = 'attention';
-      else if (eng.status === 'paused') tone = 'paused';
-      else if (eng.status === 'running' || eng.status === 'starting') tone = 'live';
-      if (!tone) continue;
-      const pair = (project.pairs_raw || []).find((entry) => entry.id === project.active_pair_id) || {};
-      tabs.push({ project, pair, tone });
+      for (const [pairId, eng] of Object.entries(projectPairEngines(project))) {
+        let tone = null;
+        if (eng.unresolved) tone = 'held';
+        else if (projectAttention(eng)) tone = 'attention';
+        else if (eng.status === 'paused' || isPairPaused(eng)) tone = 'paused';
+        else if (eng.status === 'running' || eng.status === 'starting') tone = 'live';
+        if (!tone) continue;
+        const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
+        tabs.push({ project, pair, tone });
+      }
     }
     tabs.sort((a, b) => {
       const rank = (entry) => entry.tone === 'live' ? 1 : 0;
@@ -774,7 +915,8 @@ function updateMobilePairSelector() {
 function renderProjectNav() {
   const navScrollEl = $('workspace_navigation');
   const navScrollTop = navScrollEl ? navScrollEl.scrollTop : 0;
-  const counts = aggregateProjectCounts(engineState);
+  const counts = Object.keys(pairEngineState).length
+    ? aggregateProjectCounts(pairEngineState) : aggregateProjectCounts(engineState);
   const sidebar = $('console_sidebar');
   if (sidebar && sidebar.classList) sidebar.classList.toggle('is-collapsed', sidebarCollapsed);
   const foldBtn = $('sidebar_fold_toggle');
@@ -800,10 +942,9 @@ function renderProjectNav() {
     const badge = $(badgeId);
     if (badge) { badge.textContent = attentionCount || ''; badge.hidden = !attentionCount; }
   }
-  const runningProjects = (previewProjects || []).filter((project) => {
-    const eng = engineState[project.id] || {};
-    return ['running', 'paused', 'starting'].includes(eng.status);
-  });
+  const runningProjects = (previewProjects || []).filter((project) =>
+    Object.values(projectPairEngines(project)).some((eng) =>
+      ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)));
   for (const badgeId of ['sidebar_running_badge']) {
     const badge = $(badgeId);
     if (badge) { badge.textContent = runningProjects.length || ''; badge.hidden = !runningProjects.length; }
@@ -847,11 +988,18 @@ function renderProjectNav() {
         || pairs.some((pair) => [pair.name, pair.slot, pair.title, pair.conversation_title,
              pair.planner_url, pair.worker_title, pair.worker_session]
             .filter(Boolean).join(' ').toLowerCase().includes(needle));
-      return { project, eng, pairs, matches,
+      const pairEngines = {};
+      for (const pair of pairs) {
+        const peng = pairEngFor(project, pair);
+        if (peng) pairEngines[pair.id] = peng;
+      }
+      const runningPairs = Object.values(pairEngines)
+        .filter((peng) => peng.status === 'running' || peng.status === 'starting').length;
+      return { project, eng, pairs, matches, pairEngines,
                collapsed: !!sidebarCollapsedGroups[project.id],
-               running: (eng.status === 'running' || eng.status === 'starting') ? 1 : 0,
+               running: runningPairs || ((eng.status === 'running' || eng.status === 'starting') ? 1 : 0),
                configured: pairs.filter((pair) => pairConfigured(pair)).length,
-               attention: projectAttention(eng) ? 1 : 0 };
+               attention: Object.values(pairEngines).some((peng) => projectAttention(peng)) ? 1 : (projectAttention(eng) ? 1 : 0) };
     }).filter((group) => group.matches);
     groups.sort((a, b) => {
       const rank = (group) => group.attention ? 0 : group.running ? 1 : 2;
@@ -876,7 +1024,8 @@ function renderProjectNav() {
       group.eng.status, group.eng.phase, group.eng.error, group.eng.unresolved, group.eng.recovery_open,
       group.pairs.map((pair) => [pair.id, pair.name, pair.slot, pair.title, pair.conversation_title,
         pair.planner_url, pair.worker_title, pair.worker_session,
-        pair.activity && pair.activity.exchanges, pair.activity && pair.activity.last_confirmed_at]),
+        pair.activity && pair.activity.exchanges, pair.activity && pair.activity.last_confirmed_at,
+        (group.pairEngines[pair.id] || {}).status, (group.pairEngines[pair.id] || {}).phase]),
     ])) + '|' + snapshotCurrent + '|' + selectedProjectId + '|' + needle;
     if (!wrap.dataset) wrap.dataset = {};
     if (wrap.dataset.signature === signature) {
@@ -928,24 +1077,33 @@ function renderProjectNav() {
           for (const pair of group.pairs) {
             const configured = pairConfigured(pair);
             const isCurrent = pair.id === project.active_pair_id;
+            const peng = group.pairEngines[pair.id] || (isCurrent ? eng : null);
             let tone = 'stopped';
             let statusLabel = 'Stopped';
+            let liveLabel = false;
             if (!snapshotCurrent) { tone = 'unverified'; statusLabel = 'Unverified'; }
-            else if (isCurrent && projectAttention(eng)) { tone = 'attention'; statusLabel = 'Attention needed'; }
-            else if (isCurrent && eng.status === 'paused') { tone = 'paused'; statusLabel = 'Paused'; }
-            else if (isCurrent && (eng.status === 'running' || eng.status === 'starting')) {
-              tone = 'live';
-              const phase = phaseLabel(eng.phase || eng.status || '');
-              const next = eng.expected_speaker
-                ? ` · Next: ${String(eng.expected_speaker).charAt(0).toUpperCase()}${String(eng.expected_speaker).slice(1)}` : '';
-              const up = eng.counters && eng.counters.run_elapsed_seconds != null
-                ? ` · up ${formatDurationHMS(eng.counters.run_elapsed_seconds)}` : '';
+            else if (peng && projectAttention(peng)) { tone = 'attention'; statusLabel = 'Attention needed'; liveLabel = true; }
+            else if (peng && isPairPaused(peng)) { tone = 'paused'; statusLabel = 'Paused'; liveLabel = true; }
+            else if (peng && (peng.status === 'running' || peng.status === 'starting')) {
+              tone = 'live'; liveLabel = true;
+              const phase = phaseLabel(peng.phase || peng.status || '');
+              const next = peng.expected_speaker
+                ? ` · Next: ${String(peng.expected_speaker).charAt(0).toUpperCase()}${String(peng.expected_speaker).slice(1)}` : '';
+              const up = peng.counters && peng.counters.run_elapsed_seconds != null
+                ? ` · up ${formatDurationHMS(peng.counters.run_elapsed_seconds)}` : '';
               statusLabel = `${phase}${next}${up}`;
             } else if (isCurrent) { tone = 'stopped'; statusLabel = 'Stopped'; }
-            if (configured && pair.activity && pair.activity.exchanges > 0) {
-              statusLabel += ` · ${pair.activity.exchanges} exchanges`;
+            if (liveLabel) {
+              if (configured && pair.activity && pair.activity.exchanges > 0) {
+                statusLabel += ` · ${pair.activity.exchanges} exchanges`;
+              }
+            } else if (configured && pair.activity && pair.activity.exchanges > 0) {
+              statusLabel = `Stopped · ${pair.activity.exchanges} exchanges`;
             }
-            else if (configured) { tone = 'standby'; statusLabel = 'Standby'; }
+            else if (configured && !liveLabel && !snapshotCurrent) { /* unverified above */ }
+            else if (configured && !peng) { tone = 'standby'; statusLabel = 'Standby'; }
+            else if (configured && isCurrent) { tone = 'stopped'; statusLabel = 'Stopped'; }
+            else if (configured) { tone = 'standby'; statusLabel = pair.activity && pair.activity.exchanges > 0 ? statusLabel : 'Standby'; }
             else { tone = 'stopped'; statusLabel = 'Not configured'; }
             const selectedContext = isCurrent && project.id === selectedProjectId;
             const slotName = pair.name || pair.slot || 'Pair';
@@ -1147,6 +1305,7 @@ function render(data) {
     });
     selectedProjectId = data.selected_project_id || null;
     engineState = data.engines || {};
+    pairEngineState = data.pair_engines || {};
     previewSeeded = true;
     renderProjects();
   }
@@ -1167,7 +1326,8 @@ function render(data) {
   $('status').textContent = starting ? 'Starting…' : active ? 'Running' : 'Stopped';
   $('status').className = 'value ' + (starting ? 'state' : active ? 'ok' : 'state');
   $('health').textContent = starting ? 'Start is in progress: verifying the Planner tab and Worker session before the relay loop begins.' : active ? 'Live ChatGPT/OpenCode messaging is enabled.' : 'Automation does not start automatically.';
-  const aggregateNow = aggregateProjectCounts(engineState);
+  const aggregateNow = Object.keys(pairEngineState).length
+    ? aggregateProjectCounts(pairEngineState) : aggregateProjectCounts(engineState);
   const healthAttention = aggregateNow.attention > 0 || !!held;
   $('health_state').textContent = data.error ? 'Error' : healthAttention ? 'Connected · attention required' : 'Connected';
   $('health_state').className = `health-state ${data.error ? 'error' : healthAttention ? 'warn' : 'ok'}`;
@@ -1394,19 +1554,20 @@ async function selectProject(id) {
   if (projectEditing && dirty && !confirm('Switch projects and discard your unsaved edits?')) return;
   const mine = ++selectSeq;
   const result = await post('/api/projects/select', { id });
-  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; editingPairId = null; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
+  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; editingPairId = null; cockpitPairId = null; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
 }
-async function startOneProject(id) {
-  // One Start with the target captured up front. Already-running counts as
-  // done; anything else reports per-project without touching other cards.
+async function startOneProject(id, pairId) {
+  // One Start with the target captured up front (project + optional
+  // slot). Already-running counts as done; anything else reports
+  // per-project without touching other cards or other slots.
   if (!id || projectDraft) return { ok: false, error: 'No project' };
-  const eng = engineState[id];
+  const eng = engineForPairByIds(id, pairId);
   if (eng && eng.status === 'running') { projectNotes[id] = 'Already running.'; return { ok: true, already: true }; }
   if (cardBusy[id]) return { ok: false, error: 'Start already in progress' };
   cardBusy[id] = true; renderProjects();
   const slot = {};
   try {
-    const result = await post('/api/start', { project_id: id }, null, true, slot);
+    const result = await post('/api/start', pairPayload(id, pairId), null, true, slot);
     if (result) { projectNotes[id] = 'Started.'; return { ok: true }; }
     if (/already running/i.test(slot.error || '')) { projectNotes[id] = 'Already running.'; return { ok: true, already: true }; }
     const err = slot.error || 'Start failed';
@@ -1414,24 +1575,24 @@ async function startOneProject(id) {
     return { ok: false, error: err };
   } finally { delete cardBusy[id]; }
 }
-async function startProject(id) {
+async function startProject(id, pairId) {
   if (!id || projectDraft || requestBusy) return;
-  const result = await startOneProject(id);
+  const result = await startOneProject(id, pairId);
   if (result && result.ok !== undefined) renderProjects();
 }
-async function controlProject(action, id, label) {
+async function controlProject(action, id, label, pairId) {
   if (!id || projectDraft || requestBusy || cardBusy[id]) return null;
   cardBusy[id] = true; renderProjects();
   try {
-    const result = await post(`/api/${action}`, { project_id: id }, null, true);
+    const result = await post(`/api/${action}`, pairPayload(id, pairId), null, true);
     projectNotes[id] = result ? `${label}.` : `${label} failed: ${lastPostError || 'unknown error'}`;
     renderProjects();
     return result;
   } finally { delete cardBusy[id]; }
 }
-const stopProject = (id) => controlProject('stop', id, 'Stopped');
-const pauseProject = (id) => controlProject('pause', id, 'Paused');
-const resumeProject = (id) => controlProject('resume', id, 'Resumed');
+const stopProject = (id, pairId) => controlProject('stop', id, 'Stopped', pairId);
+const pauseProject = (id, pairId) => controlProject('pause', id, 'Paused', pairId);
+const resumeProject = (id, pairId) => controlProject('resume', id, 'Resumed', pairId);
 function funnelErrorElement(key) {
   const root = key === '__draft__' ? $('add_project_mount')
     : findByDataConfigMount($('active_overview_list'), key);
@@ -2141,12 +2302,14 @@ function currentActivityText(project, eng) {
     ? ` · ${stageLabel(eng.pending_detail.stage)}` : '';
   return `${phaseText}${expectedText}${stageText}`;
 }
-async function connectionAction(action, id, label) {
+async function connectionAction(action, id, label, pairId) {
   if (!id || projectDraft || requestBusy || cardBusy[id]) return;
   cardBusy[id] = true; renderProjects();
   const slot = {};
+  const payload = { project_id: id };
+  if (pairId) payload.pair_id = pairId;
   try {
-    const result = await post(`/api/${action}`, { project_id: id }, null, true, slot);
+    const result = await post(`/api/${action}`, payload, null, true, slot);
     projectNotes[id] = result ? `${label}.` : `${label} failed: ${slot.error || lastPostError || 'unknown error'}`;
   } finally {
     delete cardBusy[id];
@@ -2383,8 +2546,11 @@ function updateCockpit() {
   if (!panel) return;
   const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
   if (!project || pageView !== 'overview') { panel.hidden = true; return; }
-  const eng = engineState[project.id] || {};
-  const pair = (project.pairs_raw || []).find((entry) => entry.id === project.active_pair_id) || {};
+  // The cockpit follows the slot chosen in the pair selector/sidebar;
+  // with none chosen it shows the project's active (current) pair.
+  const pair = ((project.pairs_raw || []).find((entry) => entry.id === cockpitPairId)
+    || (project.pairs_raw || []).find((entry) => entry.id === project.active_pair_id) || {});
+  const eng = pairEngFor(project, pair) || {};
   panel.hidden = false;
   const titleEl = $('cockpit_title');
   if (titleEl) titleEl.textContent = `${project.name || 'Project'} · ${pair.name || pair.slot || 'Development'}`;
@@ -2430,14 +2596,14 @@ function updateCockpit() {
   if (configureBtn) {
     const configuredPair = pairConfigured(pair);
     configureBtn.textContent = configuredPair ? 'Rotate binding' : 'Configure pair';
-    configureBtn.disabled = !!cardBusy[project.id] || !!requestBusy || eng.status === 'paused' || eng.status === 'starting';
-    configureBtn.title = eng.status === 'paused'
-      ? 'Stop or resume this project before editing its binding'
+    configureBtn.disabled = !!cardBusy[project.id] || !!requestBusy || isPairPaused(eng) || eng.status === 'starting';
+    configureBtn.title = isPairPaused(eng)
+      ? 'Stop or resume this pair before editing its binding'
       : `${configuredPair ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot || 'Development'} · ${project.name || 'project'}`;
   }
   const pauseBtn = $('cockpit_pause');
   if (pauseBtn) {
-    const paused = eng.status === 'paused';
+    const paused = isPairPaused(eng);
     pauseBtn.textContent = paused ? 'Resume turn flow'
       : eng.status === 'running' ? 'Pause after current turn' : 'Pause unavailable';
     pauseBtn.disabled = !(eng.status === 'running' || paused) || !!cardBusy[project.id] || !!requestBusy;
@@ -2569,10 +2735,9 @@ function updateCockpitDetails(project, eng, pair) {
 function updateStopAllButton() {
   const btn = $('stop_all_projects');
   if (!btn) return;
-  const active = (previewProjects || []).filter((project) => {
-    const eng = engineState[project.id] || {};
-    return ['running', 'paused', 'starting'].includes(eng.status);
-  }).length;
+  const active = (previewProjects || []).reduce((sum, project) =>
+    sum + Object.values(projectPairEngines(project)).filter((eng) =>
+      ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)).length, 0);
   btn.disabled = !!stopAllBusy || !!projectDraft || active === 0;
   btn.title = active ? `Stop all ${active} active pair(s)` : 'No running pairs to stop';
 }
@@ -2581,11 +2746,13 @@ function updateRelayNotifications() {
   if (!strip) return;
   const lines = [];
   for (const project of previewProjects || []) {
-    const eng = engineState[project.id] || {};
-    const active = ['running', 'paused', 'starting'].includes(eng.status);
+   for (const [pairId, eng] of Object.entries(projectPairEngines(project))) {
+    const active = ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng);
     if (!active && !eng.unresolved && !eng.error && !(eng.recovery_open > 0)) continue;
+    const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
+    const slotLabel = pair.name || pair.slot || '';
     const counters = eng.counters || {};
-    const parts = [displayName(project, previewProjects), phaseLabel(eng.phase || eng.status || 'Unknown')];
+    const parts = [slotLabel ? `${displayName(project, previewProjects)} · ${slotLabel}` : displayName(project, previewProjects), phaseLabel(eng.phase || eng.status || 'Unknown')];
     if (eng.expected_speaker) {
       const expected = String(eng.expected_speaker);
       parts.push(`Expected ${expected.charAt(0).toUpperCase()}${expected.slice(1)}`);
@@ -2604,6 +2771,7 @@ function updateRelayNotifications() {
     if (lastActivity && lastActivity.message) parts.push(`Last: ${String(lastActivity.message).slice(0, 80)}`);
     if (eng.unresolved) parts.push('Unresolved delivery');
     lines.push(parts.join(' · '));
+   }
   }
   if (!lines.length) lines.push('No pair is running.');
   const fresh = $('relay_notifications_freshness');
@@ -2626,7 +2794,8 @@ function updateRelayNotifications() {
 function renderActiveOverview() {
   const focusCapture = captureListFocus($('active_overview_list'));
   const scrollCapture = (typeof window !== 'undefined' && typeof window.scrollY === 'number') ? window.scrollY : null;
-  const counts = aggregateProjectCounts(engineState);
+  const counts = Object.keys(pairEngineState).length
+    ? aggregateProjectCounts(pairEngineState) : aggregateProjectCounts(engineState);
   const summary = $('active_overview_summary');
   if (summary) summary.textContent = `${counts.running} running · ${counts.paused} paused · ${counts.attention} attention-required`;
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
@@ -2654,8 +2823,8 @@ function renderActiveOverview() {
   }
   const visible = pageView === 'overview'
     ? []
-    : applyProjectSearch(visibleProjectsForNav(previewProjects, engineState, navView), searchText);
-  const rows = sortProjectsForDisplay(visible, engineState, sortMode, pinnedProjects);
+    : applyProjectSearch(visibleProjectsForNav(previewProjects, projectEngineMap(), navView), searchText);
+  const rows = sortProjectsForDisplay(visible, projectEngineMap(), sortMode, pinnedProjects);
   list.className = 'active-overview-list mode-' + displayMode;
   if (!rows.length) {
     list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No projects in this view.' }));
@@ -2682,16 +2851,19 @@ function renderActiveOverview() {
     slotChip.textContent = project.pair_name || project.active_slot || '';
     slotChip.title = displayName(project, previewProjects);
     if (!slotChip.textContent) slotChip.hidden = true;
+    const runningPairCount = projectRunningPairCount(project);
+    const anyPairAttention = Object.values(projectPairEngines(project)).some((entry) => projectAttention(entry));
     const chip = document.createElement('span');
-    chip.className = 'chip ' + (eng.status === 'running' ? 'live' : eng.status === 'paused' ? 'warn' : projectAttention(eng) ? 'bad' : '');
-    chip.textContent = eng.status === 'starting' ? 'Starting' : (eng.status ? eng.status[0].toUpperCase() + eng.status.slice(1) : 'Unknown');
+    chip.className = 'chip ' + (runningPairCount ? 'live' : isPairPaused(eng) || eng.status === 'paused' ? 'warn' : anyPairAttention ? 'bad' : '');
+    chip.textContent = runningPairCount > 1 ? `${runningPairCount} running`
+      : eng.status === 'starting' ? 'Starting' : (eng.status ? eng.status[0].toUpperCase() + eng.status.slice(1) : 'Unknown');
     const selChip = document.createElement('span');
     selChip.className = 'chip' + (project.id === selectedProjectId ? ' live' : '');
     selChip.textContent = project.id === selectedProjectId ? 'Selected' : 'Not selected';
     const meta = document.createElement('div');
     meta.className = 'sub';
     const configuredCount = (project.pairs_raw || []).filter((pair) => pairConfigured(pair)).length;
-    meta.textContent = `Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'} · Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)} · Turn ${formatDurationHMS(counters.turn_elapsed_seconds)} · ${configuredCount}/3 pairs`;
+    meta.textContent = `Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'} · Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)} · Turn ${formatDurationHMS(counters.turn_elapsed_seconds)} · ${configuredCount}/3 pairs${runningPairCount > 1 ? ` · ${runningPairCount} pairs running` : ''}`;
     const activity = document.createElement('div');
     activity.className = 'sub';
     activity.textContent = currentActivityText(project, eng);
@@ -2784,15 +2956,69 @@ function renderActiveOverview() {
     };
     const lifecycle = document.createElement('div');
     lifecycle.className = 'active-row-actions';
-    lifecycle.append(mk('Start', () => startProject(project.id), busy || eng.status === 'running' || eng.status === 'starting'));
-    lifecycle.append(mk('Pause', () => pauseProject(project.id), busy || eng.status !== 'running'));
-    lifecycle.append(mk('Resume', () => resumeProject(project.id), busy || eng.status !== 'paused'));
-    lifecycle.append(mk('Stop', () => stopProject(project.id), busy || !['running', 'paused', 'starting'].includes(eng.status)));
+    const activePairId = project.active_pair_id || null;
+    lifecycle.append(mk('Start', () => startProject(project.id, activePairId), busy || eng.status === 'running' || eng.status === 'starting'));
+    lifecycle.append(mk('Pause', () => pauseProject(project.id, activePairId), busy || eng.status !== 'running'));
+    lifecycle.append(mk('Resume', () => resumeProject(project.id, activePairId), busy || !isPairPaused(eng)));
+    lifecycle.append(mk('Stop', () => stopProject(project.id, activePairId), busy || !(['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng))));
     const connection = document.createElement('div');
     connection.className = 'active-row-actions';
-    connection.append(mk('Verify connection', () => connectionAction('verify', project.id, 'Verified'), busy));
-    connection.append(mk('Open Planner', () => connectionAction('open_planner', project.id, 'Planner tab opened'), busy));
-    connection.append(mk('Refresh Planner', () => connectionAction('refresh_planner', project.id, 'Planner tab refreshed'), busy));
+    connection.append(mk('Verify connection', () => connectionAction('verify', project.id, 'Verified', activePairId), busy));
+    connection.append(mk('Open Planner', () => connectionAction('open_planner', project.id, 'Planner tab opened', activePairId), busy));
+    connection.append(mk('Refresh Planner', () => connectionAction('refresh_planner', project.id, 'Planner tab refreshed', activePairId), busy));
+    // --- per-slot rows: every configured fixed slot runs independently ---
+    const slotsWrap = document.createElement('div');
+    slotsWrap.className = 'pair-slots';
+    slotsWrap.setAttribute('aria-label', `${pname} slots`);
+    for (const pair of (project.pairs_raw || []).filter((entry) => pairConfigured(entry))) {
+      const peng = pairEngFor(project, pair) || {};
+      const pPaused = isPairPaused(peng);
+      const pRunning = peng.status === 'running' || peng.status === 'starting';
+      const slotRow = document.createElement('div');
+      slotRow.className = 'pair-slot-row' + (pair.id === project.active_pair_id ? ' current' : '');
+      slotRow.setAttribute('data-project-id', project.id);
+      if (pair.id) slotRow.setAttribute('data-pair-id', pair.id);
+      const slotHead = document.createElement('div');
+      slotHead.className = 'pair-slot-head';
+      const slotTitle = document.createElement('strong');
+      slotTitle.textContent = pair.name || pair.slot || 'Pair';
+      const runChip = document.createElement('span');
+      runChip.className = 'chip' + (pRunning ? ' live' : pPaused ? ' warn' : projectAttention(peng) ? ' bad' : '');
+      runChip.textContent = peng.status === 'starting' ? 'Starting'
+        : pPaused ? 'Paused'
+        : peng.status === 'running' ? 'Running'
+        : peng.status ? 'Stopped' : 'Stopped';
+      slotHead.append(slotTitle, runChip);
+      const slotActions = document.createElement('div');
+      slotActions.className = 'active-row-actions';
+      const mkSlot = (label, fn, disabled) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn small-btn' + (label === 'Start' ? ' primary' : '');
+        btn.textContent = label;
+        btn.disabled = !!disabled;
+        btn.title = `${label} ${pair.name || pair.slot || 'pair'} · ${pname}`;
+        btn.setAttribute('aria-label', `${label} ${pair.name || pair.slot || 'pair'} · ${pname}`);
+        btn.onclick = (event) => { event.stopPropagation(); fn(); };
+        return btn;
+      };
+      slotActions.append(mkSlot('Start', () => startProject(project.id, pair.id), busy || peng.status === 'running' || peng.status === 'starting'));
+      slotActions.append(mkSlot('Pause', () => pauseProject(project.id, pair.id), busy || peng.status !== 'running'));
+      slotActions.append(mkSlot('Resume', () => resumeProject(project.id, pair.id), busy || !pPaused));
+      slotActions.append(mkSlot('Stop', () => stopProject(project.id, pair.id), busy || !(pRunning || pPaused)));
+      if (pair.id !== project.active_pair_id) {
+        const mkCurrent = document.createElement('button');
+        mkCurrent.type = 'button';
+        mkCurrent.className = 'btn small-btn';
+        mkCurrent.textContent = 'Make current';
+        mkCurrent.disabled = busy;
+        mkCurrent.title = `Make ${pair.name || pair.slot} the current pair (other running slots keep running)`;
+        mkCurrent.onclick = (event) => { event.stopPropagation(); void activatePair(project.id, pair.id, pair.name || pair.slot); };
+        slotActions.append(mkCurrent);
+      }
+      slotRow.append(slotHead, slotActions);
+      slotsWrap.append(slotRow);
+    }
     // --- detail subtabs ---
     const prefSubtab = cardSubtabPrefs[project.id] || 'overview';
     const subtab = (prefSubtab === 'configuration' || prefSubtab === 'overview') ? prefSubtab : 'overview';
@@ -2898,7 +3124,7 @@ function renderActiveOverview() {
       panel.append(mount);
     }
     const liveState = liveStateDetail(project, eng);
-    const bodyKids = [flow, readout, health, ...(liveState ? [liveState] : []), lifecycle, connection, subtabBar, panel];
+    const bodyKids = [flow, readout, health, ...(liveState ? [liveState] : []), lifecycle, connection, slotsWrap, subtabBar, panel];
     body.append(...bodyKids);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
@@ -3146,38 +3372,46 @@ if (mobilePairSelect) mobilePairSelect.onchange = () => {
   const [projectId, pairId] = String(mobilePairSelect.value || '').split(':');
   if (projectId) void selectSidebarPair(projectId, pairId || '');
 };
+function cockpitPairIdForSelected() {
+  const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
+  if (!project) return null;
+  const pair = ((project.pairs_raw || []).find((entry) => entry.id === cockpitPairId)
+    || (project.pairs_raw || []).find((entry) => entry.id === project.active_pair_id));
+  return pair && pair.id ? pair.id : null;
+}
 const cockpitStartBtn = $('cockpit_start');
 if (cockpitStartBtn) cockpitStartBtn.onclick = () => {
-  if (selectedProjectId) startProject(selectedProjectId);
+  if (selectedProjectId) startProject(selectedProjectId, cockpitPairIdForSelected());
 };
 const cockpitStopBtn = $('cockpit_stop');
 if (cockpitStopBtn) cockpitStopBtn.onclick = () => {
-  if (selectedProjectId) stopProject(selectedProjectId);
+  if (selectedProjectId) stopProject(selectedProjectId, cockpitPairIdForSelected());
 };
 const cockpitPauseBtn = $('cockpit_pause');
 if (cockpitPauseBtn) cockpitPauseBtn.onclick = () => {
   const id = selectedProjectId;
   if (!id) return;
-  const eng = engineState[id] || {};
-  if (eng.status === 'paused') resumeProject(id);
-  else if (eng.status === 'running') pauseProject(id);
+  const pairId = cockpitPairIdForSelected();
+  const eng = engineForPairByIds(id, pairId) || {};
+  if (isPairPaused(eng)) resumeProject(id, pairId);
+  else if (eng.status === 'running') pauseProject(id, pairId);
 };
 const cockpitConfigureBtn = $('cockpit_configure');
 if (cockpitConfigureBtn) cockpitConfigureBtn.onclick = () => {
   const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId);
-  if (project) void openSlotConfiguration(project.id, project.active_pair_id || '');
+  if (project) void openSlotConfiguration(project.id, cockpitPairIdForSelected() || project.active_pair_id || '');
 };
 const cockpitRefreshBtn = $('cockpit_refresh');
 if (cockpitRefreshBtn) cockpitRefreshBtn.onclick = () => {
-  if (selectedProjectId) connectionAction('refresh_planner', selectedProjectId, 'Planner tab refreshed');
+  if (selectedProjectId) connectionAction('refresh_planner', selectedProjectId, 'Planner tab refreshed', cockpitPairIdForSelected());
 };
 const cockpitOpenBtn = $('cockpit_open');
 if (cockpitOpenBtn) cockpitOpenBtn.onclick = () => {
-  if (selectedProjectId) connectionAction('open_planner', selectedProjectId, 'Planner tab opened');
+  if (selectedProjectId) connectionAction('open_planner', selectedProjectId, 'Planner tab opened', cockpitPairIdForSelected());
 };
 const cockpitVerifyBtn = $('cockpit_verify');
 if (cockpitVerifyBtn) cockpitVerifyBtn.onclick = () => {
-  if (selectedProjectId) connectionAction('verify', selectedProjectId, 'Verified');
+  if (selectedProjectId) connectionAction('verify', selectedProjectId, 'Verified', cockpitPairIdForSelected());
 };
 if (typeof document.querySelectorAll === 'function') {
   document.querySelectorAll('[data-nav-view]').forEach((btn) => {
@@ -3278,10 +3512,14 @@ if (titlebarActivity) titlebarActivity.onclick = () => {
 };
 if ($('stop_all_projects')) $('stop_all_projects').onclick = async () => {
   const ids = (previewProjects || [])
-    .filter((project) => ['running', 'paused', 'starting'].includes((engineState[project.id] || {}).status))
+    .filter((project) => Object.values(projectPairEngines(project)).some((eng) =>
+      ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)))
     .map((project) => project.id);
-  if (!ids.length || stopAllBusy || projectDraft) return;
-  if (!confirm(`Stop all ${ids.length} active pair(s)? Workers may finish, but their reports will not be forwarded.`)) return;
+  const activePairCount = (previewProjects || []).reduce((sum, project) =>
+    sum + Object.values(projectPairEngines(project)).filter((eng) =>
+      ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)).length, 0);
+  if (!activePairCount || stopAllBusy || projectDraft) return;
+  if (!confirm(`Stop all ${activePairCount} active pair(s)? Workers may finish, but their reports will not be forwarded.`)) return;
   stopAllBusy = true;
   updateStopAllButton();
   const slot = {};
@@ -3324,7 +3562,7 @@ document.querySelectorAll('[data-display-mode]').forEach((btn) => {
   };
 });
 const bulkFoldProjects = (expanded) => {
-  for (const proj of visibleProjectsForNav(previewProjects, engineState, navView)) {
+  for (const proj of visibleProjectsForNav(previewProjects, projectEngineMap(), navView)) {
     cardExpandedPrefs[proj.id] = expanded;
   }
   persistUi03('tb-ui03-expanded', cardExpandedPrefs);
@@ -3387,10 +3625,11 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     // Drive the pill from server state, not rendered operator text, so a
     // mid-update render failure cannot leave pill and body disagreeing.
     var engineMap = (data && data.engines) || {};
+    var pairMap = (data && data.pair_engines && Object.keys(data.pair_engines).length) ? data.pair_engines : null;
     var runningCount = 0, pausedCount = 0, attentionCount = 0;
-    Object.values(engineMap).forEach(function (eng) {
+    Object.values(pairMap || engineMap).forEach(function (eng) {
       if (eng && eng.status === 'running') runningCount += 1;
-      else if (eng && eng.status === 'paused') pausedCount += 1;
+      else if (eng && (eng.status === 'paused' || eng.phase === 'paused' || (eng.counters && eng.counters.paused))) pausedCount += 1;
       if (eng && (eng.error || eng.unresolved || (eng.recovery_open || 0) > 0)) attentionCount += 1;
     });
     var modeText = attentionCount ? 'Attention required'

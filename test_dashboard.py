@@ -1742,9 +1742,10 @@ class MultiProjectHttpTests(unittest.TestCase):
         for present in ('cardBusy',
                         'selectSeq', 'data-project-id'):
             self.assertIn(present, html, f"missing UI wiring: {present}")
-        # Per-card controls are keyed by project, not by global selection.
-        for present in ('stopProject(project.id)', 'startProject(project.id)',
-                        'pauseProject(project.id)', 'resumeProject(project.id)',
+        # Per-card controls are keyed by project + slot, not by selection.
+        for present in ('stopProject(project.id, activePairId)', 'startProject(project.id, activePairId)',
+                        'pauseProject(project.id, activePairId)', 'resumeProject(project.id, activePairId)',
+                        'stopProject(project.id, pair.id)', 'startProject(project.id, pair.id)',
                         'data-error="', '[data-field='):
             self.assertIn(present, html, f"missing per-card wiring: {present}")
         # Every engine-mutating request carries an explicit project id;

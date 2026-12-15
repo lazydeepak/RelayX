@@ -91,6 +91,8 @@ let selectedProjectId = null;
 let selectedForStart = new Set();
 let previewProjects = [];
 let engineState = {};
+let pairEngineState = {};
+let cockpitPairId = null;
 let cardBusy = {};
 let projectNotes = {};
 let funnelCollapsed = {};
@@ -124,9 +126,11 @@ class FrontendConcurrencyTests(unittest.TestCase):
         self.assertIn("active_overview_list", self.source)
 
     def test_overlapping_start_errors_attribute_per_project(self):
-        funcs = extract_functions(self.source, ["showResult", "post", "startOneProject"])
+        funcs = extract_functions(self.source, ["showResult", "post", "startOneProject",
+                                                "pairEngine", "engineForPairByIds", "pairPayload"])
         script = STUB_PRELUDE + "\n" + "\n".join(
-            [funcs["showResult"], funcs["post"], funcs["startOneProject"]]) + r'''
+            [funcs["showResult"], funcs["post"], funcs["pairEngine"],
+             funcs["engineForPairByIds"], funcs["pairPayload"], funcs["startOneProject"]]) + r'''
 import assert from "node:assert/strict";
 // Two concurrent Start Selected posts: A fails, B succeeds. Resolve in
 // both orders; per-project notes must be exact either way.
@@ -300,6 +304,9 @@ console.log("transport helpers verified against corpus");
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "mountDraftConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
+            "pairEngine", "isPairPaused", "pairEngFor", "engineForPairByIds",
+            "projectPairEngines", "projectRunningPairCount", "projectEngineMap",
+            "pairPayload", "activatePair",
         ])
         consts = "\n".join([
             extract_const(self.source, "TRANSPORT_OP_LABELS"),
@@ -324,6 +331,8 @@ let previewProjects = [
   { id: "proj-attn", name: "AttnProj" }, { id: "proj-idle", name: "IdleProj" },
 ];
 let selectedProjectId = "proj-od";
+let pairEngineState = {};
+let cockpitPairId = null;
 let engineState = {
   "proj-bot": { status: "running", phase: "waiting_for_worker", busy: false,
     pending_detail: { direction: "worker_to_planner", stage: "verifying", submission_attempted: true },
@@ -811,6 +820,7 @@ console.log("focus restored after rebuild");
         funcs = extract_functions(source, [
             "shortId", "shortPlanner", "pairLabel", "displayName", "phaseLabel",
             "stageLabel", "formatDurationHMS", "updateRelayNotifications",
+            "pairEngine", "isPairPaused", "pairEngFor", "projectPairEngines", "pairConfigured",
             "backendOperationLabel", "transportStateForProject", "transportLabel"])
         script = r"""
 let replaceCalls = 0;
@@ -826,6 +836,7 @@ let engineState = { p1: { status: 'running', phase: 'verifying', expected_speake
   pending_detail: { direction: 'worker_to_planner', stage: 'prepared' },
   counters: { turn_elapsed_seconds: 125, cycle_count: 0, total_cycle_count: 24 },
   extraction: 'Worker response extracted', delivery: 'prepared' } };
+let pairEngineState = {};
 """ + "\n" + "\n".join(funcs.values()) + r"""
 import assert from "node:assert/strict";
 assert.equal(phaseLabel('verifying'), 'Verifying delivery receipt');
@@ -844,7 +855,7 @@ console.log("relay notifications deduped and labelled");
 
     def test_update_cockpit_start_stop_states_without_scope_errors(self):
         source = HTML.read_text(encoding="utf8")
-        funcs = extract_functions(source, ["updateCockpit", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured"])
+        funcs = extract_functions(source, ["updateCockpit", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor"])
         script = r"""
 const elements = {};
 function fakeEl(id) {
@@ -862,6 +873,8 @@ let engineState = { p1: { status: 'running', phase: 'waiting_for_worker', expect
   pending_detail: null, counters: { cycle_count: 1, total_cycle_count: 9, turn_elapsed_seconds: 65, run_elapsed_seconds: 125 },
   extraction: 'Idle', delivery: 'Idle', recent_activity: [], worker_observation: { state: 'busy' } } };
 let selectedProjectId = 'p1';
+let pairEngineState = {};
+let cockpitPairId = null;
 let pageView = 'overview';
 let cardBusy = {}; let requestBusy = false;
 let lastStatusAt = Date.now();
@@ -993,3 +1006,104 @@ console.log("relay flow svg states ok");
         self.assertIn("#stop_all_projects { flex: 0 0 auto; width: auto; min-height: 44px; }", css)
         self.assertIn(".console-titlebar .theme-seg { flex: 1 1 auto; width: auto; min-width: 0; }", css)
         self.assertIn(".tb-node-stage, .tb-step, .tb-edge-caption { display: none; }", css)
+
+
+class MultiSlotFrontendTests(unittest.TestCase):
+    """One project, two slots running at once: Endpoints rows show
+    per-slot state and every lifecycle click pins its own pair_id."""
+
+    def test_endpoints_rows_are_slot_scoped(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, [
+            "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor",
+            "pairPayload", "activatePair", "projectPairEngines",
+            "engineForPairByIds", "updateEndpointsPage", "displayName",
+            "shortId", "shortPlanner", "pairLabel",
+        ])
+        script = r'''
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
+    this.className = ""; this.disabled = false; this.title = ""; this.attrs = {}; this.onclick = null; this.style = {}; }
+  append(...kids) { for (const k of kids) { if (k.parentEl) { const i = k.parentEl.children.indexOf(k); if (i >= 0) k.parentEl.children.splice(i, 1); } k.parentEl = this; this.children.push(k); } }
+  replaceChildren(...kids) { this.children = kids; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  scrollIntoView() {}
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
+const document = { createElement: (tag) => new El(tag), activeElement: null };
+const calls = [];
+function startProject(id, pairId) { calls.push(["start", id, pairId]); }
+function pauseProject(id, pairId) { calls.push(["pause", id, pairId]); }
+function resumeProject(id, pairId) { calls.push(["resume", id, pairId]); }
+function stopProject(id, pairId) { calls.push(["stop", id, pairId]); }
+function openSlotConfiguration() {}
+function renderActiveOverview() {}
+async function post(path, data) { calls.push(["post", path, data]); return { ok: true }; }
+let lastPostError = null;
+let editingPairId = null;
+let draftEdits = {};
+let projectNotes = {};
+let cardBusy = {};
+let requestBusy = false;
+let previewProjects = [{
+  id: "bot", name: "Bot", active_pair_id: "pair-dev", pair_name: "Development",
+  detail: { chatgpt_project: { slug: "bot" } },
+  pairs_raw: [
+    { id: "pair-dev", slot: "development", name: "Development", title: "Bot-Dev-1",
+      planner_url: "https://chatgpt.com/c/dev1", worker_session: "ses_dev" },
+    { id: "pair-misc", slot: "misc", name: "Misc works", title: "Ruff Assessment",
+      planner_url: "https://chatgpt.com/c/misc1", worker_session: "ses_misc" },
+    { id: "pair-rev", slot: "reviewer", name: "Reviewer", title: null,
+      planner_url: null, worker_session: null },
+  ],
+}];
+let engineState = { bot: { status: "running", phase: "waiting_for_planner" } };
+let pairEngineState = {
+  "pair-dev": { status: "running", phase: "waiting_for_worker" },
+  "pair-misc": { status: "running", phase: "submitting" },
+  "pair-rev": { status: "stopped", phase: "stopped" },
+};
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+updateEndpointsPage();
+const wrap = $("endpoints_list");
+function collect(node, out = []) {
+  out.push(node);
+  for (const child of node.children || []) collect(child, out);
+  return out;
+}
+const all = collect(wrap);
+const rows = all.filter((n) => n.attrs && n.attrs["data-pair-id"]);
+assert.equal(rows.length, 3);
+const byPair = Object.fromEntries(rows.map((r) => [r.attrs["data-pair-id"], collect(r)]));
+function btn(pairId, label) {
+  return byPair[pairId].find((n) => n.tag === "button" && n.textContent === label);
+}
+// Both configured slots are running: Start disabled, Pause/Stop enabled, per slot.
+for (const pairId of ["pair-dev", "pair-misc"]) {
+  assert.equal(btn(pairId, "Start").disabled, true, pairId + " Start");
+  assert.equal(btn(pairId, "Pause").disabled, false, pairId + " Pause");
+  assert.equal(btn(pairId, "Stop").disabled, false, pairId + " Stop");
+  assert.equal(btn(pairId, "Resume").disabled, true, pairId + " Resume");
+}
+// Unconfigured slot: configure only, no lifecycle buttons.
+assert.equal(btn("pair-rev", "Start"), undefined);
+assert.ok(btn("pair-rev", "Configure pair"));
+// Clicks pin their own slot.
+btn("pair-misc", "Stop").onclick({ stopPropagation() {} });
+btn("pair-dev", "Pause").onclick({ stopPropagation() {} });
+assert.deepEqual(calls, [["stop", "bot", "pair-misc"], ["pause", "bot", "pair-dev"]]);
+// Misc row keeps its own Make current; Dev (already current) has none.
+assert.ok(btn("pair-misc", "Make current"));
+assert.equal(btn("pair-dev", "Make current"), undefined);
+btn("pair-misc", "Make current").onclick({ stopPropagation() {} });
+await new Promise((r) => setTimeout(r, 0));
+assert.deepEqual(calls[2], ["post", "/api/projects/pair/activate", { project_id: "bot", pair_id: "pair-misc" }]);
+console.log("multi-slot endpoints rows verified");
+'''
+        self.assertIn("multi-slot endpoints rows verified", run_node(script))
+
+
+if __name__ == "__main__":
+    unittest.main()
