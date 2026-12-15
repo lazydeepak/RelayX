@@ -499,6 +499,23 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(len(closed), 1)
         self.assertEqual(closed[0]["decision"], "RESOLVED")
 
+    def test_master_delegation_teaches_promptless_planner_resolution_protocol(self):
+        calls = []
+        def master(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"type": "text", "sessionID": "ses_master",
+                "part": {"type": "text", "text": "UNRESOLVED"}}), stderr="")
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", FakeAdapters(),
+                             master_worker_session="ses_master", master_runner=master)
+        runner._delegate_to_master("Planner reply verbatim: NEXT: TASK: do the thing",
+                                   source="planner-prompt", dedup_key="planner-prompt:test")
+        self.assertEqual(len(calls), 1)
+        payload = calls[0][-1]
+        self.assertIn("Resolution protocol for a promptless Planner reply", payload)
+        self.assertIn("NOT dispatchable", payload)
+        self.assertIn("operator must guide the Planner", payload)
+        self.assertIn("writing block", payload)
+
     def test_self_healed_worker_stall_closes_the_operator_call(self):
         runner = self.make(FakeAdapters())
         runner._record_recovery_request("Worker stall", source="worker-stall", dedup_key="worker-stall:ses_one")

@@ -3355,6 +3355,32 @@ Based on priorities and queue, prompt please."""
             self._update_recovery_request(request_id, agent_status="called", assignee="recovery_agent")
         approved_models = ", ".join(self.approved_worker_models) or "(none)"
         operation = self.state.get("pending") or self.state.get("unresolved") or {}
+        # Source-specific resolution protocol: the generic authority list
+        # below does not tell the Recovery Agent what "resolved" means for
+        # each failure class, so masters burned minutes investigating (or
+        # worse, executed a promptless reply's prose task as engineering
+        # work). Teach the map explicitly; verdicts must follow it.
+        source_guidance = {
+            "planner-prompt": (
+                "Resolution protocol for a promptless Planner reply:\n"
+                "- RESOLVED requires evidence that the Planner reply contains exactly one dispatchable Worker prompt: a structured writing block, or a standalone 'Next Worker prompt' section. Name that evidence.\n"
+                "- Prose task text (for example 'NEXT:' / 'TASK:' blocks) is NOT dispatchable. Never execute it yourself, never forward it as a Worker job, and never treat it as resolved.\n"
+                "- If no structured prompt exists, the correct verdict is UNRESOLVED: state that the operator must guide the Planner to emit the next Worker prompt as a writing block (or under a standalone 'Next Worker prompt' heading); the relay accepts a later structured reply. Do not invent a prompt.\n"
+                "- Use STOP_AUTOMATION only if the Planner repeatedly cannot produce a structured prompt even after guidance.\n\n"),
+            "worker-stall": (
+                "Resolution protocol for a stalled Worker:\n"
+                "- First verify from the Worker session itself whether it is progressing (new completed messages or advancing timestamps) or truly stalled; an interrupted delivery subprocess alone proves nothing.\n"
+                "- RESOLVED requires verified restored progress or a completed Worker report. Otherwise UNRESOLVED with the exact evidence; never discard in-flight Worker work.\n\n"),
+            "worker-unavailable": (
+                "Resolution protocol for an unavailable Worker session:\n"
+                "- Verify session identity independently and retry the connection once. Never replace the Worker session and never switch models without explicitly confirmed quota exhaustion and an authorized target.\n"
+                "- RESOLVED only after both destinations verify again; otherwise UNRESOLVED.\n\n"),
+            "planner-recovery": (
+                "Resolution protocol for Planner recovery failure:\n"
+                "- Refresh or reopen the Planner tab and re-check readiness and conversation identity. If a new completed Planner response appears, say so with its identity as evidence.\n"
+                "- RESOLVED requires a verified ready Planner conversation; otherwise UNRESOLVED. Never dispatch a Worker job from an unverified Planner state.\n\n"),
+        }
+        guidance = source_guidance.get(source, "")
         payload = (
             "TerminalBot Recovery Agent issue. Act as a control-plane recovery "
             "operator for the selected pair, not as a software engineer.\n\n"
@@ -3400,6 +3426,7 @@ Based on priorities and queue, prompt please."""
             "OpenCode delivery subprocess does not prove that the Worker "
             "session stopped. Check the Worker session independently before "
             "continuing, changing models, or declaring Worker failure.\n\n"
+            + guidance +
             "Use one explicit outcome:\n"
             "ACTION: CONTINUE_WORKER\n"
             "ACTION: SWITCH_TO_FREE_MODEL\n"
