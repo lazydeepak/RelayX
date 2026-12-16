@@ -356,6 +356,28 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(len(adapters.sent_worker), 1)
         restarted.stop()
 
+    def test_goal_command_keeps_first_token_without_relay_watermark(self):
+        # /goal is a real command trigger: the relay watermark must never
+        # precede it on a Worker-bound delivery. Other directions and
+        # ordinary prompts keep the watermark.
+        adapters = FakeAdapters()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.01, watermark=True)
+        goal = runner._new_operation("planner_to_worker", "planner-goal", "/goal Achieve the agreed objective.\n\nTASK:\nDo it.")
+        self.assertTrue(goal["text"].startswith("/goal Achieve"))
+        self.assertNotIn("[Relay", goal["text"])
+        # Exact token boundary: /goals or a mid-text /goal is not the command.
+        not_command = runner._new_operation("planner_to_worker", "planner-n", "/goals are nice")
+        self.assertTrue(not_command["text"].startswith("[Relay"))
+        mid_text = runner._new_operation("planner_to_worker", "planner-m", "Please run /goal later")
+        self.assertTrue(mid_text["text"].startswith("[Relay"))
+        # Planner-bound operations keep the first-line watermark.
+        planner_bound = runner._new_operation("terminalbot_to_planner", "kick", "/goal planner side")
+        self.assertTrue(planner_bound["text"].startswith("[Relay"))
+        # Ordinary worker prompt keeps the watermark too.
+        ordinary = runner._new_operation("planner_to_worker", "planner-o", "TASK: normal")
+        self.assertTrue(ordinary["text"].startswith("[Relay"))
+
     def test_production_watermark_raw_digest_survives_restart_and_is_pair_scoped(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters, interval=.01)

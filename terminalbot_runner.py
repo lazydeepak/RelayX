@@ -2812,6 +2812,14 @@ class RelayRunner:
 
     def _new_operation(self, direction, source_id, text):
         prefix = self._watermark()
+        # /goal is a real command trigger and must be the message's first
+        # token: any prefix (including the relay watermark) disables it.
+        # Worker-bound deliveries are receipt-verified by destination
+        # message id + exact text, not by the watermark, so the watermark
+        # is omitted only for worker-bound goal commands. Planner-bound
+        # operations keep it (first-line watermark matching relies on it).
+        if prefix and direction == "planner_to_worker" and re.match(r"^/goal(?:\s|$)", text or ""):
+            prefix = ""
         watermarked = f"{prefix} {text}".strip() if prefix else text
         digest, length = self._payload_fingerprint(watermarked)
         identity = hashlib.sha256(f"{direction}\0{source_id}\0{digest}\0{length}".encode()).hexdigest()
