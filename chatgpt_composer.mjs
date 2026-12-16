@@ -61,7 +61,28 @@ export async function findPlannerComposer(page, conversationId) {
   // conversation, so the page's single composer form is unambiguous.
   const generic = page.locator('form[data-chatgpt-composer] [contenteditable="true"][role="textbox"]');
   if (await generic.count() === 1) return generic;
+  // Fallback for the 2026-12 DOM change: the composer form lost its
+  // data-chatgpt-composer attribute and the textbox its stable aria-label
+  // ("Ask ChatGPT" -> "Work with ChatGPT"). The main composer is the
+  // fieldset-scoped editable textbox; the conversation's "Start writing"
+  // thread editors are not inside a fieldset. The caller has already
+  // verified the page URL identifies this exact conversation.
+  const scoped = page.locator('fieldset [contenteditable="true"][role="textbox"]');
+  const scopedCount = await scoped.count();
+  if (scopedCount >= 1) {
+    const last = scoped.nth(scopedCount - 1);
+    if (await last.isVisible().catch(() => false)) return last;
+  }
   return null;
+}
+
+/** The Send control for a composer: form-scoped when the form exists,
+ * otherwise the page-level send button (URL identity already verified). */
+export async function findPlannerSendButton(page, conversationId) {
+  const scoped = page.locator(plannerComposerFormSelector(conversationId))
+    .locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
+  if (await scoped.count().catch(() => 0)) return scoped;
+  return page.locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
 }
 
 export async function resolvePlannerComposer(page, conversationId) {

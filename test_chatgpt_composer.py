@@ -68,7 +68,7 @@ console.log('focus fallback chain passed');'''
         script = r'''import assert from 'node:assert/strict';
 import {fillPlannerComposer} from './chatgpt_composer.mjs';
 for (const count of [0,2]) {
- const composer={count:async()=>count,waitFor:async()=>{throw Error('must not wait')},isEditable:async()=>true,fill:async()=>{throw Error('must not fill')}};
+ const composer={count:async()=>count,nth:()=>({isVisible:async()=>false}),waitFor:async()=>{throw Error('must not wait')},isEditable:async()=>true,fill:async()=>{throw Error('must not fill')}};
  let submissions=0;
  await assert.rejects(fillPlannerComposer({page:{locator:()=>composer},conversationId:'c-test',text:'no submit',transport:async()=>{submissions++}}),/Expected one composer/);
  assert.equal(submissions,0);
@@ -361,6 +361,26 @@ await fillPlannerComposer({page,conversationId:'c-fallback',text,transport:async
 assert.equal(transported,1);
 console.log('generic fallback passed');"""
         self.assertIn("generic fallback passed", self.run_node(script))
+
+    def test_fieldset_fallback_when_form_attribute_and_aria_drift(self):
+        script = r"""import assert from 'node:assert/strict';
+import {findPlannerComposer, findPlannerSendButton} from './chatgpt_composer.mjs';
+const textbox={isVisible:async()=>true};
+const scoped={count:async()=>2,nth:(i)=>i===1?textbox:{isVisible:async()=>false}};
+const empty={count:async()=>0};
+const sendBtn={};
+const pageSend={last:()=>sendBtn};
+const page={locator:(selector)=>{
+  if (selector.includes('form[data-chatgpt-composer]')) return {count:async()=>0,locator:()=>({count:async()=>0,last:()=>({count:async()=>0})})};
+  if (selector.includes('data-above-composer-conversation-id')) return empty;
+  if (selector.includes('fieldset')) return scoped;
+  if (selector.includes('send-button')) return pageSend;
+  throw Error('unexpected '+selector);
+}};
+assert.equal(await findPlannerComposer(page,'c-drift'), textbox);
+assert.equal(await findPlannerSendButton(page,'c-drift'), sendBtn);
+console.log('fieldset fallback passed');"""
+        self.assertIn("fieldset fallback passed", self.run_node(script))
 
     def test_wait_for_send_ready_polls_until_enabled(self):
         script = r"""import assert from 'node:assert/strict';

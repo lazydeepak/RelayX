@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerFormSelector, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -144,8 +144,10 @@ try {
     } else {
       const receipt = await fillPlannerComposer({ page, conversationId: expectedId, text, transport: async (composer) => {
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation changed before submit');
-      const send = page.locator(plannerComposerFormSelector(expectedId))
-        .locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
+      // Form-scoped when the composer form carries its attribute; the
+      // 2026-12 DOM dropped it, so fall back to the page-level Send
+      // control (this page's conversation identity is already verified).
+      const send = await findPlannerSendButton(page, expectedId);
       // Wait for the button to become actionable (visible AND enabled)
       // within one bounded window before deciding to defer: visibility
       // alone is insufficient, and a momentarily disabled Send must not
