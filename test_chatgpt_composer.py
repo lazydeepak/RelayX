@@ -103,7 +103,8 @@ const hidden={visible:false,
  click:async()=>{throw Error('hidden control must not be clicked')}};
 const unclickable={visible:true,
  scrollIntoViewIfNeeded:async options=>calls.push(['scroll-blocked',options.timeout]),
- click:async()=>{throw Error('locator.click: Timeout 2000ms exceeded.')}};
+ click:async()=>{throw Error('locator.click: Timeout 2000ms exceeded.')},
+ evaluate:async()=>{calls.push(['eval-click']);return true;}};
 const controls=[clickable,hidden,unclickable];
 const collection=(items)=>({
  count:async()=>items.length,
@@ -119,8 +120,10 @@ for (const control of controls) {
 }
 // Expansion is presentation-only: an off-screen or unclickable control must
 // never abort the receipt snapshot, and only real expansions are counted.
-assert.equal(await expandCollapsedPlannerUserMessages(page),1);
-assert.deepEqual(calls,[['scroll',2000],['click',2000],['scroll-blocked',2000]]);
+// A control whose Playwright click times out still expands via the direct
+// DOM-click fallback (virtualized/off-screen bubbles).
+assert.equal(await expandCollapsedPlannerUserMessages(page),2);
+assert.deepEqual(calls,[['scroll',2000],['click',2000],['scroll-blocked',2000],['eval-click']]);
 '''
         self.run_node(script)
 

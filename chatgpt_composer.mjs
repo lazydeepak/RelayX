@@ -46,7 +46,15 @@ export async function expandCollapsedPlannerUserMessages(page) {
         await control.click({ timeout: 2000 });
         expanded += 1;
       } catch {
-        continue;
+        // Presentation-only fallback: a virtualized/off-screen control can
+        // fail Playwright's stability click even though a direct DOM click
+        // expands the bubble (observed on a 24KB Planner user message).
+        try {
+          const clicked = await control.evaluate((el) => { el.click(); return true; });
+          if (clicked) expanded += 1;
+        } catch {
+          continue;
+        }
       }
     }
   }
