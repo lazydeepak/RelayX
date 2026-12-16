@@ -200,6 +200,8 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("data-client-defined-widget=\"writing_block\"", patched)
         self.assertIn("data-markdown-copy-text", patched)
         self.assertIn("writing_blocks: await page.evaluate", patched)
+        self.assertIn("max_length: await page.evaluate", patched)
+        self.assertIn("reached the maximum length", patched)
 
     def test_terminalbot_targets_its_own_cdp_port_9223(self):
         from terminalbot_dashboard import ROOT, _patch_cdp_port_source

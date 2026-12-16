@@ -252,6 +252,10 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
     return { ready: false, busy: false, reason: 'Planner conversation identity mismatch' };
   }
   const snapshot = await page.evaluate(grabSnapshot);
+  // Per-conversation maximum length: ChatGPT keeps the composer visible but
+  // refuses new messages, so this must never read as merely "not ready".
+  const maxLength = await page.evaluate(
+    () => /reached the maximum length/i.test(document.body.innerText || '')).catch(() => false);
   const composer = await findPlannerComposer(page, conversationId);
   const count = composer ? await composer.count() : 0;
   let visible = false, editable = false, composerText = '';
@@ -264,13 +268,15 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
   const composerMatchesExpected = allowDraft && plannerTextMatches(composerText, expectedText);
   const draftMatches = !hasDraft || composerMatchesExpected;
   const busy = Boolean(snapshot.streaming || !snapshot.latest_message_is_assistant);
-  const ready = !busy && count === 1 && visible && editable && draftMatches;
+  const ready = !busy && !maxLength && count === 1 && visible && editable && draftMatches;
   let reason = '';
-  if (snapshot.streaming) reason = 'Planner is generating a response';
+  if (maxLength) reason = 'Planner conversation reached its maximum length; rotate the Planner binding';
+  else if (snapshot.streaming) reason = 'Planner is generating a response';
   else if (!snapshot.latest_message_is_assistant) reason = 'Planner has a user query awaiting a response';
   else if (count !== 1 || !visible || !editable) reason = 'Planner composer is not visible and editable';
   else if (!draftMatches) reason = 'Planner composer contains a different unsent draft';
-  return { ready, busy, streaming: Boolean(snapshot.streaming), latest_message_is_assistant: Boolean(snapshot.latest_message_is_assistant),
+  return { ready, busy, max_length: Boolean(maxLength),
+    streaming: Boolean(snapshot.streaming), latest_message_is_assistant: Boolean(snapshot.latest_message_is_assistant),
     composer_count: count, composer_visible: visible, composer_editable: editable,
     composer_has_draft: hasDraft, composer_matches_expected: composerMatchesExpected, reason };
 }

@@ -570,6 +570,7 @@ def _patch_extractor_source(text):
     text = text.replace("conversation_url: page.url(),", "conversation_url: page.url(),\n        conversation_id: convId,\n        latest_message_is_assistant: snap?.latest_message_is_assistant === true,")
     prompt_anchor = "        extracted_text: snap.text,"
     prompt_field = '''        extracted_text: snap.text,
+        max_length: await page.evaluate(() => /reached the maximum length/i.test(document.body.innerText || '')),
         writing_blocks: await page.evaluate((messageId) => {
           const roots = [...document.querySelectorAll('[data-content-search-unit-key*="assistant"], [data-message-author-role="assistant"], [data-dil-message-id], [data-message-id]')];
           const root = roots.find((node) => {

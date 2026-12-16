@@ -614,6 +614,21 @@ class RelayRunnerTests(unittest.TestCase):
             "diagnostics": {"tab_state": {"errorBanners": []}}, "all_turns": []})
         self.assertFalse(normal["load_limited"])
 
+    def test_planner_max_length_raises_clear_error_instead_of_waiting(self):
+        # ChatGPT's per-conversation maximum length: the conversation cannot
+        # accept or produce messages. The engine must stop with an explicit
+        # rotation error instead of waiting as if Planner were generating.
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-maxed", "text": "NEXT: ...", "writing_blocks": [],
+                            "role": "assistant", "completed": True, "max_length": True}
+        runner = self.make(adapters)
+        with self.assertRaisesRegex(RuntimeError, "maximum length"):
+            runner._planner_turn()
+        with self.assertRaisesRegex(RuntimeError, "rotate the Planner binding"):
+            runner._planner_readiness()
+        self.assertEqual(adapters.sent_worker, [])
+        self.assertEqual(adapters.sent_planner, [])
+
     def test_planner_load_limit_parks_with_backoff_without_dispatch(self):
         adapters = FakeAdapters()
         adapters.planner = {"id": "planner-limited-1", "text": "", "writing_blocks": [],

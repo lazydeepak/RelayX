@@ -567,6 +567,10 @@ class LiveAdapters:
             # reply nor a generation in progress: classify it separately so
             # callers back off instead of refresh-looping (see _planner_turn).
             "load_limited": load_limited,
+            # ChatGPT's per-conversation maximum length: the conversation can
+            # no longer accept or produce messages, so no relay work is
+            # possible on this Planner URL until the binding is rotated.
+            "max_length": bool(data.get("max_length")),
             "turn": turn,
         }
 
@@ -2339,6 +2343,7 @@ class RelayRunner:
 
     def _planner_turn(self):
         msg = self.adapters.planner_latest(self.planner_url)
+        self._raise_on_max_length(msg)
         if msg and msg.get("load_limited"):
             # Conversation itself is not loading (ChatGPT temporary limit):
             # prompt presence cannot be judged. Park until the backoff
@@ -2766,13 +2771,23 @@ class RelayRunner:
         self._event("wait", "Cleared attributable stale TerminalBot draft (exact payload + binding match; no delivery evidence); resuming submission", "info")
         return True
 
+    MAX_LENGTH_ERROR = ("Planner conversation reached its maximum length; rotate the "
+                        "Planner binding for this slot and start fresh")
+
+    def _raise_on_max_length(self, msg):
+        if isinstance(msg, dict) and msg.get("max_length"):
+            raise RuntimeError(self.MAX_LENGTH_ERROR)
+
     def _planner_readiness(self, expected_text=None):
         check = getattr(self.adapters, "planner_readiness", None)
         if check:
-            return check(self.planner_url, expected_text)
+            readiness = check(self.planner_url, expected_text)
+            self._raise_on_max_length(readiness)
+            return readiness
         # Compatibility path for injected/test adapters. Production adapters
         # inspect generation and the exact conversation composer in the DOM.
         msg = self.adapters.planner_latest(self.planner_url)
+        self._raise_on_max_length(msg)
         if not msg:
             return {"ready": True, "busy": False}
         if msg.get("role") == "assistant":
