@@ -1,41 +1,116 @@
-# TerminalBot Recovery Operator — Persistent Rules
+# TerminalBot agent instructions
+
+TerminalBot relays a ChatGPT Planner and an OpenCode Worker. Python stdlib
+HTTP dashboard + vanilla JS frontend, no build step.
+
+## Commands (run from the repo root)
+
+```sh
+npm run dev          # live dashboard on the Tailnet (serve-tailnet.sh, port 5555)
+npm run dev:local    # live dashboard on 127.0.0.1 only
+python3 -m pytest -q                     # FULL suite (includes node-driven frontend tests)
+python3 -m pytest test_multi_slot.py -q  # one file
+python3 -m pytest test_dashboard.py -q -k stop_all  # one test pattern
+ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+```
+
+`npm test` runs only three test files — use `python3 -m pytest -q` for the real
+full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
+
+## Where things live
+
+- `terminalbot.py` — compatibility entry; real code in `terminalbot_dashboard.py`.
+- `terminalbot_dashboard.py` — `App` (settings/projects registry, HTTP API,
+  engine orchestration, Master token pinning), `Handler`, `main()`.
+- `terminalbot_runner.py` — `RelayRunner` (the relay loop/state machine),
+  `LiveAdapters` (Planner DOM + OpenCode CLI), `_BrowserTransport` (shared
+  FIFO browser transport), pair-journal and cycle-ledger code.
+- `index.html` + `dashboard.css` — whole frontend, single file each.
+- `send_chatgpt.js` + `chatgpt_composer.mjs` — Playwright browser operations
+  for the Planner tab (readiness, submit, verify receipt).
+- `docs/` — `single-pair-baseline.md` (accepted baseline; predates multi-slot
+  parallel running), `relay-beacon-watch.md`, dated reports.
+
+## Model facts an agent gets wrong
+
+- A project owns exactly three fixed slots: `development`, `misc`, `reviewer`.
+  Engines are keyed by **pair id**, not project id (`App.engines`), and every
+  configured slot has its own lock file `automation-<pair_id>.lock` under the
+  runtime dir. The process-wide lock stays `automation.lock`.
+- `/api/status` keeps the legacy per-project `engines` map (active pair only)
+  and adds `pair_engines` keyed by pair id. UI aggregates use `pair_engines`.
+- Mutating API calls must pin `project_id`; slot operations also pin
+  `pair_id`. There is deliberately **no selected-project fallback** for
+  mutations (a Recovery Agent once started Bot while resolving OdareHub).
+  Omitted `pair_id` means the project's active pair.
+- "Make current" (`/api/projects/pair/activate`) is a non-exclusive default
+  pointer. It never stops or rebuilds engines. Slots run independently.
+- A paused engine reports `status: stopped, phase: paused` with
+  `counters.paused: true`; it is not `status: paused`.
+- Start = fresh session (kickoff, Cycle reset, Total kept per Planner URL).
+  Resume = continue a paused turn only; unavailable after Stop.
+
+## Runtime state and live operations
+
+- Runtime dir: `~/.local/state/terminalbot/standalone`. `settings.json`
+  (schema 6) holds projects/slots/archived history. Pair journals are
+  `pair-<sha256(planner_url + NUL + worker_session)>.json`; cycle ledgers are
+  `planner-cycles-<sha256>.json`. These are evidence: never delete or hand-edit
+  them to "fix" state.
+- The `adapters/` directory is **regenerated on every dashboard start** from
+  this repo (`send_chatgpt.js`, `chatgpt_composer.mjs`) plus the pinned archive
+  in `controller/releases/` (patched by `_patch_*` in
+  `terminalbot_dashboard.py`). Hand edits there vanish on restart; change the
+  repo files instead. Backups before touching live copies.
+- Live dashboard: `http://100.95.192.126:5555` (process launched detached via
+  `npm run dev`). Restart = stop running pairs at a safe boundary
+  (`/api/stop_all`), kill the port listener and its npm parent, relaunch, then
+  verify the port and `/api/status`.
+- Never start/stop/rebind a pair, send Planner messages, or restart the live
+  dashboard without the owner's explicit authorization for that action. While
+  implementing, leave running relays alone.
+
+## Tests
+
+- Tests use temp runtimes and `FakeAdapters` (`test_dashboard.py`) only; no
+  real providers, no contact with the live server.
+- `test_frontend_concurrency.py` extracts real functions from `index.html` and
+  runs them under node. When you add a JS helper used by an extracted
+  function, also add it to the extraction list and stub its globals.
+- `test_multi_slot.py` covers several slots of one project running at once.
+- Start/Stop tests are time-sensitive; a full-suite run is ~85s.
+
+## Browser/Planner quirks (hard-earned)
+
+- ChatGPT DOM drifts per conversation: the composer form may lack
+  `data-chatgpt-composer` and the textbox aria-label may change. Fallbacks in
+  `chatgpt_composer.mjs` apply only after the page URL identifies the exact
+  conversation; keep the strict selector first.
+- Long Planner user messages render collapsed behind "Show more"; receipt
+  verification must expand them (DOM-click fallback) and must never accept a
+  prefix as delivery proof.
+- A maximum-length conversation keeps the composer visible but accepts
+  nothing. It is classified separately (`max_length`) and raises a rotation
+  error instead of waiting as if Planner were busy.
+- A load-limited conversation shows a "temporary limit" banner; back off,
+  preserve queued reports, never refresh-loop.
+- Planner "generating" is not a stall: the engine heartbeats instead of
+  fusing while busy. Do not kill a busy Planner just because it is slow.
+
+## Session roles (2026-12-16)
+
+- **Recovery** (`ses_e34da61ecffe4PcKzQQtuYp64P`) receives automatic engine
+  escalations; it is the dashboard's configured `master_worker_session`.
+- **Master Worker** (`ses_d8316cfbbffeFcYu4jAL2FoGpv`) is the Owner's
+  mediator across pairs: it prepares and decides, the Operator executes.
+- **Operator** (dashboard session) executes and verifies lifecycle actions.
+- The Bot repository is a design source only; do not edit it from here.
+
+## Recovery Operator rules
 
 These rules apply to any Recovery Agent session operating on this pair.
 
-## Role split (2026-12-16)
-
-Three roles now share the work; each writes only in its own capacity:
-
-- **Recovery** (`ses_e34da61ecffe4PcKzQQtuYp64P`, title "Recovery") —
-  the dashboard's configured `master_worker_session`. It receives
-  automatic engine escalations (prompt-less Planner replies, stalled
-  Worker turns, readiness timeouts) and answers with the playbook
-  below. Engine delegation stays bound to this session.
-- **Master Worker** (`ses_d8316cfbbffeFcYu4jAL2FoGpv`, title
-  "Master Worker") — the Owner's mediator across all pairs. The Owner
-  talks to Master Worker first; Master Worker, after Owner permission,
-  discusses with the target pair's ends, arranges target slot-pair
-  configuration, and has the work done. It does not receive engine
-  escalations and never implements gated work itself.
-- **Operator** (dashboard session) — executes and verifies lifecycle
-  actions (start/stop/rebind, delivery sends) and monitors. Master
-  Worker prepares and decides; the Operator acts.
-
-Configured sessions at setup time:
-
-| Pair | Planner conversation | Worker session |
-|---|---|---|
-| Bot · Development | `6b201b52…` "Bot-Dev-1" | `ses_dbefa699…` "Bot-simplification" |
-| Bot · Misc works | `6b2149bf…` "Ruff Assessment" | `ses_f664db4b…` "Misc" |
-| Bot · Reviewer | — not configured — | — |
-| OdareHub · Development | `6b201d90…` "OdareHub-Dev-1" | `ses_ec8b5910…` "Dev" |
-| OdareHub · Misc works | — not configured — | — |
-| OdareHub · Reviewer | `6b2157c6…` "OdareHub Rev-1" | `ses_dc3a5620…` "Rev" |
-
-Project/pair ids and full URLs come from `GET /api/status` (never
-guessed from memory); this table is a snapshot, not a source of truth.
-
-## Playbook for "Planner reply did not contain a Worker prompt"
+### Playbook for "Planner reply did not contain a Worker prompt"
 
 When the Planner declines to issue a Worker prompt, do not immediately
 stop or escalate. Follow this order:
@@ -47,7 +122,7 @@ stop or escalate. Follow this order:
 3. **If the Planner still declines**, stop the automation to halt the loop and
    avoid noise while the owner decides. Preserve all evidence before stopping.
 
-## General recovery rules
+### General recovery rules
 
 - Never infer token exhaustion without explicit provider evidence (quota,
   rate limit, HTTP 429, context/token exhaustion).
