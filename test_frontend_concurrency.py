@@ -830,6 +830,10 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn('.console-sidebar.is-collapsed .sidebar-pair-status { display: none; }', css)
         self.assertIn('.console-sidebar.is-collapsed .sidebar-pair-card { padding: 7px 0; justify-items: center; }', css)
         self.assertIn('.console-sidebar .sidebar-pair-status { display: none; }', css)
+        # The phone popover is a full-width menu: rail rules must not hide
+        # or center its pair rows.
+        self.assertIn('.console-body .console-sidebar .sidebar-pair-status { display: revert; }', css)
+        self.assertIn('.console-body .console-sidebar .sidebar-pair-card { justify-items: stretch; }', css)
 
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")

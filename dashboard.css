@@ -1485,6 +1485,13 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-body .console-sidebar .sidebar-add { flex: 0 0 100%; min-height: 52px; }
   .console-body .console-sidebar .sidebar-group-head { min-height: 48px; padding: 8px 10px; }
   .console-body .console-sidebar .sidebar-pair-card { min-height: 56px; padding: 10px 12px; }
+  /* The rail rules above hide pair text and center the dot; the phone
+     popover is a full-width menu, so restore its rows there. */
+  .console-body .console-sidebar .sidebar-pair-status { display: revert; }
+  .console-body .console-sidebar .sidebar-pair-card { justify-items: stretch; }
+  .console-body .console-sidebar .sidebar-pair-top { justify-content: flex-start; }
+  .console-body .console-sidebar .sidebar-group-head { align-items: flex-start; }
+  .console-body .console-sidebar .sidebar-group-pairs { margin-left: 6px; padding-left: 8px; border-left: var(--border-width) solid var(--hairline); }
 }
 @media (max-width: 400px) {
   .console-body .console-sidebar .sidebar-nav-btn { flex-basis: 46%; }
