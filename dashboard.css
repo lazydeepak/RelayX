@@ -1078,6 +1078,16 @@ main, .active-overview-list { min-width: 0; }
   .console-sidebar.is-collapsed .sidebar-add { font-size: 0; padding-inline: 0; }
   .console-sidebar.is-collapsed .sidebar-add::after { content: '+'; font-size: 16px; }
   .console-sidebar.is-collapsed .sidebar-fold-toggle { text-align: center; padding-inline: 0; }
+  /* A 68px rail cannot hold wrapped pair text: keep only the status dot. */
+  .console-sidebar.is-collapsed .sidebar-pairs-head,
+  .console-sidebar.is-collapsed .sidebar-search,
+  .console-sidebar.is-collapsed .sidebar-selected-hidden,
+  .console-sidebar.is-collapsed .sidebar-group-count,
+  .console-sidebar.is-collapsed .sidebar-pair-status { display: none; }
+  .console-sidebar.is-collapsed .sidebar-pair-card { padding: 7px 0; justify-items: center; }
+  .console-sidebar.is-collapsed .sidebar-group-head { align-items: center; }
+  .console-sidebar.is-collapsed .sidebar-group-pairs { margin-left: 0; padding-left: 0; border-left: 0; }
+  .console-sidebar.is-collapsed .sidebar-pair-top { justify-content: center; }
 }
 @media (max-width: 1020px) {
   .console-sidebar { width: 68px; flex-basis: 68px; padding-inline: var(--space-2); overflow-x: hidden; }
@@ -1158,6 +1168,7 @@ main, .active-overview-list { min-width: 0; }
   .console-sidebar.is-collapsed:hover .sidebar-pairs-head,
   .console-sidebar.is-collapsed:hover .sidebar-search,
   .console-sidebar.is-collapsed:hover .sidebar-group-count,
+  .console-sidebar.is-collapsed:hover .sidebar-pair-status,
   .console-sidebar.is-collapsed:focus-within .brand-copy,
   .console-sidebar.is-collapsed:focus-within .section-label,
   .console-sidebar.is-collapsed:focus-within .sidebar-summary,
@@ -1166,7 +1177,8 @@ main, .active-overview-list { min-width: 0; }
   .console-sidebar.is-collapsed:focus-within .sidebar-project-sub,
   .console-sidebar.is-collapsed:focus-within .sidebar-pairs-head,
   .console-sidebar.is-collapsed:focus-within .sidebar-search,
-  .console-sidebar.is-collapsed:focus-within .sidebar-group-count { display: revert; }
+  .console-sidebar.is-collapsed:focus-within .sidebar-group-count,
+  .console-sidebar.is-collapsed:focus-within .sidebar-pair-status { display: revert; }
   .console-sidebar.is-collapsed:hover .sidebar-nav-btn,
   .console-sidebar.is-collapsed:hover .sidebar-project-btn,
   .console-sidebar.is-collapsed:focus-within .sidebar-nav-btn,
@@ -1178,7 +1190,12 @@ main, .active-overview-list { min-width: 0; }
   .console-sidebar .sidebar-pairs-head,
   .console-sidebar .sidebar-search,
   .console-sidebar .sidebar-selected-hidden,
-  .console-sidebar .sidebar-group-count { display: none; }
+  .console-sidebar .sidebar-group-count,
+  .console-sidebar .sidebar-pair-status { display: none; }
+  .console-sidebar .sidebar-pair-card { padding: 7px 0; justify-items: center; }
+  .console-sidebar .sidebar-group-head { align-items: center; }
+  .console-sidebar .sidebar-group-pairs { margin-left: 0; padding-left: 0; border-left: 0; }
+  .console-sidebar .sidebar-pair-top { justify-content: center; }
 }
 /* Cockpit (selected-pair coordination surface, adapted from Relay Beacon overview) */
 .cockpit-panel { display: grid; gap: var(--space-3); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md); background: var(--panel); padding: var(--space-3) var(--space-4); box-shadow: var(--shadow-soft); }
@@ -1353,6 +1370,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-sidebar:hover .sidebar-pairs-head,
   .console-sidebar:hover .sidebar-search,
   .console-sidebar:hover .sidebar-group-count,
+  .console-sidebar:hover .sidebar-pair-status,
   .console-sidebar:focus-within .brand-copy,
   .console-sidebar:focus-within .section-label,
   .console-sidebar:focus-within .sidebar-summary,
@@ -1361,7 +1379,8 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-sidebar:focus-within .sidebar-project-sub,
   .console-sidebar:focus-within .sidebar-pairs-head,
   .console-sidebar:focus-within .sidebar-search,
-  .console-sidebar:focus-within .sidebar-group-count { display: revert; }
+  .console-sidebar:focus-within .sidebar-group-count,
+  .console-sidebar:focus-within .sidebar-pair-status { display: revert; }
   .console-sidebar:hover .sidebar-nav-btn,
   .console-sidebar:hover .sidebar-project-btn,
   .console-sidebar:focus-within .sidebar-nav-btn,

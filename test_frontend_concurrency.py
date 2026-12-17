@@ -824,6 +824,13 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn('@media (min-width: 761px)', css)
         self.assertIn('.desktop-tab[aria-current="page"]', css)
 
+    def test_collapsed_sidebar_rail_hides_wrapped_pair_text(self):
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # A 68px rail cannot render wrapped pair text; only the status dot stays.
+        self.assertIn('.console-sidebar.is-collapsed .sidebar-pair-status { display: none; }', css)
+        self.assertIn('.console-sidebar.is-collapsed .sidebar-pair-card { padding: 7px 0; justify-items: center; }', css)
+        self.assertIn('.console-sidebar .sidebar-pair-status { display: none; }', css)
+
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, ["focusSignature", "captureListFocus", "restoreListFocus"])
