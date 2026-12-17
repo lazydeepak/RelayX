@@ -137,6 +137,13 @@ body {
 }
 ::selection { background: var(--accent-bg); color: var(--text); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+/* Keyboard skip link: hidden until focused, then a real target above the
+   sidebar so Tab users can jump straight to main content. */
+.skip-link { position: absolute; left: 8px; top: -40px; z-index: 1000; padding: 8px 12px;
+  border: var(--border-width) solid var(--accent); border-radius: var(--radius-sm);
+  background: var(--panel-strong); color: var(--text); font: 650 var(--text-sm)/1.2 var(--font-sans);
+  text-decoration: none; }
+.skip-link:focus-visible { top: 8px; }
 h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { color: var(--text); line-height: 1.2; }
 a { color: var(--accent); }

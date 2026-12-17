@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="/dashboard.css">
 </head>
 <body>
+<a class="skip-link" href="#main_content">Skip to main content</a>
 <div class="app-shell">
 <header class="appbar console-titlebar">
   <div class="titlebar-left">
@@ -74,7 +75,7 @@
     </div>
   </aside>
   <button type="button" class="mobile-section-toggle" id="mobile_nav_toggle" aria-expanded="false" aria-controls="console_sidebar"><span class="mobile-section-toggle__current" id="mobile_nav_current">Overview</span><span class="mobile-section-toggle__hint" id="mobile_nav_hint">Menu</span><span class="mobile-section-toggle__chevron" aria-hidden="true">⌄</span></button>
-<main>
+<main id="main_content" tabindex="-1">
   <nav class="desktop-tabbar" id="desktop_tabbar" aria-label="Workspace tabs">
     <button type="button" class="desktop-tab" data-page-view="overview">Overview</button>
     <button type="button" class="desktop-tab" data-page-view="projects" data-nav-view="running">Running</button>

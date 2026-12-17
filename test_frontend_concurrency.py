@@ -813,6 +813,13 @@ console.log("parallel pair names distinct and searchable");
 '''
         self.assertIn("parallel pair names distinct", run_node(script))
 
+    def test_keyboard_skip_link_targets_main(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn('<a class="skip-link" href="#main_content">Skip to main content</a>', source)
+        self.assertIn('<main id="main_content" tabindex="-1">', source)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn(".skip-link:focus-visible { top: 8px; }", css)
+
     def test_desktop_tab_strip_mirrors_page_tabs(self):
         source = HTML.read_text(encoding="utf8")
         for present in ('id="desktop_tabbar"', 'class="desktop-tab"',
