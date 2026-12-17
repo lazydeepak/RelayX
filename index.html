@@ -2913,6 +2913,8 @@ function updateRelayNotifications() {
       const row = document.createElement('div');
       row.className = 'relay-notification-line';
       row.textContent = line;
+      // Phones clamp the line to a few rows: keep the full text reachable.
+      row.title = line;
       return row;
     }));
   }

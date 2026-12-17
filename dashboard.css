@@ -1517,4 +1517,9 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .cockpit-actions .btn { min-height: 44px; height: auto; padding-block: 8px; }
   .tb-node-stage, .tb-step, .tb-edge-caption { display: none; }
   .tb-node-name { font-size: 17px; }
+  /* Each relay line is a long summary that wraps into ~270px at phone
+     width, so two pairs filled most of the screen. Clamp each line and
+     cap the block; the full line stays in its title attribute. */
+  .relay-notifications { max-height: 30vh; overflow-y: auto; align-items: flex-start; }
+  .relay-notification-line { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 }

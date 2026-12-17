@@ -835,6 +835,13 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn('.console-body .console-sidebar .sidebar-pair-status { display: revert; }', css)
         self.assertIn('.console-body .console-sidebar .sidebar-pair-card { justify-items: stretch; }', css)
 
+    def test_phone_relay_notifications_are_clamped(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("row.title = line;", source)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn(".relay-notifications { max-height: 30vh; overflow-y: auto; align-items: flex-start; }", css)
+        self.assertIn("-webkit-line-clamp: 4", css)
+
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, ["focusSignature", "captureListFocus", "restoreListFocus"])
