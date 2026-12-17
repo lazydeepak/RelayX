@@ -1038,6 +1038,31 @@ main, .active-overview-list { min-width: 0; }
 .sidebar-summary-row strong.stale { color: var(--warn); }
 .sidebar-summary p { margin: 0; line-height: 1.45; }
 .mobile-section-toggle { display: none; }
+/* Desktop tab strip: the same page tabs the small-screen menu exposes, shown
+   on wide screens too (the sidebar stays). Scoped content is unchanged; the
+   tabs only drive the existing pageView/navView state. */
+.desktop-tabbar { display: none; }
+@media (min-width: 761px) {
+  .desktop-tabbar {
+    display: flex; align-items: center; gap: 4px; overflow-x: auto;
+    position: sticky; top: 0; z-index: 40;
+    padding: 6px 2px; margin: 0 0 var(--space-2);
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    border-bottom: var(--border-width) solid var(--hairline);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  }
+  .desktop-tab {
+    flex: none; appearance: none; border: var(--border-width) solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+    font: 600 var(--text-xs)/1 var(--font-sans);
+    padding: 7px 10px; border-radius: var(--radius-sm); white-space: nowrap;
+  }
+  .desktop-tab:hover { color: var(--text); background: var(--panel); }
+  .desktop-tab[aria-current="page"] {
+    color: var(--text); background: var(--accent-bg);
+    border-color: var(--accent); font-weight: 700;
+  }
+}
 @media (min-width: 741px) {
   .console-sidebar.is-collapsed { width: 68px; flex-basis: 68px; padding-inline: var(--space-2); overflow-x: hidden; }
   .console-sidebar.is-collapsed .brand-lockup { justify-content: center; padding-inline: 0; }

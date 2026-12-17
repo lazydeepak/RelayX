@@ -813,6 +813,17 @@ console.log("parallel pair names distinct and searchable");
 '''
         self.assertIn("parallel pair names distinct", run_node(script))
 
+    def test_desktop_tab_strip_mirrors_page_tabs(self):
+        source = HTML.read_text(encoding="utf8")
+        for present in ('id="desktop_tabbar"', 'class="desktop-tab"',
+                        'data-page-view="endpoints"', 'data-nav-view="running"',
+                        'data-page-view="configuration"'):
+            self.assertIn(present, source)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn('.desktop-tabbar { display: none; }', css)
+        self.assertIn('@media (min-width: 761px)', css)
+        self.assertIn('.desktop-tab[aria-current="page"]', css)
+
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, ["focusSignature", "captureListFocus", "restoreListFocus"])

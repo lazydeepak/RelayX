@@ -75,6 +75,17 @@
   </aside>
   <button type="button" class="mobile-section-toggle" id="mobile_nav_toggle" aria-expanded="false" aria-controls="console_sidebar"><span class="mobile-section-toggle__current" id="mobile_nav_current">Overview</span><span class="mobile-section-toggle__hint" id="mobile_nav_hint">Menu</span><span class="mobile-section-toggle__chevron" aria-hidden="true">⌄</span></button>
 <main>
+  <nav class="desktop-tabbar" id="desktop_tabbar" aria-label="Workspace tabs">
+    <button type="button" class="desktop-tab" data-page-view="overview">Overview</button>
+    <button type="button" class="desktop-tab" data-page-view="projects" data-nav-view="running">Running</button>
+    <button type="button" class="desktop-tab" data-page-view="projects" data-nav-view="inactive">Inactive</button>
+    <button type="button" class="desktop-tab" data-page-view="attention">Attention</button>
+    <button type="button" class="desktop-tab" data-page-view="projects" data-nav-view="all">Projects</button>
+    <button type="button" class="desktop-tab" data-page-view="endpoints">Endpoints</button>
+    <button type="button" class="desktop-tab" data-page-view="activity">Activity</button>
+    <button type="button" class="desktop-tab" data-page-view="configuration">Configuration</button>
+    <button type="button" class="desktop-tab" data-page-view="help">Help</button>
+  </nav>
   <div class="coord-mobile-selector" id="mobile_pair_selector">
     <label class="coord-mobile-selector__label" for="mobile_pair_select">Project / Pair</label>
     <select id="mobile_pair_select" class="coord-mobile-selector__select" aria-label="Select project and pair"></select>
