@@ -110,6 +110,43 @@ full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
 
 These rules apply to any Recovery Agent session operating on this pair.
 
+### Slot health monitoring and recovery
+
+Every project owns slots (Development / Misc works / Reviewer) that run
+independently. Monitor per slot, never per project alone.
+
+- **Data source:** `GET /api/status` on the dashboard. Read
+  `pair_engines` (keyed by pair id: project_id, status, phase, pending,
+  unresolved, error, recovery_open, counters, planner_wait_seconds_remaining,
+  worker_observation). The legacy `engines` map is the ACTIVE pair only:
+  a healthy active pair does not prove the other slots are healthy, and a
+  broken standby slot never appears there.
+- **Healthy** = status `running` and progress visible: cycle/turn counters
+  advance, or pending stage advances, or planner wait deadline counts down.
+  A slot with no progress and no pending work is idle, not healthy-running.
+- **Classify before acting:**
+  - `waiting_for_planner_completion` with busy Planner = generating, not
+    stuck (heartbeats every ~60s; long generations are normal). Do not
+    refresh or kill it.
+  - Load-limited Planner (temporary-limit banner): engine backs off and
+    preserves queued reports; never refresh-loop. Wait for the limit to lift.
+  - Maximum-length conversation: rotate the Planner binding (Operator).
+  - Prompt-less Planner reply: nudge once, then stop per the playbook.
+  - Worker unavailable: the engine retries; never replace the session or
+    terminate shared processes.
+  - `waiting_for_planner_ready` with a queued report for a long time: run the
+    read-only readiness command first; do not hammer reloads.
+- **Allowed actions:** read status/activity, read-only readiness/extract
+  probes, one Planner nudge, record evidence, recommend (not perform)
+  rotate/rebind/restart/start/stop, and escalate to the Owner with the exact
+  decision needed. Lifecycle actions belong to the Operator with owner
+  authorization.
+- **Never claim recovered without verification:** re-read `pair_engines`
+  and show the changed evidence (new cycle/turn, cleared unresolved, confirmed
+  delivery) before reporting a slot as recovered.
+- **Report format:** per-slot table (slot, status, phase, pending, unresolved,
+  last evidence), then exactly one ACTION line and one RESULT line.
+
 ### Playbook for "Planner reply did not contain a Worker prompt"
 
 When the Planner declines to issue a Worker prompt, do not immediately
