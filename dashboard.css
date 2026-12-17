@@ -1256,6 +1256,12 @@ main, .active-overview-list { min-width: 0; }
 
 /* Animated relay-flow graphic (adapted from Bot RelayFlow presentation) */
 .tb-flow-svg { width: 100%; height: auto; display: block; }
+/* The flow's viewBox is 640x232: letting it stretch to a 1300px+ column
+   doubles every circle and label. Cap it on wide screens so it reads as a
+   diagram, not a poster, while small screens keep the fluid width. */
+@media (min-width: 1100px) {
+  .cockpit-flow .tb-flow-svg { max-width: 760px; margin-inline: auto; }
+}
 .tb-flow-halo { fill: url(#tbflow-halo); }
 .tb-flow-track { fill: none; stroke: var(--hairline); stroke-width: 1; }
 .tb-flow-standby { fill: none; stroke: var(--hairline-strong); stroke-width: 1; stroke-dasharray: 2 6; opacity: .7; }
