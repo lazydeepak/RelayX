@@ -842,6 +842,14 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".relay-notifications { max-height: 30vh; overflow-y: auto; align-items: flex-start; }", css)
         self.assertIn("-webkit-line-clamp: 4", css)
 
+    def test_notifications_hidden_on_configuration_and_help(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("const hideForPage = typeof pageView !== 'undefined'", source)
+        self.assertIn("pageView === 'configuration' || pageView === 'help'", source)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # Phone identity wraps instead of clipping mid-token.
+        self.assertIn(".cockpit-identity-line { white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; }", css)
+
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, ["focusSignature", "captureListFocus", "restoreListFocus"])

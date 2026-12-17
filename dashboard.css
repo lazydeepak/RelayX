@@ -1517,6 +1517,9 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .cockpit-actions .btn { min-height: 44px; height: auto; padding-block: 8px; }
   .tb-node-stage, .tb-step, .tb-edge-caption { display: none; }
   .tb-node-name { font-size: 17px; }
+  /* The pair identity is a mono line that clipped mid-token on phones;
+     wrap it instead so the slot and id stay readable. */
+  .cockpit-identity-line { white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; }
   /* Each relay line is a long summary that wraps into ~270px at phone
      width, so two pairs filled most of the screen. Clamp each line and
      cap the block; the full line stays in its title attribute. */

@@ -2870,6 +2870,12 @@ function updateStopAllButton() {
 function updateRelayNotifications() {
   const strip = $('relay_notifications');
   if (!strip) return;
+  // Relay notifications are operational context: on the Configuration and
+  // Help pages they are noise. Hidden there, restored everywhere else.
+  const hideForPage = typeof pageView !== 'undefined'
+    && (pageView === 'configuration' || pageView === 'help');
+  if (hideForPage) { strip.hidden = true; return; }
+  strip.hidden = false;
   const lines = [];
   for (const project of previewProjects || []) {
    for (const [pairId, eng] of Object.entries(projectPairEngines(project))) {
