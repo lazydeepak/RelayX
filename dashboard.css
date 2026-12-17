@@ -1162,6 +1162,7 @@ main, .active-overview-list { min-width: 0; }
 .cockpit-identity { min-width: 0; }
 .cockpit-identity h2 { margin: 0; font-size: var(--text-lg); font-weight: 700; color: var(--text); }
 .cockpit-identity-line { margin: 2px 0 0; color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.cockpit-slot-select { margin-top: 4px; max-width: 100%; min-height: 30px; padding: 3px 8px; border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; font-size: var(--text-xs); }
 .cockpit-counters { display: block; margin-top: 2px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cockpit-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .cockpit-flow { justify-content: flex-start; }

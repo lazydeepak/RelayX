@@ -2386,10 +2386,16 @@ class App:
                         "message": "Recovery request marked handled; delivery state was not changed"}
             raise ValueError("Unsupported operation")
         except Exception as exc:
-            self.last_error = str(exc)
-            self._pair_errors[pair_key] = str(exc)
-            if is_active_pair:
-                self._project_errors[project_id] = str(exc)
+            message = str(exc)
+            # A rejected duplicate Start is an idempotent no-op (the engine
+            # is already running), not a failure. Persisting it as an error
+            # would keep a benign note on the card forever.
+            benign = action == "start" and "already running" in message.lower()
+            if not benign:
+                self.last_error = message
+                self._pair_errors[pair_key] = message
+                if is_active_pair:
+                    self._project_errors[project_id] = message
             raise
         finally:
             with self.lock:

@@ -87,6 +87,7 @@
         <h2 id="cockpit_title">Coordination</h2>
         <p class="cockpit-identity-line" id="cockpit_identity"></p>
         <span class="cockpit-counters sub" id="cockpit_counters"></span>
+        <select id="cockpit_slot" class="cockpit-slot-select" aria-label="Cockpit slot"></select>
       </div>
       <div class="cockpit-actions" role="group" aria-label="Quick operator interventions">
         <button type="button" class="btn small-btn primary" id="cockpit_start">Start</button>
@@ -2648,6 +2649,31 @@ function updateCockpit() {
     const line = `Project ${project.name || ''} / ${pair.name || pair.slot || ''} · ${pair.id || project.active_pair_id || ''}`;
     identity.textContent = line;
     identity.title = line;
+  }
+  // Slot switcher: the cockpit can follow any configured slot of the
+  // selected project, not just the active pair. Picking a slot only
+  // changes what the cockpit shows - it never starts, stops, or makes
+  // that slot current.
+  const slotSelect = $('cockpit_slot');
+  if (slotSelect) {
+    const pairs = (project.pairs_raw || []).filter((entry) => entry.id);
+    if (typeof slotSelect.replaceChildren === 'function') {
+      slotSelect.replaceChildren(...pairs.map((entry) => {
+        const opt = document.createElement('option');
+        opt.value = entry.id;
+        const peng = pairEngFor(project, entry);
+        const stateText = peng
+          ? (isPairPaused(peng) ? 'paused' : (peng.status || ''))
+          : (pairConfigured(entry) ? 'standby' : 'not configured');
+        opt.textContent = `${entry.name || entry.slot || 'Pair'}${entry.id === project.active_pair_id ? ' (current)' : ''}${stateText ? ` · ${stateText}` : ''}`;
+        return opt;
+      }));
+      slotSelect.value = pair.id || project.active_pair_id || '';
+    }
+    slotSelect.onchange = () => {
+      cockpitPairId = slotSelect.value || null;
+      renderActiveOverview();
+    };
   }
   const countersEl = $('cockpit_counters');
   if (countersEl) {

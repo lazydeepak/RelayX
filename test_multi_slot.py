@@ -100,6 +100,13 @@ class MultiSlotTests(unittest.TestCase):
             self.assertEqual(status["engines"][pid]["pair_id"], dev_id)
             self.assertEqual(status["engines"][pid]["status"], "running")
 
+            # A duplicate Start is an idempotent no-op: rejected, but the
+            # benign note is never persisted as a pair/project error.
+            with self.assertRaises(Exception):
+                app.mutate("start", {"project_id": pid, "pair_id": dev_id})
+            self.assertIsNone(app.status()["pair_engines"][dev_id]["error"])
+            self.assertIsNone(app.status()["engines"][pid]["error"])
+
             # Stopping one slot leaves the other running.
             stopped = app.mutate("stop", {"project_id": pid, "pair_id": misc_id})
             self.assertTrue(stopped["ok"])
