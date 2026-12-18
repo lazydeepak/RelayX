@@ -951,14 +951,20 @@ function updateMobilePairSelector() {
     placeholder.disabled = true;
     const parts = [placeholder];
     for (const project of previewProjects || []) {
-      const pairs = (project.pairs_raw || []).filter((pair) => pairConfigured(pair));
+      const pairs = (project.pairs_raw && project.pairs_raw.length ? project.pairs_raw
+        : [{ id: project.active_pair_id || '', slot: project.active_slot || 'development',
+             name: project.pair_name || 'Development', title: project.pairTitle,
+             conversation_title: project.pairTitle, planner_url: project.planner,
+             worker_session: project.worker }]);
       if (!pairs.length) continue;
       const group = document.createElement('optgroup');
       group.setAttribute('label', project.name || 'Project');
       for (const pair of pairs) {
         const opt = document.createElement('option');
         opt.value = `${project.id}:${pair.id}`;
-        opt.textContent = `${pair.name || pair.slot || 'Pair'}${pair.title ? ` · ${pair.title}` : ''}`;
+        const label = pair.name || pair.slot || 'Pair';
+        const suffix = pair.title ? ` · ${pair.title}` : (pairConfigured(pair) ? '' : ' · not configured');
+        opt.textContent = `${label}${suffix}`;
         group.append(opt);
       }
       parts.push(group);
