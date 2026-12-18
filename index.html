@@ -3464,39 +3464,64 @@ function updateCockpit() {
   // that slot current.
   const slotSelect = $('cockpit_slot');
   if (slotSelect) {
-    const pairs = (project.pairs_raw || []).filter((entry) => entry.id);
-    const labelFor = (entry) => {
-      const peng = pairEngFor(project, entry);
+    const projectGroups = (previewProjects && previewProjects.length ? previewProjects : [project]).map((proj) => {
+      const pairs = (proj.pairs_raw && proj.pairs_raw.length ? proj.pairs_raw
+        : [{ id: proj.active_pair_id || '', slot: proj.active_slot || 'development',
+             name: proj.pair_name || 'Development', title: proj.pairTitle,
+             conversation_title: proj.pairTitle, planner_url: proj.planner,
+             worker_session: proj.worker }]);
+      return { proj, pairs };
+    }).filter((group) => group.pairs.length > 0);
+    const labelFor = (proj, entry) => {
+      const peng = pairEngFor(proj, entry);
       const stateText = peng
         ? (isPairPaused(peng) ? 'paused' : (peng.status || ''))
         : (pairConfigured(entry) ? 'standby' : 'not configured');
-      return `${entry.name || entry.slot || 'Pair'}${entry.id === project.active_pair_id ? ' (current)' : ''}${stateText ? ` · ${stateText}` : ''}`;
+      return `${entry.name || entry.slot || 'Slot'}${proj.id === project.id && entry.id === project.active_pair_id ? ' (current)' : ''}${stateText ? ` · ${stateText}` : ''}`;
     };
+    const flatEntries = [];
+    for (const group of projectGroups) {
+      for (const entry of group.pairs) flatEntries.push({ proj: group.proj, entry });
+    }
     if (typeof slotSelect.replaceChildren === 'function') {
       // Keep the option nodes across polls (relabel in place): replacing them
       // every ~2s closes an open native dropdown mid-selection.
       if (!slotSelect.dataset) slotSelect.dataset = {};
-      const optionsKey = pairs.map((entry) => entry.id).join('|');
+      const optionsKey = flatEntries.map(({ proj, entry }) => `${proj.id}:${entry.id || ''}`).join('|');
       if (slotSelect.dataset.optionsKey === optionsKey
-          && slotSelect.options && slotSelect.options.length === pairs.length) {
-        pairs.forEach((entry, index) => {
+          && slotSelect.options && slotSelect.options.length === flatEntries.length) {
+        flatEntries.forEach(({ proj, entry }, index) => {
           const opt = slotSelect.options[index];
-          if (opt) { opt.value = entry.id; opt.textContent = labelFor(entry); }
+          if (opt) { opt.value = `${proj.id}:${entry.id || ''}`; opt.textContent = labelFor(proj, entry); }
         });
       } else {
-        slotSelect.replaceChildren(...pairs.map((entry) => {
-          const opt = document.createElement('option');
-          opt.value = entry.id;
-          opt.textContent = labelFor(entry);
-          return opt;
-        }));
+        const groups = projectGroups.map(({ proj, pairs }) => {
+          const groupEl = document.createElement('optgroup');
+          groupEl.setAttribute('label', proj.name || 'Project');
+          for (const entry of pairs) {
+            const opt = document.createElement('option');
+            opt.value = `${proj.id}:${entry.id || ''}`;
+            opt.textContent = labelFor(proj, entry);
+            groupEl.append(opt);
+          }
+          return groupEl;
+        });
+        slotSelect.replaceChildren(...groups);
         slotSelect.dataset.optionsKey = optionsKey;
       }
-      slotSelect.value = pair.id || project.active_pair_id || '';
+      slotSelect.value = `${project.id}:${pair.id || project.active_pair_id || ''}`;
     }
     slotSelect.onchange = () => {
-      cockpitPairId = slotSelect.value || null;
-      renderActiveOverview();
+      const raw = slotSelect.value || '';
+      const colonIdx = raw.indexOf(':');
+      const targetProjectId = colonIdx === -1 ? selectedProjectId : raw.slice(0, colonIdx);
+      const targetPairId = colonIdx === -1 ? raw : raw.slice(colonIdx + 1);
+      if (targetProjectId && targetProjectId !== selectedProjectId) {
+        void selectSidebarPair(targetProjectId, targetPairId || '', 'overview');
+      } else {
+        cockpitPairId = targetPairId || null;
+        renderActiveOverview();
+      }
     };
   }
   const countersEl = $('cockpit_counters');
