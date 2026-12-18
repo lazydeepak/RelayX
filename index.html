@@ -224,6 +224,35 @@
     <div class="config-mount" id="add_project_mount" data-config-mount="__draft__"></div>
   </div>
 </div>
+<div class="binding-drawer-overlay" id="binding_drawer_overlay" hidden>
+  <div class="binding-drawer" id="binding_drawer" role="dialog" aria-modal="true" aria-labelledby="binding_drawer_title">
+    <div class="binding-drawer-head">
+      <div class="binding-drawer-head-main">
+        <h2 id="binding_drawer_title">Rotate binding</h2>
+        <p class="sub binding-drawer-subtitle" id="binding_drawer_subtitle"></p>
+        <div class="binding-drawer-badges" id="binding_drawer_badges"></div>
+      </div>
+      <button type="button" class="btn small-btn" id="binding_drawer_close" aria-label="Close binding drawer">×</button>
+    </div>
+    <div class="binding-drawer-banner" id="binding_drawer_banner" role="alert" hidden></div>
+    <div class="sub funnel-error binding-drawer-error" id="binding_drawer_error" role="alert"></div>
+    <div class="binding-drawer-body" id="binding_drawer_body"></div>
+    <div class="binding-drawer-confirm" id="binding_drawer_confirm" role="alert" hidden>
+      <span id="binding_drawer_confirm_text">This pair needs attention before its binding changes. Confirm to archive the current binding and apply the new destinations.</span>
+      <span class="binding-drawer-confirm-actions">
+        <button type="button" class="btn small-btn danger" id="binding_drawer_confirm_yes">Confirm</button>
+        <button type="button" class="btn small-btn ghost" id="binding_drawer_confirm_no">Keep current binding</button>
+      </span>
+    </div>
+    <div class="sub binding-drawer-status" id="binding_drawer_status" role="status" aria-live="polite"></div>
+    <p class="sub binding-drawer-helper">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</p>
+    <div class="binding-drawer-foot" id="binding_drawer_foot">
+      <button type="button" class="btn small-btn" id="binding_drawer_verify">Verify destinations</button>
+      <button type="button" class="btn small-btn primary" id="binding_drawer_save">Rotate &amp; archive</button>
+      <button type="button" class="btn small-btn ghost" id="binding_drawer_cancel">Cancel</button>
+    </div>
+  </div>
+</div>
 <footer><span>Private to its bind address · configuration is saved, session state is disposable</span><span>TerminalBot</span></footer>
 
 <script>
@@ -564,8 +593,14 @@ function updateEndpointsPage() {
       const pairBusy = !!cardBusy[project.id] || !!requestBusy;
       const pairPaused = isPairPaused(pairEng);
       const pairRunning = pairEng.status === 'running' || pairEng.status === 'starting';
+      const pairAttn = configured && typeof projectAttention === 'function' && projectAttention(pairEng);
       const rowEl = document.createElement('div');
-      rowEl.className = 'pair-slot-row endpoint-row' + (isCurrent ? ' current' : '');
+      rowEl.className = 'pair-slot-row endpoint-row'
+        + (isCurrent ? ' current' : '')
+        + (pairRunning ? ' is-running' : '')
+        + (pairPaused ? ' is-paused' : '')
+        + (pairAttn ? ' is-attention' : '')
+        + (!configured ? ' is-unconfigured' : '');
       rowEl.setAttribute('data-project-id', project.id);
       if (pair.id) rowEl.setAttribute('data-pair-id', pair.id);
       const slotHead = document.createElement('div');
@@ -574,7 +609,7 @@ function updateEndpointsPage() {
       slotName.className = 'pair-slot-title';
       slotName.textContent = pair.name || pair.slot || 'Pair';
       const stateChip = document.createElement('span');
-      stateChip.className = 'chip' + (isCurrent ? ' live' : '');
+      stateChip.className = 'chip' + (isCurrent ? ' current-slot-chip' : '');
       stateChip.textContent = isCurrent ? 'Current' : (configured ? 'Standby' : 'Not configured');
       slotHead.append(slotName, stateChip);
       if (configured && pair.id && ((typeof pairEngineState !== 'undefined' && pairEngineState[pair.id]) || isCurrent)) {
@@ -585,15 +620,36 @@ function updateEndpointsPage() {
           : pairEng.status ? pairEng.status[0].toUpperCase() + pairEng.status.slice(1) : 'Stopped';
         slotHead.append(runChip);
       }
+      if (pairAttn) {
+        const attnChip = document.createElement('span');
+        attnChip.className = 'chip bad';
+        attnChip.textContent = 'Attention needed';
+        slotHead.append(attnChip);
+      }
+      const busy = pairBusy;
+      if (configured && !isCurrent) {
+        const activateBtn = document.createElement('button');
+        activateBtn.type = 'button';
+        activateBtn.className = 'btn ghost small-btn endpoint-make-current';
+        activateBtn.textContent = 'Make current';
+        activateBtn.disabled = busy;
+        activateBtn.title = `Make ${pair.name || pair.slot} the current pair for ${project.name || 'project'} (other running slots keep running)`;
+        activateBtn.onclick = (event) => {
+          event.stopPropagation();
+          void activatePair(project.id, pair.id, pair.name || pair.slot);
+        };
+        slotHead.append(activateBtn);
+      }
       const sub = document.createElement('div');
-      sub.className = 'sub';
+      sub.className = 'sub endpoint-summary';
+      const plannerLabel = pair.title ? `“${pair.title}”` : 'Planner configured';
+      const workerLabel = pair.worker_title ? `“${pair.worker_title}”` : (pair.worker_session ? 'Worker linked' : 'Worker missing');
       sub.textContent = configured
-        ? `${pair.title ? `“${pair.title}” · ` : ''}${pair.planner_url || ''} · Worker ${pair.worker_title ? `“${pair.worker_title}” ` : ''}${pair.worker_session || ''}`
+        ? `${plannerLabel} · Worker ${workerLabel}`
         : 'Not configured yet';
       if (pair.planner_url) sub.title = pair.planner_url;
       const actions = document.createElement('div');
-      actions.className = 'project-actions';
-      const busy = pairBusy;
+      actions.className = 'project-actions endpoint-actions';
       const configureBtn = document.createElement('button');
       configureBtn.type = 'button';
       configureBtn.className = 'btn ghost small-btn';
@@ -606,14 +662,15 @@ function updateEndpointsPage() {
         : `${configured ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot} · ${project.name || 'project'}`;
       configureBtn.onclick = (event) => {
         event.stopPropagation();
-        void openSlotConfiguration(project.id, pair.id || '');
+        void openBindingDrawer(project.id, pair.id || '', configureBtn);
       };
       actions.append(configureBtn);
       if (configured && pair.id) {
+        const startPrimary = !pairRunning && !pairPaused && pairEng.status !== 'starting';
         const mkPairBtn = (label, fn, disabled, title) => {
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = 'btn small-btn' + (label === 'Start' ? ' primary' : '');
+          btn.className = 'btn small-btn' + (label === 'Start' && startPrimary ? ' primary' : '');
           btn.textContent = label;
           btn.disabled = !!disabled;
           btn.title = title;
@@ -635,20 +692,42 @@ function updateEndpointsPage() {
           busy || !(pairRunning || pairPaused),
           `Stop — ${slotNameText}`));
       }
-      if (configured && !isCurrent) {
-        const activateBtn = document.createElement('button');
-        activateBtn.type = 'button';
-        activateBtn.className = 'btn small-btn';
-        activateBtn.textContent = 'Make current';
-        activateBtn.disabled = busy;
-        activateBtn.title = `Make ${pair.name || pair.slot} the current pair for ${project.name || 'project'} (other running slots keep running)`;
-        activateBtn.onclick = (event) => {
-          event.stopPropagation();
-          void activatePair(project.id, pair.id, pair.name || pair.slot);
-        };
-        actions.append(activateBtn);
+      if (configured) {
+        const details = document.createElement('details');
+        details.className = 'endpoint-details';
+        const summary = document.createElement('summary');
+        summary.textContent = 'Details';
+        details.append(summary);
+        const detailRows = [
+          ['Planner URL', pair.planner_url || ''],
+          ['Worker session', pair.worker_session || ''],
+          ['Pair ID', pair.id || ''],
+          ['OpenCode project ID', ((project.detail || {}).opencode_project_id || project.opencode_project_id || '')],
+        ].filter(([, val]) => val);
+        for (const [label, value] of detailRows) {
+          const drow = document.createElement('div');
+          drow.className = 'endpoint-detail-row';
+          const lbl = document.createElement('span');
+          lbl.className = 'endpoint-detail-label';
+          lbl.textContent = label;
+          const val = document.createElement('code');
+          val.className = 'endpoint-detail-value';
+          val.textContent = value;
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button';
+          copyBtn.className = 'btn ghost small-btn endpoint-copy-btn';
+          copyBtn.textContent = 'Copy';
+          copyBtn.onclick = (event) => {
+            event.stopPropagation();
+            if (typeof copyBindingText === 'function') void copyBindingText(value, copyBtn);
+          };
+          drow.append(lbl, val, copyBtn);
+          details.append(drow);
+        }
+        rowEl.append(slotHead, sub, actions, details);
+      } else {
+        rowEl.append(slotHead, actions);
       }
-      rowEl.append(slotHead, sub, actions);
       group.append(rowEl);
     }
     sections.push(group);
@@ -834,7 +913,7 @@ async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
   pageView = dest;
   persistUi03('tb-ui03-page', pageView);
   if (dest === 'projects') {
-    cardSubtabPrefs[projectId] = 'configuration';
+    cardSubtabPrefs[projectId] = 'overview';
     persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
     if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
   }
@@ -1192,8 +1271,8 @@ function renderProjectNav() {
                 // In-place Overview scope switch; never mutates `current`.
                 void selectSidebarPair(project.id, pair.id || '', 'overview');
               } else {
-                // Unconfigured: straight to slot setup for that pair.
-                void openSlotConfiguration(project.id, pair.id || '');
+                // Unconfigured: initial-setup drawer over Overview (UI-04A).
+                void openBindingDrawer(project.id, pair.id || '', btn);
               }
             };
             pairsWrap.append(btn);
@@ -1461,6 +1540,12 @@ let sessionTried = {};
 let projectNotes = {};
 let lastEditedProjectId = null;
 let editingPairId = null;
+// UI-04A unified binding drawer state (presentation only; the save path is
+// still commitProject/verifyProject against draftEdits + editingPairId).
+let bindingDrawerProjectId = null;
+let bindingDrawerPairId = null;
+let bindingDrawerReturnFocusEl = null;
+let bindingDrawerPaintSessions = null;
 let addProjectReturnFocus = null;
 let stopAllBusy = false;
 function pairConfigured(pair) { return !!(pair && pair.planner_url && pair.worker_session); }
@@ -1642,6 +1727,13 @@ const stopProject = (id, pairId) => controlProject('stop', id, 'Stopped', pairId
 const pauseProject = (id, pairId) => controlProject('pause', id, 'Paused', pairId);
 const resumeProject = (id, pairId) => controlProject('resume', id, 'Resumed', pairId);
 function funnelErrorElement(key) {
+  // UI-04A: while the binding drawer is open for this project, commit/verify
+  // errors surface inside the drawer instead of the (removed) inline funnel.
+  if (key !== '__draft__' && typeof bindingDrawerProjectId !== 'undefined'
+      && bindingDrawerProjectId === key) {
+    const drawerErr = $('binding_drawer_error');
+    if (drawerErr) return drawerErr;
+  }
   const root = key === '__draft__' ? $('add_project_mount')
     : findByDataConfigMount($('active_overview_list'), key);
   return root && root.querySelector ? root.querySelector('.funnel-error') : null;
@@ -1782,7 +1874,7 @@ function markCardDirty(card, isDraft) {
     if (discard) discard.hidden = false;
   }
 }
-function buildSessionList(project, isDraft, card) {
+function buildSessionList(project, isDraft, card, onChange) {
   const key = isDraft ? '__draft__' : project.id;
   const wrap = document.createElement('div');
   wrap.className = 'project-sessions';
@@ -1802,7 +1894,7 @@ function buildSessionList(project, isDraft, card) {
   refreshBtn.className = 'btn ghost small-btn';
   refreshBtn.textContent = sessionLoading[key] ? 'Loading…' : 'Refresh';
   refreshBtn.disabled = !!sessionLoading[key] || !previewSeeded || requestBusy;
-  refreshBtn.onclick = async () => { await loadSessionsFor(project ? project.id : null, isDraft, true); if (isDraft) mountDraftConfig(); else if (project && configMounts[project.id]) mountProjectConfig(project.id, true); };
+  refreshBtn.onclick = async () => { await loadSessionsFor(project ? project.id : null, isDraft, true); if (typeof onChange === 'function') onChange(); else if (isDraft) mountDraftConfig(); else if (project && configMounts[project.id]) mountProjectConfig(project.id, true); };
   toolbar.append(refreshBtn);
   const allLabel = document.createElement('label');
   allLabel.className = 'project-check';
@@ -1810,7 +1902,7 @@ function buildSessionList(project, isDraft, card) {
   allBox.type = 'checkbox';
   allBox.checked = !!sessionAllMode[key];
   allBox.setAttribute('aria-label', 'Show all sessions');
-  allBox.onchange = async () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; await loadSessionsFor(project ? project.id : null, isDraft, true); if (isDraft) mountDraftConfig(); else if (project && configMounts[project.id]) mountProjectConfig(project.id, true); };
+  allBox.onchange = async () => { sessionAllMode[key] = allBox.checked; delete sessionCache[key]; delete sessionTried[key]; await loadSessionsFor(project ? project.id : null, isDraft, true); if (typeof onChange === 'function') onChange(); else if (isDraft) mountDraftConfig(); else if (project && configMounts[project.id]) mountProjectConfig(project.id, true); };
   allLabel.append(allBox, document.createTextNode(' All sessions'));
   toolbar.append(allLabel);
   wrap.append(toolbar);
@@ -1830,14 +1922,27 @@ function buildSessionList(project, isDraft, card) {
   function paintSessionRows() {
     const q = (sessionQueries[key] || '').toLowerCase();
     list.replaceChildren();
+    const currentId = isDraft ? '' : ((draftEdits[key] || {}).worker_session || project.worker || '');
     if (!rows) {
       const hint = document.createElement('div');
-      hint.className = 'sub';
-      hint.textContent = sessionLoading[key] ? 'Loading worker sessions…' : 'No sessions loaded yet — press Refresh.';
+      hint.className = 'sub session-hint';
+      const hintText = document.createElement('span');
+      // Never tell the operator to press Refresh when a binding is already
+      // selected (auto-load covers the drawer; the funnel keeps Refresh).
+      hintText.textContent = sessionLoading[key] ? 'Loading worker sessions…'
+        : (currentId ? 'Current binding session selected — loading available sessions…' : 'No sessions loaded yet — press Refresh.');
+      hint.append(hintText);
+      if (!sessionLoading[key]) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn ghost small-btn';
+        retryBtn.textContent = 'Retry';
+        retryBtn.onclick = async () => { await loadSessionsFor(project ? project.id : null, isDraft, true); if (typeof onChange === 'function') onChange(); else if (isDraft) mountDraftConfig(); else if (project && configMounts[project.id]) mountProjectConfig(project.id, true); };
+        hint.append(retryBtn);
+      }
       list.append(hint);
       return;
     }
-    const currentId = isDraft ? '' : ((draftEdits[key] || {}).worker_session || project.worker || '');
     const ordered = rows.slice().sort((a, b) => {
       const ac = a.session_id === currentId ? 0 : 1;
       const bc = b.session_id === currentId ? 0 : 1;
@@ -1880,6 +1985,7 @@ function buildSessionList(project, isDraft, card) {
           if (base && devProjectNames.includes(base)) draftEdits[key].name = base;
         }
         projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id;
+        if (typeof onChange === 'function') { onChange('pick'); return; }
         renderProjects();
         if (isDraft) mountDraftConfig();
         else if (configMounts[project.id]) mountProjectConfig(project.id, true);
@@ -2261,6 +2367,638 @@ function buildFunnel(project, isDraft, card) {
   return funnel;
 }
 
+// UI-04A: attention reasons that gate the binding drawer behind a warning
+// banner + explicit confirm. Derived only from fields already in the
+// status payload (engine state, recovery requests, snapshot freshness).
+function bindingDrawerAttentionReasons(project, pair, eng) {
+  const reasons = [];
+  if (!eng) return reasons;
+  if (eng.unresolved) reasons.push('UNRESOLVED delivery');
+  if (eng.status === 'starting') reasons.push('starting');
+  else if (eng.status === 'running') reasons.push('running');
+  if (eng.status === 'stopping' || eng.phase === 'stopping') reasons.push('stop in progress (stop-timeout)');
+  if (typeof isPairPaused === 'function' && isPairPaused(eng)) reasons.push('paused mid-turn');
+  if (eng.error) reasons.push(`error: ${eng.error}`);
+  const requests = Array.isArray(eng.recovery_requests) ? eng.recovery_requests : [];
+  if (requests.some((req) => req && req.status === 'open' && req.agent_status === 'unverified')) reasons.push('unverified recovery');
+  if (requests.some((req) => req && req.status === 'open' && req.agent_status === 'unresolved')) reasons.push('unresolved recovery');
+  if ((eng.recovery_open || 0) > 0 && !reasons.some((r) => r.includes('recovery'))) {
+    reasons.push(`${eng.recovery_open} open recovery action${eng.recovery_open === 1 ? '' : 's'}`);
+  }
+  if (typeof lastStatusAt === 'number' && Date.now() - lastStatusAt > 6000) reasons.push('status snapshot unverified (stale)');
+  return reasons;
+}
+async function copyBindingText(text, btn) {
+  const label = btn ? btn.textContent : 'Copy';
+  try {
+    if (typeof navigator === 'undefined' || !navigator.clipboard || !navigator.clipboard.writeText) throw new Error('clipboard unavailable');
+    await navigator.clipboard.writeText(text || '');
+    if (btn) btn.textContent = 'Copied';
+  } catch (e) {
+    if (btn) btn.textContent = 'Copy failed';
+  }
+  if (btn && typeof setTimeout === 'function') setTimeout(() => { btn.textContent = label; }, 1200);
+}
+function closeBindingDrawer(restoreFocus) {
+  const overlay = $('binding_drawer_overlay');
+  if (overlay) overlay.hidden = true;
+  bindingDrawerPaintSessions = null;
+  const trigger = bindingDrawerReturnFocusEl;
+  const pid = bindingDrawerProjectId;
+  const pairId = bindingDrawerPairId;
+  bindingDrawerProjectId = null;
+  bindingDrawerPairId = null;
+  bindingDrawerReturnFocusEl = null;
+  if (restoreFocus === false) return;
+  if (trigger && typeof trigger.focus === 'function') {
+    if (trigger.isConnected !== false) {
+      try { trigger.focus(); } catch (e) {}
+      return;
+    }
+    // The trigger row was re-rendered while the drawer was open (polls, the
+    // session auto-load): refocus the replacement for the same pair +
+    // label, preferring a visible one (hidden-tab copies cannot take focus).
+    try {
+      const candidates = [];
+      const scopes = [];
+      if (pairId && typeof document.querySelectorAll === 'function') {
+        scopes.push(...document.querySelectorAll(`[data-pair-id="${pairId}"]`));
+      }
+      if (pid && typeof document.querySelectorAll === 'function') {
+        scopes.push(...document.querySelectorAll(`[data-project-id="${pid}"]`));
+      }
+      for (const scope of scopes) {
+        const btns = scope.querySelectorAll ? scope.querySelectorAll('button') : [];
+        for (const btn of btns) {
+          if (btn.textContent === trigger.textContent && !candidates.includes(btn)) candidates.push(btn);
+        }
+        if (scope.textContent === trigger.textContent && typeof scope.focus === 'function' && !candidates.includes(scope)) candidates.push(scope);
+      }
+      const visible = candidates.find((btn) => typeof btn.getClientRects === 'function' && btn.getClientRects().length > 0);
+      const target = visible || candidates[0] || null;
+      if (target && typeof target.focus === 'function') { target.focus(); return; }
+      if (trigger.id && typeof document.getElementById === 'function') {
+        const byId = document.getElementById(trigger.id);
+        if (byId && typeof byId.focus === 'function') byId.focus();
+      }
+    } catch (e) {}
+  }
+}
+// One shared slide-over drawer for every Rotate/Configure entry point.
+// Never changes pageView: opening/closing keeps the operator on the tab
+// they started from. The backend save still requires the target project to
+// be the selected one, so a non-selected target is selected first (that is
+// a selection change only, not a navigation).
+async function openBindingDrawer(projectId, pairId, triggerEl) {
+  if (!projectId) return;
+  bindingDrawerReturnFocusEl = triggerEl
+    || (typeof document !== 'undefined' && document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
+  closeSidebarMobile();
+  if (selectedProjectId !== projectId) await selectProject(projectId);
+  // Assign after selectProject: a successful selection clears
+  // editingPairId, exactly as in openSlotConfiguration.
+  editingPairId = pairId || null;
+  delete draftEdits[projectId];
+  buildBindingDrawer(projectId, pairId || null);
+  const overlay = $('binding_drawer_overlay');
+  if (overlay) overlay.hidden = false;
+  const firstField = typeof document.querySelector === 'function'
+    ? document.querySelector('#binding_planner_input') : null;
+  if (firstField && typeof firstField.focus === 'function') {
+    try { firstField.focus(); } catch (e) {}
+  }
+  // Auto-load the Worker session list for this project's folder scope.
+  const project = (previewProjects || []).find((entry) => entry.id === projectId);
+  if (project) {
+    void loadSessionsFor(projectId, false, false).then(() => {
+      if (bindingDrawerProjectId === projectId && typeof bindingDrawerPaintSessions === 'function') bindingDrawerPaintSessions();
+    });
+  }
+}
+function buildBindingDrawer(projectId, pairId) {
+  const project = (previewProjects || []).find((entry) => entry.id === projectId) || null;
+  if (!project) return;
+  const pairs = project.pairs_raw || [];
+  const pair = pairs.find((entry) => entry.id === pairId)
+    || pairs.find((entry) => entry.id === project.active_pair_id) || pairs[0] || {};
+  const resolvedPairId = pair.id || pairId || null;
+  bindingDrawerProjectId = project.id;
+  bindingDrawerPairId = resolvedPairId;
+  const key = project.id;
+  const edit = getEdit(project, false);
+  const eng = pairEngFor(project, pair) || {};
+  const configured = pairConfigured(pair);
+  const slotLabel = pair.name || pair.slot || 'Pair';
+  const reasons = bindingDrawerAttentionReasons(project, pair, eng);
+  const needsConfirm = reasons.length > 0;
+  const detail = project.detail || {};
+  // --- header: Project · Slot · Pair ID (+copy), runtime/attention badges ---
+  const drawerTitle = $('binding_drawer_title');
+  if (drawerTitle) drawerTitle.textContent = configured ? 'Rotate binding' : 'Configure pair';
+  const subtitle = $('binding_drawer_subtitle');
+  if (subtitle && typeof subtitle.replaceChildren === 'function') {
+    const subText = document.createElement('span');
+    subText.textContent = `${project.name || 'Project'} · ${slotLabel} · Pair ${resolvedPairId || '—'}`;
+    const copyPairBtn = document.createElement('button');
+    copyPairBtn.type = 'button';
+    copyPairBtn.className = 'btn small-btn ghost binding-copy-btn';
+    copyPairBtn.textContent = 'Copy';
+    copyPairBtn.title = resolvedPairId || '';
+    copyPairBtn.setAttribute('aria-label', `Copy pair ID ${resolvedPairId || ''}`);
+    copyPairBtn.onclick = () => { void copyBindingText(resolvedPairId || '', copyPairBtn); };
+    subtitle.replaceChildren(subText, copyPairBtn);
+  }
+  const badges = $('binding_drawer_badges');
+  if (badges && typeof badges.replaceChildren === 'function') {
+    const stale = Date.now() - lastStatusAt > 6000;
+    const runtimeText = !configured ? 'Not configured'
+      : stale ? 'Unverified'
+      : isPairPaused(eng) ? 'Paused'
+      : eng.status === 'starting' ? 'Starting'
+      : eng.status ? (eng.status[0].toUpperCase() + eng.status.slice(1)) : 'Stopped';
+    const runtimeChip = document.createElement('span');
+    runtimeChip.className = 'chip' + (eng.status === 'running' || eng.status === 'starting' ? ' live' : isPairPaused(eng) ? ' warn' : '');
+    runtimeChip.textContent = runtimeText;
+    badges.replaceChildren(runtimeChip);
+    if (configured && (projectAttention(eng) || needsConfirm)) {
+      const attChip = document.createElement('span');
+      attChip.className = 'chip bad';
+      attChip.textContent = 'Attention';
+      badges.append(attChip);
+    }
+    if (pair.id && pair.id === project.active_pair_id) {
+      const curChip = document.createElement('span');
+      curChip.className = 'chip live';
+      curChip.textContent = 'Current';
+      badges.append(curChip);
+    }
+  }
+  const banner = $('binding_drawer_banner');
+  if (banner) {
+    if (needsConfirm) {
+      banner.hidden = false;
+      banner.textContent = `Attention before rotating: ${reasons.join(' · ')}. Rotating archives the current binding and preserves in-flight evidence as history (never re-sent); the new destinations are admitted as a fresh run.`;
+    } else {
+      banner.hidden = true;
+      banner.textContent = '';
+    }
+  }
+  // --- footer wiring (confirm step arms only for attention pairs) ---
+  const saveBtn = $('binding_drawer_save');
+  const verifyBtn = $('binding_drawer_verify');
+  const cancelBtn = $('binding_drawer_cancel');
+  const confirmBox = $('binding_drawer_confirm');
+  const confirmYes = $('binding_drawer_confirm_yes');
+  const confirmNo = $('binding_drawer_confirm_no');
+  const statusEl = $('binding_drawer_status');
+  const primaryLabel = configured ? 'Rotate & archive' : 'Save binding';
+  let confirmArmed = false;
+  const disarmConfirm = () => {
+    if (!confirmArmed) return;
+    confirmArmed = false;
+    if (confirmBox) confirmBox.hidden = true;
+    if (saveBtn) saveBtn.textContent = primaryLabel;
+  };
+  if (saveBtn) saveBtn.textContent = primaryLabel;
+  if (verifyBtn) verifyBtn.textContent = 'Verify destinations';
+  if (cancelBtn) cancelBtn.textContent = 'Cancel';
+  if (confirmBox) confirmBox.hidden = true;
+  if (statusEl) statusEl.textContent = '';
+  // --- body sections ---
+  const body = $('binding_drawer_body');
+  if (!body || typeof body.replaceChildren !== 'function') return;
+  const mkSection = (headingText) => {
+    const sec = document.createElement('section');
+    sec.className = 'binding-drawer-section';
+    if (headingText) {
+      const h = document.createElement('h3');
+      h.className = 'binding-drawer-section-title';
+      h.textContent = headingText;
+      sec.append(h);
+    }
+    return sec;
+  };
+  const mkRow = (labelText, valueText, valueTitle, mono) => {
+    const row = document.createElement('div');
+    row.className = 'binding-tech-row';
+    const lab = document.createElement('span');
+    lab.className = 'sub binding-tech-label';
+    lab.textContent = labelText;
+    const val = document.createElement('span');
+    val.className = 'binding-tech-value' + (mono ? ' mono' : '');
+    val.textContent = valueText;
+    if (valueTitle) val.title = valueTitle;
+    row.append(lab, val);
+    return row;
+  };
+  // Current binding (read-only): destination names, nickname preserved.
+  const currentSec = mkSection('Current binding');
+  if (configured) {
+    const mkCurrentRow = (labelText, nameText, subText, copyText, copyLabel) => {
+      const row = document.createElement('div');
+      row.className = 'binding-current-row';
+      const lab = document.createElement('span');
+      lab.className = 'binding-current-label';
+      lab.textContent = labelText;
+      const valWrap = document.createElement('span');
+      valWrap.className = 'binding-current-value';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'binding-current-name';
+      nameEl.textContent = nameText;
+      valWrap.append(nameEl);
+      if (subText) {
+        const subEl = document.createElement('span');
+        subEl.className = 'sub binding-current-sub';
+        subEl.textContent = subText;
+        valWrap.append(subEl);
+      }
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn small-btn ghost binding-copy-btn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.title = copyText || '';
+      copyBtn.setAttribute('aria-label', copyLabel);
+      copyBtn.onclick = () => { void copyBindingText(copyText || '', copyBtn); };
+      row.append(lab, valWrap, copyBtn);
+      return row;
+    };
+    const plannerName = pair.title ? `“${pair.title}”` : shortPlanner({ pairTitle: '', planner: pair.planner_url || '' });
+    const workerName = pair.worker_title ? `“${pair.worker_title}”`
+      : (pair.worker_session ? shortId(pair.worker_session) : '—');
+    const workerSub = pair.worker_session ? `${pair.worker_session.slice(0, 18)}…` : '';
+    currentSec.append(
+      mkCurrentRow('Planner', plannerName, '', pair.planner_url || '', `Copy Planner URL for ${slotLabel}`),
+      mkCurrentRow('Worker', workerName, workerSub, pair.worker_session || '', `Copy Worker session ID for ${slotLabel}`));
+  } else {
+    const empty = document.createElement('div');
+    empty.className = 'sub';
+    empty.textContent = `No current binding for this slot yet — initial setup. Saving creates the first binding for ${slotLabel}; there is no previous binding for this slot to archive.`;
+    currentSec.append(empty);
+  }
+  // Technical details (collapsed): raw identifiers only.
+  const techDet = document.createElement('details');
+  techDet.className = 'binding-technical';
+  const techSum = document.createElement('summary');
+  techSum.textContent = 'Technical details';
+  techDet.append(techSum);
+  techDet.append(
+    mkRow('Planner URL', pair.planner_url || '—', pair.planner_url || '', true),
+    mkRow('Worker session', pair.worker_session || '—', pair.worker_session || '', true),
+    mkRow('Pair ID', resolvedPairId || '—', '', true),
+    mkRow('Binding UUID', eng.binding_id || '—', '', true),
+    mkRow('Generation', eng.generation != null ? String(eng.generation) : '—', '', true),
+    mkRow('OpenCode project', (detail.worker && detail.worker.opencode_project_id) || '—', '', true),
+    mkRow('Project ID', project.id, '', true));
+  currentSec.append(techDet);
+  // New binding: Planner field (replace only, keep-only, or both with Worker).
+  const newSec = mkSection('New binding');
+  const drawerErrorEl = $('binding_drawer_error');
+  if (drawerErrorEl) drawerErrorEl.textContent = '';
+  const plannerLabelEl = document.createElement('label');
+  plannerLabelEl.className = 'project-field';
+  const plannerHint = document.createElement('span');
+  plannerHint.className = 'project-errors';
+  plannerHint.textContent = configured
+    ? 'Planner URL — paste a new conversation to replace, or keep the current URL'
+    : 'Planner URL — the new conversation for this slot';
+  const plannerInput = document.createElement('input');
+  plannerInput.id = 'binding_planner_input';
+  plannerInput.dataset.field = 'planner_url';
+  plannerInput.autocomplete = 'off'; plannerInput.spellcheck = false; plannerInput.autocapitalize = 'none'; plannerInput.inputMode = 'url';
+  plannerInput.placeholder = 'https://chatgpt.com/g/…/c/…';
+  plannerInput.value = edit.planner_url || '';
+  plannerInput.disabled = !previewSeeded || requestBusy;
+  const plannerErr = document.createElement('span');
+  plannerErr.className = 'project-errors';
+  plannerErr.dataset.error = 'planner_url';
+  plannerErr.id = 'binding_drawer_planner_error';
+  plannerInput.setAttribute('aria-describedby', plannerErr.id);
+  plannerInput.oninput = () => {
+    edit.planner_url = plannerInput.value;
+    plannerErr.textContent = duplicateBindingMessage(projectId, { planner_url: plannerInput.value }, 'planner_url');
+    if (edit.planner_title_url && edit.planner_title_url !== plannerInput.value.trim()) {
+      delete edit.planner_title;
+      delete edit.planner_title_url;
+    }
+    projectEditing = true; dirty = true; lastEditedProjectId = projectId;
+    disarmConfirm();
+  };
+  const plannerRow = document.createElement('div');
+  plannerRow.className = 'planner-url-row';
+  const plannerVerifyBtn = document.createElement('button');
+  plannerVerifyBtn.type = 'button';
+  plannerVerifyBtn.className = 'btn small-btn';
+  plannerVerifyBtn.textContent = 'Verify';
+  plannerVerifyBtn.title = 'Verify this Planner URL and load its conversation title';
+  plannerVerifyBtn.disabled = !previewSeeded || requestBusy;
+  plannerRow.append(plannerInput, plannerVerifyBtn);
+  plannerLabelEl.append(plannerHint, plannerRow, plannerErr);
+  newSec.append(plannerLabelEl);
+  const titleRow = document.createElement('div');
+  titleRow.className = 'project-row';
+  const basePlanner = (pair.planner_url || '').trim();
+  const plannerChanged = (edit.planner_url || '').trim() !== basePlanner;
+  const titleText = document.createElement('span');
+  const verifiedTitle = (edit.planner_title && edit.planner_title_url === (edit.planner_url || '').trim()) ? edit.planner_title : null;
+  titleText.textContent = verifiedTitle
+    ? `“${verifiedTitle}”`
+    : (plannerChanged
+      ? 'New URL — conversation title loads on Verify.'
+      : (pair.title ? `“${pair.title}”` : 'Title loads after Verify.'));
+  const gptBadge = document.createElement('span');
+  const detailSlug = ((detail.chatgpt_project || {}).slug) || '';
+  const urlSlug = (((edit.planner_url || '').match(/\/g\/g-p-[^/]+-([^/]+)\//) || [])[1] || '');
+  gptBadge.className = 'chip' + ((detailSlug || urlSlug) ? ' live' : '');
+  gptBadge.textContent = (detailSlug || urlSlug) ? `GPT ${detailSlug || urlSlug}` : 'GPT unknown';
+  titleRow.append(titleText, gptBadge);
+  newSec.append(titleRow);
+  // Worker session: reuse the shared session list (auto-loaded on open).
+  const workerHeading = document.createElement('h4');
+  workerHeading.className = 'binding-drawer-subheading';
+  workerHeading.textContent = 'Worker session';
+  newSec.append(workerHeading);
+  const sessionStatus = document.createElement('div');
+  sessionStatus.className = 'sub binding-session-status';
+  newSec.append(sessionStatus);
+  const sessionsMount = document.createElement('div');
+  sessionsMount.id = 'binding_drawer_sessions';
+  sessionsMount.className = 'binding-drawer-sessions';
+  newSec.append(sessionsMount);
+  const workerErr = document.createElement('span');
+  workerErr.className = 'project-errors';
+  workerErr.dataset.error = 'worker_session';
+  workerErr.id = 'binding_drawer_worker_error';
+  const workerEcho = document.createElement('div');
+  workerEcho.className = 'sub worker-echo';
+  workerEcho.textContent = edit.worker_session ? `Selected: ${edit.worker_session.slice(0, 18)}…` : 'No worker session selected yet.';
+  newSec.append(workerErr, workerEcho);
+  const paintSessions = () => {
+    if (typeof sessionsMount.replaceChildren !== 'function') return;
+    sessionStatus.replaceChildren();
+    const failureNote = String(projectNotes[key] || '');
+    if (sessionLoading[key]) {
+      sessionStatus.textContent = 'Loading worker sessions…';
+    } else if (failureNote.startsWith('Worker session lookup failed')) {
+      const txt = document.createElement('span');
+      txt.textContent = failureNote;
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn ghost small-btn';
+      retryBtn.textContent = 'Retry';
+      retryBtn.onclick = async () => {
+        await loadSessionsFor(projectId, false, true);
+        if (bindingDrawerProjectId === projectId) paintSessions();
+      };
+      sessionStatus.append(txt, retryBtn);
+    }
+    const drawerEl = $('binding_drawer');
+    sessionsMount.replaceChildren(buildSessionList(project, false, drawerEl, (kind) => {
+      disarmConfirm();
+      paintSessions();
+      if (kind === 'pick' && typeof sessionsMount.querySelector === 'function') {
+        const picked = sessionsMount.querySelector('.session-row.picked');
+        if (picked && typeof picked.focus === 'function') { try { picked.focus(); } catch (e) {} }
+      }
+    }));
+    const editNow = draftEdits[key] || edit;
+    workerEcho.textContent = editNow.worker_session ? `Selected: ${editNow.worker_session.slice(0, 18)}…` : 'No worker session selected yet.';
+  };
+  bindingDrawerPaintSessions = paintSessions;
+  paintSessions();
+  const counterNote = document.createElement('div');
+  counterNote.className = 'sub binding-counter-note';
+  counterNote.textContent = 'Counters on rotate: Cycle resets to 0 for the new run. Total is per Planner conversation — keeping the same Planner URL keeps its Total, a brand-new conversation starts at Total 0, and reusing a previous conversation restores its own Total.';
+  newSec.append(counterNote);
+  // Project settings (temporary, collapsed): folder/slot/auto-resume live
+  // here until UI-04B moves them into the Project/Slot Edit view.
+  const settingsDet = document.createElement('details');
+  settingsDet.className = 'binding-project-settings';
+  const settingsSum = document.createElement('summary');
+  settingsSum.textContent = 'Project settings (temporary)';
+  settingsDet.append(settingsSum);
+  const folderHint = document.createElement('span');
+  folderHint.className = 'project-errors';
+  folderHint.textContent = '/dev folder — picked, never typed';
+  const folderSelect = document.createElement('select');
+  folderSelect.setAttribute('aria-label', 'Project folder');
+  folderSelect.dataset.field = 'name';
+  folderSelect.disabled = !previewSeeded || requestBusy || !!resolvedPairId;
+  folderSelect.append(...projectNameOptions(edit.name));
+  folderSelect.value = edit.name || '';
+  folderSelect.onchange = () => {
+    edit.name = folderSelect.value;
+    projectEditing = true; dirty = true; lastEditedProjectId = projectId;
+    delete sessionCache[key]; delete sessionTried[key];
+    paintSessions();
+    void loadSessionsFor(projectId, false, false).then(() => { if (bindingDrawerProjectId === projectId) paintSessions(); });
+  };
+  const folderLabelEl = document.createElement('label');
+  folderLabelEl.className = 'project-field';
+  folderLabelEl.append(folderHint, folderSelect);
+  settingsDet.append(folderLabelEl);
+  const slotHint = document.createElement('span');
+  slotHint.className = 'project-errors';
+  slotHint.textContent = 'Slot — Planner/Worker in this drawer edit this pair';
+  const slotSelect = document.createElement('select');
+  slotSelect.setAttribute('aria-label', 'Pair slot');
+  slotSelect.dataset.field = 'pair_id';
+  slotSelect.disabled = !previewSeeded || requestBusy;
+  for (const entry of pairs) {
+    const opt = document.createElement('option');
+    opt.value = entry.id || '';
+    opt.textContent = `${entry.name || entry.slot || 'Pair'}${entry.id === project.active_pair_id ? ' (current)' : ''}${pairConfigured(entry) ? '' : ' — not configured'}`;
+    slotSelect.append(opt);
+  }
+  slotSelect.value = resolvedPairId || '';
+  slotSelect.onchange = () => {
+    const nextId = slotSelect.value || null;
+    if (nextId === resolvedPairId) return;
+    const editNow = draftEdits[key] || {};
+    const dirtyEdit = (editNow.planner_url || '') !== (pair.planner_url || '')
+      || (editNow.worker_session || '') !== (pair.worker_session || '');
+    if (dirtyEdit && typeof confirm === 'function'
+        && !confirm('Switch slot and discard unsaved Planner/Worker edits for this slot?')) {
+      slotSelect.value = resolvedPairId || '';
+      return;
+    }
+    editingPairId = nextId;
+    delete draftEdits[key];
+    projectEditing = false; dirty = false; lastEditedProjectId = null;
+    delete sessionCache[key]; delete sessionTried[key];
+    buildBindingDrawer(projectId, nextId);
+    const overlay = $('binding_drawer_overlay');
+    if (overlay) overlay.hidden = false;
+    const freshSlot = typeof document.querySelector === 'function'
+      ? document.querySelector('#binding_drawer_body select[aria-label="Pair slot"]') : null;
+    if (freshSlot && typeof freshSlot.focus === 'function') { try { freshSlot.focus(); } catch (e) {} }
+    void loadSessionsFor(projectId, false, false).then(() => {
+      if (bindingDrawerProjectId === projectId && typeof bindingDrawerPaintSessions === 'function') bindingDrawerPaintSessions();
+    });
+  };
+  const slotLabelEl = document.createElement('label');
+  slotLabelEl.className = 'project-field';
+  slotLabelEl.append(slotHint, slotSelect);
+  settingsDet.append(slotLabelEl);
+  const autoRow = document.createElement('div');
+  autoRow.className = 'project-row';
+  const autoBtn = document.createElement('button');
+  autoBtn.type = 'button';
+  autoBtn.className = 'toggle';
+  autoBtn.setAttribute('role', 'switch');
+  autoBtn.setAttribute('aria-checked', String(!!edit.auto_resume));
+  autoBtn.disabled = !previewSeeded || requestBusy;
+  const knob = document.createElement('span');
+  knob.className = 'toggle-knob';
+  const autoState = document.createElement('span');
+  autoState.className = 'toggle-state';
+  autoState.textContent = edit.auto_resume ? 'On' : 'Off';
+  autoBtn.append(knob, autoState);
+  autoBtn.onclick = async () => {
+    const next = !(draftEdits[key] || {}).auto_resume;
+    draftEdits[key].auto_resume = next;
+    await post('/api/settings', { auto_resume: next });
+    autoBtn.setAttribute('aria-checked', String(!!next));
+    autoState.textContent = next ? 'On' : 'Off';
+  };
+  const autoLabel = document.createElement('span');
+  autoLabel.className = 'sub';
+  autoLabel.textContent = 'Auto-resume after restart (selected project only)';
+  autoRow.append(autoBtn, autoLabel);
+  settingsDet.append(autoRow);
+  const idLine = document.createElement('div');
+  idLine.className = 'project-idline sub';
+  idLine.textContent = `Project ID: ${project.id}`;
+  settingsDet.append(idLine);
+  newSec.append(settingsDet);
+  // Archived bindings (collapsed, bottom): compact rows, full history on Endpoints.
+  const archived = Array.isArray(project.archived_pairs) ? project.archived_pairs : [];
+  const histDet = document.createElement('details');
+  histDet.className = 'binding-history project-history';
+  const histSum = document.createElement('summary');
+  histSum.textContent = `Archived bindings (${archived.length})`;
+  histDet.append(histSum);
+  if (!archived.length) {
+    const empty = document.createElement('div');
+    empty.className = 'sub';
+    empty.textContent = 'No archived bindings yet. Replacing this binding archives the previous one here.';
+    histDet.append(empty);
+  } else {
+    for (const row of archived.slice().reverse()) {
+      const item = document.createElement('div');
+      item.className = 'history-row binding-history-row';
+      const when = row.archived_at ? new Date(row.archived_at * 1000).toLocaleString() : 'date unknown';
+      const plannerLabel = row.title ? `“${row.title}”` : shortPlanner({ pairTitle: '', planner: row.planner_url || '' });
+      const workerLabel = row.worker_title ? `Worker “${row.worker_title}”` : `Worker ${shortId(row.worker_session || '')}…`;
+      const archSlot = row.name || row.slot || '';
+      item.textContent = `${when}${archSlot ? ` · ${archSlot}` : ''} · ${plannerLabel} · ${workerLabel} · ${row.reason || 'archived'}`;
+      item.title = `${row.planner_url || ''}\n${row.worker_session || ''}`;
+      histDet.append(item);
+    }
+  }
+  const endpointsLink = document.createElement('button');
+  endpointsLink.type = 'button';
+  endpointsLink.className = 'btn small-btn ghost binding-history-link';
+  endpointsLink.textContent = 'View full history on Endpoints';
+  endpointsLink.onclick = () => {
+    closeBindingDrawer(false);
+    pageView = 'endpoints';
+    persistUi03('tb-ui03-page', pageView);
+    renderProjectNav();
+    renderActiveOverview();
+  };
+  histDet.append(endpointsLink);
+  body.replaceChildren(currentSec, newSec, histDet);
+  // --- verify + save actions (existing handlers only) ---
+  const verifyDestinations = async () => {
+    const editNow = draftEdits[key] || edit;
+    const url = (plannerInput.value || '').trim();
+    const sess = (editNow.worker_session || '').trim();
+    if (!url) { if (statusEl) statusEl.textContent = 'Enter a Planner URL first.'; return; }
+    if (verifyBtn) { verifyBtn.disabled = true; verifyBtn.textContent = 'Verifying…'; }
+    if (statusEl) statusEl.textContent = 'Verifying both destinations…';
+    const slot = {};
+    const payload = { planner_url: url, worker_session: sess, project_id: projectId };
+    if (resolvedPairId) payload.pair_id = resolvedPairId;
+    const result = await post('/api/verify', payload, null, true, slot);
+    if (verifyBtn) { verifyBtn.disabled = false; verifyBtn.textContent = 'Verify destinations'; }
+    if (result && result.ok) {
+      const loadedTitle = result.conversation_title || result.title || null;
+      editNow.planner_title = loadedTitle;
+      editNow.planner_title_url = url;
+      titleText.textContent = loadedTitle ? `“${loadedTitle}”` : 'Verified — title not available';
+      const slugMatch = url.match(/\/g\/([^/]+)\//);
+      if (slugMatch) { gptBadge.textContent = `GPT ${slugMatch[1]}`; gptBadge.className = 'chip live'; }
+      plannerErr.textContent = '';
+      if (statusEl) statusEl.textContent = 'Verified — both destinations check out. Saving is still required to apply a changed binding.';
+    } else {
+      delete editNow.planner_title;
+      delete editNow.planner_title_url;
+      titleText.textContent = 'Verification failed';
+      plannerErr.textContent = slot.error || lastPostError || 'Verification failed';
+      if (statusEl) statusEl.textContent = slot.error || lastPostError || 'Verification failed.';
+    }
+  };
+  if (verifyBtn) verifyBtn.onclick = () => { void verifyDestinations(); };
+  plannerVerifyBtn.onclick = () => { void verifyDestinations(); };
+  const doSaveBinding = async () => {
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+    await commitProject(projectId, false);
+    if (!draftEdits[projectId]) { closeBindingDrawer(); return; }
+    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = primaryLabel; }
+  };
+  if (saveBtn) {
+    saveBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[projectId];
+    saveBtn.onclick = () => {
+      if (needsConfirm && !confirmArmed) {
+        confirmArmed = true;
+        if (confirmBox) confirmBox.hidden = false;
+        if (confirmYes) confirmYes.textContent = primaryLabel;
+        saveBtn.textContent = 'Review warning to confirm';
+        if (confirmYes && typeof confirmYes.focus === 'function') { try { confirmYes.focus(); } catch (e) {} }
+        return;
+      }
+      void doSaveBinding();
+    };
+  }
+  if (confirmYes) confirmYes.onclick = () => { void doSaveBinding(); };
+  if (confirmNo) confirmNo.onclick = () => { disarmConfirm(); if (saveBtn && typeof saveBtn.focus === 'function') saveBtn.focus(); };
+  if (cancelBtn) cancelBtn.onclick = () => closeBindingDrawer();
+}
+const bindingDrawerCloseBtn = $('binding_drawer_close');
+if (bindingDrawerCloseBtn) bindingDrawerCloseBtn.onclick = () => closeBindingDrawer();
+const bindingDrawerOverlayEl = $('binding_drawer_overlay');
+if (bindingDrawerOverlayEl && typeof bindingDrawerOverlayEl.addEventListener === 'function') {
+  bindingDrawerOverlayEl.addEventListener('click', (event) => {
+    if (event.target === bindingDrawerOverlayEl) closeBindingDrawer();
+  });
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('keydown', (event) => {
+    const overlay = $('binding_drawer_overlay');
+    if (!overlay || overlay.hidden) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeBindingDrawer();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const drawer = $('binding_drawer');
+    if (!drawer || typeof drawer.querySelectorAll !== 'function') return;
+    const focusables = [...drawer.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.disabled && typeof el.getClientRects === 'function' && el.getClientRects().length > 0);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+}
 function projectFlowStates(eng) {
   const pending = (eng && eng.pending_detail) || null;
   const dir = pending ? pending.direction : null;
@@ -2914,7 +3652,7 @@ function updateCockpitDetails(project, eng, pair) {
   if (!details || typeof details.replaceChildren !== 'function') return;
   const pendingStage = (eng.pending_detail && eng.pending_detail.stage) || null;
   const lines = [
-    `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Confidence: ${projectConfidence(eng)}`,
+    `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Delivery confidence: ${projectConfidence(eng)}`,
     `Relay health: ${eng.error ? 'Error' : projectAttention(eng) ? 'Attention required' : 'Healthy'} · ${eng.unresolved ? 'Unresolved delivery' : 'No unresolved delivery'} · ${eng.recovery_open ? `Recovery: ${eng.recovery_open} action${eng.recovery_open === 1 ? '' : 's'}` : 'No recovery actions'}`,
   ];
   const rows = lines.map((line) => {
@@ -3011,6 +3749,13 @@ function renderActiveOverview() {
   const scrollCapture = (typeof window !== 'undefined' && typeof window.scrollY === 'number') ? window.scrollY : null;
   const counts = Object.keys(pairEngineState).length
     ? aggregateProjectCounts(pairEngineState) : aggregateProjectCounts(engineState);
+  const ovTitle = $('active-overview-title');
+  if (ovTitle) {
+    ovTitle.textContent = navView === 'all' ? 'Projects'
+      : navView === 'inactive' ? 'Inactive projects'
+      : navView === 'attention' ? 'Attention'
+      : 'Active automation';
+  }
   const summary = $('active_overview_summary');
   if (summary) {
     // Same wording as the header pill: only non-zero counts.
@@ -3078,7 +3823,7 @@ function renderActiveOverview() {
     const anyPairAttention = Object.values(projectPairEngines(project)).some((entry) => projectAttention(entry));
     const chip = document.createElement('span');
     chip.className = 'chip ' + (runningPairCount ? 'live' : isPairPaused(eng) || eng.status === 'paused' ? 'warn' : anyPairAttention ? 'bad' : '');
-    chip.textContent = runningPairCount > 1 ? `${runningPairCount} running`
+    chip.textContent = runningPairCount > 0 ? `${runningPairCount} running`
       : eng.status === 'starting' ? 'Starting' : (eng.status ? eng.status[0].toUpperCase() + eng.status.slice(1) : 'Unknown');
     const selChip = document.createElement('span');
     selChip.className = 'chip' + (project.id === selectedProjectId ? ' live' : '');
@@ -3149,7 +3894,7 @@ function renderActiveOverview() {
     const readout = document.createElement('div');
     readout.className = 'sub active-readout';
     const pendingStage = eng.pending_detail ? eng.pending_detail.stage : null;
-    readout.textContent = `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Confidence: ${projectConfidence(eng)}${eng.planner_wait_seconds_remaining != null ? ` · Planner wait ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining` : ''}`;
+    readout.textContent = `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Delivery confidence: ${projectConfidence(eng)}${eng.planner_wait_seconds_remaining != null ? ` · Planner wait ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining` : ''}`;
     // --- relay health summary (always) ---
     const health = document.createElement('div');
     health.className = 'sub active-health';
@@ -3189,11 +3934,17 @@ function renderActiveOverview() {
     connection.append(mk('Verify connection', () => connectionAction('verify', project.id, 'Verified', activePairId), busy));
     connection.append(mk('Open Planner', () => connectionAction('open_planner', project.id, 'Planner tab opened', activePairId), busy));
     connection.append(mk('Refresh Planner', () => connectionAction('refresh_planner', project.id, 'Planner tab refreshed', activePairId), busy));
-    // --- per-slot rows: every configured fixed slot runs independently ---
+    // --- per-slot rows: every fixed slot runs independently; unconfigured
+    // slots stay visible with their Configure action (UI-04A/04B). ---
     const slotsWrap = document.createElement('div');
     slotsWrap.className = 'pair-slots';
     slotsWrap.setAttribute('aria-label', `${pname} slots`);
-    for (const pair of (project.pairs_raw || []).filter((entry) => pairConfigured(entry))) {
+    const slotPairs = (project.pairs_raw && project.pairs_raw.length ? project.pairs_raw
+      : [{ id: project.active_pair_id || '', slot: project.active_slot || 'development',
+           name: project.pair_name || 'Development', title: project.pairTitle,
+           planner_url: project.planner, worker_session: project.worker }]);
+    for (const pair of slotPairs) {
+      const slotConfigured = pairConfigured(pair);
       const peng = pairEngFor(project, pair) || {};
       const pPaused = isPairPaused(peng);
       const pRunning = peng.status === 'running' || peng.status === 'starting';
@@ -3207,7 +3958,8 @@ function renderActiveOverview() {
       slotTitle.textContent = pair.name || pair.slot || 'Pair';
       const runChip = document.createElement('span');
       runChip.className = 'chip' + (pRunning ? ' live' : pPaused ? ' warn' : projectAttention(peng) ? ' bad' : '');
-      runChip.textContent = peng.status === 'starting' ? 'Starting'
+      runChip.textContent = !slotConfigured ? 'Not configured'
+        : peng.status === 'starting' ? 'Starting'
         : pPaused ? 'Paused'
         : peng.status === 'running' ? 'Running'
         : peng.status ? 'Stopped' : 'Stopped';
@@ -3225,11 +3977,42 @@ function renderActiveOverview() {
         btn.onclick = (event) => { event.stopPropagation(); fn(); };
         return btn;
       };
-      slotActions.append(mkSlot('Start', () => startProject(project.id, pair.id), busy || peng.status === 'running' || peng.status === 'starting'));
-      slotActions.append(mkSlot('Pause', () => pauseProject(project.id, pair.id), busy || peng.status !== 'running'));
-      slotActions.append(mkSlot('Resume', () => resumeProject(project.id, pair.id), busy || !pPaused));
-      slotActions.append(mkSlot('Stop', () => stopProject(project.id, pair.id), busy || !(pRunning || pPaused)));
-      if (pair.id !== project.active_pair_id) {
+      // Per-slot binding entry (UI-04A): opens the shared drawer scoped to
+      // THIS slot — never a project-level button after the last row.
+      const bindingBtn = document.createElement('button');
+      bindingBtn.type = 'button';
+      bindingBtn.className = 'btn small-btn ghost slot-binding-btn';
+      bindingBtn.textContent = slotConfigured ? 'Rotate binding' : 'Configure pair';
+      bindingBtn.disabled = busy || pPaused || peng.status === 'starting';
+      bindingBtn.title = pPaused
+        ? 'Stop or resume this pair before editing its binding'
+        : `${slotConfigured ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot || 'pair'} · ${pname}`;
+      bindingBtn.setAttribute('aria-label', `${bindingBtn.textContent} ${pair.name || pair.slot || 'pair'} · ${pname}`);
+      bindingBtn.onclick = (event) => {
+        event.stopPropagation();
+        void openBindingDrawer(project.id, pair.id || '', bindingBtn);
+      };
+      slotActions.append(bindingBtn);
+      if (slotConfigured && pair.id && typeof selectSidebarPair === 'function') {
+        const overviewBtn = document.createElement('button');
+        overviewBtn.type = 'button';
+        overviewBtn.className = 'btn ghost small-btn slot-overview-btn';
+        overviewBtn.textContent = 'Overview';
+        overviewBtn.title = `Inspect ${pair.name || pair.slot || 'pair'} · ${pname} in Overview`;
+        overviewBtn.setAttribute('aria-label', `Overview ${pair.name || pair.slot || 'pair'} · ${pname}`);
+        overviewBtn.onclick = (event) => {
+          event.stopPropagation();
+          selectSidebarPair(project.id, pair.id, 'overview');
+        };
+        slotActions.append(overviewBtn);
+      }
+      if (slotConfigured) {
+        slotActions.append(mkSlot('Start', () => startProject(project.id, pair.id), busy || peng.status === 'running' || peng.status === 'starting'));
+        slotActions.append(mkSlot('Pause', () => pauseProject(project.id, pair.id), busy || peng.status !== 'running'));
+        slotActions.append(mkSlot('Resume', () => resumeProject(project.id, pair.id), busy || !pPaused));
+        slotActions.append(mkSlot('Stop', () => stopProject(project.id, pair.id), busy || !(pRunning || pPaused)));
+      }
+      if (slotConfigured && pair.id !== project.active_pair_id) {
         const mkCurrent = document.createElement('button');
         mkCurrent.type = 'button';
         mkCurrent.className = 'btn small-btn';
@@ -3242,55 +4025,13 @@ function renderActiveOverview() {
       slotRow.append(slotHead, slotActions);
       slotsWrap.append(slotRow);
     }
-    // --- detail subtabs ---
-    const prefSubtab = cardSubtabPrefs[project.id] || 'overview';
-    const subtab = (prefSubtab === 'configuration' || prefSubtab === 'overview') ? prefSubtab : 'overview';
-    const subtabBar = document.createElement('div');
-    subtabBar.className = 'active-subtabs';
-    subtabBar.setAttribute('role', 'tablist');
-    subtabBar.setAttribute('aria-label', `${pname} detail sections`);
-    for (const [key, label] of [['overview', 'Overview'], ['configuration', 'Pair binding']]) {
-      const tabBtn = document.createElement('button');
-      tabBtn.type = 'button';
-      tabBtn.className = 'project-tab' + (subtab === key ? ' active' : '');
-      tabBtn.textContent = label;
-      tabBtn.setAttribute('role', 'tab');
-      tabBtn.setAttribute('aria-selected', String(subtab === key));
-      tabBtn.id = `subtab-${project.id}-${key}`;
-      tabBtn.setAttribute('aria-controls', `subtab-panel-${project.id}`);
-      tabBtn.tabIndex = subtab === key ? 0 : -1;
-      tabBtn.onkeydown = (event) => {
-        const keys = ['overview', 'configuration'];
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        let index = keys.indexOf(key);
-        index = event.key === 'Home' ? 0 : event.key === 'End' ? keys.length - 1
-          : Math.max(0, Math.min(keys.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
-        const nextKey = keys[index];
-        cardSubtabPrefs[project.id] = nextKey;
-        persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
-        if (nextKey === 'configuration') selectProject(project.id);
-        renderActiveOverview();
-        const nextBtn = typeof document.getElementById === 'function'
-          ? document.getElementById(`subtab-${project.id}-${nextKey}`) : null;
-        if (nextBtn && typeof nextBtn.focus === 'function') nextBtn.focus();
-      };
-      tabBtn.onclick = (event) => {
-        event.stopPropagation();
-        cardSubtabPrefs[project.id] = key;
-        persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
-        if (key === 'configuration') selectProject(project.id);
-        renderActiveOverview();
-      };
-      subtabBar.append(tabBtn);
-    }
+    // --- evidence panel (UI-04A: binding editing moved to the shared
+    // slide-over drawer; per-slot Rotate/Configure buttons above open it) ---
     const panel = document.createElement('div');
     panel.className = 'active-subtab-panel';
     panel.id = `subtab-panel-${project.id}`;
-    panel.setAttribute('role', 'tabpanel');
-    panel.setAttribute('aria-labelledby', `subtab-${project.id}-${subtab}`);
-    if (subtab === 'overview') {
+    panel.setAttribute('aria-label', `${pname} evidence`);
+    {
       const lastReceipt = eng.last_confirmed_delivery;
       const lines = [
         `Extraction: ${eng.extraction || 'Idle'}`,
@@ -3337,35 +4078,9 @@ function renderActiveOverview() {
         }
         panel.append(raw);
       }
-    } else if (subtab === 'configuration') {
-      const detail = project.detail || {};
-      const chatgpt = detail.chatgpt_project || {};
-      const workerDetail = detail.worker || {};
-      const configTargetPair = editingPairId
-        ? (((project.pairs_raw || []).find((pair) => pair.id === editingPairId)) || null) : null;
-      const shownPair = configTargetPair || null;
-      const bindingLines = [
-        `Pair: ${configTargetPair ? `${configTargetPair.name || configTargetPair.slot}${configTargetPair.id === project.active_pair_id ? ' (current)' : ' (standby)'}` : (project.pair_name || 'Current')}`,
-        `Planner: ${(shownPair ? shownPair.planner_url : project.planner) || 'Unknown'}`,
-        `Planner title: ${(shownPair ? shownPair.title : project.pairTitle) || chatgpt.title || chatgpt.slug || 'Unknown'}`,
-        `Worker session: ${(shownPair ? shownPair.worker_session : project.worker) || 'Unknown'}${shownPair && shownPair.worker_title ? ` · “${shownPair.worker_title}”` : ''}`,
-        `Project directory: ${(!configTargetPair || configTargetPair.id === project.active_pair_id) ? (workerDetail.directory || 'Unknown') : `/Users/lazydeepak/dev/${project.name || '…'}`}${(!configTargetPair || configTargetPair.id === project.active_pair_id) && workerDetail.opencode_project_id ? ` · OpenCode project ${workerDetail.opencode_project_id}` : ''}`,
-        `Auto-resume after restart: ${project.auto_resume ? 'on' : 'off'}`,
-        `Binding: ${configTargetPair && configTargetPair.id !== project.active_pair_id ? 'standby — no live binding' : `${eng.binding_id || 'Unknown'} · Generation: ${eng.generation ?? 'Unknown'}`}`,
-      ];
-      for (const line of bindingLines) {
-        const div = document.createElement('div');
-        div.className = 'sub';
-        div.textContent = line;
-        panel.append(div);
-      }
-      const mount = document.createElement('div');
-      mount.className = 'config-mount';
-      mount.setAttribute('data-config-mount', project.id);
-      panel.append(mount);
     }
     const liveState = liveStateDetail(project, eng);
-    const bodyKids = [flow, readout, health, ...(liveState ? [liveState] : []), lifecycle, connection, slotsWrap, subtabBar, panel];
+    const bodyKids = [flow, readout, health, ...(liveState ? [liveState] : []), lifecycle, connection, slotsWrap, panel];
     body.append(...bodyKids);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
@@ -3389,15 +4104,9 @@ function renderActiveOverview() {
   list.replaceChildren(...items);
   if (projectDraft && !configMounts['__draft__']) {
     mountDraftConfig();
-  } else {
-    // Background mounts: any visible workspace parked on Configuration gets
-    // its funnel without stealing selection (D1 persistence across polls).
-    for (const proj of rows) {
-      if (cardSubtabPrefs[proj.id] === 'configuration' && !configMounts[proj.id]) {
-        mountProjectConfig(proj.id, false, false);
-      }
-    }
   }
+  // UI-04A: existing-project binding edits mount in the shared drawer, not
+  // inline; only the Add-project draft funnel mounts here.
   restoreListFocus(list, focusCapture);
   if (scrollCapture !== null && typeof window !== 'undefined' && typeof window.scrollTo === 'function'
       && Math.abs(window.scrollY - scrollCapture) > 1) window.scrollTo(0, scrollCapture);
@@ -3644,7 +4353,7 @@ if (cockpitPauseBtn) cockpitPauseBtn.onclick = () => {
 const cockpitConfigureBtn = $('cockpit_configure');
 if (cockpitConfigureBtn) cockpitConfigureBtn.onclick = () => {
   const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId);
-  if (project) void openSlotConfiguration(project.id, cockpitPairIdForSelected() || project.active_pair_id || '');
+  if (project) void openBindingDrawer(project.id, cockpitPairIdForSelected() || project.active_pair_id || '', cockpitConfigureBtn);
 };
 const cockpitRefreshBtn = $('cockpit_refresh');
 if (cockpitRefreshBtn) cockpitRefreshBtn.onclick = () => {

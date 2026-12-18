@@ -363,7 +363,12 @@ const __els = {};
 function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
 const document = { createElement: (tag) => new El(tag), createTextNode: (text) => ({ textContent: text, children: [] }), activeElement: null };
 let previewProjects = [
-  { id: "proj-bot", name: "Bot" }, { id: "proj-od", name: "OdareHub" },
+  { id: "proj-bot", name: "Bot", active_pair_id: "pair-bot-dev", planner: "https://chatgpt.com/c/bot1", worker: "ses_bot",
+    detail: {}, pairs_raw: [{ id: "pair-bot-dev", slot: "development", name: "Development", title: "Bot-Dev-1",
+      planner_url: "https://chatgpt.com/c/bot1", worker_session: "ses_bot", worker_title: "Dev" }] },
+  { id: "proj-od", name: "OdareHub", active_pair_id: "pair-od-dev", planner: "https://chatgpt.com/c/od1", worker: "ses_od",
+    detail: {}, pairs_raw: [{ id: "pair-od-dev", slot: "development", name: "Development", title: "Od-Dev-1",
+      planner_url: "https://chatgpt.com/c/od1", worker_session: "ses_od", worker_title: "Dev" }] },
   { id: "proj-attn", name: "AttnProj" }, { id: "proj-idle", name: "IdleProj" },
 ];
 let selectedProjectId = "proj-od";
@@ -410,6 +415,8 @@ let selectedForStart = new Set(); let multiStarting = false;
 function updateStartSelectedBar() {}
 let projectActivityCache = {};
 function buildFunnel(project) { const el = new El("div"); el.textContent = "funnel:" + (project ? project.id : "__draft__"); return el; }
+let bindingDrawerCalls = [];
+function openBindingDrawer(projectId, pairId, btn) { bindingDrawerCalls.push([projectId, pairId, btn ? btn.textContent : null]); }
 let searchText = ""; let pinnedProjects = {};
 function persistUi03() {}
 function selectActivityTab() {}
@@ -452,7 +459,7 @@ const botButtons = [];
 const collectBtns = (el) => { if (el.tag === "button") botButtons.push(el); (el.children || []).forEach(collectBtns); };
 collectBtns(botRow);
 const labels = botButtons.map((b) => b.textContent);
-for (const expected of ["Verify connection", "Open Planner", "Refresh Planner", "Pair binding"]) {
+for (const expected of ["Verify connection", "Open Planner", "Refresh Planner", "Rotate binding"]) {
   assert.ok(labels.includes(expected), `missing control ${expected}: ${labels}`);
 }
 assert.match(findBtn(botRow, "Start").title, /Start fresh/);
@@ -497,17 +504,12 @@ pageView = 'projects';
 renderActiveOverview();
 assert.match(allText($("active_overview_list")), /Master Worker interventions/);
 const odRow3 = $("active_overview_list").children[1];
-findBtn2(odRow3, "Pair binding").onclick({ stopPropagation() {} });
-// Selecting the Configuration subtab auto-mounts the funnel (no extra click).
+findBtn2(odRow3, "Rotate binding").onclick({ stopPropagation() {} });
+// UI-04A: the per-slot button opens the shared drawer scoped to that slot;
+// no inline funnel mount remains in the card.
+assert.deepEqual(bindingDrawerCalls, [["proj-od", "pair-od-dev", "Rotate binding"]]);
 const autoMount = findByDataConfigMount($("active_overview_list"), "proj-od");
-assert.ok(autoMount && autoMount.children.some((c) => String(c.textContent || "").startsWith("funnel:proj-od")));
-mountProjectConfig("proj-od");
-const mountEl = findByDataConfigMount($("active_overview_list"), "proj-od");
-assert.ok(mountEl && mountEl.children[0] && mountEl.children[0].textContent.startsWith("funnel:proj-od"));
-mountEl.children[0].marker = "keep-me";
-renderActiveOverview();
-const remounted = findByDataConfigMount($("active_overview_list"), "proj-od");
-assert.ok(remounted && remounted.children.some((child) => child.marker === "keep-me"));
+assert.equal(autoMount, null);
 // Add-project draft must mount even with no project rows (Overview page):
 // regression for the empty "New project" shell seen on phones.
 pageView = 'overview';
@@ -851,7 +853,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("transportPanel.classList.toggle('is-empty'", source)
         # Sub-row buttons quieter; current slot's duplicate lifecycle hidden.
         self.assertIn("#active_overview_list .pair-slot-row .btn.small-btn { font-size: var(--text-2xs);", css)
-        self.assertIn("#active_overview_list .pair-slot-row.current > .active-row-actions { display: none; }", css)
+        self.assertIn("#active_overview_list .pair-slot-row.current > .active-row-actions > *:not(.slot-binding-btn) { display: none; }", css)
 
     def test_ui05_overview_only_pair_rail(self):
         source = HTML.read_text(encoding="utf8")
@@ -860,7 +862,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("pageView !== 'overview' ? 'true' : 'false'", source)
         # Configured slot click stays on Overview; unconfigured opens setup.
         self.assertIn("void selectSidebarPair(project.id, pair.id || '', 'overview');", source)
-        self.assertIn("void openSlotConfiguration(project.id, pair.id || '');", source)
+        self.assertIn("void openBindingDrawer(project.id, pair.id || '', btn);", source)
         # Runtime + attention are orthogonal; group count is numeric.
         self.assertIn("const needsAttention = snapshotCurrent && peng && projectAttention(peng);", source)
         self.assertIn("att.className = 'sidebar-pair-attention';", source)
@@ -1158,7 +1160,9 @@ console.log("relay flow svg states ok");
         self.assertIn("counters.turn_elapsed_seconds", source)
         self.assertIn("aria-describedby', plannerErr.id", source)
         self.assertIn("add_project_modal').addEventListener('keydown'", source)
-        self.assertIn("'configuration', 'Pair binding'", source)
+        self.assertIn('id="binding_drawer"', source)
+        self.assertIn('aria-modal="true"', source)
+        self.assertIn("void openBindingDrawer(project.id, cockpitPairIdForSelected() || project.active_pair_id || '', cockpitConfigureBtn);", source)
         self.assertIn('id="cockpit_configure"', source)
         self.assertIn('id="cockpit_details"', source)
         self.assertIn('id="stop_all_projects"', source)
@@ -1229,7 +1233,7 @@ function startProject(id, pairId) { calls.push(["start", id, pairId]); }
 function pauseProject(id, pairId) { calls.push(["pause", id, pairId]); }
 function resumeProject(id, pairId) { calls.push(["resume", id, pairId]); }
 function stopProject(id, pairId) { calls.push(["stop", id, pairId]); }
-function openSlotConfiguration() {}
+function openBindingDrawer(id, pairId) { calls.push(["drawer", id, pairId]); }
 function renderActiveOverview() {}
 async function post(path, data) { calls.push(["post", path, data]); return { ok: true }; }
 let lastPostError = null;
@@ -1292,6 +1296,11 @@ assert.equal(btn("pair-dev", "Make current"), undefined);
 btn("pair-misc", "Make current").onclick({ stopPropagation() {} });
 await new Promise((r) => setTimeout(r, 0));
 assert.deepEqual(calls[2], ["post", "/api/projects/pair/activate", { project_id: "bot", pair_id: "pair-misc" }]);
+// UI-04A: Rotate/Configure open the shared drawer scoped to their own slot.
+btn("pair-misc", "Rotate binding").onclick({ stopPropagation() {} });
+assert.deepEqual(calls[3], ["drawer", "bot", "pair-misc"]);
+btn("pair-rev", "Configure pair").onclick({ stopPropagation() {} });
+assert.deepEqual(calls[4], ["drawer", "bot", "pair-rev"]);
 console.log("multi-slot endpoints rows verified");
 '''
         self.assertIn("multi-slot endpoints rows verified", run_node(script))
@@ -1386,6 +1395,52 @@ assert.equal(calls[0][1].pair_id, "pair-dev");
 console.log("commit duplicate block verified");
 '''
         self.assertIn("commit duplicate block verified", run_node(script))
+
+    def test_ui04a_unified_binding_drawer(self):
+        source = HTML.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # One shared slide-over drawer reached from all four entry points.
+        self.assertIn('id="binding_drawer_overlay"', source)
+        self.assertIn('id="binding_drawer" role="dialog" aria-modal="true"', source)
+        self.assertIn("void openBindingDrawer(project.id, cockpitPairIdForSelected() || project.active_pair_id || '', cockpitConfigureBtn);", source)
+        self.assertIn("void openBindingDrawer(project.id, pair.id || '', configureBtn);", source)
+        self.assertIn("void openBindingDrawer(project.id, pair.id || '', bindingBtn);", source)
+        self.assertIn("void openBindingDrawer(project.id, pair.id || '', btn);", source)
+        self.assertIn("bindingBtn.textContent = slotConfigured ? 'Rotate binding' : 'Configure pair';", source)
+        # Focused flow: current summary, technical details, new binding,
+        # temporary project settings, archived history, helper + footer.
+        self.assertIn("'Technical details'", source)
+        self.assertIn("'Project settings (temporary)'", source)
+        self.assertIn("`Archived bindings (${archived.length})`", source)
+        self.assertIn("Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.", source)
+        self.assertIn("id=\"binding_drawer_verify\">Verify destinations<", source)
+        self.assertIn("id=\"binding_drawer_confirm\"", source)
+        self.assertIn("Cycle resets to 0 for the new run. Total is per Planner conversation", source)
+        self.assertIn("Current binding session selected — loading available sessions…", source)
+        self.assertIn("loadSessionsFor(projectId, false, false)", source)
+        self.assertIn(".binding-drawer-overlay { position: fixed;", css)
+        self.assertIn(".binding-drawer { width: min(520px, 100vw);", css)
+        self.assertIn("@media (max-width: 800px)", css)
+        # Attention reasons drive the banner + inline confirm.
+        funcs = extract_functions(source, [
+            "bindingDrawerAttentionReasons", "projectAttention", "isPairPaused"])
+        script = r'''
+let lastStatusAt = Date.now();
+''' + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+const proj = { id: "p1" };
+const pair = { id: "pair1" };
+assert.deepEqual(bindingDrawerAttentionReasons(proj, pair, { status: "stopped" }), []);
+assert.ok(bindingDrawerAttentionReasons(proj, pair, { status: "running" }).includes("running"));
+assert.ok(bindingDrawerAttentionReasons(proj, pair, { status: "stopped", unresolved: true }).includes("UNRESOLVED delivery"));
+assert.ok(bindingDrawerAttentionReasons(proj, pair,
+  { status: "stopped", phase: "paused", counters: { paused: true } }).includes("paused mid-turn"));
+assert.ok(bindingDrawerAttentionReasons(proj, pair,
+  { status: "stopped", recovery_open: 1,
+    recovery_requests: [{ status: "open", agent_status: "unverified" }] }).includes("unverified recovery"));
+console.log("binding drawer attention reasons verified");
+'''
+        self.assertIn("binding drawer attention reasons verified", run_node(script))
 
     def test_funnel_has_dedicated_slot_selector(self):
         source = HTML.read_text(encoding="utf8")
