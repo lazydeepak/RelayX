@@ -2518,6 +2518,21 @@ function pendingDirectionTarget(eng) {
   if (direction === 'worker_to_planner') return 'planner';
   return null;
 }
+// Inputs that actually change the rendered flow (see projectFlowStates and
+// buildRelayFlowSvg). Used to skip redundant SVG rebuilds so CSS animations
+// keep their timeline across status polls.
+function flowSignature(project, eng) {
+  const pending = (eng && eng.pending_detail) || null;
+  const obs = (eng && eng.worker_observation) || {};
+  return JSON.stringify([
+    project.id, project.name || '',
+    eng && eng.status, eng && eng.expected_speaker,
+    pending ? [pending.direction, pending.stage, !!pending.submission_attempted] : null,
+    obs.state,
+    ((eng && eng.last_confirmed_delivery) || {}).direction || null,
+    !!(eng && eng.unresolved),
+  ]);
+}
 function buildRelayFlowSvg(project, eng) {
   const NS = 'http://www.w3.org/2000/svg';
   const el = (tag, attrs = {}, text = null) => {
@@ -2744,8 +2759,16 @@ function updateCockpit() {
   }
   const flowEl = $('cockpit_flow');
   if (flowEl && typeof flowEl.replaceChildren === 'function') {
-    if (typeof document.createElementNS === 'function') {
+    // Rebuild only when the flow's inputs change. The status poll re-renders
+    // every ~2s; replacing the SVG each time restarted its orbit/stream CSS
+    // animations mid-loop (measured: 4 resets in 8s).
+    if (!flowEl.dataset) flowEl.dataset = {};
+    const flowSig = flowSignature(project, eng);
+    if (flowEl.dataset.flowSignature === flowSig) {
+      // unchanged: keep the live SVG and its animation timeline
+    } else if (typeof document.createElementNS === 'function') {
       flowEl.replaceChildren(buildRelayFlowSvg(project, eng));
+      flowEl.dataset.flowSignature = flowSig;
     } else {
       const nodes = [];
       projectFlowStates(eng).forEach((node, index) => {
@@ -2765,6 +2788,7 @@ function updateCockpit() {
         nodes.push(cell);
       });
       flowEl.replaceChildren(...nodes);
+      flowEl.dataset.flowSignature = flowSig;
     }
   }
   const flowCaption = $('cockpit_flow_caption');

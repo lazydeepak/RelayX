@@ -335,7 +335,7 @@ console.log("transport helpers verified against corpus");
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
-            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
+            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "mountDraftConfig", "loadProjectActivity", "renderActiveOverview",
@@ -569,7 +569,7 @@ console.log("connection action targeted captured project");
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
-            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails",
+            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails",
         ])
         script = "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -937,7 +937,7 @@ console.log("relay notifications deduped and labelled");
 
     def test_update_cockpit_start_stop_states_without_scope_errors(self):
         source = HTML.read_text(encoding="utf8")
-        funcs = extract_functions(source, ["updateCockpit", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor"])
+        funcs = extract_functions(source, ["updateCockpit", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor"])
         script = r"""
 const elements = {};
 function fakeEl(id) {
@@ -988,6 +988,18 @@ assert.equal(elements.cockpit_pause.disabled, true);
 previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
 updateCockpit();
 assert.match(elements.cockpit_counters.textContent, /Planner rotation due/);
+// Flow rebuild skip: unchanged engine inputs must not recreate the SVG
+// (recreating it restarted the orbit/stream animations mid-loop).
+const flowEl = elements.cockpit_flow;
+let flowCalls = 0;
+const originalReplace = flowEl.replaceChildren.bind(flowEl);
+flowEl.replaceChildren = (...kids) => { flowCalls += 1; originalReplace(...kids); };
+updateCockpit();
+updateCockpit();
+assert.equal(flowCalls, 0);
+engineState.p1 = { ...engineState.p1, expected_speaker: 'planner' };
+updateCockpit();
+assert.equal(flowCalls, 1);
 console.log("cockpit start/stop states ok");
 """
         self.assertIn("cockpit start/stop states ok", run_node(script))
