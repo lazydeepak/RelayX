@@ -831,6 +831,22 @@ console.log("parallel pair names distinct and searchable");
         # Fleet summary drives the pill text.
         self.assertIn("fleet.join(' · ')", source)
 
+    def test_slice32_flat_chrome_and_compact_header(self):
+        source = HTML.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # Passive chrome flattened: hairline, muted label, no accent gutter.
+        self.assertIn(".relay-notifications { border-left: var(--border-width) solid var(--hairline);", css)
+        self.assertIn(".relay-notif-head { display: flex;", css)
+        # Narrow titlebar compacts to two rows.
+        self.assertIn(".console-titlebar { flex-wrap: wrap; height: auto; min-height: 48px;", css)
+        # Rail keeps icons, not decorative dots.
+        self.assertIn(".console-sidebar.is-collapsed .nav-dot { display: none; }", css)
+        # Shared log columns align time/kind/message across rows.
+        self.assertIn("grid-template-columns: 19ch 9ch minmax(0, 1fr)", css)
+        # No duplicated slot token and an ellipsis on cut "Last:" text.
+        self.assertIn("pairDisplay.endsWith(slotLabel)", source)
+        self.assertIn("`Expected next · ${expected} · ${detail}`", source)
+
     def test_slice2_navigation_and_surface(self):
         source = HTML.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")

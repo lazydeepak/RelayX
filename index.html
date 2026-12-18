@@ -115,7 +115,7 @@
     <div class="cockpit-details" id="cockpit_details"></div>
   </section>
   <div class="relay-notifications" id="relay_notifications" role="status" aria-live="polite" aria-label="Live relay phase and turn notifications">
-    <span class="label">Live turn</span><span class="sub" id="relay_notifications_freshness"></span>
+    <div class="relay-notif-head"><span class="label">Live turn</span><span class="sub" id="relay_notifications_freshness"></span></div>
     <div class="relay-notification-lines" id="relay_notification_lines"><div class="relay-notification-line">No pair is running.</div></div>
   </div>
 
@@ -2826,7 +2826,7 @@ function updateCockpit() {
     const detail = eng.unresolved
       ? 'Delivery unresolved — held'
       : (eng.extraction && eng.extraction !== 'Idle' ? eng.extraction : 'Relay evidence source not reported');
-    flowCaption.textContent = `Expected next · ${expected}   ${detail}`;
+    flowCaption.textContent = `Expected next · ${expected} · ${detail}`;
   }
   const endpoints = $('cockpit_endpoints');
   if (endpoints && typeof endpoints.replaceChildren === 'function') {
@@ -2938,7 +2938,12 @@ function updateRelayNotifications() {
     const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
     const slotLabel = pair.name || pair.slot || '';
     const counters = eng.counters || {};
-    const parts = [slotLabel ? `${displayName(project, previewProjects)} · ${slotLabel}` : displayName(project, previewProjects), phaseLabel(eng.phase || eng.status || 'Unknown')];
+    // displayName already ends with the slot label for titled pairs
+    // ("Bot · Development"): never print it twice.
+    const pairDisplay = displayName(project, previewProjects);
+    const pairLabelText = slotLabel && !pairDisplay.endsWith(slotLabel)
+      ? `${pairDisplay} · ${slotLabel}` : pairDisplay;
+    const parts = [pairLabelText, phaseLabel(eng.phase || eng.status || 'Unknown')];
     if (eng.expected_speaker) {
       const expected = String(eng.expected_speaker);
       parts.push(`Expected ${expected.charAt(0).toUpperCase()}${expected.slice(1)}`);
@@ -2954,7 +2959,10 @@ function updateRelayNotifications() {
     parts.push(`Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'}`);
     if (eng.extraction && eng.extraction !== 'Idle' && eng.extraction !== backendOp) parts.push(eng.extraction);
     const lastActivity = eng.recent_activity && eng.recent_activity[0];
-    if (lastActivity && lastActivity.message) parts.push(`Last: ${String(lastActivity.message).slice(0, 80)}`);
+    if (lastActivity && lastActivity.message) {
+      const lastText = String(lastActivity.message);
+      parts.push(`Last: ${lastText.length > 80 ? `${lastText.slice(0, 80)}…` : lastText}`);
+    }
     if (eng.unresolved) parts.push('Unresolved delivery');
     lines.push(parts.join(' · '));
    }

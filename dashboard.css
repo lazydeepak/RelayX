@@ -1581,3 +1581,28 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .pair-rail .sidebar-pairs-count { white-space: nowrap; flex: none; }
   .pair-rail .sidebar-group-count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* ---------- Slice 3.2: flat passive chrome, compact header, log alignment ---------- */
+/* Passive containers keep a quiet hairline; accent only for active/live/alert. */
+.relay-notifications { border-left: var(--border-width) solid var(--hairline); flex-direction: column; align-items: stretch; gap: 4px; }
+.relay-notifications .label { color: var(--muted); }
+.relay-notif-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+/* Narrow titlebar: two rows instead of three stacked bands. */
+@media (max-width: 1020px) {
+  .console-titlebar { flex-wrap: wrap; height: auto; min-height: 48px; row-gap: 2px; padding-block: 4px; }
+  .titlebar-left { order: 1; flex: 1 1 auto; }
+  .console-titlebar .actions { order: 2; flex: 0 0 auto; }
+  .statuscluster { order: 3; flex: 1 1 100%; }
+}
+/* Rail: icons identify routes; the decorative dot would crowd them. */
+.console-sidebar.is-collapsed .nav-dot { display: none; }
+@media (max-width: 1020px) { .console-sidebar .nav-dot { display: none; } }
+/* Aligned event rows: time | kind | message in fixed columns shared by
+   every row (per-row max-content columns would not line up across rows). */
+.cockpit-activity-row { display: grid; grid-template-columns: 19ch 9ch minmax(0, 1fr); align-items: baseline; column-gap: 10px; }
+.cockpit-activity-time, .cockpit-activity-kind { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cockpit-activity-msg { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .cockpit-activity-row { grid-template-columns: 19ch minmax(0, 1fr); }
+  .cockpit-activity-msg { grid-column: 1 / -1; }
+}
