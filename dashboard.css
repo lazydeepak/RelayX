@@ -1643,7 +1643,12 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 /* ---------- Slice 3.3b: chrome & truncation follow-up ---------- */
 /* Free breadcrumb room at mid widths by dropping the brand wordmark
    (the ◆ mark keeps the identity). */
-@media (max-width: 1200px) { .titlebar-label { display: none; } }
+@media (max-width: 1200px) {
+  .titlebar-label { display: none; }
+  /* Give the breadcrumb its words back at 1021-1200px: the clock and the
+     duplicate titlebar Activity shortcut are the first things to go. */
+  .console-titlebar .clock, #titlebar_activity { display: none; }
+}
 /* Fold toggle in the rail: no empty bordered pill; a glyph replaces text. */
 .fold-icon { display: none; }
 .console-sidebar.is-collapsed .sidebar-fold-toggle { border: 0; background: transparent; }
@@ -1658,3 +1663,41 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 #pair_rail .sidebar-pair-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Endpoint strip items wrap as whole items, never inside an item. */
 .ovx-endpoint-item { white-space: nowrap; }
+
+/* ---------- Slice 3.3c: mid-width squeeze + passive flattening ---------- */
+/* Drawer auto-collapses instead of squeezing the cockpit at 1021-1280px. */
+@media (min-width: 761px) and (max-width: 1280px) {
+  .pair-rail { width: 34px; flex-basis: 34px; padding: 10px 4px; overflow: hidden; }
+  .pair-rail .pair-rail-body,
+  .pair-rail .pair-rail-title,
+  .pair-rail .sidebar-pairs-count { display: none; }
+}
+/* Clear gap between the drawer title and its counts. */
+.pair-rail-head { gap: 12px; }
+.sidebar-pairs-count { margin-left: 2px; }
+/* Cockpit actions tighten before they wrap at mid widths. */
+@media (max-width: 1366px) {
+  .cockpit-actions { gap: 6px; }
+  .cockpit-actions .btn { padding-inline: 10px; font-size: var(--text-xs); }
+}
+/* Counter segments balance across lines instead of stranding the last one. */
+.cockpit-counters { text-wrap: balance; }
+/* Passive chrome: no soft glow; borders use the quiet hairline. */
+.panel, .cockpit-panel { box-shadow: none; }
+.btn { border-color: var(--hairline); }
+.status-pill { border-color: var(--hairline); }
+/* Activity: wider kind column (slot prefix included) and breathing room
+   above each project header. */
+.cockpit-activity-row { grid-template-columns: 19ch 24ch minmax(0, 1fr); }
+.activity-page-group + .activity-page-group { margin-top: var(--space-4); }
+.pairs-panel-title { display: block; margin-bottom: var(--space-2); }
+@media (max-width: 760px) {
+  .cockpit-activity-kind { white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; }
+}
+/* Endpoints heading: the subtitle wraps under the title instead of
+   crowding the right edge at mid widths. */
+.tab-panel-heading .sub { min-width: 0; }
+@media (max-width: 1100px) {
+  .tab-panel-heading { flex-wrap: wrap; row-gap: 2px; }
+  .tab-panel-heading .sub { flex-basis: 100%; }
+}

@@ -853,6 +853,17 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("#active_overview_list .pair-slot-row .btn.small-btn { font-size: var(--text-2xs);", css)
         self.assertIn("#active_overview_list .pair-slot-row.current > .active-row-actions { display: none; }", css)
 
+    def test_slice33c_midwidth_and_flat_passive_chrome(self):
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn(".console-titlebar .clock, #titlebar_activity { display: none; }", css)
+        self.assertIn("@media (min-width: 761px) and (max-width: 1280px)", css)
+        self.assertIn(".pair-rail-head { gap: 12px; }", css)
+        self.assertIn(".cockpit-counters { text-wrap: balance; }", css)
+        self.assertIn(".panel, .cockpit-panel { box-shadow: none; }", css)
+        self.assertIn("grid-template-columns: 19ch 24ch minmax(0, 1fr)", css)
+        self.assertIn(".activity-page-group + .activity-page-group { margin-top: var(--space-4); }", css)
+        self.assertIn(".tab-panel-heading .sub { flex-basis: 100%; }", css)
+
     def test_slice32_flat_chrome_and_compact_header(self):
         source = HTML.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
