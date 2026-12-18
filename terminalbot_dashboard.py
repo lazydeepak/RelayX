@@ -2129,13 +2129,34 @@ class App:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
+    @staticmethod
+    def _is_dev_picker_noise(name):
+        """Return True for snapshots, backups, worktrees, and hidden dirs
+        that should not clutter the /dev project picker."""
+        low = str(name or "").strip().lower()
+        if not low or low.startswith("."):
+            return True
+        if low.endswith(".worktrees") or "-worktree" in low or "_worktree" in low:
+            return True
+        if "snapshot" in low or "backup" in low:
+            return True
+        return False
+
     def dev_projects(self):
         """Read-only catalogue of real /dev top-level folders for the
-        project-name picker. Never raises; an unreadable dev root yields
-        an empty list and the UI keeps the stored value."""
+        project-name picker. Filters out snapshots, backups, worktrees, and
+        hidden directories while preserving any currently configured project
+        name. Never raises; an unreadable dev root yields an empty list."""
         try:
             entries = self._dev_dir_names()
-            return {"ok": True, "projects": entries if entries is not None else []}
+            if entries is None:
+                return {"ok": True, "projects": []}
+            configured = {str(p.get("name") or "") for p in (self.projects or [])}
+            filtered = [
+                name for name in entries
+                if name in configured or not self._is_dev_picker_noise(name)
+            ]
+            return {"ok": True, "projects": filtered}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 

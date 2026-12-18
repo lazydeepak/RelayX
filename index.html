@@ -1361,7 +1361,7 @@ function phaseLabel(phase) {
     planner_recovery_wait: 'Planner · local recovery waiting',
     verifying: 'Verifying delivery receipt',
     prepared: 'Prepared · waiting to send',
-    submitting: 'Submitting to Planner',
+    submitting: 'Submitting',
     worker_prompt_unavailable: 'Worker prompt not available · relay paused',
     unresolved: 'Delivery unresolved · durable fence; reconciliation required',
      starting: 'Starting · verifying connections',
@@ -3011,9 +3011,10 @@ function projectFlowStates(eng) {
   const worker = obs.state === 'busy' ? (eng && (eng.status === 'running' || eng.status === 'starting') ? 'Executing' : 'Busy · relay stopped')
     : dir === 'planner_to_worker' ? 'Receiving payload'
     : expected === 'worker' ? 'Expected' : 'Idle';
+  const isStopped = !eng || eng.status === 'stopped';
   const plannerBack = dir === 'worker_to_planner'
     ? (pending.submission_attempted ? 'Verifying' : 'Queued · not sent')
-    : expected === 'planner' ? 'Waiting'
+    : expected === 'planner' ? (isStopped ? 'Idle' : 'Waiting')
     : lastDir === 'worker_to_planner' ? 'Delivered' : 'Idle';
   return [
     { label: 'Planner', state: plannerOut },
