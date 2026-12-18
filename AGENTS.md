@@ -17,6 +17,10 @@ ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
 `npm test` runs only three test files — use `python3 -m pytest -q` for the real
 full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
 
+Check-chain prerequisites: run `npm install` first (eslint/tsc), and `ruff` is
+installed separately (configured in `pyproject.toml` but not a declared
+dependency).
+
 ## Where things live
 
 - `terminalbot.py` — compatibility entry; real code in `terminalbot_dashboard.py`.
@@ -39,10 +43,18 @@ full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
   runtime dir. The process-wide lock stays `automation.lock`.
 - `/api/status` keeps the legacy per-project `engines` map (active pair only)
   and adds `pair_engines` keyed by pair id. UI aggregates use `pair_engines`.
-- Mutating API calls must pin `project_id`; slot operations also pin
-  `pair_id`. There is deliberately **no selected-project fallback** for
-  mutations (a Recovery Agent once started Bot while resolving OdareHub).
-  Omitted `pair_id` means the project's active pair.
+- Pair-scoped actions (`/api/start`, `/api/stop`, `/api/pause`, `/api/resume`,
+  `/api/refresh_planner`, `/api/open_planner`, `/api/emergency_stop`,
+  `/api/approve_stop`, `/api/recovery_dismiss`, `/api/projects/pair/activate`,
+  stored `/api/verify`) must pin `project_id`; slot operations also pin
+  `pair_id`. There is deliberately **no selected-project fallback** for these
+  (a Recovery Agent once started Bot while resolving OdareHub). Omitted
+  `pair_id` means the project's active pair.
+- `/api/projects/save` is different: an existing target is identified with
+  `id` (not `project_id`), and it must also be the **selected** project
+  (`Only the selected project can be updated`). Select it immediately before
+  saving; the save revalidates and fails with
+  `Selection changed during save; retry` if selection moved.
 - "Make current" (`/api/projects/pair/activate`) is a non-exclusive default
   pointer. It never stops or rebuilds engines. Slots run independently.
 - A paused engine reports `status: stopped, phase: paused` with
@@ -63,11 +75,16 @@ full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
   `terminalbot_dashboard.py`). Hand edits there vanish on restart; change the
   repo files instead. Backups before touching live copies.
 - Live dashboard: `http://127.0.0.1:5555` (process launched detached via
-  `npm run dev:local`). Tailnet access is Tailscale Serve at
-  `https://subedis-macbook-air.taila12601.ts.net:8445/`, which proxies to
-  `127.0.0.1:5555`; never bind the dashboard to the Tailscale IP. Restart =
-  stop running pairs at a safe boundary (`/api/stop_all`), kill the port
-  listener and its npm parent, relaunch, then verify the port and
+  `npm run dev:local`). Tailnet access is Tailscale Serve (see
+  `tailscale serve status` for the current hostname:port), which proxies to
+  `127.0.0.1:5555`; never bind the dashboard to the Tailscale IP.
+- Restart procedure (FULL dashboard restart only): stop all running pairs
+  (`/api/stop_all` is correct here, unlike single-pair incidents; Stop is
+  immediate and can fence an in-flight adapter call as uncertain, so Pause
+  first if a turn must finish); find the listener with
+  `lsof -nP -iTCP:5555 -sTCP:LISTEN` and verify its command line is
+  `terminalbot.py` before killing it; also stop its launcher parent (the npm
+  wrapper when started via npm); relaunch, then verify the port and
   `/api/status`.
 - Never start/stop/rebind a pair, send Planner messages, or restart the live
   dashboard without the owner's explicit authorization for that action. While
@@ -98,9 +115,13 @@ full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
 - A load-limited conversation shows a "temporary limit" banner; back off,
   preserve queued reports, never refresh-loop.
 - Planner "generating" is not a stall: the engine heartbeats instead of
-  fusing while busy. Do not kill a busy Planner just because it is slow.
+  erroring or fencing while busy. Do not kill a busy Planner just because it
+  is slow.
 
-## Session roles (2026-12-16)
+## Session roles (snapshot 2026-12-19)
+
+`/api/status.master_worker_session` is authoritative for the Recovery id;
+verify the Master Worker id before use.
 
 - **Recovery** (`ses_e34da61ecffe4PcKzQQtuYp64P`) receives automatic engine
   escalations; it is the dashboard's configured `master_worker_session`.
@@ -111,7 +132,8 @@ full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
 
 ## Recovery Operator rules
 
-These rules apply to any Recovery Agent session operating on this pair.
+These rules apply to any Recovery Agent session, whichever pair it is
+handling.
 
 ### Slot health monitoring and recovery
 
@@ -134,16 +156,19 @@ independently. Monitor per slot, never per project alone.
   - Load-limited Planner (temporary-limit banner): engine backs off and
     preserves queued reports; never refresh-loop. Wait for the limit to lift.
   - Maximum-length conversation: rotate the Planner binding (Operator).
-  - Prompt-less Planner reply: nudge once, then stop per the playbook.
+  - Prompt-less Planner reply: the relay re-asks once automatically; as
+    Recovery, make at most one specific nudge, then stop per the playbook.
   - Worker unavailable: the engine retries; never replace the session or
     terminate shared processes.
   - `waiting_for_planner_ready` with a queued report for a long time: run the
     read-only readiness command first; do not hammer reloads.
 - **Allowed actions:** read status/activity, read-only readiness/extract
-  probes, one Planner nudge, record evidence, recommend (not perform)
+  probes, one specific Planner nudge (the relay already sent the generic
+  re-ask), record evidence, recommend (not perform)
   rotate/rebind/restart/start/stop, and escalate to the Owner with the exact
   decision needed. Lifecycle actions belong to the Operator with owner
-  authorization.
+  authorization — the only exception is the pinned promptless-loop stop in
+  the playbook below, which never uses `/api/stop_all`.
 - **Never claim recovered without verification:** re-read `pair_engines`
   and show the changed evidence (new cycle/turn, cleared unresolved, confirmed
   delivery) before reporting a slot as recovered.
@@ -152,15 +177,29 @@ independently. Monitor per slot, never per project alone.
 
 ### Playbook for "Planner reply did not contain a Worker prompt"
 
-When the Planner declines to issue a Worker prompt, do not immediately
-stop or escalate. Follow this order:
+A reply is dispatchable only when exactly one prompt is found: one non-empty
+`writing_blocks` entry, or a standalone `Next Worker prompt:` section.
+Prose task text and literal `<WritingBlock>…</WritingBlock>` tags in the
+message text are NOT dispatchable — never forward or execute them, and never
+echo tag syntax in a nudge.
 
-1. **Nudge the Planner first.** Ask whether there are other workable jobs
-   that do not require the pending owner authorization. This often surfaces a
-   usable task without waiting for the owner.
-2. **If a prompt is produced**, let the relay pick it up normally.
-3. **If the Planner still declines**, stop the automation to halt the loop and
-   avoid noise while the owner decides. Preserve all evidence before stopping.
+The relay handles the first promptless reply itself: it sends "Worker prompt
+not found. Please generate the next Worker prompt." once and only escalates
+if the next reply is still promptless. When you receive that escalation, do
+not immediately stop; follow this order:
+
+1. **Make at most one specific nudge.** Ask whether there are other workable
+   jobs that do not require the pending owner authorization, or ask the
+   Planner to re-emit the prompt as the writing-block widget. This often
+   surfaces a usable task without waiting for the owner. Exception: a
+   load-limited Planner (temporary-limit banner) is not nudged — it is not
+   loading at all; back off instead.
+2. **If a dispatchable prompt is produced**, let the relay pick it up
+   normally.
+3. **If the Planner still declines**, stop **this pair's** automation to halt
+   the loop: `POST /api/stop` with pinned `project_id` + `pair_id`, never
+   `/api/stop_all`. Preserve all evidence before stopping. The Owner decides
+   the rest.
 
 ### General recovery rules
 
@@ -183,8 +222,9 @@ stop or escalate. Follow this order:
 
 ## Master Worker — mediator operating rules
 
-Applies to the Master Worker session (`ses_d8316cfb…`). The Recovery
-rules above remain in force; these add the mediator role.
+Applies to the Master Worker session (snapshot id `ses_d8316cfb…`;
+session ids rotate — verify the current one before targeting a session). The
+Recovery rules above remain in force; these add the mediator role.
 
 1. **Owner first.** The Owner states the goal to Master Worker. Master
    Worker confirms the target (project + slot + end: Planner / Worker /
@@ -199,11 +239,13 @@ rules above remain in force; these add the mediator role.
    relay rules still apply to messages you send.
 3. **Configure the target slot pair only.** When the task needs a
    binding change, prepare it with explicit `project_id`/`pair_id`
-   pinning (never the selected project) and hand the exact payload to
-   the Operator to execute and verify. Verify the candidate first
-   (draft verify targets the entered URL, never the selected project).
-   Duplicate URLs/sessions fail closed and name the matched slot —
-   never silently retarget. Other pairs are never touched.
+   pinning (never rely on the selected project as the target) and hand
+   the exact payload to the Operator to execute and verify. Remember
+   `/api/projects/save` uses `id` and requires the target to be selected
+   immediately before the save (see Model facts). Verify the candidate
+   first (draft verify targets the entered URL, never the selected
+   project). Duplicate URLs/sessions fail closed and name the matched
+   slot — never silently retarget. Other pairs are never touched.
 4. **HOLD and authorization.** When a pair reaches HOLD: discuss
    urgency / hold-for-what / why with both ends; record one entry with
    the same work ID on both sides (Planner ledger + Worker repo
@@ -228,3 +270,13 @@ rules above remain in force; these add the mediator role.
    Owner: what was asked, what each end answered, what was recorded,
    what the Operator executed (if anything), current pair state, and
    any decision still needed. Never claim done without verification.
+
+## Maintaining this file
+
+- Durable rules only: prefer `/api/status` or `docs/` for live state (which
+  pair is active, current hostname, current session ids). If a volatile value
+  must appear here, mark it as a snapshot with an authority pointer.
+- One rule per incident, phrased so compliance is checkable; prune rules
+  that no longer apply in the same pass.
+- Volatile identifiers get a snapshot marker and an authority pointer.
+- Re-audit on every change: links resolve, commands run, claims match code.
