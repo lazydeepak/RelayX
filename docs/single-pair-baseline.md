@@ -1,5 +1,11 @@
 # Accepted baseline — single-pair run (2026-12-15)
 
+> **Superseded snapshot:** Multi-slot parallel running within a project is now
+> supported (`AGENTS.md`, `test_multi_slot.py`), `deliver_worker` has a bounded
+> `600s` subprocess timeout (`8081b76`), and `pair_engines` exposes cached
+> `planner_observation` (`832d579`). Treat this file as the historical
+> 2026-12-15 baseline record.
+
 This records the configuration and behaviour accepted as the TerminalBot
 single-pair operating baseline. Anything outside it is a deliberate change,
 not drift.

@@ -143,9 +143,9 @@ independently. Monitor per slot, never per project alone.
 - **Data source:** `GET /api/status` on the dashboard. Read
   `pair_engines` (keyed by pair id: project_id, status, phase, pending,
   unresolved, error, recovery_open, counters, planner_wait_seconds_remaining,
-  worker_observation). The legacy `engines` map is the ACTIVE pair only:
-  a healthy active pair does not prove the other slots are healthy, and a
-  broken standby slot never appears there.
+  planner_observation, worker_observation). The legacy `engines` map is the
+  ACTIVE pair only: a healthy active pair does not prove the other slots are
+  healthy, and a broken standby slot never appears there.
 - **Healthy** = status `running` and progress visible: cycle/turn counters
   advance, or pending stage advances, or planner wait deadline counts down.
   A slot with no progress and no pending work is idle, not healthy-running.

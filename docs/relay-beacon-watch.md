@@ -18,6 +18,11 @@ design patterns only.
   `apps/web/src/App.tsx`, `components/dashboard/CoordinationPairsStrip.tsx`,
   and `apps/web/src/index.css` at review time — re-check before relying on them.
 - TerminalBot baseline: sidebar shell `2889d6e`, live-turn strip `79f28f2`.
+  Since then, TerminalBot moved to a two-rail shell (`fccb075`), scoped pair
+  drawer (`9170d65`), compact running/active cards (`d748765`), and the
+  UI-04A/UI-04B binding drawer and Projects/Endpoints polish (`09caf8d`);
+  current HEAD `832d579`. Re-run the Bot review command above on the next
+  Relay Beacon alignment pass.
 
 ## Review command
 

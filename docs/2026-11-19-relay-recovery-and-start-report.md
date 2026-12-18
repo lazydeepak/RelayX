@@ -4,6 +4,8 @@
 **Scope:** everything shipped in the recent work (`33f285e`…`5127732`), plus the acceptance decisions taken along the way.
 **Audience:** reference for the operator (you) and anyone picking this up later.
 
+> **Historical archive:** This report predates schema 6, multi-slot parallel execution, the `300s` Planner response window (`planner_wait_timeout=300.0`), the `600s` `deliver_worker` subprocess timeout (`8081b76`), and `planner_observation` (`832d579`). See `README.md` and `AGENTS.md` for current behavior.
+
 ---
 
 ## 1. The system in one sentence
