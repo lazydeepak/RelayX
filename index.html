@@ -2684,17 +2684,33 @@ function updateCockpit() {
   const slotSelect = $('cockpit_slot');
   if (slotSelect) {
     const pairs = (project.pairs_raw || []).filter((entry) => entry.id);
+    const labelFor = (entry) => {
+      const peng = pairEngFor(project, entry);
+      const stateText = peng
+        ? (isPairPaused(peng) ? 'paused' : (peng.status || ''))
+        : (pairConfigured(entry) ? 'standby' : 'not configured');
+      return `${entry.name || entry.slot || 'Pair'}${entry.id === project.active_pair_id ? ' (current)' : ''}${stateText ? ` · ${stateText}` : ''}`;
+    };
     if (typeof slotSelect.replaceChildren === 'function') {
-      slotSelect.replaceChildren(...pairs.map((entry) => {
-        const opt = document.createElement('option');
-        opt.value = entry.id;
-        const peng = pairEngFor(project, entry);
-        const stateText = peng
-          ? (isPairPaused(peng) ? 'paused' : (peng.status || ''))
-          : (pairConfigured(entry) ? 'standby' : 'not configured');
-        opt.textContent = `${entry.name || entry.slot || 'Pair'}${entry.id === project.active_pair_id ? ' (current)' : ''}${stateText ? ` · ${stateText}` : ''}`;
-        return opt;
-      }));
+      // Keep the option nodes across polls (relabel in place): replacing them
+      // every ~2s closes an open native dropdown mid-selection.
+      if (!slotSelect.dataset) slotSelect.dataset = {};
+      const optionsKey = pairs.map((entry) => entry.id).join('|');
+      if (slotSelect.dataset.optionsKey === optionsKey
+          && slotSelect.options && slotSelect.options.length === pairs.length) {
+        pairs.forEach((entry, index) => {
+          const opt = slotSelect.options[index];
+          if (opt) { opt.value = entry.id; opt.textContent = labelFor(entry); }
+        });
+      } else {
+        slotSelect.replaceChildren(...pairs.map((entry) => {
+          const opt = document.createElement('option');
+          opt.value = entry.id;
+          opt.textContent = labelFor(entry);
+          return opt;
+        }));
+        slotSelect.dataset.optionsKey = optionsKey;
+      }
       slotSelect.value = pair.id || project.active_pair_id || '';
     }
     slotSelect.onchange = () => {
