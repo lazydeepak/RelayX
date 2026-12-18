@@ -51,22 +51,17 @@
     <button type="button" class="sidebar-fold-toggle" id="sidebar_fold_toggle" aria-expanded="true" aria-controls="workspace_navigation"><span class="nav-label" id="sidebar_fold_label">Fold navigation</span></button>
     <nav id="workspace_navigation" class="workspace-navigation" aria-label="Workspace sections">
       <div class="section-label">Monitor</div>
-      <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="running"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Running</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="inactive"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Inactive</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="attention"><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="running"><span class="nav-icon" aria-hidden="true">▶</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Running</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="inactive"><span class="nav-icon" aria-hidden="true">⏸</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Inactive</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="attention"><span class="nav-icon" aria-hidden="true">⚠</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
       <div class="section-label">Work</div>
-      <div class="sidebar-pairs-head"><span>Session pairs</span><span id="sidebar_pairs_count" class="sidebar-pairs-count"></span></div>
-      <label class="sidebar-search"><span class="sr-only">Search projects or pairs</span><input id="sidebar_search" type="search" placeholder="Search projects or pairs" aria-label="Search projects or pairs"></label>
-      <button type="button" id="sidebar_selected_hidden" class="sidebar-selected-hidden" hidden></button>
-      <div id="sidebar_projects"></div>
-      <button type="button" class="btn small-btn primary sidebar-add" id="nav_add_project">+ Add project</button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-label">Projects</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="endpoints"><span class="nav-label">Endpoints</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="activity"><span class="nav-label">Activity &amp; Evidence</span><span class="nav-badge" id="sidebar_activity_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Projects</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="endpoints"><span class="nav-icon" aria-hidden="true">⇄</span><span class="nav-label">Endpoints</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="activity"><span class="nav-icon" aria-hidden="true">≡</span><span class="nav-label">Activity &amp; Evidence</span><span class="nav-badge" id="sidebar_activity_badge" hidden>0</span></button>
       <div class="section-label">Control</div>
-      <button type="button" class="sidebar-nav-btn" id="sidebar_configuration"><span class="nav-label">Configuration</span></button>
-      <button type="button" class="sidebar-nav-btn" id="sidebar_help"><span class="nav-label">How to use</span></button>
+      <button type="button" class="sidebar-nav-btn" id="sidebar_configuration"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">Configuration</span></button>
+      <button type="button" class="sidebar-nav-btn" id="sidebar_help"><span class="nav-icon" aria-hidden="true">?</span><span class="nav-label">How to use</span></button>
     </nav>
     <div class="sidebar-summary">
       <div class="sidebar-summary-row"><span>Processes running</span><strong id="sidebar_running_count">—</strong></div>
@@ -74,19 +69,21 @@
       <p>Independent conversation relay — Planner composes, Worker implements, TerminalBot executes the handoff.</p>
     </div>
   </aside>
+  <aside class="pair-rail" id="pair_rail" aria-label="Project and slot drawer">
+    <div class="pair-rail-head">
+      <span class="pair-rail-title">Session pairs</span>
+      <span id="sidebar_pairs_count" class="sidebar-pairs-count"></span>
+      <button type="button" class="pair-rail-toggle" id="pair_rail_toggle" aria-expanded="true" aria-controls="pair_rail_body" title="Collapse project drawer">«</button>
+    </div>
+    <div class="pair-rail-body" id="pair_rail_body">
+      <label class="sidebar-search"><span class="sr-only">Search projects or pairs</span><input id="sidebar_search" type="search" placeholder="Search projects or pairs" aria-label="Search projects or pairs"></label>
+      <button type="button" id="sidebar_selected_hidden" class="sidebar-selected-hidden" hidden></button>
+      <div id="sidebar_projects"></div>
+      <button type="button" class="btn small-btn primary sidebar-add" id="nav_add_project">+ Add project</button>
+    </div>
+  </aside>
   <button type="button" class="mobile-section-toggle" id="mobile_nav_toggle" aria-expanded="false" aria-controls="console_sidebar"><span class="mobile-section-toggle__current" id="mobile_nav_current">Overview</span><span class="mobile-section-toggle__hint" id="mobile_nav_hint">Menu</span><span class="mobile-section-toggle__chevron" aria-hidden="true">⌄</span></button>
 <main id="main_content" tabindex="-1">
-  <nav class="desktop-tabbar" id="desktop_tabbar" aria-label="Workspace tabs">
-    <button type="button" class="desktop-tab" data-page-view="overview">Overview</button>
-    <button type="button" class="desktop-tab" data-page-view="projects" data-nav-view="running">Running</button>
-    <button type="button" class="desktop-tab" data-page-view="projects" data-nav-view="inactive">Inactive</button>
-    <button type="button" class="desktop-tab" data-page-view="attention">Attention</button>
-    <button type="button" class="desktop-tab" data-page-view="projects" data-nav-view="all">Projects</button>
-    <button type="button" class="desktop-tab" data-page-view="endpoints">Endpoints</button>
-    <button type="button" class="desktop-tab" data-page-view="activity">Activity</button>
-    <button type="button" class="desktop-tab" data-page-view="configuration">Configuration</button>
-    <button type="button" class="desktop-tab" data-page-view="help">Help</button>
-  </nav>
   <div class="coord-mobile-selector" id="mobile_pair_selector">
     <label class="coord-mobile-selector__label" for="mobile_pair_select">Project / Pair</label>
     <select id="mobile_pair_select" class="coord-mobile-selector__select" aria-label="Select project and pair"></select>
@@ -280,6 +277,7 @@ let searchText = '';
 let pinnedProjects = {};
 let cardSubtabPrefs = {};
 let sidebarCollapsed = false;
+let pairDrawerCollapsed = false;
 let sidebarQuery = '';
 let sidebarProjectsSignature = '';
 let pageView = 'overview';
@@ -295,7 +293,9 @@ try {
   pinnedProjects = JSON.parse(localStorage.getItem('tb-ui03-pins') || '{}');
   cardExpandedPrefs = JSON.parse(localStorage.getItem('tb-ui03-expanded') || '{}');
   cardSubtabPrefs = JSON.parse(localStorage.getItem('tb-ui03-subtabs') || '{}');
+  sidebarCollapsedGroups = JSON.parse(localStorage.getItem('tb-ui03-sidebar-groups') || '{}');
   sidebarCollapsed = localStorage.getItem('tb-ui03-sidebar-collapsed') === '1';
+  pairDrawerCollapsed = localStorage.getItem('tb-ui03-pair-drawer') === '1';
   const savedPage = localStorage.getItem('tb-ui03-page');
   if (['overview', 'projects', 'endpoints', 'activity', 'attention', 'configuration', 'help'].includes(savedPage)) pageView = savedPage;
 } catch (e) { /* private mode / quota / node harness: in-memory defaults */ }
@@ -913,6 +913,7 @@ function updateMobilePairSelector() {
       const dot = document.createElement('span');
       dot.className = `project-dot tone-${tone}`;
       dot.setAttribute('aria-hidden', 'true');
+      dot.title = `${project.name || 'Project'} · ${pair.name || pair.slot || 'Pair'} · ${tone}`;
       const text = document.createElement('span');
       text.className = 'mobile-tab-text';
       const projLabel = document.createElement('span');
@@ -937,6 +938,12 @@ function renderProjectNav() {
     ? aggregateProjectCounts(pairEngineState) : aggregateProjectCounts(engineState);
   const sidebar = $('console_sidebar');
   if (sidebar && sidebar.classList) sidebar.classList.toggle('is-collapsed', sidebarCollapsed);
+  // The project/slot drawer is project-centric: hide it on pages that are
+  // not (Activity, Configuration, Help) so it never eats their width.
+  const pairRailEl = $('pair_rail');
+  if (pairRailEl && pairRailEl.dataset) {
+    pairRailEl.dataset.railHidden = ['activity', 'configuration', 'help'].includes(pageView) ? 'true' : 'false';
+  }
   const foldBtn = $('sidebar_fold_toggle');
   if (foldBtn) {
     foldBtn.setAttribute('aria-expanded', String(!sidebarCollapsed));
@@ -1086,6 +1093,7 @@ function renderProjectNav() {
         head.onclick = (event) => {
           event.stopPropagation();
           sidebarCollapsedGroups[project.id] = !group.collapsed;
+          persistUi03('tb-ui03-sidebar-groups', sidebarCollapsedGroups);
           renderProjectNav();
         };
         section.append(head);
@@ -1138,6 +1146,9 @@ function renderProjectNav() {
             const dot = document.createElement('span');
             dot.className = `project-dot tone-${tone}`;
             dot.setAttribute('aria-hidden', 'true');
+            // The dot is the only visible mark in the collapsed rail: give
+            // it the full identity as a hover tooltip.
+            dot.title = `${project.name || 'Project'} · ${slotName} · ${statusLabel}`;
             const slotEl = document.createElement('span');
             slotEl.className = 'nav-label sidebar-pair-slot';
             slotEl.textContent = slotName;
@@ -3608,6 +3619,24 @@ if (sidebarFoldBtn) sidebarFoldBtn.onclick = () => {
   persistUi03('tb-ui03-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
   renderProjectNav();
 };
+// Project/slot drawer collapse (persisted; the drawer auto-hides <=1020px).
+function applyPairDrawerState() {
+  const rail = $('pair_rail');
+  if (rail && rail.classList) rail.classList.toggle('is-collapsed', pairDrawerCollapsed);
+  const toggle = $('pair_rail_toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', String(!pairDrawerCollapsed));
+    toggle.textContent = pairDrawerCollapsed ? '»' : '«';
+    toggle.title = pairDrawerCollapsed ? 'Expand project drawer' : 'Collapse project drawer';
+  }
+}
+const pairRailToggleBtn = $('pair_rail_toggle');
+if (pairRailToggleBtn) pairRailToggleBtn.onclick = () => {
+  pairDrawerCollapsed = !pairDrawerCollapsed;
+  persistUi03('tb-ui03-pair-drawer', pairDrawerCollapsed ? '1' : '0');
+  applyPairDrawerState();
+};
+applyPairDrawerState();
 const mobileNavToggle = $('mobile_nav_toggle');
 if (mobileNavToggle) mobileNavToggle.onclick = (event) => {
   const sidebarEl = $('console_sidebar');

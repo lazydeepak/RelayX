@@ -1055,38 +1055,6 @@ main, .active-overview-list { min-width: 0; }
 #relay_notifications_freshness { white-space: nowrap; }
 /* Long fleet summaries truncate instead of stretching the titlebar. */
 #status-pill-text { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Desktop tab strip: the same page tabs the small-screen menu exposes, shown
-   on wide screens too (the sidebar stays). Scoped content is unchanged; the
-   tabs only drive the existing pageView/navView state. */
-.desktop-tabbar { display: none; }
-@media (min-width: 761px) {
-  .desktop-tabbar {
-    display: flex; align-items: center; gap: 4px; overflow-x: auto;
-    scrollbar-width: none;
-    /* Fade the right edge instead of hard-clipping the last tab ("H…"). */
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
-    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
-    position: sticky; top: 0; z-index: 40;
-    padding: 6px 20px 6px 2px; margin: 0 0 var(--space-2);
-    background: color-mix(in srgb, var(--bg) 92%, transparent);
-    border-bottom: var(--border-width) solid var(--hairline);
-    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-  }
-  .desktop-tabbar::-webkit-scrollbar { display: none; }
-  .desktop-tab {
-    flex: none; appearance: none; border: var(--border-width) solid transparent;
-    background: transparent; color: var(--muted); cursor: pointer;
-    font: 600 var(--text-xs)/1 var(--font-sans);
-    padding: 7px 10px; border-radius: var(--radius-sm); white-space: nowrap;
-  }
-  /* Keep outlines inside the scrolling strip so the mask never clips them. */
-  .desktop-tab:focus-visible { outline-offset: -2px; }
-  .desktop-tab:hover { color: var(--text); background: var(--panel); }
-  .desktop-tab[aria-current="page"] {
-    color: var(--text); background: var(--accent-bg);
-    border-color: var(--accent); font-weight: 700;
-  }
-}
 @media (min-width: 741px) {
   .console-sidebar.is-collapsed { width: 68px; flex-basis: 68px; padding-inline: var(--space-2); overflow-x: hidden; }
   .console-sidebar.is-collapsed .brand-lockup { justify-content: center; padding-inline: 0; }
@@ -1549,4 +1517,67 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
      cap the block; the full line stays in its title attribute. */
   .relay-notifications { max-height: 30vh; overflow-y: auto; align-items: flex-start; }
   .relay-notification-line { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+}
+
+/* ---------- Slice 2: rail scoping + passive surface restraint ---------- */
+/* The project/slot rail is project-centric; Activity, Configuration and
+   Help don't need it and shouldn't lose width to it. */
+.console-sidebar[data-rail-hidden="true"] .sidebar-pairs-head,
+.console-sidebar[data-rail-hidden="true"] .sidebar-search,
+.console-sidebar[data-rail-hidden="true"] .sidebar-selected-hidden,
+.console-sidebar[data-rail-hidden="true"] #sidebar_projects { display: none; }
+/* (superseded by the Slice 3 pair-rail scoping below) */
+/* Passive slot label: muted slate frame. Accent stays for active/live/current. */
+.slot-chip { border-color: var(--hairline-strong); color: var(--muted); background: var(--panel-solid); }
+
+/* ---------- Slice 3: two-rail shell (nav sidebar + project/slot drawer) ---------- */
+.pair-rail { display: none; }
+@media (min-width: 761px) {
+  .pair-rail {
+    display: flex; flex-direction: column; gap: 6px;
+    width: 280px; flex: 0 0 280px; min-width: 0;
+    padding: 10px 10px 10px 8px;
+    border-right: var(--border-width) solid var(--hairline);
+    background: var(--panel); overflow-y: auto;
+  }
+  .pair-rail.is-collapsed { width: 34px; flex-basis: 34px; padding: 10px 4px; overflow: hidden; }
+  .pair-rail.is-collapsed .pair-rail-body,
+  .pair-rail.is-collapsed .pair-rail-title,
+  .pair-rail.is-collapsed .sidebar-pairs-count { display: none; }
+  .pair-rail-head { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+  .pair-rail-title { flex: 1 1 auto; min-width: 0; font-size: var(--text-2xs); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); opacity: .85; white-space: nowrap; }
+  .pair-rail-toggle { flex: none; appearance: none; cursor: pointer; width: 26px; height: 24px; line-height: 1; border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); background: var(--panel-solid); color: var(--muted); }
+  .pair-rail-toggle:hover { color: var(--text); border-color: var(--hairline-strong); }
+  .pair-rail-body { display: grid; gap: 6px; min-width: 0; }
+  /* Project-centric drawer: Activity, Configuration and Help get full width. */
+  .pair-rail[data-rail-hidden="true"] { display: none; }
+}
+@media (max-width: 1020px) { .pair-rail { display: none; } }
+
+/* ---------- Slice 3.1: rail icons, mid-width header, drawer stacking ---------- */
+/* Collapsed/rail navigation keeps a per-route glyph visible. */
+.nav-icon { display: none; flex: none; width: 18px; text-align: center; font-size: 14px; line-height: 1; }
+.console-sidebar.is-collapsed .nav-icon { display: inline; }
+@media (min-width: 741px) {
+  .console-sidebar.is-collapsed:hover .nav-icon,
+  .console-sidebar.is-collapsed:focus-within .nav-icon { display: none; }
+}
+@media (max-width: 1020px) {
+  .console-sidebar .nav-icon { display: inline; }
+  .console-sidebar:hover .nav-icon,
+  .console-sidebar:focus-within .nav-icon { display: none; }
+}
+/* Mid-width titlebar: the phase label is the first thing to give up its
+   width (it stays in the pill's hover title), so Dark/Auto/Light never clip. */
+@media (max-width: 1120px) {
+  .status-pill .phase { display: none; }
+  .theme-seg button { padding-inline: 8px; }
+}
+/* Project drawer: stack role and session title instead of truncating both
+   on one line, and keep the counts on a single row. */
+@media (min-width: 761px) {
+  .pair-rail .sidebar-pair-top { flex-wrap: wrap; }
+  .pair-rail .sidebar-pair-conv { flex-basis: 100%; }
+  .pair-rail .sidebar-pairs-count { white-space: nowrap; flex: none; }
+  .pair-rail .sidebar-group-count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
