@@ -1045,6 +1045,16 @@ main, .active-overview-list { min-width: 0; }
 .sidebar-summary-row strong.stale { color: var(--warn); }
 .sidebar-summary p { margin: 0; line-height: 1.45; }
 .mobile-section-toggle { display: none; }
+/* Stop all is destructive: keep it visually apart from the theme toggle. */
+.console-titlebar .actions #stop_all_projects { margin-right: var(--space-2); }
+.console-titlebar .actions .theme-seg {
+  position: relative; padding-left: var(--space-2);
+  border-left: var(--border-width) solid var(--hairline);
+}
+/* Never split a timestamp across lines ("2026-12-" / "18"). */
+#relay_notifications_freshness { white-space: nowrap; }
+/* Long fleet summaries truncate instead of stretching the titlebar. */
+#status-pill-text { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Desktop tab strip: the same page tabs the small-screen menu exposes, shown
    on wide screens too (the sidebar stays). Scoped content is unchanged; the
    tabs only drive the existing pageView/navView state. */
@@ -1052,18 +1062,25 @@ main, .active-overview-list { min-width: 0; }
 @media (min-width: 761px) {
   .desktop-tabbar {
     display: flex; align-items: center; gap: 4px; overflow-x: auto;
+    scrollbar-width: none;
+    /* Fade the right edge instead of hard-clipping the last tab ("H…"). */
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%);
     position: sticky; top: 0; z-index: 40;
-    padding: 6px 2px; margin: 0 0 var(--space-2);
+    padding: 6px 20px 6px 2px; margin: 0 0 var(--space-2);
     background: color-mix(in srgb, var(--bg) 92%, transparent);
     border-bottom: var(--border-width) solid var(--hairline);
     -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   }
+  .desktop-tabbar::-webkit-scrollbar { display: none; }
   .desktop-tab {
     flex: none; appearance: none; border: var(--border-width) solid transparent;
     background: transparent; color: var(--muted); cursor: pointer;
     font: 600 var(--text-xs)/1 var(--font-sans);
     padding: 7px 10px; border-radius: var(--radius-sm); white-space: nowrap;
   }
+  /* Keep outlines inside the scrolling strip so the mask never clips them. */
+  .desktop-tab:focus-visible { outline-offset: -2px; }
   .desktop-tab:hover { color: var(--text); background: var(--panel); }
   .desktop-tab[aria-current="page"] {
     color: var(--text); background: var(--accent-bg);

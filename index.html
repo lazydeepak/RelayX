@@ -2906,6 +2906,8 @@ function updateStopAllButton() {
     sum + Object.values(projectPairEngines(project)).filter((eng) =>
       ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)).length, 0);
   btn.disabled = !!stopAllBusy || !!projectDraft || active === 0;
+  // An armed confirmation owns the label/title until it disarms.
+  if (btn.dataset && btn.dataset.armed === 'true') return;
   btn.title = active ? `Stop all ${active} active pair(s)` : 'No running pairs to stop';
 }
 function updateRelayNotifications() {
@@ -3685,29 +3687,52 @@ if (titlebarActivity) titlebarActivity.onclick = () => {
   renderProjectNav();
   renderActiveOverview();
 };
-if ($('stop_all_projects')) $('stop_all_projects').onclick = async () => {
-  const ids = (previewProjects || [])
-    .filter((project) => Object.values(projectPairEngines(project)).some((eng) =>
-      ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)))
-    .map((project) => project.id);
-  const activePairCount = (previewProjects || []).reduce((sum, project) =>
-    sum + Object.values(projectPairEngines(project)).filter((eng) =>
-      ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)).length, 0);
-  if (!activePairCount || stopAllBusy || projectDraft) return;
-  if (!confirm(`Stop all ${activePairCount} active pair(s)? Workers may finish, but their reports will not be forwarded.`)) return;
-  stopAllBusy = true;
-  updateStopAllButton();
-  const slot = {};
-  const result = await post('/api/stop_all', {}, null, true, slot);
-  stopAllBusy = false;
-  if (result) {
-    for (const id of ids) {
-      if (!(result.failed || []).some((entry) => entry.project_id === id)) projectNotes[id] = 'Stopped.';
+if ($('stop_all_projects')) {
+  const stopAllBtn = $('stop_all_projects');
+  let stopAllArmed = false;
+  let stopAllTimer = null;
+  const disarmStopAll = () => {
+    stopAllArmed = false;
+    if (stopAllTimer) { clearTimeout(stopAllTimer); stopAllTimer = null; }
+    stopAllBtn.textContent = 'Stop all';
+    if (stopAllBtn.dataset) delete stopAllBtn.dataset.armed;
+    updateStopAllButton();
+  };
+  stopAllBtn.onblur = disarmStopAll;
+  stopAllBtn.onclick = async () => {
+    const ids = (previewProjects || [])
+      .filter((project) => Object.values(projectPairEngines(project)).some((eng) =>
+        ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)))
+      .map((project) => project.id);
+    const activePairCount = (previewProjects || []).reduce((sum, project) =>
+      sum + Object.values(projectPairEngines(project)).filter((eng) =>
+        ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)).length, 0);
+    if (!activePairCount || stopAllBusy || projectDraft) return;
+    if (!stopAllArmed) {
+      // First click only arms: a destructive fleet-wide stop needs a
+      // deliberate second click (auto-disarms after 3 s or on blur).
+      stopAllArmed = true;
+      if (stopAllBtn.dataset) stopAllBtn.dataset.armed = 'true';
+      stopAllBtn.textContent = `Confirm stop ${activePairCount}`;
+      stopAllBtn.title = `Click again to stop ${activePairCount} active pair(s)`;
+      stopAllTimer = setTimeout(disarmStopAll, 3000);
+      return;
     }
-  }
-  updateStopAllButton();
-  renderActiveOverview();
-};
+    disarmStopAll();
+    stopAllBusy = true;
+    updateStopAllButton();
+    const slot = {};
+    const result = await post('/api/stop_all', {}, null, true, slot);
+    stopAllBusy = false;
+    if (result) {
+      for (const id of ids) {
+        if (!(result.failed || []).some((entry) => entry.project_id === id)) projectNotes[id] = 'Stopped.';
+      }
+    }
+    updateStopAllButton();
+    renderActiveOverview();
+  };
+}
 if ($('add_project_close')) $('add_project_close').onclick = () => closeAddProjectModal();
 if ($('add_project_modal')) $('add_project_modal').addEventListener('click', (event) => {
   if (event.target && event.target.id === 'add_project_modal') closeAddProjectModal();
@@ -3815,7 +3840,15 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     pill.classList.toggle('starting', modeText === 'Starting…');
     pill.classList.toggle('paused', modeText === 'Paused');
     pill.classList.toggle('idle', modeText === 'Stopped');
-    pillText.textContent = modeText;
+    // Fleet summary is the visible pill text; the exact primary-pair phase
+    // stays in the phase span and the hover title.
+    var fleet = [];
+    if (runningCount) fleet.push(runningCount + ' running');
+    if (pausedCount) fleet.push(pausedCount + ' paused');
+    if (attentionCount) fleet.push(attentionCount + ' attention');
+    var fleetText = fleet.length ? fleet.join(' · ') : 'Idle';
+    pillText.textContent = fleetText;
+    pillText.title = fleetText;
     var primaryProject = null;
     var primaryEngine = null;
     var primaryLabel = '';

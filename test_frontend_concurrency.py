@@ -813,6 +813,26 @@ console.log("parallel pair names distinct and searchable");
 '''
         self.assertIn("parallel pair names distinct", run_node(script))
 
+    def test_slice1_shell_patches(self):
+        source = HTML.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # Nav strip: fade mask + hidden scrollbar + in-strip focus ring.
+        self.assertIn("mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)", css)
+        self.assertIn("scrollbar-width: none", css)
+        self.assertIn(".desktop-tab:focus-visible { outline-offset: -2px; }", css)
+        # Destructive action separated from the theme toggle.
+        self.assertIn(".console-titlebar .actions #stop_all_projects { margin-right: var(--space-2); }", css)
+        self.assertIn("border-left: var(--border-width) solid var(--hairline);", css)
+        # Observed timestamp never splits; pill text truncates.
+        self.assertIn("#relay_notifications_freshness { white-space: nowrap; }", css)
+        self.assertIn("#status-pill-text { max-width: 32ch;", css)
+        # Two-click Stop all with timer/blur disarm.
+        self.assertIn("Confirm stop ${activePairCount}", source)
+        self.assertIn("stopAllBtn.onblur = disarmStopAll;", source)
+        self.assertIn("setTimeout(disarmStopAll, 3000)", source)
+        # Fleet summary drives the pill text.
+        self.assertIn("fleet.join(' · ')", source)
+
     def test_keyboard_skip_link_targets_main(self):
         source = HTML.read_text(encoding="utf8")
         self.assertIn('<a class="skip-link" href="#main_content">Skip to main content</a>', source)
