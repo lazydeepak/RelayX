@@ -2832,11 +2832,41 @@ class RelayRunner:
         watermarked = f"{prefix} {text}".strip() if prefix else text
         digest, length = self._payload_fingerprint(watermarked)
         identity = hashlib.sha256(f"{direction}\0{source_id}\0{digest}\0{length}".encode()).hexdigest()
+        role = ("worker" if direction == "worker_to_planner"
+                else "planner" if direction == "planner_to_worker"
+                else "terminalbot")
+        attribution = {
+            "project_id": getattr(self, "project_id", None) or None,
+            "pair_id": getattr(self, "pair_id", None) or None,
+            "role": role,
+            "worker_id": self.worker_session or None,
+        }
         return {"operation_id": identity, "direction": direction, "source_id": source_id,
                 "payload_sha256": digest, "payload_bytes": length, "text": watermarked,
-                "original_text": text,
+                "original_text": text, "attribution": attribution,
                 "stage": "preparing", "destination_baseline_ids": None,
                 "submission_attempted": False}
+
+    def _assert_operation_attribution(self, operation):
+        """BE-03: Fence delivery if an operation's recorded project, pair,
+        or worker_id no longer matches this runner's active binding."""
+        attr = (operation or {}).get("attribution")
+        if not isinstance(attr, dict):
+            return
+        cur_project = getattr(self, "project_id", None) or None
+        cur_pair = getattr(self, "pair_id", None) or None
+        cur_worker = self.worker_session or None
+        for key, expected in (
+            ("project_id", cur_project),
+            ("pair_id", cur_pair),
+            ("worker_id", cur_worker),
+        ):
+            recorded = attr.get(key) or None
+            if recorded and expected and recorded != expected:
+                raise RuntimeError(
+                    f"Operation attribution mismatch on {key}: "
+                    f"recorded={recorded}, active={expected}; refusing delivery"
+                )
 
     @staticmethod
     def _stable_ids(messages):
@@ -2971,6 +3001,7 @@ class RelayRunner:
                 "payload_bytes": operation["payload_bytes"]}
 
     def _submit_and_confirm_planner(self, operation):
+        self._assert_operation_attribution(operation)
         last_wait_phase = None
         probe_snapshot = None
         last_change = time.monotonic()
@@ -3219,6 +3250,7 @@ class RelayRunner:
                 return False
 
     def _submit_and_confirm_worker(self, operation):
+        self._assert_operation_attribution(operation)
         if self.stop_event.is_set():
             return
         if not self._wait_for_worker_idle_before_submit(operation):

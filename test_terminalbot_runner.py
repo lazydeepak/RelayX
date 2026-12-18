@@ -1425,6 +1425,29 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(operation.get("submission_attempted"))
         self.assertEqual(adapters.sent_worker, [])
 
+    def test_operation_attribution_blocks_cross_worker_or_project_delivery(self):
+        adapters = FakeAdapters()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.001, receipt_timeout=.2, watermark=False)
+        runner.project_id = "proj-bot"
+        runner.pair_id = "pair-dev"
+        op = runner._new_operation("worker_to_planner", "worker-1", "report text")
+        self.assertEqual(op["attribution"], {
+            "project_id": "proj-bot",
+            "pair_id": "pair-dev",
+            "role": "worker",
+            "worker_id": "ses_one",
+        })
+        runner._assert_operation_attribution(op)  # matches active binding
+        runner.worker_session = "ses_other"
+        with self.assertRaisesRegex(RuntimeError, "attribution mismatch on worker_id"):
+            runner._submit_and_confirm_planner(op)
+        runner.worker_session = "ses_one"
+        runner.project_id = "proj-other"
+        with self.assertRaisesRegex(RuntimeError, "attribution mismatch on project_id"):
+            runner._submit_and_confirm_worker(op)
+        self.assertEqual(adapters.sent_worker, [])
+
     def test_restart_archives_uncertain_delivery_evidence_and_starts_fresh(self):
         adapters = FakeAdapters(); adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}
         runner = self.make(adapters); runner.start(); runner.stop()
