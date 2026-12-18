@@ -757,10 +757,19 @@ class LiveAdapters:
         kwargs = dict(capture_output=True, text=True, env=os.environ.copy())
         # Run the Worker delivery in its own session so Ctrl+C aimed at the
         # dashboard process group cannot kill an in-flight Worker turn.
-        if self.runner is subprocess.run:
-            result = subprocess.run(command, start_new_session=True, **kwargs)
-        else:
-            result = self.runner(command, **kwargs)
+        timeout = getattr(self, "worker_delivery_timeout", 3600)
+        try:
+            if self.runner is subprocess.run:
+                result = subprocess.run(command, start_new_session=True, timeout=timeout, **kwargs)
+            else:
+                result = self.runner(command, **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"Worker delivery timed out after {timeout}s. "
+                f"Incident: worker_delivery_timeout. "
+                f"Phase: worker delivery. "
+                f"Session: {session}."
+            ) from exc
         if result.returncode:
             stderr = (result.stderr or "").strip()
             stdout = (result.stdout or "").strip()
