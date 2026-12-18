@@ -1153,7 +1153,7 @@ console.log("relay flow svg states ok");
         self.assertIn("/3 pairs", source)
         self.assertIn("exchanges", source)
         self.assertIn("btn.setAttribute('aria-label', `${project.name || 'Project'} · ${slotName}", source)
-        self.assertIn("Session pairs", source)
+        self.assertIn("Project slots", source)
         self.assertIn("/api/projects/pair/activate", source)
         self.assertIn("Make current", source)
         self.assertIn("restoreListFocus(list, focusCapture)", source)
@@ -1286,7 +1286,7 @@ for (const pairId of ["pair-dev", "pair-misc"]) {
 }
 // Unconfigured slot: configure only, no lifecycle buttons.
 assert.equal(btn("pair-rev", "Start"), undefined);
-assert.ok(btn("pair-rev", "Configure pair"));
+assert.ok(btn("pair-rev", "Configure slot"));
 // Clicks pin their own slot.
 btn("pair-misc", "Stop").onclick({ stopPropagation() {} });
 btn("pair-dev", "Pause").onclick({ stopPropagation() {} });
@@ -1300,7 +1300,7 @@ assert.deepEqual(calls[2], ["post", "/api/projects/pair/activate", { project_id:
 // UI-04A: Rotate/Configure open the shared drawer scoped to their own slot.
 btn("pair-misc", "Rotate binding").onclick({ stopPropagation() {} });
 assert.deepEqual(calls[3], ["drawer", "bot", "pair-misc"]);
-btn("pair-rev", "Configure pair").onclick({ stopPropagation() {} });
+btn("pair-rev", "Configure slot").onclick({ stopPropagation() {} });
 assert.deepEqual(calls[4], ["drawer", "bot", "pair-rev"]);
 console.log("multi-slot endpoints rows verified");
 '''
@@ -1407,7 +1407,7 @@ console.log("commit duplicate block verified");
         self.assertIn("void openBindingDrawer(project.id, pair.id || '', configureBtn);", source)
         self.assertIn("void openBindingDrawer(project.id, pair.id || '', bindingBtn);", source)
         self.assertIn("void openBindingDrawer(project.id, pair.id || '', btn);", source)
-        self.assertIn("bindingBtn.textContent = slotConfigured ? 'Rotate binding' : 'Configure pair';", source)
+        self.assertIn("bindingBtn.textContent = slotConfigured ? 'Rotate binding' : 'Configure slot';", source)
         # Focused flow: current summary, technical details, new binding,
         # temporary project settings, archived history, helper + footer.
         self.assertIn("'Technical details'", source)

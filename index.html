@@ -71,12 +71,12 @@
   </aside>
   <aside class="pair-rail" id="pair_rail" aria-label="Project and slot drawer">
     <div class="pair-rail-head">
-      <span class="pair-rail-title">Session pairs</span>
+      <span class="pair-rail-title">Project slots</span>
       <span id="sidebar_pairs_count" class="sidebar-pairs-count"></span>
       <button type="button" class="pair-rail-toggle" id="pair_rail_toggle" aria-expanded="true" aria-controls="pair_rail_body" title="Collapse project drawer">»</button>
     </div>
     <div class="pair-rail-body" id="pair_rail_body">
-      <label class="sidebar-search"><span class="sr-only">Search projects or pairs</span><input id="sidebar_search" type="search" placeholder="Search projects or pairs" aria-label="Search projects or pairs"></label>
+      <label class="sidebar-search"><span class="sr-only">Search projects or slots</span><input id="sidebar_search" type="search" placeholder="Search projects or slots" aria-label="Search projects or slots"></label>
       <button type="button" id="sidebar_selected_hidden" class="sidebar-selected-hidden" hidden></button>
       <div id="sidebar_projects"></div>
       <button type="button" class="btn small-btn primary sidebar-add" id="nav_add_project">+ Add project</button>
@@ -85,12 +85,12 @@
   <button type="button" class="mobile-section-toggle" id="mobile_nav_toggle" aria-expanded="false" aria-controls="console_sidebar"><span class="mobile-section-toggle__current" id="mobile_nav_current">Overview</span><span class="mobile-section-toggle__hint" id="mobile_nav_hint">Menu</span><span class="mobile-section-toggle__chevron" aria-hidden="true">⌄</span></button>
 <main id="main_content" tabindex="-1">
   <div class="coord-mobile-selector" id="mobile_pair_selector">
-    <label class="coord-mobile-selector__label" for="mobile_pair_select">Project / Pair</label>
-    <select id="mobile_pair_select" class="coord-mobile-selector__select" aria-label="Select project and pair"></select>
-    <div class="coord-mobile-tabs" id="mobile_pair_tabs" role="group" aria-label="Active pairs"></div>
-    <p class="coord-mobile-selector__note" id="mobile_pair_note" hidden>Active pairs unavailable — snapshot not current.</p>
+    <label class="coord-mobile-selector__label" for="mobile_pair_select">Project / Slot</label>
+    <select id="mobile_pair_select" class="coord-mobile-selector__select" aria-label="Select project and slot"></select>
+    <div class="coord-mobile-tabs" id="mobile_pair_tabs" role="group" aria-label="Active slots"></div>
+    <p class="coord-mobile-selector__note" id="mobile_pair_note" hidden>Active slots unavailable — snapshot not current.</p>
   </div>
-  <section class="cockpit-panel" id="cockpit_panel" aria-label="Selected pair coordination" hidden>
+  <section class="cockpit-panel" id="cockpit_panel" aria-label="Selected slot coordination" hidden>
     <div class="cockpit-head">
       <div class="cockpit-identity">
         <h2 id="cockpit_title">Coordination</h2>
@@ -105,13 +105,13 @@
         <button type="button" class="btn small-btn ghost" id="cockpit_refresh">Refresh Planner</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_open">Open Planner</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
-        <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure pair</button>
+        <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure slot</button>
       </div>
     </div>
     <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
     <div class="cockpit-flow-caption sub" id="cockpit_flow_caption"></div>
     <div class="ovx-endpoint-strip" id="cockpit_endpoints" role="group" aria-label="Endpoint and evidence summary"></div>
-    <div class="cockpit-activity" id="cockpit_activity" aria-label="Recent selected-pair activity"></div>
+    <div class="cockpit-activity" id="cockpit_activity" aria-label="Recent selected-slot activity"></div>
     <div class="cockpit-details" id="cockpit_details"></div>
   </section>
   <div class="relay-notifications" id="relay_notifications" role="status" aria-live="polite" aria-label="Live relay phase and turn notifications">
@@ -206,7 +206,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed pairs (Development, Misc works, Reviewer); every configured slot runs independently — several slots of one project (for example Development and Misc works) can run at the same time, each with its own Start/Pause/Resume/Stop; the current pair is only the default the cockpit and legacy controls act on. A pair's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the pair journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed slots (Development, Misc works, Reviewer); every configured slot runs independently — several slots of one project (for example Development and Misc works) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -412,7 +412,7 @@ async function activatePair(projectId, pairId, slotLabel) {
   const slot = {};
   const result = await post('/api/projects/pair/activate', { project_id: projectId, pair_id: pairId }, null, true, slot);
   projectNotes[projectId] = result
-    ? `${slotLabel || 'Pair'} is now the current pair. Other running slots keep running.`
+    ? `${slotLabel || 'Slot'} is now the current slot. Other running slots keep running.`
     : `Make current failed: ${slot.error || lastPostError || 'unknown error'}`;
   if (result) { editingPairId = null; delete draftEdits[projectId]; }
   renderActiveOverview();
@@ -633,7 +633,7 @@ function updateEndpointsPage() {
         activateBtn.className = 'btn ghost small-btn endpoint-make-current';
         activateBtn.textContent = 'Make current';
         activateBtn.disabled = busy;
-        activateBtn.title = `Make ${pair.name || pair.slot} the current pair for ${project.name || 'project'} (other running slots keep running)`;
+        activateBtn.title = `Make ${pair.name || pair.slot} the current slot for ${project.name || 'project'} (other running slots keep running)`;
         activateBtn.onclick = (event) => {
           event.stopPropagation();
           void activatePair(project.id, pair.id, pair.name || pair.slot);
@@ -653,7 +653,7 @@ function updateEndpointsPage() {
       const configureBtn = document.createElement('button');
       configureBtn.type = 'button';
       configureBtn.className = 'btn ghost small-btn';
-      configureBtn.textContent = configured ? 'Rotate binding' : 'Configure pair';
+      configureBtn.textContent = configured ? 'Rotate binding' : 'Configure slot';
       // Slots edit independently: a running slot live-swaps its own
       // binding; only a PAUSED slot must be stopped/resumed first.
       configureBtn.disabled = busy || pairPaused || pairEng.status === 'starting';
@@ -947,7 +947,7 @@ function updateMobilePairSelector() {
   if (typeof select.replaceChildren === 'function') {
     const placeholder = document.createElement('option');
     placeholder.value = '';
-    placeholder.textContent = 'Choose a pair…';
+    placeholder.textContent = 'Choose a slot…';
     placeholder.disabled = true;
     const parts = [placeholder];
     for (const project of previewProjects || []) {
@@ -1152,7 +1152,7 @@ function renderProjectNav() {
       wrap.dataset.signature = signature;
       const empty = document.createElement('div');
       empty.className = 'sub sidebar-empty';
-      empty.textContent = needle ? 'No projects or pairs match this search.' : 'No session pairs configured.';
+      empty.textContent = needle ? 'No projects or slots match this search.' : 'No project slots configured.';
       wrap.replaceChildren(empty);
     } else {
       wrap.dataset.signature = signature;
@@ -2503,7 +2503,7 @@ function buildBindingDrawer(projectId, pairId) {
   const detail = project.detail || {};
   // --- header: Project · Slot · Pair ID (+copy), runtime/attention badges ---
   const drawerTitle = $('binding_drawer_title');
-  if (drawerTitle) drawerTitle.textContent = configured ? 'Rotate binding' : 'Configure pair';
+  if (drawerTitle) drawerTitle.textContent = configured ? 'Rotate binding' : 'Configure slot';
   const subtitle = $('binding_drawer_subtitle');
   if (subtitle && typeof subtitle.replaceChildren === 'function') {
     const subText = document.createElement('span');
@@ -3534,7 +3534,7 @@ function updateCockpit() {
   const configureBtn = $('cockpit_configure');
   if (configureBtn) {
     const configuredPair = pairConfigured(pair);
-    configureBtn.textContent = configuredPair ? 'Rotate binding' : 'Configure pair';
+    configureBtn.textContent = configuredPair ? 'Rotate binding' : 'Configure slot';
     configureBtn.disabled = !!cardBusy[project.id] || !!requestBusy || isPairPaused(eng) || eng.status === 'starting';
     configureBtn.title = isPairPaused(eng)
       ? 'Stop or resume this pair before editing its binding'
@@ -4011,7 +4011,7 @@ function renderActiveOverview() {
       const bindingBtn = document.createElement('button');
       bindingBtn.type = 'button';
       bindingBtn.className = 'btn small-btn ghost slot-binding-btn';
-      bindingBtn.textContent = slotConfigured ? 'Rotate binding' : 'Configure pair';
+      bindingBtn.textContent = slotConfigured ? 'Rotate binding' : 'Configure slot';
       bindingBtn.disabled = busy || pPaused || peng.status === 'starting';
       bindingBtn.title = pPaused
         ? 'Stop or resume this pair before editing its binding'
@@ -4047,7 +4047,7 @@ function renderActiveOverview() {
         mkCurrent.className = 'btn small-btn';
         mkCurrent.textContent = 'Make current';
         mkCurrent.disabled = busy;
-        mkCurrent.title = `Make ${pair.name || pair.slot} the current pair (other running slots keep running)`;
+        mkCurrent.title = `Make ${pair.name || pair.slot} the current slot (other running slots keep running)`;
         mkCurrent.onclick = (event) => { event.stopPropagation(); void activatePair(project.id, pair.id, pair.name || pair.slot); };
         slotActions.append(mkCurrent);
       }
