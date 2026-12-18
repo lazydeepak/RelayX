@@ -48,7 +48,7 @@
       <span class="brand-mark" aria-hidden="true">◆</span>
       <span class="brand-copy"><h1 class="brand-name">TerminalBot</h1><span class="brand-sub">Command center</span></span>
     </div>
-    <button type="button" class="sidebar-fold-toggle" id="sidebar_fold_toggle" aria-expanded="true" aria-controls="workspace_navigation"><span class="fold-icon" aria-hidden="true">⇆</span><span class="nav-label" id="sidebar_fold_label">Fold navigation</span></button>
+    <button type="button" class="sidebar-fold-toggle" id="sidebar_fold_toggle" aria-expanded="true" aria-controls="workspace_navigation"><span class="fold-icon" aria-hidden="true">»</span><span class="nav-label" id="sidebar_fold_label">Fold navigation</span></button>
     <nav id="workspace_navigation" class="workspace-navigation" aria-label="Workspace sections">
       <div class="section-label">Monitor</div>
       <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
@@ -938,12 +938,13 @@ function renderProjectNav() {
     ? aggregateProjectCounts(pairEngineState) : aggregateProjectCounts(engineState);
   const sidebar = $('console_sidebar');
   if (sidebar && sidebar.classList) sidebar.classList.toggle('is-collapsed', sidebarCollapsed);
-  // The project/slot drawer is project-centric: hide it on pages that are
-  // not (Activity, Configuration, Help) so it never eats their width.
+  // The project/slot drawer belongs to Overview only: every other tab
+  // gets the full width (UI-05).
   const pairRailEl = $('pair_rail');
   if (pairRailEl && pairRailEl.dataset) {
-    pairRailEl.dataset.railHidden = ['activity', 'configuration', 'help'].includes(pageView) ? 'true' : 'false';
+    pairRailEl.dataset.railHidden = pageView !== 'overview' ? 'true' : 'false';
   }
+  if (typeof applyPairDrawerState === 'function') applyPairDrawerState();
   const foldBtn = $('sidebar_fold_toggle');
   if (foldBtn) {
     foldBtn.setAttribute('aria-expanded', String(!sidebarCollapsed));
@@ -1024,7 +1025,8 @@ function renderProjectNav() {
                collapsed: !!sidebarCollapsedGroups[project.id],
                running: runningPairs || ((eng.status === 'running' || eng.status === 'starting') ? 1 : 0),
                configured: pairs.filter((pair) => pairConfigured(pair)).length,
-               attention: Object.values(pairEngines).some((peng) => projectAttention(peng)) ? 1 : (projectAttention(eng) ? 1 : 0) };
+               attention: Object.values(pairEngines).filter((peng) => projectAttention(peng)).length
+                 || (projectAttention(eng) && !Object.keys(pairEngines).length ? 1 : 0) };
     }).filter((group) => group.matches);
     groups.sort((a, b) => {
       const rank = (group) => group.attention ? 0 : group.running ? 1 : 2;
@@ -1107,8 +1109,10 @@ function renderProjectNav() {
             let tone = 'stopped';
             let statusLabel = 'Stopped';
             let liveLabel = false;
+            // Runtime and attention are orthogonal: the dot/label show the
+            // runtime state; attention gets its own badge below.
+            const needsAttention = snapshotCurrent && peng && projectAttention(peng);
             if (!snapshotCurrent) { tone = 'unverified'; statusLabel = 'Unverified'; }
-            else if (peng && projectAttention(peng)) { tone = 'attention'; statusLabel = 'Attention needed'; liveLabel = true; }
             else if (peng && isPairPaused(peng)) { tone = 'paused'; statusLabel = 'Paused'; liveLabel = true; }
             else if (peng && (peng.status === 'running' || peng.status === 'starting')) {
               tone = 'live'; liveLabel = true;
@@ -1169,6 +1173,12 @@ function renderProjectNav() {
             statusText.className = `tone-${tone}`;
             statusText.textContent = statusLabel;
             statusRow.append(statusText);
+            if (needsAttention) {
+              const att = document.createElement('span');
+              att.className = 'sidebar-pair-attention';
+              att.textContent = 'Attention';
+              statusRow.append(att);
+            }
             if (selectedContext) {
               const arrow = document.createElement('span');
               arrow.textContent = '→';
@@ -1178,7 +1188,13 @@ function renderProjectNav() {
             btn.append(top, statusRow);
             btn.onclick = (event) => {
               event.stopPropagation();
-              void selectSidebarPair(project.id, pair.id || '');
+              if (configured) {
+                // In-place Overview scope switch; never mutates `current`.
+                void selectSidebarPair(project.id, pair.id || '', 'overview');
+              } else {
+                // Unconfigured: straight to slot setup for that pair.
+                void openSlotConfiguration(project.id, pair.id || '');
+              }
             };
             pairsWrap.append(btn);
           }
@@ -3666,9 +3682,13 @@ function applyPairDrawerState() {
   if (rail && rail.classList) rail.classList.toggle('is-collapsed', pairDrawerCollapsed);
   const toggle = $('pair_rail_toggle');
   if (toggle) {
-    toggle.setAttribute('aria-expanded', String(!pairDrawerCollapsed));
-    toggle.textContent = pairDrawerCollapsed ? '»' : '«';
-    toggle.title = pairDrawerCollapsed ? 'Expand project drawer' : 'Collapse project drawer';
+    // At <=1280px CSS auto-collapses the drawer: the glyph must say so.
+    const autoCollapsed = typeof window !== 'undefined' && window.matchMedia
+      && window.matchMedia('(min-width: 761px) and (max-width: 1280px)').matches;
+    const effectivelyCollapsed = pairDrawerCollapsed || autoCollapsed;
+    toggle.setAttribute('aria-expanded', String(!effectivelyCollapsed));
+    toggle.textContent = effectivelyCollapsed ? '»' : '«';
+    toggle.title = effectivelyCollapsed ? 'Expand project drawer' : 'Collapse project drawer';
   }
 }
 const pairRailToggleBtn = $('pair_rail_toggle');
@@ -3678,6 +3698,9 @@ if (pairRailToggleBtn) pairRailToggleBtn.onclick = () => {
   applyPairDrawerState();
 };
 applyPairDrawerState();
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('resize', applyPairDrawerState);
+}
 const mobileNavToggle = $('mobile_nav_toggle');
 if (mobileNavToggle) mobileNavToggle.onclick = (event) => {
   const sidebarEl = $('console_sidebar');

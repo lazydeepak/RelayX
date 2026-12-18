@@ -1701,3 +1701,14 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .tab-panel-heading { flex-wrap: wrap; row-gap: 2px; }
   .tab-panel-heading .sub { flex-basis: 100%; }
 }
+
+/* ---------- UI-05: Overview-only pair drawer ---------- */
+/* Redundant slot select: hidden while the expanded drawer is visible on
+   wide screens (the drawer itself is the slot switcher there). */
+@media (min-width: 1281px) {
+  .pair-rail:not(.is-collapsed) ~ main .cockpit-slot-select { display: none; }
+}
+/* Orthogonal attention badge beside the runtime status. */
+.sidebar-pair-attention { flex: none; color: var(--warn); border: var(--border-width) solid var(--warn); border-radius: 999px; padding: 0 6px; font-weight: 700; }
+/* Balanced readout wrapping on small text blocks. */
+.active-readout { text-wrap: balance; }

@@ -853,6 +853,21 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("#active_overview_list .pair-slot-row .btn.small-btn { font-size: var(--text-2xs);", css)
         self.assertIn("#active_overview_list .pair-slot-row.current > .active-row-actions { display: none; }", css)
 
+    def test_ui05_overview_only_pair_rail(self):
+        source = HTML.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # Rail belongs to Overview only.
+        self.assertIn("pageView !== 'overview' ? 'true' : 'false'", source)
+        # Configured slot click stays on Overview; unconfigured opens setup.
+        self.assertIn("void selectSidebarPair(project.id, pair.id || '', 'overview');", source)
+        self.assertIn("void openSlotConfiguration(project.id, pair.id || '');", source)
+        # Runtime + attention are orthogonal; group count is numeric.
+        self.assertIn("const needsAttention = snapshotCurrent && peng && projectAttention(peng);", source)
+        self.assertIn("att.className = 'sidebar-pair-attention';", source)
+        self.assertIn("Object.values(pairEngines).filter((peng) => projectAttention(peng)).length", source)
+        # Redundant cockpit select hidden while the wide drawer is open.
+        self.assertIn(".pair-rail:not(.is-collapsed) ~ main .cockpit-slot-select { display: none; }", css)
+
     def test_slice33c_midwidth_and_flat_passive_chrome(self):
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".console-titlebar .clock, #titlebar_activity { display: none; }", css)
@@ -884,7 +899,7 @@ console.log("parallel pair names distinct and searchable");
         source = HTML.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Project/slot drawer hidden on non-project pages, scoped by pageView.
-        self.assertIn("['activity', 'configuration', 'help'].includes(pageView)", source)
+        self.assertIn("pageView !== 'overview'", source)
         self.assertIn('.pair-rail[data-rail-hidden="true"] { display: none; }', css)
         # Group collapse persists across reloads.
         self.assertIn("localStorage.getItem('tb-ui03-sidebar-groups')", source)
