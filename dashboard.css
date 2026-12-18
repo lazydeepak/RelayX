@@ -1639,3 +1639,22 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 #active_overview_list .pair-slot-row .btn.primary { background: transparent; color: var(--accent); border-color: var(--hairline); }
 /* The current slot repeats the card's own lifecycle controls: hide the copies. */
 #active_overview_list .pair-slot-row.current > .active-row-actions { display: none; }
+
+/* ---------- Slice 3.3b: chrome & truncation follow-up ---------- */
+/* Free breadcrumb room at mid widths by dropping the brand wordmark
+   (the ◆ mark keeps the identity). */
+@media (max-width: 1200px) { .titlebar-label { display: none; } }
+/* Fold toggle in the rail: no empty bordered pill; a glyph replaces text. */
+.fold-icon { display: none; }
+.console-sidebar.is-collapsed .sidebar-fold-toggle { border: 0; background: transparent; }
+.console-sidebar.is-collapsed .fold-icon { display: inline; }
+@media (max-width: 1020px) {
+  .console-sidebar .sidebar-fold-toggle { border: 0; background: transparent; }
+  .console-sidebar .fold-icon { display: inline; }
+}
+/* Active nav item: heavier weight than the muted idle items. */
+.sidebar-nav-btn[aria-current="page"] { font-weight: 800; }
+/* Drawer pair rows: one line with ellipsis instead of mid-token wraps. */
+#pair_rail .sidebar-pair-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Endpoint strip items wrap as whole items, never inside an item. */
+.ovx-endpoint-item { white-space: nowrap; }

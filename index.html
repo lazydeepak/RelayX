@@ -48,7 +48,7 @@
       <span class="brand-mark" aria-hidden="true">◆</span>
       <span class="brand-copy"><h1 class="brand-name">TerminalBot</h1><span class="brand-sub">Command center</span></span>
     </div>
-    <button type="button" class="sidebar-fold-toggle" id="sidebar_fold_toggle" aria-expanded="true" aria-controls="workspace_navigation"><span class="nav-label" id="sidebar_fold_label">Fold navigation</span></button>
+    <button type="button" class="sidebar-fold-toggle" id="sidebar_fold_toggle" aria-expanded="true" aria-controls="workspace_navigation"><span class="fold-icon" aria-hidden="true">⇆</span><span class="nav-label" id="sidebar_fold_label">Fold navigation</span></button>
     <nav id="workspace_navigation" class="workspace-navigation" aria-label="Workspace sections">
       <div class="section-label">Monitor</div>
       <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
@@ -1088,7 +1088,7 @@ function renderProjectNav() {
         titleRow.append(chevron, groupName);
         const countRow = document.createElement('span');
         countRow.className = 'sidebar-group-count nav-label';
-        countRow.textContent = `${group.running} running · ${group.configured}/3 configured${group.attention ? ` · ${group.attention} attention` : ''}`;
+        countRow.textContent = `${group.running} running · ${group.configured}/3${group.attention ? ` · ${group.attention} attention` : ''}`;
         head.append(titleRow, countRow);
         head.onclick = (event) => {
           event.stopPropagation();
@@ -1119,17 +1119,20 @@ function renderProjectNav() {
                 ? ` · up ${formatDurationHMS(peng.counters.run_elapsed_seconds)}` : '';
               statusLabel = `${phase}${next}${up}`;
             } else if (isCurrent) { tone = 'stopped'; statusLabel = 'Stopped'; }
+            // Uniform exchange count for every configured slot, including
+            // zero ("0 exchanges"), so rows are comparable at a glance.
+            const exchanges = configured && pair.activity
+              && pair.activity.exchanges != null ? pair.activity.exchanges : null;
             if (liveLabel) {
-              if (configured && pair.activity && pair.activity.exchanges > 0) {
-                statusLabel += ` · ${pair.activity.exchanges} exchanges`;
-              }
-            } else if (configured && pair.activity && pair.activity.exchanges > 0) {
-              statusLabel = `Stopped · ${pair.activity.exchanges} exchanges`;
+              if (exchanges !== null) statusLabel += ` · ${exchanges} exchanges`;
+            } else if (exchanges !== null) {
+              statusLabel = `Stopped · ${exchanges} exchanges`;
+              if (!peng) tone = 'standby';
             }
             else if (configured && !liveLabel && !snapshotCurrent) { /* unverified above */ }
             else if (configured && !peng) { tone = 'standby'; statusLabel = 'Standby'; }
             else if (configured && isCurrent) { tone = 'stopped'; statusLabel = 'Stopped'; }
-            else if (configured) { tone = 'standby'; statusLabel = pair.activity && pair.activity.exchanges > 0 ? statusLabel : 'Standby'; }
+            else if (configured) { tone = 'standby'; }
             else { tone = 'stopped'; statusLabel = 'Not configured'; }
             const selectedContext = isCurrent && project.id === selectedProjectId;
             const slotName = pair.name || pair.slot || 'Pair';
