@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "./serve-tailnet.sh",
     "dev:local": "python3 terminalbot.py",
-    "test": "python3 -m pytest test_dashboard.py test_chatgpt_composer.py test_terminalbot_runner.py -q",
+    "test": "python3 -m unittest test_dashboard.py test_chatgpt_composer.py test_terminalbot_runner.py",
     "lint:js": "eslint send_chatgpt.js chatgpt_composer.mjs",
     "typecheck": "tsc --noEmit -p jsconfig.json"
   },
