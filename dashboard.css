@@ -1534,10 +1534,11 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 .pair-rail { display: none; }
 @media (min-width: 761px) {
   .pair-rail {
+    order: 3;
     display: flex; flex-direction: column; gap: 6px;
     width: 280px; flex: 0 0 280px; min-width: 0;
-    padding: 10px 10px 10px 8px;
-    border-right: var(--border-width) solid var(--hairline);
+    padding: 10px 8px 10px 10px;
+    border-left: var(--border-width) solid var(--hairline);
     background: var(--panel); overflow-y: auto;
   }
   .pair-rail.is-collapsed { width: 34px; flex-basis: 34px; padding: 10px 4px; overflow: hidden; }
@@ -1673,12 +1674,12 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .pair-rail:not(.is-overlay-open) .pair-rail-title,
   .pair-rail:not(.is-overlay-open) .sidebar-pairs-count { display: none; }
   .pair-rail.is-overlay-open {
-    position: fixed; top: 0; bottom: 0; left: 0; z-index: 900;
+    position: fixed; top: 0; bottom: 0; right: 0; z-index: 900;
     width: 280px; max-width: calc(100vw - 24px);
     display: flex; flex-direction: column;
     background: var(--panel-solid);
-    border-right: var(--border-width) solid var(--hairline-strong);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+    border-left: var(--border-width) solid var(--hairline-strong);
+    box-shadow: -12px 0 32px rgba(0, 0, 0, .28);
     overflow-y: auto;
   }
 }

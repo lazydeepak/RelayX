@@ -73,7 +73,7 @@
     <div class="pair-rail-head">
       <span class="pair-rail-title">Session pairs</span>
       <span id="sidebar_pairs_count" class="sidebar-pairs-count"></span>
-      <button type="button" class="pair-rail-toggle" id="pair_rail_toggle" aria-expanded="true" aria-controls="pair_rail_body" title="Collapse project drawer">«</button>
+      <button type="button" class="pair-rail-toggle" id="pair_rail_toggle" aria-expanded="true" aria-controls="pair_rail_body" title="Collapse project drawer">»</button>
     </div>
     <div class="pair-rail-body" id="pair_rail_body">
       <label class="sidebar-search"><span class="sr-only">Search projects or pairs</span><input id="sidebar_search" type="search" placeholder="Search projects or pairs" aria-label="Search projects or pairs"></label>
@@ -4436,7 +4436,7 @@ function applyPairDrawerState() {
   if (toggle) {
     const effectivelyCollapsed = overlayMode ? !pairDrawerOverlayOpen : pairDrawerCollapsed;
     toggle.setAttribute('aria-expanded', String(!effectivelyCollapsed));
-    toggle.textContent = effectivelyCollapsed ? '»' : '«';
+    toggle.textContent = effectivelyCollapsed ? '«' : '»';
     toggle.title = effectivelyCollapsed
       ? (overlayMode ? 'Open project drawer' : 'Expand project drawer')
       : (overlayMode ? 'Close project drawer' : 'Collapse project drawer');
