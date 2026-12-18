@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Loopback-only dashboard for the TerminalBot Planner ↔ Worker relay.">
+<meta name="description" content="Loopback-only dashboard for the RelayX Planner ↔ Worker relay.">
 <meta name="theme-color" content="#0a0d11" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f2f4f7" media="(prefers-color-scheme: light)">
-<title>TerminalBot — Planner ↔ Worker relay</title>
+<title>RelayX — Planner ↔ Worker relay</title>
 <script>
   (function () {
     var stored = null;
@@ -22,7 +22,7 @@
 <div class="app-shell">
 <header class="appbar console-titlebar">
   <div class="titlebar-left">
-    <button type="button" id="titlebar_home" class="titlebar-brand" aria-label="TerminalBot home" title="Go to Overview"><span class="brand-mark" aria-hidden="true">◆</span><span class="titlebar-label">TerminalBot</span></button>
+    <button type="button" id="titlebar_home" class="titlebar-brand" aria-label="RelayX home" title="Go to Overview"><span class="brand-mark" aria-hidden="true">◆</span><span class="titlebar-label">RelayX</span></button>
     <span class="titlebar-separator" aria-hidden="true">/</span>
     <span class="titlebar-crumb" id="titlebar_crumb">Overview</span>
   </div>
@@ -46,7 +46,7 @@
   <aside class="console-sidebar" id="console_sidebar" aria-label="Workspace">
     <div class="brand-lockup">
       <span class="brand-mark" aria-hidden="true">◆</span>
-      <span class="brand-copy"><h1 class="brand-name">TerminalBot</h1><span class="brand-sub">Command center</span></span>
+      <span class="brand-copy"><h1 class="brand-name">RelayX</h1><span class="brand-sub">Command center</span></span>
     </div>
     <button type="button" class="sidebar-fold-toggle" id="sidebar_fold_toggle" aria-expanded="true" aria-controls="workspace_navigation"><span class="fold-icon" aria-hidden="true">»</span><span class="nav-label" id="sidebar_fold_label">Fold navigation</span></button>
     <nav id="workspace_navigation" class="workspace-navigation" aria-label="Workspace sections">
@@ -66,7 +66,7 @@
     <div class="sidebar-summary">
       <div class="sidebar-summary-row"><span>Processes running</span><strong id="sidebar_running_count">—</strong></div>
       <div class="sidebar-summary-row"><span>Snapshot</span><strong id="sidebar_snapshot_age">—</strong></div>
-      <p>Independent conversation relay — Planner composes, Worker implements, TerminalBot executes the handoff.</p>
+      <p>Independent conversation relay — Planner composes, Worker implements, RelayX executes the handoff.</p>
     </div>
   </aside>
   <aside class="pair-rail" id="pair_rail" aria-label="Project and slot drawer">
@@ -253,7 +253,7 @@
     </div>
   </div>
 </div>
-<footer><span>Private to its bind address · configuration is saved, session state is disposable</span><span>TerminalBot</span></footer>
+<footer><span>Private to its bind address · configuration is saved, session state is disposable</span><span>RelayX</span></footer>
 
 <script>
 let csrf = '';
@@ -1449,7 +1449,7 @@ function render(data) {
   renderTransportPanel();
   const phase = inferPhase(data);
   const held = data.unresolved && typeof data.unresolved === 'object' ? data.unresolved : null;
-  const directionLabel = (direction) => direction === 'planner_to_worker' ? 'Planner → Worker' : direction === 'worker_to_planner' ? 'Worker → Planner' : direction === 'terminalbot_to_planner' ? 'TerminalBot → Planner' : 'Unknown';
+  const directionLabel = (direction) => direction === 'planner_to_worker' ? 'Planner → Worker' : direction === 'worker_to_planner' ? 'Worker → Planner' : direction === 'terminalbot_to_planner' ? 'RelayX → Planner' : 'Unknown';
   $('status').textContent = starting ? 'Starting…' : active ? 'Running' : 'Stopped';
   $('status').className = 'value ' + (starting ? 'state' : active ? 'ok' : 'state');
   $('health').textContent = starting ? 'Start is in progress: verifying the Planner tab and Worker session before the relay loop begins.' : active ? 'Live ChatGPT/OpenCode messaging is enabled.' : 'Automation does not start automatically.';
@@ -1475,7 +1475,7 @@ function render(data) {
     const row = document.createElement('div');
     row.className = 'chat-row';
     const heading = document.createElement('b');
-    heading.textContent = `${message.direction === 'outgoing' ? 'TerminalBot → Recovery Agent' : 'Recovery Agent → TerminalBot'} · ${new Date(message.time*1000).toLocaleTimeString()} · ${message.status}`;
+    heading.textContent = `${message.direction === 'outgoing' ? 'RelayX → Recovery Agent' : 'Recovery Agent → RelayX'} · ${new Date(message.time*1000).toLocaleTimeString()} · ${message.status}`;
     const body = document.createElement('div');
     body.className = 'chat-row-body';
     body.textContent = message.text;

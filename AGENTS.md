@@ -1,6 +1,6 @@
-# TerminalBot agent instructions
+# RelayX agent instructions
 
-TerminalBot relays a ChatGPT Planner and an OpenCode Worker. Python stdlib
+RelayX (formerly TerminalBot) relays a ChatGPT Planner and an OpenCode Worker. Python stdlib
 HTTP dashboard + vanilla JS frontend, no build step.
 
 ## Commands (run from the repo root)
@@ -205,7 +205,7 @@ not immediately stop; follow this order:
 
 - Never infer token exhaustion without explicit provider evidence (quota,
   rate limit, HTTP 429, context/token exhaustion).
-- An interrupted TerminalBot/OpenCode subprocess does not prove the Worker
+- An interrupted RelayX/OpenCode subprocess does not prove the Worker
   session stopped. Check the Worker session independently before declaring
   failure or changing models.
 - Do not modify repositories, source, tests, branches, worktrees, or

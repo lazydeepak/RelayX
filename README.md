@@ -1,6 +1,6 @@
-# TerminalBot — independent conversation relay
+# RelayX — independent conversation relay
 
-TerminalBot is a loopback-only ChatGPT Planner ↔ OpenCode Worker relay with multi-project, multi-slot parallel execution over a shared serial FIFO browser transport. It does not call Relay Beacon or its authority service, database, pair registry, or runtime.
+RelayX (formerly TerminalBot) is a loopback-only ChatGPT Planner ↔ OpenCode Worker relay with multi-project, multi-slot parallel execution over a shared serial FIFO browser transport. It does not call Relay Beacon or its authority service, database, pair registry, or runtime.
 
 ## Start
 
@@ -29,11 +29,11 @@ The dashboard uses a **two-rail shell** with an Overview cockpit (identity, flow
 
 ### Global rules implementation boundary
 
-TerminalBot supports **multi-project and multi-slot concurrent execution** over a single shared serial FIFO browser transport. Normal starts remain manual and paused by default after restart. The relay uses the bound OpenCode session API as its Worker state source, retries disconnected Worker access immediately and after ten minutes, refreshes then reopens the bound Planner on recovery, and waits two minutes between ordinary unconfirmed-delivery receipt polls. These are source/fake-adapter behaviors, **not** live verification or permission to resume an uncertain operation.
+RelayX supports **multi-project and multi-slot concurrent execution** over a single shared serial FIFO browser transport. Normal starts remain manual and paused by default after restart. The relay uses the bound OpenCode session API as its Worker state source, retries disconnected Worker access immediately and after ten minutes, refreshes then reopens the bound Planner on recovery, and waits two minutes between ordinary unconfirmed-delivery receipt polls. These are source/fake-adapter behaviors, **not** live verification or permission to resume an uncertain operation.
 
 The following global-rule obligations are **not implemented or not independently verified**:
 
-- Rules 5–7: checking responding Workers across *all* active engines before any shared process restart, a desktop-UI secondary inspection path, and full message/job reconciliation for automatic post-disconnection resume. TerminalBot does **not** terminate shared OpenCode processes as a fallback. An unresponsive Worker stays visibly unavailable; the original session is retried, but a successful identity check alone is not full missed-event reconciliation.
+- Rules 5–7: checking responding Workers across *all* active engines before any shared process restart, a desktop-UI secondary inspection path, and full message/job reconciliation for automatic post-disconnection resume. RelayX does **not** terminate shared OpenCode processes as a fallback. An unresponsive Worker stays visibly unavailable; the original session is retried, but a successful identity check alone is not full missed-event reconciliation.
 - Rules 12–13: absence cannot currently be proven reliably from the available UI/API snapshots, so uncertain delivery is fenced instead of automatically resent. Other verification methods may require provider support. Manual delivery outside the pair journal (including UI-32) must be reconciled against the bound sessions.
 - Rule 14: the visible watermark and pair journal provide IDs, timestamps, hashes, and receipt evidence for automatic dispatches; manual/historical messages, legacy evidence, and a globally coordinated job registry are outside this journal.
 - Rules 15–16: there is an opt-in per-project restart auto-resume setting ("Auto-resume after restart"). On dashboard startup automation starts only when the selected project has the setting enabled AND the journal is at a clean boundary: not emergency-stopped, no pending/unresolved/uncertain delivery, no unreconciled Worker report. Any doubt leaves the relay paused and logs a warning; nothing is re-sent or retried. Stop/Pause continue to reset the setting to off, so a Stop is never silently undone by a restart. Project settings are locked while active, except the connection itself, which may be replaced live. Default is paused; no auto-resume is attempted unless the operator opts in per project. There is still no safe-boundary staging of configuration while a Worker operation runs.

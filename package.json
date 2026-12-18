@@ -1,8 +1,8 @@
 {
-  "name": "terminalbot-dashboard",
+  "name": "relayx-dashboard",
   "private": true,
   "version": "1.0.0",
-  "description": "Dashboard for the TerminalBot Planner <-> Worker relay (loopback bind; Tailnet access via Tailscale Serve).",
+  "description": "Dashboard for the RelayX Planner <-> Worker relay (loopback bind; Tailnet access via Tailscale Serve).",
   "scripts": {
     "dev": "./serve-tailnet.sh",
     "dev:local": "python3 terminalbot.py",
