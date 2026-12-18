@@ -6,8 +6,8 @@ HTTP dashboard + vanilla JS frontend, no build step.
 ## Commands (run from the repo root)
 
 ```sh
-npm run dev          # live dashboard on the Tailnet (serve-tailnet.sh, port 5555)
-npm run dev:local    # live dashboard on 127.0.0.1 only
+npm run dev          # live dashboard on 127.0.0.1:5555 (serve-tailnet.sh defaults to loopback)
+npm run dev:local    # same direct entry (python3 terminalbot.py)
 python3 -m pytest -q                     # FULL suite (includes node-driven frontend tests)
 python3 -m pytest test_multi_slot.py -q  # one file
 python3 -m pytest test_dashboard.py -q -k stop_all  # one test pattern
@@ -62,10 +62,13 @@ full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
   in `controller/releases/` (patched by `_patch_*` in
   `terminalbot_dashboard.py`). Hand edits there vanish on restart; change the
   repo files instead. Backups before touching live copies.
-- Live dashboard: `http://100.95.192.126:5555` (process launched detached via
-  `npm run dev`). Restart = stop running pairs at a safe boundary
-  (`/api/stop_all`), kill the port listener and its npm parent, relaunch, then
-  verify the port and `/api/status`.
+- Live dashboard: `http://127.0.0.1:5555` (process launched detached via
+  `npm run dev:local`). Tailnet access is Tailscale Serve at
+  `https://subedis-macbook-air.taila12601.ts.net:8445/`, which proxies to
+  `127.0.0.1:5555`; never bind the dashboard to the Tailscale IP. Restart =
+  stop running pairs at a safe boundary (`/api/stop_all`), kill the port
+  listener and its npm parent, relaunch, then verify the port and
+  `/api/status`.
 - Never start/stop/rebind a pair, send Planner messages, or restart the live
   dashboard without the owner's explicit authorization for that action. While
   implementing, leave running relays alone.
