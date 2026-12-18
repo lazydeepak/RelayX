@@ -1606,3 +1606,36 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .cockpit-activity-row { grid-template-columns: 19ch minmax(0, 1fr); }
   .cockpit-activity-msg { grid-column: 1 / -1; }
 }
+
+/* ---------- Slice 3.3: compact Running / Active automation cards ---------- */
+/* One compact header row: title + badges inline, meta/activity below. */
+.active-row-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.active-row-main .sub { flex-basis: 100%; }
+.active-row-title { margin: 0; }
+.active-row-main .chip { width: auto; }
+/* Relay health: compact muted frame with a distinct Error badge. */
+.errors-strip { padding: 6px 10px; gap: 8px; flex-wrap: wrap; border-color: var(--hairline); background: var(--panel-soft); }
+.errors-strip .label { color: var(--muted); }
+.errors-strip .value { color: var(--text); font-size: var(--text-sm); font-weight: 500; }
+.errors-strip[data-clear="false"] { border-left: 3px solid var(--bad); }
+.errors-strip .health-state { font-size: var(--text-2xs); font-weight: 750; letter-spacing: .04em; }
+.errors-strip .health-state.error { color: var(--bad); background: var(--bad-bg); border: var(--border-width) solid var(--bad); border-radius: 999px; padding: 0 8px; text-transform: uppercase; }
+/* Quiet filter controls; the active display mode keeps the accent. */
+#project_sort, .cockpit-slot-select { border-color: var(--hairline); background: transparent; }
+.display-mode-seg button { border-color: transparent; background: transparent; }
+.display-mode-seg button[aria-pressed="true"] { border-color: var(--accent); }
+/* Helper line demoted below the cards, closer to the binding area. */
+#message { margin-top: var(--space-1); font-size: var(--text-xs); }
+/* Secondary evidence stays compact: readout muted, raw ids collapsed. */
+.active-readout { font-size: var(--text-xs); color: var(--muted); }
+.raw-evidence { margin-top: 4px; }
+.raw-evidence summary { cursor: pointer; color: var(--muted); font-size: var(--text-xs); }
+.raw-evidence-line { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--faint); margin-top: 2px; }
+/* Empty browser transport box collapses to a compact footer row. */
+.transport-panel.is-empty { padding-block: 6px; gap: 2px; }
+.transport-panel.is-empty .transport-queue { display: none; }
+/* Per-slot rows are secondary: quieter buttons than the card controls. */
+#active_overview_list .pair-slot-row .btn.small-btn { font-size: var(--text-2xs); padding: 3px 8px; min-height: 26px; }
+#active_overview_list .pair-slot-row .btn.primary { background: transparent; color: var(--accent); border-color: var(--hairline); }
+/* The current slot repeats the card's own lifecycle controls: hide the copies. */
+#active_overview_list .pair-slot-row.current > .active-row-actions { display: none; }

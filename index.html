@@ -146,8 +146,8 @@
       <button class="btn small-btn" id="expand_all_projects" type="button">Expand all</button>
       <button class="btn small-btn" id="fold_all_projects" type="button">Fold all</button>
     </div>
-          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
     <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
+          <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
     <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
       <div class="transport-head"><span class="panel-label">Browser transport</span><strong id="transport_owner_line">Unknown</strong></div>
       <div class="transport-queue" id="transport_queue_list"><span class="sub">Transport status unknown.</span></div>
@@ -2993,7 +2993,15 @@ function renderActiveOverview() {
   const counts = Object.keys(pairEngineState).length
     ? aggregateProjectCounts(pairEngineState) : aggregateProjectCounts(engineState);
   const summary = $('active_overview_summary');
-  if (summary) summary.textContent = `${counts.running} running · ${counts.paused} paused · ${counts.attention} attention-required`;
+  if (summary) {
+    // Same wording as the header pill: only non-zero counts.
+    const summaryParts = [
+      counts.running ? `${counts.running} running` : null,
+      counts.paused ? `${counts.paused} paused` : null,
+      counts.attention ? `${counts.attention} attention` : null,
+    ].filter(Boolean);
+    summary.textContent = summaryParts.length ? summaryParts.join(' · ') : 'No project is active.';
+  }
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
   const selName = sel ? (sel.name || '') : '';
   updateRelayNotifications();
@@ -3120,7 +3128,7 @@ function renderActiveOverview() {
     });
     // --- readout (always) ---
     const readout = document.createElement('div');
-    readout.className = 'sub';
+    readout.className = 'sub active-readout';
     const pendingStage = eng.pending_detail ? eng.pending_detail.stage : null;
     readout.textContent = `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Confidence: ${projectConfidence(eng)}${eng.planner_wait_seconds_remaining != null ? ` · Planner wait ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining` : ''}`;
     // --- relay health summary (always) ---
@@ -3286,11 +3294,29 @@ function renderActiveOverview() {
           : 'Transport: not participating');
       lines.push(participation);
       lines.push(`Master Worker interventions: ${((eng.master_issues || []).length)} recorded`);
-      for (const line of lines) {
+      // Raw ids / worker observation are audit detail: keep them, but
+      // collapsed below the human-readable summary instead of inline.
+      const isRaw = (line) => /^(Last Planner ID|Last Worker ID|Last receipt|Worker observation)/.test(line);
+      for (const line of lines.filter((line) => !isRaw(line))) {
         const div = document.createElement('div');
         div.className = 'sub';
         div.textContent = line;
         panel.append(div);
+      }
+      const rawLines = lines.filter(isRaw);
+      if (rawLines.length) {
+        const raw = document.createElement('details');
+        raw.className = 'raw-evidence';
+        const rawSummary = document.createElement('summary');
+        rawSummary.textContent = `Raw IDs & worker observation (${rawLines.length})`;
+        raw.append(rawSummary);
+        for (const line of rawLines) {
+          const div = document.createElement('div');
+          div.className = 'sub raw-evidence-line';
+          div.textContent = line;
+          raw.append(div);
+        }
+        panel.append(raw);
       }
     } else if (subtab === 'configuration') {
       const detail = project.detail || {};
@@ -3373,6 +3399,10 @@ function renderTransportPanel() {
   const byId = {};
   for (const proj of previewProjects || []) byId[proj.id] = proj;
   const rows = transportQueueRows(t, byId);
+  const transportPanel = $('transport_panel');
+  if (transportPanel && transportPanel.classList) {
+    transportPanel.classList.toggle('is-empty', !rows.owner && rows.pending.length === 0);
+  }
   ownerLine.textContent = rows.owner
     ? `Current owner: ${rows.owner.name} \u00b7 ${rows.owner.operationLabel} \u00b7 ${rows.owner.stageLabel} \u00b7 ${formatDurationHMS(rows.owner.elapsedSeconds)}`
     : 'No current transport owner';
@@ -3823,7 +3853,7 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
       // Back off while the server is unreachable instead of hammering it
       // every 2 s; the error banner already shows the retry delay.
       delay = healthy ? 2000 : Math.min(30000, 2000 * Math.pow(2, Math.min(failures, 4)));
-      if (!healthy) $('errors').textContent += ` Retrying in ${Math.round(delay / 1000)}s.`;
+      if (!healthy) $('errors').textContent += ` · Retrying in ${Math.round(delay / 1000)}s.`;
     }
     setTimeout(poll, delay);
   };

@@ -434,7 +434,7 @@ assert.match(texts.join(" "), /01:24:10/);
 assert.match(texts.join(" "), /Waiting for transport/);
 assert.match(texts.join(" "), /Recovery: 1/);
 assert.match($("active_overview_summary").textContent, /2 running/);
-assert.match($("active_overview_summary").textContent, /2 attention-required/);
+assert.match($("active_overview_summary").textContent, /2 attention/);
 // Start is disabled on the running Bot row; Pause enabled.
 const botRow = list.children[0];
 const findBtn = (root, label) => { let found = null; const walk = (el) => { if (found) return; if (el.tag === "button" && el.textContent === label) { found = el; return; } (el.children || []).forEach(walk); }; walk(root); return found; };
@@ -830,6 +830,28 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("setTimeout(disarmStopAll, 3000)", source)
         # Fleet summary drives the pill text.
         self.assertIn("fleet.join(' · ')", source)
+
+    def test_slice33_compact_running_cards(self):
+        source = HTML.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # Header: title + badges on one flex row.
+        self.assertIn(".active-row-main { display: flex; flex-wrap: wrap;", css)
+        # Relay health: compact frame + distinct Error badge.
+        self.assertIn(".errors-strip .health-state.error", css)
+        self.assertIn("· Retrying in ${Math.round(delay / 1000)}s.", source)
+        # Quiet filter chrome; count wording aligned with the pill.
+        self.assertIn(".display-mode-seg button { border-color: transparent; background: transparent; }", css)
+        self.assertIn("counts.attention ? `${counts.attention} attention` : null", source)
+        # Helper line moved below the cards.
+        self.assertLess(source.index('id="active_overview_list"'), source.index('id="message"'))
+        # Raw ids collapsed into a details footer.
+        self.assertIn("raw-evidence", source)
+        self.assertIn("const isRaw = (line) => /^(Last Planner ID|Last Worker ID|Last receipt|Worker observation)/", source)
+        # Empty transport box compacted.
+        self.assertIn("transportPanel.classList.toggle('is-empty'", source)
+        # Sub-row buttons quieter; current slot's duplicate lifecycle hidden.
+        self.assertIn("#active_overview_list .pair-slot-row .btn.small-btn { font-size: var(--text-2xs);", css)
+        self.assertIn("#active_overview_list .pair-slot-row.current > .active-row-actions { display: none; }", css)
 
     def test_slice32_flat_chrome_and_compact_header(self):
         source = HTML.read_text(encoding="utf8")
