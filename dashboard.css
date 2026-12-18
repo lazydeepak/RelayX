@@ -1058,8 +1058,10 @@ main, .active-overview-list { min-width: 0; }
 @media (min-width: 741px) {
   .console-sidebar.is-collapsed { width: 68px; flex-basis: 68px; padding-inline: var(--space-2); overflow-x: hidden; }
   .console-sidebar.is-collapsed .brand-lockup { justify-content: center; padding-inline: 0; }
-  .console-sidebar.is-collapsed .brand-copy,
-  .console-sidebar.is-collapsed .section-label,
+  /* Reserve vertical height for brand-copy and section-label while collapsed so
+     nav icons never jump down when the rail expands on hover/focus. */
+  .console-sidebar.is-collapsed .brand-copy { visibility: hidden; opacity: 0; width: 0; overflow: hidden; white-space: nowrap; }
+  .console-sidebar.is-collapsed .section-label { visibility: hidden; opacity: 0; overflow: hidden; white-space: nowrap; }
   .console-sidebar.is-collapsed .sidebar-summary,
   .console-sidebar.is-collapsed .nav-label,
   .console-sidebar.is-collapsed .nav-badge,
@@ -1084,8 +1086,8 @@ main, .active-overview-list { min-width: 0; }
 @media (max-width: 1020px) {
   .console-sidebar { width: 68px; flex-basis: 68px; padding-inline: var(--space-2); overflow-x: hidden; }
   .console-sidebar .brand-lockup { justify-content: center; padding-inline: 0; }
-  .console-sidebar .brand-copy,
-  .console-sidebar .section-label,
+  .console-sidebar .brand-copy { visibility: hidden; opacity: 0; width: 0; overflow: hidden; white-space: nowrap; }
+  .console-sidebar .section-label { visibility: hidden; opacity: 0; overflow: hidden; white-space: nowrap; }
   .console-sidebar .sidebar-summary,
   .console-sidebar .nav-label,
   .console-sidebar .nav-badge,
@@ -1152,7 +1154,9 @@ main, .active-overview-list { min-width: 0; }
     position: sticky; z-index: 80; box-shadow: 12px 0 28px rgba(0, 0, 0, .45);
   }
   .console-sidebar.is-collapsed:hover .brand-copy,
+  .console-sidebar.is-collapsed:focus-within .brand-copy { visibility: visible; opacity: 1; width: auto; }
   .console-sidebar.is-collapsed:hover .section-label,
+  .console-sidebar.is-collapsed:focus-within .section-label { visibility: visible; opacity: 1; }
   .console-sidebar.is-collapsed:hover .sidebar-summary,
   .console-sidebar.is-collapsed:hover .nav-label,
   .console-sidebar.is-collapsed:hover .nav-badge,
@@ -1161,8 +1165,6 @@ main, .active-overview-list { min-width: 0; }
   .console-sidebar.is-collapsed:hover .sidebar-search,
   .console-sidebar.is-collapsed:hover .sidebar-group-count,
   .console-sidebar.is-collapsed:hover .sidebar-pair-status,
-  .console-sidebar.is-collapsed:focus-within .brand-copy,
-  .console-sidebar.is-collapsed:focus-within .section-label,
   .console-sidebar.is-collapsed:focus-within .sidebar-summary,
   .console-sidebar.is-collapsed:focus-within .nav-label,
   .console-sidebar.is-collapsed:focus-within .nav-badge,
