@@ -1448,6 +1448,25 @@ class RelayRunnerTests(unittest.TestCase):
             runner._submit_and_confirm_worker(op)
         self.assertEqual(adapters.sent_worker, [])
 
+    def test_planner_readiness_caches_planner_observation_in_status(self):
+        adapters = FakeAdapters()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.001, receipt_timeout=.2, watermark=False)
+        self.assertIsNone(runner.status().get("planner_observation"))
+        adapters.planner = {"id": "p1", "role": "assistant", "text": "working", "completed": False}
+        runner._planner_readiness()
+        obs = runner.status()["planner_observation"]
+        self.assertEqual(obs["state"], "busy")
+        self.assertTrue(obs["busy"])
+        self.assertFalse(obs["ready"])
+        self.assertIsNotNone(obs["observed_at"])
+        adapters.planner = {"id": "p1", "role": "assistant", "text": "done", "completed": True}
+        runner._planner_readiness()
+        obs2 = runner.status()["planner_observation"]
+        self.assertEqual(obs2["state"], "ready")
+        self.assertFalse(obs2["busy"])
+        self.assertTrue(obs2["ready"])
+
     def test_restart_archives_uncertain_delivery_evidence_and_starts_fresh(self):
         adapters = FakeAdapters(); adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}
         runner = self.make(adapters); runner.start(); runner.stop()

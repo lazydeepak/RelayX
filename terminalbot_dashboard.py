@@ -1237,6 +1237,9 @@ class App:
             "master_issues": [dict(m) for m in master_issues[-5:] if isinstance(m, dict)],
             "unresolved_detail": unresolved_detail,
             "worker_observation": self._worker_observation(getattr(engine, "worker_session", None)),
+            "planner_observation": (dict(reported.get("planner_observation"))
+                                    if isinstance(reported.get("planner_observation"), dict)
+                                    else {"state": "unknown", "busy": None, "ready": None, "observed_at": None}),
             "pending_detail": ({"direction": pending.get("direction"),
                                 "stage": pending.get("stage"),
                                 "submission_attempted": bool(pending.get("submission_attempted"))}
@@ -1413,6 +1416,9 @@ class App:
         }
         return {"status": relay["status"], "expected_turn": relay["expected_speaker"],
                 "worker_observation": worker_observation,
+                "planner_observation": (dict(relay.get("planner_observation"))
+                                        if isinstance(relay.get("planner_observation"), dict)
+                                        else {"state": "unknown", "busy": None, "ready": None, "observed_at": None}),
                 "pending": pending, "phase": phase, "turn": turn,
                 "unresolved": unresolved,
                 "last_confirmed_delivery": relay["last_confirmed_delivery"],

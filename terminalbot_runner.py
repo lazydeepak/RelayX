@@ -2787,22 +2787,39 @@ class RelayRunner:
         if isinstance(msg, dict) and msg.get("max_length"):
             raise RuntimeError(self.MAX_LENGTH_ERROR)
 
+    def _record_planner_observation(self, readiness):
+        if not isinstance(readiness, dict):
+            return
+        busy = bool(readiness.get("busy")) if "busy" in readiness else None
+        ready = bool(readiness.get("ready")) if "ready" in readiness else None
+        state = "busy" if busy else ("ready" if ready else "unknown")
+        self.last_planner_observation = {
+            "state": state,
+            "busy": busy,
+            "ready": ready,
+            "observed_at": time.time(),
+        }
+
     def _planner_readiness(self, expected_text=None):
         check = getattr(self.adapters, "planner_readiness", None)
         if check:
             readiness = check(self.planner_url, expected_text)
             self._raise_on_max_length(readiness)
+            self._record_planner_observation(readiness)
             return readiness
         # Compatibility path for injected/test adapters. Production adapters
         # inspect generation and the exact conversation composer in the DOM.
         msg = self.adapters.planner_latest(self.planner_url)
         self._raise_on_max_length(msg)
         if not msg:
-            return {"ready": True, "busy": False}
-        if msg.get("role") == "assistant":
+            readiness = {"ready": True, "busy": False}
+        elif msg.get("role") == "assistant":
             busy = not bool(msg.get("completed"))
-            return {"ready": not busy, "busy": busy}
-        return {"ready": False, "busy": True}
+            readiness = {"ready": not busy, "busy": busy}
+        else:
+            readiness = {"ready": False, "busy": True}
+        self._record_planner_observation(readiness)
+        return readiness
 
     @staticmethod
     def _payload_fingerprint(text):
@@ -4200,4 +4217,5 @@ Based on priorities and queue, prompt please."""
                     "recovery_requests": list(reversed(self.recovery_requests)),
                     "worker_wait_seconds": (time.time() - self.worker_wait_started_at
                                              if self.worker_wait_started_at else 0),
-                    "worker_wait_timeout": self.worker_wait_timeout}
+                    "worker_wait_timeout": self.worker_wait_timeout,
+                    "planner_observation": getattr(self, "last_planner_observation", None)}

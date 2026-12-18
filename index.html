@@ -3005,7 +3005,9 @@ function projectFlowStates(eng) {
   const obs = (eng && eng.worker_observation) || {};
   const expected = (eng && eng.expected_speaker) || null;
   const lastDir = eng && eng.last_confirmed_delivery ? eng.last_confirmed_delivery.direction : null;
-  const plannerOut = dir === 'planner_to_worker' ? 'Sending'
+  const workerBusyOnHandoff = dir === 'planner_to_worker' && obs.state === 'busy';
+  const plannerOut = workerBusyOnHandoff ? 'Delivered'
+    : dir === 'planner_to_worker' ? 'Sending'
     : dir === 'terminalbot_to_planner' ? 'Requesting prompt'
     : expected === 'worker' || lastDir === 'planner_to_worker' ? 'Delivered' : 'Idle';
   const worker = obs.state === 'busy' ? (eng && (eng.status === 'running' || eng.status === 'starting') ? 'Executing' : 'Busy · relay stopped')
@@ -3014,6 +3016,7 @@ function projectFlowStates(eng) {
   const isStopped = !eng || eng.status === 'stopped';
   const plannerBack = dir === 'worker_to_planner'
     ? (pending.submission_attempted ? 'Verifying' : 'Queued · not sent')
+    : workerBusyOnHandoff ? 'Idle'
     : expected === 'planner' ? (isStopped ? 'Idle' : 'Waiting')
     : lastDir === 'worker_to_planner' ? 'Delivered' : 'Idle';
   return [
@@ -3592,9 +3595,24 @@ function updateCockpit() {
     const workerLabel = obs.state === 'busy' ? 'Busy' : obs.state === 'idle' ? 'Idle' : 'Unknown';
     const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
     const items = [
-      { label: 'Planner', value: project.planner ? 'Configured' : 'Not configured',
-        tone: project.planner ? 'info' : 'warning',
-        aria: `Planner: ${project.planner ? 'Configured. Configured browser destination.' : 'Not configured.'}` },
+      (() => {
+        const pObs = eng.planner_observation || {};
+        const pAge = pObs.observed_at ? Math.max(0, Math.round(Date.now() / 1000 - Number(pObs.observed_at))) : null;
+        const pAgeText = pAge !== null ? `last checked ${recoveryAge(pAge)}` : 'not probed yet';
+        if (!project.planner) {
+          return { label: 'Planner', value: 'Not configured', tone: 'warning', aria: 'Planner: Not configured.' };
+        }
+        if (pObs.state === 'busy') {
+          return { label: 'Planner', value: 'Busy', tone: 'good',
+            aria: `Planner: Busy (${pAgeText}).`, title: `Planner probe: Busy · ${pAgeText}` };
+        }
+        if (pObs.state === 'ready') {
+          return { label: 'Planner', value: 'Ready', tone: 'info',
+            aria: `Planner: Ready (${pAgeText}).`, title: `Planner probe: Ready · ${pAgeText}` };
+        }
+        return { label: 'Planner', value: 'Configured', tone: 'info',
+          aria: `Planner: Configured (${pAgeText}).`, title: `Planner configured · ${pAgeText}` };
+      })(),
       { label: 'Worker', value: workerLabel,
         tone: obs.state === 'busy' ? 'good' : obs.state === 'idle' ? 'info' : 'muted',
         aria: `Worker: ${workerLabel}.` },
@@ -3609,6 +3627,7 @@ function updateCockpit() {
       const wrap = document.createElement('span');
       wrap.className = `ovx-endpoint-item ovx-endpoint-item--${item.tone}`;
       wrap.setAttribute('aria-label', item.aria);
+      if (item.title) wrap.title = item.title;
       const dot = document.createElement('span');
       dot.className = 'ovx-endpoint-dot';
       dot.setAttribute('aria-hidden', 'true');
