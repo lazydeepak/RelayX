@@ -816,10 +816,8 @@ console.log("parallel pair names distinct and searchable");
     def test_slice1_shell_patches(self):
         source = HTML.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
-        # Nav strip: fade mask + hidden scrollbar + in-strip focus ring.
-        self.assertIn("mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)", css)
-        self.assertIn("scrollbar-width: none", css)
-        self.assertIn(".desktop-tab:focus-visible { outline-offset: -2px; }", css)
+        # Two-rail shell: the horizontal strip is gone (sidebar + drawer only).
+        self.assertNotIn('id="desktop_tabbar"', source)
         # Destructive action separated from the theme toggle.
         self.assertIn(".console-titlebar .actions #stop_all_projects { margin-right: var(--space-2); }", css)
         self.assertIn("border-left: var(--border-width) solid var(--hairline);", css)
@@ -833,6 +831,20 @@ console.log("parallel pair names distinct and searchable");
         # Fleet summary drives the pill text.
         self.assertIn("fleet.join(' · ')", source)
 
+    def test_slice2_navigation_and_surface(self):
+        source = HTML.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # Project/slot drawer hidden on non-project pages, scoped by pageView.
+        self.assertIn("['activity', 'configuration', 'help'].includes(pageView)", source)
+        self.assertIn('.pair-rail[data-rail-hidden="true"] { display: none; }', css)
+        # Group collapse persists across reloads.
+        self.assertIn("localStorage.getItem('tb-ui03-sidebar-groups')", source)
+        self.assertIn("persistUi03('tb-ui03-sidebar-groups', sidebarCollapsedGroups)", source)
+        # Rail dots carry the full identity as tooltips.
+        self.assertIn("dot.title = `${project.name || 'Project'} · ${slotName} · ${statusLabel}`;", source)
+        # Passive slot label no longer uses the accent frame.
+        self.assertIn(".slot-chip { border-color: var(--hairline-strong); color: var(--muted); background: var(--panel-solid); }", css)
+
     def test_keyboard_skip_link_targets_main(self):
         source = HTML.read_text(encoding="utf8")
         self.assertIn('<a class="skip-link" href="#main_content">Skip to main content</a>', source)
@@ -840,16 +852,18 @@ console.log("parallel pair names distinct and searchable");
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".skip-link:focus-visible { top: 8px; }", css)
 
-    def test_desktop_tab_strip_mirrors_page_tabs(self):
+    def test_two_rail_shell_with_collapsible_pair_drawer(self):
         source = HTML.read_text(encoding="utf8")
-        for present in ('id="desktop_tabbar"', 'class="desktop-tab"',
-                        'data-page-view="endpoints"', 'data-nav-view="running"',
-                        'data-page-view="configuration"'):
+        for present in ('id="pair_rail"', 'id="pair_rail_toggle"', 'id="pair_rail_body"',
+                        'id="sidebar_projects"', 'id="sidebar_search"', 'id="nav_add_project"',
+                        'id="sidebar_pairs_count"'):
             self.assertIn(present, source)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
-        self.assertIn('.desktop-tabbar { display: none; }', css)
-        self.assertIn('@media (min-width: 761px)', css)
-        self.assertIn('.desktop-tab[aria-current="page"]', css)
+        self.assertIn(".pair-rail.is-collapsed { width: 34px; flex-basis: 34px;", css)
+        self.assertIn("@media (max-width: 1020px) { .pair-rail { display: none; } }", css)
+        # Collapse persists across reloads.
+        self.assertIn("localStorage.getItem('tb-ui03-pair-drawer')", source)
+        self.assertIn("persistUi03('tb-ui03-pair-drawer', pairDrawerCollapsed ? '1' : '0')", source)
 
     def test_collapsed_sidebar_rail_hides_wrapped_pair_text(self):
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
