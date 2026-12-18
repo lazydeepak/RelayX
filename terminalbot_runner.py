@@ -3181,8 +3181,38 @@ class RelayRunner:
             if self.stop_event.wait(min(self.receipt_poll_interval, max(0, deadline - time.monotonic()))):
                 raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
 
+    def _wait_for_worker_idle_before_submit(self, operation):
+        """BE-01: Do not submit a Worker prompt/retry while the Worker
+        session is actively busy on another turn."""
+        state_fn = getattr(self.adapters, "worker_state", None)
+        if not callable(state_fn):
+            return True
+        timeout = float(getattr(self, "worker_busy_wait_timeout", 60.0))
+        poll = float(getattr(self, "receipt_poll_interval", 0.5))
+        deadline = time.monotonic() + max(0.0, timeout)
+        warned = False
+        while True:
+            if self.stop_event.is_set():
+                return False
+            try:
+                ws = state_fn(self.worker_session, cache_seconds=0.0) or {}
+            except TypeError:
+                ws = state_fn(self.worker_session) or {}
+            if not ws.get("busy"):
+                return True
+            if not warned:
+                self._event("wait", "Worker session is busy; deferring delivery until current turn finishes", "info")
+                warned = True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError("Worker session remained busy; delivery deferred before submission")
+            if self.stop_event.wait(min(max(0.05, poll), remaining)):
+                return False
+
     def _submit_and_confirm_worker(self, operation):
         if self.stop_event.is_set():
+            return
+        if not self._wait_for_worker_idle_before_submit(operation):
             return
         operation["submission_attempted"] = True
         operation["stage"] = "submitting"

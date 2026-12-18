@@ -1388,6 +1388,43 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["expected_speaker"], "worker")
         self.assertIsNone(runner.state["unresolved"])
 
+    def test_worker_submit_waits_while_worker_busy_then_delivers(self):
+        adapters = FakeAdapters()
+        calls = {"n": 0}
+        orig_worker_state = adapters.worker_state
+        def flaky_busy(session, cache_seconds=0.0):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                return {"busy": True, "latest": None, "latest_completed": None}
+            return orig_worker_state(session)
+        adapters.worker_state = flaky_busy
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.001, receipt_timeout=.2, watermark=False)
+        runner.receipt_poll_interval = 0.01
+        runner.worker_busy_wait_timeout = 1.0
+        operation = runner._new_operation("planner_to_worker", "planner-busy", "busy HELLO-11")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_worker(operation)
+        self.assertGreaterEqual(calls["n"], 3)
+        self.assertEqual(adapters.sent_worker, [("ses_one", "busy HELLO-11")])
+        self.assertIsNone(runner.state["unresolved"])
+
+    def test_worker_submit_defers_without_attempt_when_worker_stays_busy(self):
+        adapters = FakeAdapters()
+        adapters.worker_state = lambda session, cache_seconds=0.0: {"busy": True, "latest": None, "latest_completed": None}
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.001, receipt_timeout=.2, watermark=False)
+        runner.receipt_poll_interval = 0.01
+        runner.worker_busy_wait_timeout = 0.05
+        operation = runner._new_operation("planner_to_worker", "planner-stuck", "stuck HELLO-12")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        with self.assertRaisesRegex(RuntimeError, "remained busy"):
+            runner._submit_and_confirm_worker(operation)
+        self.assertFalse(operation.get("submission_attempted"))
+        self.assertEqual(adapters.sent_worker, [])
+
     def test_restart_archives_uncertain_delivery_evidence_and_starts_fresh(self):
         adapters = FakeAdapters(); adapters.planner = {"id": "user-old", "text": "old", "role": "user", "completed": True}
         runner = self.make(adapters); runner.start(); runner.stop()
