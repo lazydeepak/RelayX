@@ -1415,13 +1415,16 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
    panel. This supersedes the earlier <=740px left-drawer rules above. */
 @media (max-width: 760px) {
   html { scroll-padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
-  .console-body { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+  .console-body { flex-direction: column; padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
   .console-body main { padding-bottom: 28px; }
   .mobile-section-toggle {
     display: flex; align-items: center; gap: 12px; width: 100%;
+    position: fixed; left: 0; right: 0; bottom: 0;
     height: calc(52px + env(safe-area-inset-bottom, 0px));
     min-height: calc(52px + env(safe-area-inset-bottom, 0px));
-    padding: 0 16px; z-index: 950;
+    padding: 0 16px; z-index: 950; cursor: pointer; text-align: left;
+    background: var(--panel-strong); color: var(--text);
+    border: 0; border-top: var(--border-width) solid var(--hairline);
     font: 650 var(--text-lg)/1.3 var(--font-sans);
   }
   .mobile-section-toggle__current { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
