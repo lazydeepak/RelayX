@@ -900,6 +900,9 @@ function closeSidebarMobile() {
   if (toggle) toggle.setAttribute('aria-expanded', 'false');
   const hint = $('mobile_nav_hint');
   if (hint) hint.textContent = 'Menu';
+  pairDrawerOverlayOpen = false;
+  const rail = $('pair_rail');
+  if (rail && rail.classList) rail.classList.remove('is-overlay-open');
   const scrim = $('sidebar_scrim');
   if (scrim) scrim.hidden = true;
 }
@@ -4405,25 +4408,42 @@ if (sidebarFoldBtn) sidebarFoldBtn.onclick = () => {
   persistUi03('tb-ui03-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
   renderProjectNav();
 };
-// Project/slot drawer collapse (persisted; the drawer auto-hides <=1020px).
+// Project/slot drawer collapse (persisted on desktop; opens as overlay at 1021-1280px; auto-hides <=1020px).
+let pairDrawerOverlayOpen = false;
+function isPairDrawerOverlayViewport() {
+  return typeof window !== 'undefined' && window.matchMedia
+    && window.matchMedia('(min-width: 1021px) and (max-width: 1280px)').matches;
+}
 function applyPairDrawerState() {
   const rail = $('pair_rail');
-  if (rail && rail.classList) rail.classList.toggle('is-collapsed', pairDrawerCollapsed);
+  const overlayMode = isPairDrawerOverlayViewport();
+  if (!overlayMode) pairDrawerOverlayOpen = false;
+  if (rail && rail.classList) {
+    rail.classList.toggle('is-collapsed', !overlayMode && pairDrawerCollapsed);
+    rail.classList.toggle('is-overlay-open', overlayMode && pairDrawerOverlayOpen);
+  }
+  const scrim = $('sidebar_scrim');
+  const sidebar = $('console_sidebar');
+  const mobileSidebarOpen = !!(sidebar && sidebar.classList && sidebar.classList.contains('is-mobile-open'));
+  if (scrim && !mobileSidebarOpen) scrim.hidden = !(overlayMode && pairDrawerOverlayOpen);
   const toggle = $('pair_rail_toggle');
   if (toggle) {
-    // At <=1280px CSS auto-collapses the drawer: the glyph must say so.
-    const autoCollapsed = typeof window !== 'undefined' && window.matchMedia
-      && window.matchMedia('(min-width: 761px) and (max-width: 1280px)').matches;
-    const effectivelyCollapsed = pairDrawerCollapsed || autoCollapsed;
+    const effectivelyCollapsed = overlayMode ? !pairDrawerOverlayOpen : pairDrawerCollapsed;
     toggle.setAttribute('aria-expanded', String(!effectivelyCollapsed));
     toggle.textContent = effectivelyCollapsed ? '»' : '«';
-    toggle.title = effectivelyCollapsed ? 'Expand project drawer' : 'Collapse project drawer';
+    toggle.title = effectivelyCollapsed
+      ? (overlayMode ? 'Open project drawer' : 'Expand project drawer')
+      : (overlayMode ? 'Close project drawer' : 'Collapse project drawer');
   }
 }
 const pairRailToggleBtn = $('pair_rail_toggle');
 if (pairRailToggleBtn) pairRailToggleBtn.onclick = () => {
-  pairDrawerCollapsed = !pairDrawerCollapsed;
-  persistUi03('tb-ui03-pair-drawer', pairDrawerCollapsed ? '1' : '0');
+  if (isPairDrawerOverlayViewport()) {
+    pairDrawerOverlayOpen = !pairDrawerOverlayOpen;
+  } else {
+    pairDrawerCollapsed = !pairDrawerCollapsed;
+    persistUi03('tb-ui03-pair-drawer', pairDrawerCollapsed ? '1' : '0');
+  }
   applyPairDrawerState();
 };
 applyPairDrawerState();

@@ -873,7 +873,8 @@ console.log("parallel pair names distinct and searchable");
     def test_slice33c_midwidth_and_flat_passive_chrome(self):
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".console-titlebar .clock, #titlebar_activity { display: none; }", css)
-        self.assertIn("@media (min-width: 761px) and (max-width: 1280px)", css)
+        self.assertIn("@media (min-width: 1021px) and (max-width: 1280px)", css)
+        self.assertIn(".pair-rail.is-overlay-open", css)
         self.assertIn(".pair-rail-head { gap: 12px; }", css)
         self.assertIn(".cockpit-counters { text-wrap: balance; }", css)
         self.assertIn(".panel, .cockpit-panel { box-shadow: none; }", css)

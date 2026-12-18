@@ -1216,9 +1216,9 @@ main, .active-overview-list { min-width: 0; }
 .cockpit-activity-time { color: var(--faint); font-variant-numeric: tabular-nums; }
 .cockpit-activity-kind { color: var(--accent); font-weight: 650; text-transform: capitalize; }
 .cockpit-activity-msg { color: var(--text); overflow-wrap: anywhere; min-width: 0; }
-/* Mobile pair selector (Bot <=760px pattern) */
+/* Mobile/tablet pair selector: matches the <=1020px cutoff where .pair-rail hides. */
 .coord-mobile-selector { display: none; }
-@media (max-width: 760px) {
+@media (max-width: 1020px) {
   .coord-mobile-selector { display: grid; gap: 7px; min-width: 0; border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md); background: var(--panel); padding: 10px 12px; }
   .coord-mobile-selector__label { font-size: var(--text-2xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .coord-mobile-selector__select { width: 100%; min-width: 0; min-height: 40px; border-radius: var(--radius-sm); border: var(--border-width) solid var(--hairline-strong); background: var(--panel-solid); color: var(--text); padding: 6px 8px; font-size: var(--text-base); }
@@ -1385,7 +1385,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-sidebar:focus-within .sidebar-project-btn { justify-content: flex-start; padding-inline: 10px; }
 }
 .sidebar-scrim { display: none; }
-@media (max-width: 740px) {
+@media (max-width: 1280px) {
   .sidebar-scrim {
     display: block; position: fixed; inset: 0; z-index: 890;
     background: rgba(0, 0, 0, .45); border: 0; padding: 0; cursor: pointer;
@@ -1666,12 +1666,21 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 .ovx-endpoint-item { white-space: nowrap; }
 
 /* ---------- Slice 3.3c: mid-width squeeze + passive flattening ---------- */
-/* Drawer auto-collapses instead of squeezing the cockpit at 1021-1280px. */
-@media (min-width: 761px) and (max-width: 1280px) {
-  .pair-rail { width: 34px; flex-basis: 34px; padding: 10px 4px; overflow: hidden; }
-  .pair-rail .pair-rail-body,
-  .pair-rail .pair-rail-title,
-  .pair-rail .sidebar-pairs-count { display: none; }
+/* Drawer auto-collapses at 1021-1280px and opens as an overlay drawer when toggled. */
+@media (min-width: 1021px) and (max-width: 1280px) {
+  .pair-rail:not(.is-overlay-open) { width: 34px; flex-basis: 34px; padding: 10px 4px; overflow: hidden; }
+  .pair-rail:not(.is-overlay-open) .pair-rail-body,
+  .pair-rail:not(.is-overlay-open) .pair-rail-title,
+  .pair-rail:not(.is-overlay-open) .sidebar-pairs-count { display: none; }
+  .pair-rail.is-overlay-open {
+    position: fixed; top: 0; bottom: 0; left: 0; z-index: 900;
+    width: 280px; max-width: calc(100vw - 24px);
+    display: flex; flex-direction: column;
+    background: var(--panel-solid);
+    border-right: var(--border-width) solid var(--hairline-strong);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+    overflow-y: auto;
+  }
 }
 /* Clear gap between the drawer title and its counts. */
 .pair-rail-head { gap: 12px; }
