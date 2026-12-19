@@ -45,6 +45,10 @@ def extract_functions(source, names, last_only=True):
             else:
                 raise AssertionError(f"unbalanced function {name}")
         found[name] = blocks[-1] if last_only else blocks
+    joined = "\n".join(str(v) for v in found.values())
+    for helper in ("formatSlotName", "formatSlotIdentity"):
+        if helper not in found and helper in joined:
+            found[helper] = extract_functions(source, [helper], last_only=True)[helper]
     return found
 
 
@@ -895,7 +899,7 @@ console.log("parallel pair names distinct and searchable");
         # Shared log columns align time/kind/message across rows.
         self.assertIn("grid-template-columns: 19ch 9ch minmax(0, 1fr)", css)
         # No duplicated slot token and an ellipsis on cut "Last:" text.
-        self.assertIn("pairDisplay.endsWith(slotLabel)", source)
+        self.assertIn("formatSlotIdentity(project, pair)", source)
         self.assertIn("`Expected next · ${expected} · ${detail}`", source)
 
     def test_slice2_navigation_and_surface(self):
@@ -1038,7 +1042,7 @@ import assert from "node:assert/strict";
 assert.equal(phaseLabel('verifying'), 'Verifying delivery receipt');
 updateRelayNotifications();
 assert.equal(replaceCalls, 1);
-assert.match(container.children[0].textContent, /Bot · Development · Verifying delivery receipt · Expected Worker · Prepared · Preparing Planner submission · Transport: Unavailable · Turn 00:02:05 · Cycle 0 · Total 24 · Worker response extracted/);
+assert.match(container.children[0].textContent, /Bot\.Dev · Verifying delivery receipt · Expected Worker · Prepared · Preparing Planner submission · Transport: Unavailable · Turn 00:02:05 · Cycle 0 · Total 24 · Worker response extracted/);
 updateRelayNotifications();
 assert.equal(replaceCalls, 1);
 engineState.p1.phase = 'waiting_for_worker';
@@ -1389,12 +1393,12 @@ import assert from "node:assert/strict";
 // Editing Misc with Dev's URL: names the Development slot, never retargets.
 const dupUrl = duplicateBindingMessage("bot",
   { planner_url: "https://chatgpt.com/c/dev1/", worker_session: "ses_new" }, null);
-assert.match(dupUrl, /Development slot of Bot/);
+assert.match(dupUrl, /Dev slot of Bot/);
 assert.match(dupUrl, /already bound/);
 // Editing Misc with Dev's worker names it too.
 assert.match(duplicateBindingMessage("bot",
   { planner_url: "https://chatgpt.com/c/other", worker_session: "ses_dev" }, null),
-  /Worker session is already bound to the Development slot of Bot/);
+  /Worker session is already bound to the Dev slot of Bot/);
 // The slot's own current binding is not a duplicate of itself.
 assert.equal(duplicateBindingMessage("bot",
   { planner_url: "https://chatgpt.com/c/misc1", worker_session: "ses_misc" }, null), "");
@@ -1404,7 +1408,7 @@ assert.equal(duplicateBindingMessage("bot",
 // Draft (no project): any configured slot's URL counts.
 editingPairId = null;
 assert.match(duplicateBindingMessage(null,
-  { planner_url: "https://chatgpt.com/c/misc1" }, "planner_url"), /Misc works slot of Bot/);
+  { planner_url: "https://chatgpt.com/c/misc1" }, "planner_url"), /Misc slot of Bot/);
 console.log("duplicate binding messages verified");
 '''
         self.assertIn("duplicate binding messages verified", run_node(script))
@@ -1448,7 +1452,7 @@ import assert from "node:assert/strict";
 // Pasting Dev's URL into the Misc edit: blocked locally, no POST at all.
 await commitProject("bot", false);
 assert.equal(calls.length, 0);
-assert.match(projectNotes.bot, /Development slot of Bot/);
+assert.match(projectNotes.bot, /Dev slot of Bot/);
 // The matching slot's own edit (same URL again) saves with its pair_id.
 editingPairId = "pair-dev";
 draftEdits.bot = { name: "Bot", planner_url: "https://chatgpt.com/c/dev1",

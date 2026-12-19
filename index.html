@@ -223,7 +223,7 @@
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed slots (Development, Misc works, Reviewer); every configured slot runs independently — several slots of one project (for example Development and Misc works) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed slots (Dev, Misc, Rev); every configured slot runs independently — several slots of one project (for example Dev and Misc) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -600,7 +600,7 @@ function updateEndpointsPage() {
     const meta = document.createElement('span');
     meta.className = 'sub';
     const slug = (((project.detail || {}).chatgpt_project || {}).slug || '');
-    meta.textContent = `${slug ? `GPT ${slug} · ` : ''}current: ${project.pair_name || project.active_slot || 'Development'}`;
+    meta.textContent = `${slug ? `GPT ${slug} · ` : ''}current: ${formatSlotName(project.active_slot || project.pair_name || 'Dev')}`;
     head.append(nameEl, meta);
     group.append(head);
     for (const pair of pairs) {
@@ -624,7 +624,7 @@ function updateEndpointsPage() {
       slotHead.className = 'pair-slot-head';
       const slotName = document.createElement('h4');
       slotName.className = 'pair-slot-title';
-      slotName.textContent = pair.name || pair.slot || 'Pair';
+      slotName.textContent = formatSlotName(pair);
       const stateChip = document.createElement('span');
       stateChip.className = 'chip' + (isCurrent ? ' current-slot-chip' : '');
       stateChip.textContent = isCurrent ? 'Current' : (configured ? 'Standby' : 'Not configured');
@@ -695,7 +695,7 @@ function updateEndpointsPage() {
           btn.onclick = (event) => { event.stopPropagation(); fn(); };
           return btn;
         };
-        const slotNameText = `${pair.name || pair.slot || 'Pair'} · ${project.name || 'project'}`;
+        const slotNameText = formatSlotIdentity(project, pair);
         actions.append(mkPairBtn('Start', () => startProject(project.id, pair.id),
           busy || pairEng.status === 'running' || pairEng.status === 'starting',
           `Start fresh — ${slotNameText}`));
@@ -786,7 +786,7 @@ function updateActivityPage() {
         const peng = pairEngFor(project, pair);
         if (!peng) continue;
         for (const row of (peng.recent_activity || []).slice(0, 4)) {
-          slotRows.push({ ...row, slotLabel: pair.name || pair.slot || '' });
+          slotRows.push({ ...row, slotLabel: formatSlotName(pair) });
         }
       }
     } else {
@@ -829,8 +829,8 @@ function updateAttentionPage() {
     const pairEngines = projectPairEngines(project);
     for (const [pairId, eng] of Object.entries(pairEngines)) {
       const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
-      const slotLabel = pair.name || pair.slot || '';
-      const titlePrefix = slotLabel ? `${pname} · ${slotLabel}` : pname;
+      const slotLabel = formatSlotName(pair);
+      const titlePrefix = formatSlotIdentity(project, pair);
       if (eng.unresolved) {
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error',
           title: `${titlePrefix} — Delivery unresolved`,
@@ -846,13 +846,13 @@ function updateAttentionPage() {
       }
       if (eng.error) {
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error',
-          title: `${titlePrefix} — ${eng.error}`, detail: 'Runtime error on this pair.' });
+          title: `${titlePrefix} — ${eng.error}`, detail: 'Runtime error on this slot.' });
       }
     }
   }
   if (countEl) {
     const pairCount = new Set(items.map((item) => `${item.projectId}:${item.pairId || ''}`)).size;
-    countEl.textContent = `${items.length} open item${items.length === 1 ? '' : 's'} across ${pairCount} pair${pairCount === 1 ? '' : 's'}`;
+    countEl.textContent = `${items.length} open item${items.length === 1 ? '' : 's'} across ${pairCount} slot${pairCount === 1 ? '' : 's'}`;
   }
   if (!items.length) {
     const empty = document.createElement('div');
@@ -986,7 +986,7 @@ function updateMobilePairSelector() {
       for (const pair of pairs) {
         const opt = document.createElement('option');
         opt.value = `${project.id}:${pair.id}`;
-        const label = pair.name || pair.slot || 'Pair';
+        const label = formatSlotName(pair);
         const suffix = pair.title ? ` · ${pair.title}` : (pairConfigured(pair) ? '' : ' · not configured');
         opt.textContent = `${label}${suffix}`;
         group.append(opt);
@@ -1025,7 +1025,7 @@ function updateMobilePairSelector() {
       const dot = document.createElement('span');
       dot.className = `project-dot tone-${tone}`;
       dot.setAttribute('aria-hidden', 'true');
-      dot.title = `${project.name || 'Project'} · ${pair.name || pair.slot || 'Pair'} · ${tone}`;
+      dot.title = `${formatSlotIdentity(project, pair)} · ${tone}`;
       const text = document.createElement('span');
       text.className = 'mobile-tab-text';
       const projLabel = document.createElement('span');
@@ -1033,7 +1033,7 @@ function updateMobilePairSelector() {
       projLabel.textContent = project.name || 'Project';
       const slotLabel = document.createElement('span');
       slotLabel.className = 'mobile-tab-slot';
-      slotLabel.textContent = pair.name || pair.slot || 'Pair';
+      slotLabel.textContent = formatSlotName(pair);
       text.append(projLabel, slotLabel);
       btn.append(dot, text);
       btn.onclick = (event) => { event.stopPropagation(); void selectSidebarPair(project.id, pair.id || '', 'overview'); };
@@ -1103,7 +1103,7 @@ function renderProjectNav() {
       const byId = (previewProjects || []).find((project) => project.id === navView.slice('project:'.length));
       crumb.textContent = byId ? displayName(byId, previewProjects) : 'Overview';
     } else if (selectedProject) {
-      crumb.textContent = `${selectedProject.name || 'Project'} / ${selectedProject.pair_name || selectedProject.active_slot || 'Development'}`;
+      crumb.textContent = formatSlotIdentity(selectedProject);
     } else {
       crumb.textContent = { all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview';
     }
@@ -1255,7 +1255,7 @@ function renderProjectNav() {
             else if (configured) { tone = 'standby'; }
             else { tone = 'stopped'; statusLabel = 'Not configured'; }
             const selectedContext = isCurrent && project.id === selectedProjectId;
-            const slotName = pair.name || pair.slot || 'Pair';
+            const slotName = formatSlotName(pair);
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'sidebar-pair-card'
@@ -1594,6 +1594,24 @@ let bindingDrawerReturnFocusEl = null;
 let bindingDrawerPaintSessions = null;
 let addProjectReturnFocus = null;
 let stopAllBusy = false;
+function formatSlotName(pairOrName) {
+  const raw = typeof pairOrName === 'string'
+    ? pairOrName
+    : ((pairOrName && (pairOrName.slot || pairOrName.name)) || '');
+  const key = String(raw).trim().toLowerCase();
+  if (key === 'development' || key === 'dev') return 'Dev';
+  if (key === 'misc' || key === 'misc works' || key === 'misc_works' || key === 'misc-works') return 'Misc';
+  if (key === 'reviewer' || key === 'review' || key === 'rev') return 'Rev';
+  const fallback = typeof pairOrName === 'string'
+    ? pairOrName
+    : ((pairOrName && (pairOrName.name || pairOrName.slot)) || '');
+  return String(fallback || 'Dev').trim();
+}
+function formatSlotIdentity(project, pair) {
+  const proj = String((project && project.name) || 'Project').trim();
+  const slot = formatSlotName(pair || (project && (project.active_slot || project.pair_name)) || '');
+  return `${proj}.${slot}`;
+}
 function pairConfigured(pair) { return !!(pair && pair.planner_url && pair.worker_session); }
 function getEdit(project, isDraft) {
   const key = isDraft ? '__draft__' : project.id;
@@ -1804,7 +1822,7 @@ function duplicateBindingMessage(projectId, values, onlyField) {
     for (const pair of proj.pairs_raw || []) {
       if (!pairConfigured(pair)) continue;
       if (proj.id === projectId && pair.id === targetPairId) continue;
-      const where = `${pair.name || pair.slot || 'Pair'} slot of ${proj.name || 'project'}`;
+      const where = `${formatSlotName(pair)} slot of ${proj.name || 'project'}`;
       if ((!onlyField || onlyField === 'planner_url') && values.planner_url
           && normalizeUrl(pair.planner_url) === normalizeUrl(values.planner_url)) {
         return `Planner URL is already bound to the ${where}. Use a different conversation, or edit that slot instead.`;
@@ -2139,7 +2157,7 @@ function buildFunnel(project, isDraft, card) {
     for (const pair of (project.pairs_raw || [])) {
       const opt = document.createElement('option');
       opt.value = pair.id || '';
-      opt.textContent = `${pair.name || pair.slot || 'Pair'}${pair.id === project.active_pair_id ? ' (current)' : ''}${pairConfigured(pair) ? '' : ' — not configured'}`;
+      opt.textContent = `${formatSlotName(pair)}${pair.id === project.active_pair_id ? ' (current)' : ''}${pairConfigured(pair) ? '' : ' — not configured'}`;
       slotSelect.append(opt);
     }
     const shownPairId = targetPair ? targetPair.id : (project.active_pair_id || '');
@@ -2534,7 +2552,7 @@ function buildBindingDrawer(projectId, pairId) {
   const edit = getEdit(project, false);
   const eng = pairEngFor(project, pair) || {};
   const configured = pairConfigured(pair);
-  const slotLabel = pair.name || pair.slot || 'Pair';
+  const slotLabel = formatSlotName(pair);
   const reasons = bindingDrawerAttentionReasons(project, pair, eng);
   const needsConfirm = reasons.length > 0;
   const detail = project.detail || {};
@@ -2852,7 +2870,7 @@ function buildBindingDrawer(projectId, pairId) {
   for (const entry of pairs) {
     const opt = document.createElement('option');
     opt.value = entry.id || '';
-    opt.textContent = `${entry.name || entry.slot || 'Pair'}${entry.id === project.active_pair_id ? ' (current)' : ''}${pairConfigured(entry) ? '' : ' — not configured'}`;
+    opt.textContent = `${formatSlotName(entry)}${entry.id === project.active_pair_id ? ' (current)' : ''}${pairConfigured(entry) ? '' : ' — not configured'}`;
     slotSelect.append(opt);
   }
   slotSelect.value = resolvedPairId || '';
@@ -3492,10 +3510,10 @@ function updateCockpit() {
   const eng = pairEngFor(project, pair) || {};
   panel.hidden = false;
   const titleEl = $('cockpit_title');
-  if (titleEl) titleEl.textContent = `${project.name || 'Project'} · ${pair.name || pair.slot || 'Development'}`;
+  if (titleEl) titleEl.textContent = formatSlotIdentity(project, pair);
   const identity = $('cockpit_identity');
   if (identity) {
-    const line = `Project ${project.name || ''} / ${pair.name || pair.slot || ''} · ${pair.id || project.active_pair_id || ''}`;
+    const line = `${formatSlotIdentity(project, pair)}${(pair.id || project.active_pair_id) ? ` · ${pair.id || project.active_pair_id}` : ''}`;
     identity.textContent = line;
     identity.title = line;
   }
@@ -3518,7 +3536,7 @@ function updateCockpit() {
       const stateText = peng
         ? (isPairPaused(peng) ? 'paused' : (peng.status || ''))
         : (pairConfigured(entry) ? 'standby' : 'not configured');
-      return `${entry.name || entry.slot || 'Slot'}${proj.id === project.id && entry.id === project.active_pair_id ? ' (current)' : ''}${stateText ? ` · ${stateText}` : ''}`;
+      return `${formatSlotName(entry)}${proj.id === project.id && entry.id === project.active_pair_id ? ' (current)' : ''}${stateText ? ` · ${stateText}` : ''}`;
     };
     const flatEntries = [];
     for (const group of projectGroups) {
@@ -3604,7 +3622,7 @@ function updateCockpit() {
     configureBtn.disabled = !!cardBusy[project.id] || !!requestBusy || isPairPaused(eng) || eng.status === 'starting';
     configureBtn.title = isPairPaused(eng)
       ? 'Stop or resume this pair before editing its binding'
-      : `${configuredPair ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot || 'Development'} · ${project.name || 'project'}`;
+      : `${configuredPair ? 'Rotate binding for' : 'Configure'} ${formatSlotIdentity(project, pair)}`;
   }
   const pauseBtn = $('cockpit_pause');
   if (pauseBtn) {
@@ -3789,13 +3807,11 @@ function updateRelayNotifications() {
     const active = ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng);
     if (!active && !eng.unresolved && !eng.error && !(eng.recovery_open > 0)) continue;
     const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
-    const slotLabel = pair.name || pair.slot || '';
+    const slotLabel = formatSlotName(pair);
     const counters = eng.counters || {};
     // displayName already ends with the slot label for titled pairs
     // ("Bot · Development"): never print it twice.
-    const pairDisplay = displayName(project, previewProjects);
-    const pairLabelText = slotLabel && !pairDisplay.endsWith(slotLabel)
-      ? `${pairDisplay} · ${slotLabel}` : pairDisplay;
+    const pairLabelText = formatSlotIdentity(project, pair);
     const parts = [pairLabelText, phaseLabel(eng.phase || eng.status || 'Unknown')];
     if (eng.expected_speaker) {
       const expected = String(eng.expected_speaker);
@@ -4057,7 +4073,7 @@ function renderActiveOverview() {
       const slotHead = document.createElement('div');
       slotHead.className = 'pair-slot-head';
       const slotTitle = document.createElement('strong');
-      slotTitle.textContent = pair.name || pair.slot || 'Pair';
+      slotTitle.textContent = formatSlotName(pair);
       const runChip = document.createElement('span');
       runChip.className = 'chip' + (pRunning ? ' live' : pPaused ? ' warn' : projectAttention(peng) ? ' bad' : '');
       runChip.textContent = !slotConfigured ? 'Not configured'
