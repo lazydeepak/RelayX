@@ -987,8 +987,11 @@ function updateMobilePairSelector() {
         const opt = document.createElement('option');
         opt.value = `${project.id}:${pair.id}`;
         const label = formatSlotName(pair);
-        const suffix = pair.title ? ` · ${pair.title}` : (pairConfigured(pair) ? '' : ' · not configured');
+        const rawTitle = String(pair.title || '').replace(/\s+/g, ' ').trim();
+        const shortTitle = rawTitle.length > 36 ? `${rawTitle.slice(0, 35).trimEnd()}…` : rawTitle;
+        const suffix = shortTitle ? ` · ${shortTitle}` : (pairConfigured(pair) ? '' : ' · not configured');
         opt.textContent = `${label}${suffix}`;
+        if (rawTitle) opt.title = `${label} · ${rawTitle}`;
         group.append(opt);
       }
       parts.push(group);
@@ -1110,9 +1113,15 @@ function renderProjectNav() {
   }
   const mobileCurrent = $('mobile_nav_current');
   if (mobileCurrent) {
+    const mobileCurrentPair = selectedProject
+      ? ((selectedProject.pairs_raw || []).find((pair) => pair.id === cockpitPairId)
+        || (selectedProject.pairs_raw || []).find((pair) => pair.id === selectedProject.active_pair_id)
+        || null)
+      : null;
+    const mobileIdentity = selectedProject ? formatSlotIdentity(selectedProject, mobileCurrentPair) : 'Overview';
     mobileCurrent.textContent = pageView !== 'projects'
-      ? ({ overview: selectedProject ? displayName(selectedProject, previewProjects) : 'Overview', endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview')
-      : (selectedProject && navView === 'all' ? displayName(selectedProject, previewProjects)
+      ? ({ overview: mobileIdentity, endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview')
+      : (selectedProject && navView === 'all' ? mobileIdentity
         : ({ all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
   }
   const wrap = $('sidebar_projects');
@@ -1206,7 +1215,7 @@ function renderProjectNav() {
         titleRow.append(chevron, groupName);
         const countRow = document.createElement('span');
         countRow.className = 'sidebar-group-count nav-label';
-        countRow.textContent = `${group.running} running · ${group.configured}/3${group.attention ? ` · ${group.attention} attention` : ''}`;
+        countRow.textContent = `${group.running} running · ${group.configured}/${group.pairs.length}${group.attention ? ` · ${group.attention} attention` : ''}`;
         head.append(titleRow, countRow);
         head.onclick = (event) => {
           event.stopPropagation();
@@ -1317,6 +1326,32 @@ function renderProjectNav() {
             };
             pairsWrap.append(btn);
           }
+          const addSlotBtn = document.createElement('button');
+          addSlotBtn.type = 'button';
+          addSlotBtn.className = 'sidebar-pair-card sidebar-add-slot-btn';
+          addSlotBtn.setAttribute('aria-label', `Add slot to ${project.name || 'project'}`);
+          addSlotBtn.textContent = '+ Add slot';
+          addSlotBtn.onclick = async (event) => {
+            event.stopPropagation();
+            const rawName = typeof window.prompt === 'function'
+              ? window.prompt(`New slot name for ${project.name || 'project'}:`)
+              : '';
+            const slotName = String(rawName || '').trim();
+            if (!slotName) return;
+            addSlotBtn.disabled = true;
+            try {
+              const res = await post('/api/projects/slot/add', { project_id: project.id, name: slotName });
+              if (!res || !res.ok) return;
+              const newPairId = res.pair && res.pair.id ? res.pair.id : '';
+              await refresh();
+              if (newPairId) {
+                void openBindingDrawer(project.id, newPairId, addSlotBtn);
+              }
+            } finally {
+              addSlotBtn.disabled = false;
+            }
+          };
+          pairsWrap.append(addSlotBtn);
           section.append(pairsWrap);
         }
         return section;
@@ -3946,7 +3981,7 @@ function renderActiveOverview() {
     const meta = document.createElement('div');
     meta.className = 'sub';
     const configuredCount = (project.pairs_raw || []).filter((pair) => pairConfigured(pair)).length;
-    meta.textContent = `Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'} · Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)} · Turn ${formatDurationHMS(counters.turn_elapsed_seconds)} · ${configuredCount}/3 pairs${runningPairCount > 1 ? ` · ${runningPairCount} pairs running` : ''}`;
+    meta.textContent = `Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'} · Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)} · Turn ${formatDurationHMS(counters.turn_elapsed_seconds)} · ${configuredCount}/${(project.pairs_raw || []).length} slots${runningPairCount > 1 ? ` · ${runningPairCount} slots running` : ''}`;
     const activity = document.createElement('div');
     activity.className = 'sub';
     activity.textContent = currentActivityText(project, eng);

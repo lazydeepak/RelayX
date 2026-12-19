@@ -111,6 +111,8 @@ def _fixed_pair_slots(raw_pairs):
     (latest becomes Development, older entries become history).
     """
     slots_by_key = {}
+    custom_by_key = {}
+    custom_order = []
     extras = []
     if any(isinstance(item, dict) and item.get("slot") in PAIR_SLOT_KEYS
            for item in raw_pairs):
@@ -118,6 +120,12 @@ def _fixed_pair_slots(raw_pairs):
             slot = item.get("slot") if isinstance(item, dict) else None
             if slot in PAIR_SLOT_KEYS and slot not in slots_by_key:
                 slots_by_key[slot] = item
+            elif (isinstance(item, dict) and isinstance(slot, str)
+                  and slot.strip() and slot.strip() not in PAIR_SLOT_KEYS
+                  and slot.strip() not in custom_by_key):
+                clean_slot = slot.strip()
+                custom_by_key[clean_slot] = item
+                custom_order.append(clean_slot)
             else:
                 extras.append(item)
     elif len(raw_pairs) == 1:
@@ -127,6 +135,10 @@ def _fixed_pair_slots(raw_pairs):
         extras = list(raw_pairs[:-1])
     slots = [_pair_slot_entry(slots_by_key.get(slot), slot, name)
              for slot, name in PAIR_SLOTS]
+    for slot in custom_order:
+        item = custom_by_key[slot]
+        name = str(item.get("name") or slot).strip() or slot
+        slots.append(_pair_slot_entry(item, slot, name))
     return slots, extras
 
 
@@ -414,6 +426,23 @@ def _consolidate_projects(projects, selected_id, runtime):
                 "worker_title": source.get("worker_title"),
                 "planner_url": source.get("planner_url"),
                 "worker_session": source.get("worker_session")})
+        custom_merged = {}
+        custom_order = []
+        for member in [canonical] + [m for m in members if m is not canonical]:
+            for pair in member.get("pairs") or []:
+                slot = str(pair.get("slot") or "").strip()
+                if not slot or slot in PAIR_SLOT_KEYS:
+                    continue
+                if slot not in custom_merged:
+                    custom_merged[slot] = pair
+                    custom_order.append(slot)
+                elif (not _pair_is_configured(custom_merged[slot])
+                      and _pair_is_configured(pair)):
+                    custom_merged[slot] = pair
+        for slot in custom_order:
+            pair = custom_merged[slot]
+            name = str(pair.get("name") or slot).strip() or slot
+            merged_slots.append(_pair_slot_entry(pair, slot, name))
         canonical["pairs"] = merged_slots
         active_slot = next((s for s in merged_slots if s.get("slot") == "development"
                             and _pair_is_configured(s)), None) or next(
@@ -773,9 +802,12 @@ class App:
                     if not needs_write:
                         for raw_project in saved.get("projects") or []:
                             raw_pairs = raw_project.get("pairs") if isinstance(raw_project, dict) else None
-                            if not (isinstance(raw_pairs, list) and len(raw_pairs) == 3
-                                    and all(isinstance(item, dict) and item.get("slot") in PAIR_SLOT_KEYS
-                                            for item in raw_pairs)):
+                            if not (isinstance(raw_pairs, list) and len(raw_pairs) >= 3
+                                    and all(isinstance(item, dict) and isinstance(item.get("slot"), str)
+                                            and bool(item.get("slot").strip())
+                                            for item in raw_pairs)
+                                    and PAIR_SLOT_KEYS.issubset(
+                                        {item.get("slot").strip() for item in raw_pairs})):
                                 needs_write = True
                                 break
                     for project in self.projects:
@@ -1866,8 +1898,8 @@ class App:
                     target_pair = self._first_unconfigured_pair(effective)
                     if target_pair is None:
                         raise PairValidationError({
-                            "planner_url": "All three fixed pairs for this project are "
-                                           "already configured; rotate a binding instead."})
+                            "planner_url": "All slots for this project are already "
+                                           "configured; add a slot or rotate a binding instead."})
             target_status = (_engine_status_for(target_pair.get("id"))
                              if effective is not None and target_pair is not None else None)
             if target_status not in (None, "stopped", "running"):
@@ -2008,6 +2040,50 @@ class App:
                     self._busy_projects.discard(busy_pid)
             if live:
                 self._host_end_admission(admission_key)
+
+    def add_slot(self, project_id, name):
+        """Append a user-named custom slot to a project."""
+        if not project_id:
+            raise ValueError("Project is required")
+        clean_name = re.sub(r"\s+", " ", str(name or "")).strip()
+        if not clean_name:
+            raise ValueError("Slot name is required")
+        if len(clean_name) > 32:
+            raise ValueError("Slot name must be 32 characters or fewer")
+        slug = re.sub(r"[^a-z0-9]+", "-", clean_name.lower()).strip("-")
+        if not slug:
+            raise ValueError("Slot name must contain at least one letter or digit")
+        canonical_aliases = {
+            "dev": "development", "development": "development",
+            "misc": "misc", "misc works": "misc", "misc-works": "misc",
+            "rev": "reviewer", "reviewer": "reviewer",
+        }
+        if slug in canonical_aliases or clean_name.lower() in canonical_aliases:
+            raise ValueError(f"Slot '{clean_name}' collides with a canonical slot")
+        with self.lock:
+            if self.operation_busy or project_id in self._busy_projects:
+                raise ValueError("Another dashboard operation is already in progress on this project")
+            project = next((p for p in self.projects if p.get("id") == project_id), None)
+            if project is None:
+                raise ValueError("Unknown project")
+            existing_pairs = project.setdefault("pairs", [])
+            for existing in existing_pairs:
+                ex_slot = str(existing.get("slot") or "").strip().lower()
+                ex_name = str(existing.get("name") or "").strip().lower()
+                if slug == ex_slot or clean_name.lower() == ex_name or clean_name.lower() == ex_slot:
+                    raise ValueError(f"Slot '{clean_name}' already exists for this project")
+            new_entry = _pair_slot_entry({"slot": slug, "name": clean_name}, slug, clean_name)
+            existing_pairs.append(new_entry)
+            try:
+                self._write_projects(
+                    self.projects, self.selected_project_id,
+                    self.master_worker_session, self.model_allowlist,
+                    self.history_retention_days,
+                )
+            except Exception:
+                existing_pairs.pop()
+                raise
+            return {"ok": True, "project": project, "pair": new_entry}
 
     def activate_pair(self, project_id, pair_id):
         """Make one configured slot the project's current (default) pair.
@@ -2563,6 +2639,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/save": result = self.app().save_project(data)
             elif path == "/api/projects/select": result = self.app().select_project(data.get("id"))
             elif path == "/api/projects/pair/activate": result = self.app().activate_pair(data.get("project_id"), data.get("pair_id"))
+            elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/stop_all": result = self.app().stop_all()
             elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)

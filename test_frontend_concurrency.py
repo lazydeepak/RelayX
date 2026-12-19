@@ -1167,7 +1167,7 @@ console.log("relay flow svg states ok");
         source = HTML.read_text(encoding="utf8")
         self.assertIn("name.textContent = project.name || '(unnamed project)'", source)
         self.assertIn("slotChip.className = 'chip slot-chip'", source)
-        self.assertIn("/3 pairs", source)
+        self.assertIn("/${(project.pairs_raw || []).length} slots", source)
         self.assertIn("exchanges", source)
         self.assertIn("btn.setAttribute('aria-label', `${project.name || 'Project'} · ${slotName}", source)
         self.assertIn("Project slots", source)
