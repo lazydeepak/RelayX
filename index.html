@@ -34,11 +34,6 @@
     <button type="button" class="btn small-btn ghost" id="titlebar_attention" aria-label="Open Attention view">Attention <span class="nav-badge" id="attention_badge" hidden>0</span></button>
     <button type="button" class="btn small-btn ghost" id="titlebar_activity">Activity</button>
     <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled>Stop all</button>
-    <div class="theme-seg" id="theme_seg" role="group" aria-label="Theme">
-      <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
-      <button type="button" data-theme="light" aria-pressed="false">Light</button>
-      <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
-    </div>
   </div>
 </header>
 <div class="console-body">
@@ -52,16 +47,16 @@
     <nav id="workspace_navigation" class="workspace-navigation" aria-label="Workspace sections">
       <div class="section-label">Monitor</div>
       <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="running"><span class="nav-icon" aria-hidden="true">▶</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Running</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="inactive"><span class="nav-icon" aria-hidden="true">⏸</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Inactive</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="attention"><span class="nav-icon" aria-hidden="true">⚠</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
-      <div class="section-label">Work</div>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Projects</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="running"><span class="nav-icon" aria-hidden="true">▸</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Running</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="inactive"><span class="nav-icon" aria-hidden="true">Ⅱ</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Inactive</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="attention"><span class="nav-icon" aria-hidden="true">△</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
+      <div class="section-label">Resources</div>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-icon" aria-hidden="true">▥</span><span class="nav-label">Projects</span></button>
       <button type="button" class="sidebar-nav-btn" data-page-view="endpoints"><span class="nav-icon" aria-hidden="true">⇄</span><span class="nav-label">Endpoints</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="activity"><span class="nav-icon" aria-hidden="true">≡</span><span class="nav-label">Activity &amp; Evidence</span><span class="nav-badge" id="sidebar_activity_badge" hidden>0</span></button>
-      <div class="section-label">Control</div>
-      <button type="button" class="sidebar-nav-btn" id="sidebar_configuration"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">Configuration</span></button>
-      <button type="button" class="sidebar-nav-btn" id="sidebar_help"><span class="nav-icon" aria-hidden="true">?</span><span class="nav-label">How to use</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="activity"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Activity &amp; Evidence</span><span class="nav-badge" id="sidebar_activity_badge" hidden>0</span></button>
+      <div class="section-label">Setup</div>
+      <button type="button" class="sidebar-nav-btn" id="sidebar_configuration" data-page-view="configuration"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">Configuration</span></button>
+      <button type="button" class="sidebar-nav-btn" id="sidebar_help" data-page-view="help"><span class="nav-icon" aria-hidden="true">?</span><span class="nav-label">How to use</span></button>
     </nav>
     <div class="sidebar-summary">
       <div class="sidebar-summary-row"><span>Processes running</span><strong id="sidebar_running_count">—</strong></div>
@@ -104,8 +99,13 @@
         <button type="button" class="btn small-btn" id="cockpit_pause">Pause after current turn</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_refresh">Refresh Planner</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_open">Open Planner</button>
-        <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
-        <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure slot</button>
+        <details class="overflow-menu cockpit-more" id="cockpit_more">
+          <summary class="btn small-btn ghost" aria-label="More slot actions">More actions</summary>
+          <div class="overflow-menu-list">
+            <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
+            <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure slot</button>
+          </div>
+        </details>
       </div>
     </div>
     <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
@@ -180,10 +180,27 @@
         </button>
       </div>
       <section class="tab-panel configuration-panel" id="configuration_section" role="tabpanel" aria-labelledby="configuration_tab" hidden>
-        <div class="tab-panel-heading"><span><span class="panel-label">Control</span><br><span class="summary-title">Configuration</span></span><span class="summary-state editable" id="configuration_state">Editable while stopped</span></div>
-
-      <div class="config-notice" id="configuration_notice" role="status" aria-live="polite"><strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
+        <div class="config-toolbar">
+          <span class="sub">Dashboard settings and Recovery Agent controls.</span>
+          <span class="summary-state editable" id="configuration_state">Editable while stopped</span>
+        </div>
+        <div class="config-notice" id="configuration_notice" role="status" aria-live="polite">Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
       <div class="config-grid">
+
+        <section class="subpanel" aria-labelledby="appearance-title">
+          <div class="subpanel-title" id="appearance-title">Appearance</div>
+          <div class="form">
+            <div class="span-full theme-field">
+              <span class="theme-field-label">Color profile</span>
+              <div class="theme-seg" id="theme_seg" role="group" aria-label="Color profile">
+                <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
+                <button type="button" data-theme="light" aria-pressed="false">Light</button>
+                <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
+              </div>
+            </div>
+          </div>
+          <div class="sub">Applies to this browser only.</div>
+        </section>
 
         <section class="subpanel" aria-labelledby="compliance-title">
           <div class="subpanel-title" id="compliance-title">Compliance</div>
@@ -193,7 +210,7 @@
           <div class="sub" id="compliance_status" role="status" aria-live="polite">Saved immediately; applied at the next safe boundary.</div>
         </section>
 
-        <section class="subpanel" aria-labelledby="recovery-agent-title">
+        <section class="subpanel subpanel-wide" aria-labelledby="recovery-agent-title">
           <div class="subpanel-title" id="recovery-agent-title">Recovery Agent session</div>
           <div class="form"><label class="span-full">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
           <div class="form-actions"><button class="btn small-btn" id="save_master" type="button">Save Recovery Agent</button><button class="btn small-btn" id="approve_stop" type="button">Stop after verified decision</button></div>
@@ -1056,6 +1073,10 @@ function renderProjectNav() {
     const badge = $(badgeId);
     if (badge) { badge.textContent = attentionCount || ''; badge.hidden = !attentionCount; }
   }
+  const titlebarAttention = $('titlebar_attention');
+  if (titlebarAttention) {
+    titlebarAttention.setAttribute('data-tone', attentionCount ? 'attention' : '');
+  }
   const runningProjects = (previewProjects || []).filter((project) =>
     Object.values(projectPairEngines(project)).some((eng) =>
       ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)));
@@ -1230,7 +1251,10 @@ function renderProjectNav() {
             const slotName = pair.name || pair.slot || 'Pair';
             const btn = document.createElement('button');
             btn.type = 'button';
-            btn.className = 'sidebar-pair-card' + (selectedContext ? ' is-selected' : '');
+            btn.className = 'sidebar-pair-card'
+              + (tone === 'live' ? ' is-running' : tone === 'paused' ? ' is-paused' : '')
+              + (needsAttention ? ' is-attention' : '')
+              + (selectedContext ? ' is-selected' : '');
             btn.setAttribute('data-project-id', project.id);
             if (pair.id) btn.setAttribute('data-pair-id', pair.id);
             if (selectedContext) btn.setAttribute('aria-current', 'true');
@@ -1510,13 +1534,19 @@ function render(data) {
   }
   $('clock').textContent = data.now || '';
   lastStatusNowText = data.now || '';
-  updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
-  $('configuration_state').className = `summary-state ${active ? 'locked' : 'editable'}`;
+  const configStateEl = $('configuration_state');
+  if (configStateEl) {
+    updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
+    configStateEl.className = `summary-state ${active ? 'locked' : 'editable'}`;
+  }
   // projects_state is owned by renderProjects (per-project status).
+  // The toolbar badge carries the editable/locked label; the notice only
+  // explains consequences so the same phrase never appears twice.
   const configurationNotice = active
-    ? '<strong>Configuration is locked while running.</strong> Stop or pause automation before changing connections, projects, or compliance settings.'
-    : '<strong>Editable while stopped.</strong> Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.';
-  if ($('configuration_notice').innerHTML !== configurationNotice) $('configuration_notice').innerHTML = configurationNotice;
+    ? '<strong>Automation is running.</strong> Stop or pause it before changing connections, projects, or compliance settings.'
+    : 'Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.';
+  const configNoticeEl = $('configuration_notice');
+  if (configNoticeEl && configNoticeEl.innerHTML !== configurationNotice) configNoticeEl.innerHTML = configurationNotice;
 }
 
 function projectDetailText(detail) {
@@ -3031,7 +3061,7 @@ function projectFlowStates(eng) {
   return [
     { label: 'Planner', state: plannerOut },
     { label: 'Worker', state: worker },
-    { label: 'Planner', state: plannerBack },
+    { label: 'Planner verdict', state: plannerBack },
   ];
 }
 function projectActiveSpeaker(eng) {
@@ -3391,7 +3421,11 @@ function buildRelayFlowSvg(project, eng) {
     const tone = toneFor(node.state, index);
     const group = el('g', { className: `tb-node tb-node--${tone}` });
     group.append(el('text', { className: 'tb-step', x: String(x), y: '26' }, `0${index + 1}`));
-    group.append(el('circle', { className: 'tb-flow-halo', cx: String(x), cy: String(centerY), r: '66' }));
+    // The soft halo is a live/attention signal: an idle node keeps only its
+    // hairline track so all-idle flows do not glow identically.
+    if (['active', 'good', 'held', 'error'].includes(tone)) {
+      group.append(el('circle', { className: 'tb-flow-halo', cx: String(x), cy: String(centerY), r: '66' }));
+    }
     group.append(el('circle', { className: 'tb-flow-track', cx: String(x), cy: String(centerY), r: '51' }));
     if (tone === 'active' && !reducedMotion) {
       const orbit = el('g', { className: 'tb-flow-orbit' });
@@ -3570,6 +3604,7 @@ function updateCockpit() {
     const paused = isPairPaused(eng);
     pauseBtn.textContent = paused ? 'Resume turn flow'
       : eng.status === 'running' ? 'Pause after current turn' : 'Pause unavailable';
+    pauseBtn.hidden = !(eng.status === 'running' || paused);
     pauseBtn.disabled = !(eng.status === 'running' || paused) || !!cardBusy[project.id] || !!requestBusy;
     pauseBtn.title = paused ? 'Resume turn flow — continue the remembered paused turn, no fresh kickstart; refused while a delivery is unresolved'
       : eng.status === 'running' ? 'Pause after current turn — drains to a safe boundary, then Resume continues this exact turn'
@@ -3819,6 +3854,9 @@ function renderActiveOverview() {
       counts.attention ? `${counts.attention} attention` : null,
     ].filter(Boolean);
     summary.textContent = summaryParts.length ? summaryParts.join(' · ') : 'No project is active.';
+    // Attention is a warning state, not neutral chrome: the summary turns
+    // amber instead of staying muted/cyan when a slot needs an operator.
+    if (summary.setAttribute) summary.setAttribute('data-tone', counts.attention ? 'attention' : 'none');
   }
   const sel = (previewProjects || []).find((proj) => proj.id === selectedProjectId);
   const selName = sel ? (sel.name || '') : '';
@@ -4003,7 +4041,10 @@ function renderActiveOverview() {
       const pPaused = isPairPaused(peng);
       const pRunning = peng.status === 'running' || peng.status === 'starting';
       const slotRow = document.createElement('div');
-      slotRow.className = 'pair-slot-row' + (pair.id === project.active_pair_id ? ' current' : '');
+      slotRow.className = 'pair-slot-row' + (pair.id === project.active_pair_id ? ' current' : '')
+        + (pRunning ? ' is-running' : '')
+        + (pPaused ? ' is-paused' : '')
+        + (projectAttention(peng) ? ' is-attention' : '');
       slotRow.setAttribute('data-project-id', project.id);
       if (pair.id) slotRow.setAttribute('data-pair-id', pair.id);
       const slotHead = document.createElement('div');
@@ -4713,6 +4754,8 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     pill.classList.toggle('starting', modeText === 'Starting…');
     pill.classList.toggle('paused', modeText === 'Paused');
     pill.classList.toggle('idle', modeText === 'Stopped');
+    // Attention outranks the runtime tone: an amber pill is the warning.
+    pill.classList.toggle('attention', attentionCount > 0);
     // Fleet summary is the visible pill text; the exact primary-pair phase
     // stays in the phase span and the hover title.
     var fleet = [];

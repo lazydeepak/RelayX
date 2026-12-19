@@ -955,8 +955,21 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("const hideForPage = typeof pageView !== 'undefined'", source)
         self.assertIn("pageView === 'configuration' || pageView === 'help'", source)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
-        # Phone identity wraps instead of clipping mid-token.
-        self.assertIn(".cockpit-identity-line { white-space: normal; overflow: visible; overflow-wrap: anywhere; text-overflow: clip; }", css)
+        # Phone identity stays one ellipsized line: the pair hash must not
+        # wrap into a second line. Full text remains in the title attribute.
+        self.assertIn(".cockpit-identity-line { white-space: nowrap; overflow: hidden; overflow-wrap: normal; text-overflow: ellipsis; }", css)
+
+    def test_setup_nav_and_attention_tone(self):
+        # Setup entries use explicit click handlers; they still need
+        # data-page-view so renderProjectNav marks the right item current
+        # (previously the tint landed on How to use on the Configuration page).
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn('id="sidebar_configuration" data-page-view="configuration"', source)
+        self.assertIn('id="sidebar_help" data-page-view="help"', source)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # Attention is amber in the pill and the overview summary.
+        self.assertIn(".status-pill.attention { color: var(--warn);", css)
+        self.assertIn('#active_overview_summary[data-tone="attention"]', css)
 
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")
@@ -1185,12 +1198,12 @@ console.log("relay flow svg states ok");
         self.assertIn('id="sidebar_scrim"', source)
         self.assertIn("wrap.dataset.signature === signature", source)
         self.assertIn("is-hidden-by-page", source)
-        # Small-screen menu follows Bot's bottom-bar popover, not a side drawer:
-        # 60px+safe-area bottom toggle, panel anchored above it, 52px targets.
+        # Small-screen menu follows Bot's bottom-bar sheet, not a side drawer:
+        # 52px+safe-area bottom toggle, full-width panel anchored above it.
         self.assertIn("viewport-fit=cover", source)
         self.assertIn('id="mobile_nav_hint"', source)
         self.assertIn("mobile-section-toggle__chevron", source)
-        self.assertIn("inset: auto 12px calc(60px + env(safe-area-inset-bottom, 0px)) 12px", css)
+        self.assertIn("bottom: calc(52px + env(safe-area-inset-bottom, 0px));", css)
         self.assertIn("height: calc(52px + env(safe-area-inset-bottom, 0px))", css)
         self.assertIn(".console-body .console-sidebar.is-mobile-open", css)
         self.assertIn("visibility: hidden; opacity: 0; pointer-events: none", css)
