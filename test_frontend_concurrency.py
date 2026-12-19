@@ -1319,6 +1319,56 @@ console.log("multi-slot endpoints rows verified");
 '''
         self.assertIn("multi-slot endpoints rows verified", run_node(script))
 
+    def test_mobile_slot_tabs_select_one_pair(self):
+        # Regression: the mobile tab row highlighted every pair of the
+        # selected project, so two OdareHub slots both looked selected.
+        funcs = extract_functions(HTML.read_text(encoding="utf8"), ["updateMobilePairSelector"])
+        script = r'''
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
+    this.className = ""; this.value = ""; this.attrs = {}; this.hidden = false; }
+  append(...kids) { this.children.push(...kids); }
+  replaceChildren(...kids) { this.children = kids; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
+const document = { createElement: (tag) => new El(tag) };
+let previewProjects = [{
+  id: "proj-od", name: "OdareHub", active_pair_id: "pair-dev",
+  pairs_raw: [
+    { id: "pair-dev", slot: "development", name: "Development", planner_url: "u1", worker_session: "s1" },
+    { id: "pair-rev", slot: "reviewer", name: "Reviewer", planner_url: "u2", worker_session: "s2" },
+  ],
+}];
+let selectedProjectId = "proj-od";
+let cockpitPairId = "pair-rev";
+let lastStatusAt = Date.now();
+function pairConfigured(pair) { return !!(pair.planner_url && pair.worker_session); }
+function isPairPaused() { return false; }
+function projectAttention(eng) { return !!eng.attention; }
+function projectPairEngines() {
+  return { "pair-dev": { status: "stopped", attention: true },
+           "pair-rev": { status: "stopped", attention: true } };
+}
+function selectSidebarPair() {}
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+updateMobilePairSelector();
+assert.equal($("mobile_pair_select").value, "proj-od:pair-rev");
+const tabs = $("mobile_pair_tabs").children;
+assert.equal(tabs.length, 2);
+const selected = tabs.filter((tab) => tab.className.includes("is-selected"));
+assert.equal(selected.length, 1);
+assert.ok(selected[0].className.includes("is-attention"));
+assert.equal(selected[0].attrs["aria-pressed"], "true");
+const other = tabs.find((tab) => tab !== selected[0]);
+assert.equal(other.className.includes("is-selected"), false);
+assert.equal(other.attrs["aria-pressed"], "false");
+console.log("one mobile slot selected");
+'''
+        self.assertIn("one mobile slot selected", run_node(script))
+
     def test_duplicate_binding_message_names_matched_slot(self):
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, ["pairConfigured", "duplicateBindingMessage"])

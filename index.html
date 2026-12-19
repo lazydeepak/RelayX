@@ -961,6 +961,13 @@ function updateMobilePairSelector() {
   const note = $('mobile_pair_note');
   if (!select || !tabsWrap) return;
   const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
+  const sel = (previewProjects || []).find((project) => project.id === selectedProjectId);
+  // One selected slot, not every pair of the selected project: the native
+  // select and the tab row must agree with the cockpit's current pair.
+  const currentPairId = sel
+    ? ((sel.pairs_raw || []).some((pair) => pair.id === cockpitPairId)
+      ? cockpitPairId : (sel.active_pair_id || ''))
+    : '';
   if (typeof select.replaceChildren === 'function') {
     const placeholder = document.createElement('option');
     placeholder.value = '';
@@ -987,8 +994,7 @@ function updateMobilePairSelector() {
       parts.push(group);
     }
     select.replaceChildren(...parts);
-    const sel = (previewProjects || []).find((project) => project.id === selectedProjectId);
-    select.value = sel ? `${sel.id}:${sel.active_pair_id || ''}` : '';
+    select.value = sel ? `${sel.id}:${currentPairId}` : '';
   }
   const tabs = [];
   if (snapshotCurrent) {
@@ -1013,8 +1019,9 @@ function updateMobilePairSelector() {
     tabsWrap.replaceChildren(...tabs.map(({ project, pair, tone }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'coord-mobile-tab' + (project.id === selectedProjectId ? ' is-selected' : '');
-      btn.setAttribute('aria-pressed', String(project.id === selectedProjectId));
+      const isCurrent = project.id === selectedProjectId && pair.id === currentPairId;
+      btn.className = `coord-mobile-tab is-${tone}` + (isCurrent ? ' is-selected' : '');
+      btn.setAttribute('aria-pressed', String(isCurrent));
       const dot = document.createElement('span');
       dot.className = `project-dot tone-${tone}`;
       dot.setAttribute('aria-hidden', 'true');
