@@ -19,7 +19,9 @@ full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
 
 Check-chain prerequisites: run `npm install` first (eslint/tsc), and `ruff` is
 installed separately (configured in `pyproject.toml` but not a declared
-dependency).
+dependency). Automated CI runs the same four checks (`ruff check .`,
+`npm run lint:js`, `npm run typecheck`, `python3 -m pytest -q`) in
+`.github/workflows/ci.yml` on push/PR to `main`.
 
 ## Where things live
 

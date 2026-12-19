@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Lint, typecheck, and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Install Python test & lint tools
+        run: python3 -m pip install --disable-pip-version-check pytest ruff==0.17.7
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: ESLint (JS)
+        run: npm run lint:js
+
+      - name: TypeScript check (jsconfig)
+        run: npm run typecheck
+
+      - name: Python & frontend concurrency tests
+        run: python3 -m pytest -q
