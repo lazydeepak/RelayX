@@ -7,8 +7,29 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from terminalbot_runner import LiveAdapters, PlannerNotReady, RelayRunner
+from terminalbot_runner import BrowserOperationCancelled, LiveAdapters, PlannerNotReady, RelayRunner
 from test_dashboard import FakeAdapters
+
+
+class _OverlapAdapters(FakeAdapters):
+    """Records how many Planner extractions run at the same time."""
+
+    def __init__(self):
+        super().__init__()
+        self._active = 0
+        self.max_active = 0
+        self._guard = threading.Lock()
+
+    def planner_latest(self, url):
+        with self._guard:
+            self._active += 1
+            self.max_active = max(self.max_active, self._active)
+        try:
+            time.sleep(0.05)
+            return super().planner_latest(url)
+        finally:
+            with self._guard:
+                self._active -= 1
 
 
 class RelayRunnerTests(unittest.TestCase):
@@ -2695,6 +2716,8 @@ class RelayRunnerTests(unittest.TestCase):
                             "diagnostics": {"tab_selection": []},
                             "error_reason": "No Planner tab for this conversation; not opening another during extraction"}
         runner._planner_turn()
+        runner.state["planner_tab_next_check"] = 0
+        runner._planner_turn()
         self.assertEqual([call[0] for call in adapters.planner_tab_calls], ["state"])
         self.assertEqual(adapters.opened_planner_calls, [])
 
@@ -2706,8 +2729,208 @@ class RelayRunnerTests(unittest.TestCase):
                             "diagnostics": {"tab_selection": []},
                             "error_reason": "No Planner tab for this conversation; not opening another during extraction"}
         for _ in range(3):
+            runner.state["planner_tab_next_check"] = 0
             runner._planner_turn()
         self.assertEqual(adapters.opened_planner_calls, [runner.planner_url])
+        self.assertEqual(adapters.sent_planner, [])
+
+    def test_load_limit_backoff_does_not_extract_every_five_seconds(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        reads = []
+        original = adapters.planner_latest
+        adapters.planner_latest = lambda url: (reads.append(url), original(url))[1]
+        runner.state.update({"planner_backoff": True,
+                             "planner_wait_deadline": time.time() + 300,
+                             "phase": "waiting_for_planner",
+                             "expected_speaker": "planner",
+                             "last_planner_id": adapters.planner["id"]})
+        runner._planner_turn()
+        self.assertEqual(reads, [], "backoff must not force a full extraction")
+        self.assertGreaterEqual(runner._idle_interval(), 30.0)
+        # Exactly one probe when the deadline expires, then the wait path
+        # fires the timeout instead of looping extractions.
+        runner.state["planner_wait_deadline"] = time.time() - 1
+        runner._planner_turn()
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(runner.state["phase"], "planner_timeout")
+
+    def test_shared_browser_queue_serializes_slots(self):
+        adapters = _OverlapAdapters()
+        first = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-a", "ses_a",
+                            adapters, interval=.01, watermark=False)
+        second = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-b", "ses_b",
+                             adapters, interval=.01, watermark=False)
+        for runner in (first, second):
+            runner.state["last_planner_id"] = adapters.planner["id"]
+        threads = [threading.Thread(target=runner._planner_turn) for runner in (first, second)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(adapters.max_active, 1,
+                         "two slots must never drive the shared browser at once")
+
+    def test_receipt_wait_releases_browser_queue_between_polls(self):
+        adapters = FakeAdapters()
+        adapters.auto_ack = False
+        adapters.delay_receipt_polls = 1000
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.01, watermark=False,
+                             receipt_timeout=.2, receipt_poll_interval=.05)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        outcome = []
+
+        def wait_receipt():
+            try:
+                runner._wait_for_planner_receipt(operation)
+                outcome.append("returned")
+            except Exception as exc:  # noqa: BLE001 - recorded for assertion
+                outcome.append(type(exc).__name__)
+
+        thread = threading.Thread(target=wait_receipt)
+        thread.start()
+        try:
+            record = adapters.acquire_transport({"project_id": "probe", "operation": "probe"})
+            self.assertTrue(record, "the queue must be free between receipt polls")
+            adapters.release_transport()
+        finally:
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(outcome, ["RuntimeError"])
+
+    def test_stop_cancels_queued_browser_work(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.running = True
+        runner.state["run_started_at"] = time.time()
+        holder_ready = threading.Event()
+        release_holder = threading.Event()
+
+        def holder():
+            adapters.acquire_transport({"project_id": "holder", "operation": "hold"})
+            holder_ready.set()
+            release_holder.wait(5)
+            adapters.release_transport()
+
+        threading.Thread(target=holder, daemon=True).start()
+        self.assertTrue(holder_ready.wait(5))
+        outcome = []
+        executed = []
+
+        def queued():
+            try:
+                with runner._browser_op("extract"):
+                    executed.append("ran")
+            except BrowserOperationCancelled:
+                outcome.append("cancelled")
+
+        thread = threading.Thread(target=queued)
+        thread.start()
+        try:
+            time.sleep(0.2)  # queued behind the holder
+            runner.stop_event.set()
+            runner.manual_stop_requested = True
+            thread.join(10)
+        finally:
+            release_holder.set()
+        self.assertEqual(outcome, ["cancelled"])
+        self.assertEqual(executed, [])
+
+    def test_binding_change_invalidates_queued_browser_work(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.running = True
+        runner.state["run_started_at"] = time.time()
+        holder_ready = threading.Event()
+        release_holder = threading.Event()
+
+        def holder():
+            adapters.acquire_transport({"project_id": "holder", "operation": "hold"})
+            holder_ready.set()
+            release_holder.wait(5)
+            adapters.release_transport()
+
+        threading.Thread(target=holder, daemon=True).start()
+        self.assertTrue(holder_ready.wait(5))
+        outcome = []
+        executed = []
+
+        def queued():
+            try:
+                with runner._browser_op("extract"):
+                    executed.append("ran")
+            except BrowserOperationCancelled:
+                outcome.append("cancelled")
+
+        thread = threading.Thread(target=queued)
+        thread.start()
+        try:
+            time.sleep(0.2)
+            runner.planner_url = "https://chatgpt.com/c/rotated"
+            thread.join(10)
+        finally:
+            release_holder.set()
+        self.assertEqual(outcome, ["cancelled"])
+        self.assertEqual(executed, [])
+
+    def test_separate_browser_profiles_operate_independently(self):
+        first, second = FakeAdapters(), FakeAdapters()
+        holder_ready = threading.Event()
+        release_holder = threading.Event()
+
+        def holder():
+            first.acquire_transport({"project_id": "one", "operation": "hold"})
+            holder_ready.set()
+            release_holder.wait(5)
+            first.release_transport()
+
+        threading.Thread(target=holder, daemon=True).start()
+        try:
+            self.assertTrue(holder_ready.wait(5))
+            record = second.acquire_transport({"project_id": "two", "operation": "probe"})
+            self.assertTrue(record, "a separate profile must not wait on another transport")
+            second.release_transport()
+        finally:
+            release_holder.set()
+
+    def test_worker_operations_stay_independent_of_browser_queue(self):
+        adapters = FakeAdapters()
+        adapters.worker_busy = True
+        runner = self.make(adapters)
+        runner.state["expected_speaker"] = "worker"
+        holder_ready = threading.Event()
+        release_holder = threading.Event()
+
+        def holder():
+            adapters.acquire_transport({"project_id": "holder", "operation": "hold"})
+            holder_ready.set()
+            release_holder.wait(5)
+            adapters.release_transport()
+
+        threading.Thread(target=holder, daemon=True).start()
+        try:
+            self.assertTrue(holder_ready.wait(5))
+            started = time.time()
+            runner._worker_turn()
+            self.assertLess(time.time() - started, 2.0,
+                            "Worker monitoring must not wait for the browser queue")
+            self.assertEqual(runner.state["phase"], "waiting_for_worker")
+        finally:
+            release_holder.set()
+
+    def test_queue_operations_keep_pending_delivery_evidence(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        operation = runner._new_operation("worker_to_planner", "worker-report", "exact report")
+        runner._begin_operation(operation)
+        path = runner._pair_journal_path()
+        before = path.read_bytes()
+        with runner._browser_op("extract"):
+            adapters.planner_latest(runner.planner_url)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(runner.state["pending"]["operation_id"], operation["operation_id"])
 
     def test_tab_extraction_failure_never_triggers_another_planner_request(self):
         adapters = FakeAdapters()

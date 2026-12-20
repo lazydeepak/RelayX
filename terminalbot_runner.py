@@ -1,6 +1,7 @@
 """Small, single-pair Planner <-> OpenCode relay with disposable session state."""
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import hashlib
 import inspect
@@ -32,6 +33,14 @@ class PlannerSubmissionError(RuntimeError):
 
 class PlannerReadinessTimeout(RuntimeError):
     pass
+
+
+class BrowserOperationCancelled(RuntimeError):
+    """A queued browser operation was invalidated before it could execute.
+
+    Raised instead of running a stale operation after Stop, a binding
+    change, or a new execution generation.
+    """
 
 
 def _planner_cycle_key(url):
@@ -1845,15 +1854,25 @@ class RelayRunner:
     def _idle_interval(self):
         """Seconds until the next loop wake.
 
-        Snappy while anything may move (pending operation, fencing, or recent
-        observations); ramps from 5s to a 30-120s heartbeat while both sides are
-        provably quiet. Stop/Pause still wakes instantly through the Event.
+        Polling cadence is kept separate from recovery/backoff deadlines:
+        load-limit backoff and parked tab states use bounded, light checks
+        instead of forcing a full extraction every few seconds, while active
+        generation and in-flight operations keep the fast cadence.
         """
         if (self.state.get("pending") is not None or self.state.get("unresolved") is not None):
             return self.interval
+        if self.state.get("planner_backoff"):
+            remaining = max(0.0, (self.state.get("planner_wait_deadline") or 0) - time.time())
+            return min(60.0, max(30.0, remaining)) if remaining > 0 else self.interval
+        if self.state.get("planner_tab_unresolved"):
+            remaining = max(0.0, (self.state.get("planner_tab_next_check") or 0) - time.time())
+            return min(30.0, max(5.0, remaining)) if remaining > 0 else self.interval
         if (self.state.get("phase") in ("waiting_for_planner_completion", "master_worker_resolving",
-                                        "planner_recovery_wait", "worker_recovery_wait")):
+                                        "worker_recovery_wait")):
             return self.interval
+        if self.state.get("phase") == "planner_recovery_wait":
+            # Recovery backoff: wake bounded, not at the active cadence.
+            return max(self.interval, 15.0)
         # A pending Planner response deadline is an outstanding expectation:
         # poll at the fast cadence so a completed reply is noticed within
         # seconds instead of after the 120s idle ramp.
@@ -1974,8 +1993,10 @@ class RelayRunner:
                 tab_ready = self._reset_planner_tabs(shared=shared_planner)
                 if tab_ready is False:
                     kickoff = False
-                self.adapters.verify(self.planner_url, self.worker_session)
-                planner = self.adapters.planner_latest(self.planner_url)
+                with self._browser_op("start-verify"):
+                    self.adapters.verify(self.planner_url, self.worker_session)
+                with self._browser_op("start-baseline"):
+                    planner = self.adapters.planner_latest(self.planner_url)
                 worker_state = self.adapters.worker_state(self.worker_session)
                 worker_busy = bool(worker_state.get("busy"))
                 planner_active = bool(planner and planner.get("role") == "assistant"
@@ -2277,11 +2298,13 @@ class RelayRunner:
                 return {"ok": False, "status": "another_runner_owns_runtime"}
             original_state = dict(self.state)
             try:
-                identity = self.adapters.verify(self.planner_url, self.worker_session)
+                with self._browser_op("resume-verify"):
+                    identity = self.adapters.verify(self.planner_url, self.worker_session)
                 if (identity.get("worker_session") != self.worker_session
                         or not identity.get("planner_conversation_id")):
                     raise RuntimeError("Resume destination identity did not match the configured pair")
-                planner = self.adapters.planner_latest(self.planner_url)
+                with self._browser_op("resume-baseline"):
+                    planner = self.adapters.planner_latest(self.planner_url)
                 if (planner and planner.get("conversation_id")
                         and planner["conversation_id"] != identity["planner_conversation_id"]):
                     raise RuntimeError("Resume capture observed a different Planner conversation")
@@ -2487,7 +2510,30 @@ class RelayRunner:
                 self._release_runtime_lock()
 
     def _planner_turn(self):
-        msg = self.adapters.planner_latest(self.planner_url)
+        # Load-limit backoff: do not run a full extraction every wake. The
+        # deadline stays authoritative and fires recovery exactly once when
+        # it expires; the wait path preserves it without a timeout.
+        if self.state.get("planner_backoff"):
+            remaining = (self.state.get("planner_wait_deadline") or 0) - time.time()
+            if remaining > 0:
+                self._wait_for_planner("waiting_for_planner")
+                return
+        # Parked tab: one lightweight, bounded probe per window instead of a
+        # full extraction every tick. A usable tab falls through to normal
+        # extraction in the same tick.
+        if self.state.get("planner_tab_unresolved"):
+            if time.time() < (self.state.get("planner_tab_next_check") or 0):
+                return
+            try:
+                if not self._probe_parked_planner_tab():
+                    return
+            except BrowserOperationCancelled:
+                return
+        try:
+            with self._browser_op("extract"):
+                msg = self.adapters.planner_latest(self.planner_url)
+        except BrowserOperationCancelled:
+            return
         self._raise_on_max_length(msg)
         if msg and msg.get("load_limited"):
             # Conversation itself is not loading (ChatGPT temporary limit):
@@ -2503,6 +2549,7 @@ class RelayRunner:
             if not existing_deadline or time.time() < existing_deadline:
                 with self.lock:
                     self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_backoff"] = True
                     if not existing_deadline:
                         self.state["planner_wait_deadline"] = time.time() + backoff
                     self._save()
@@ -2515,6 +2562,7 @@ class RelayRunner:
         else:
             self._load_limit_noted = False
             self._load_limit_backoff = 300.0
+            self.state["planner_backoff"] = False
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
             self._wait_for_planner("waiting_for_planner_completion")
             return
@@ -2678,7 +2726,11 @@ class RelayRunner:
         if not callable(reset):
             return None
         try:
-            result = reset(self.planner_url) or {}
+            with self._browser_op("start-tabs"):
+                result = reset(self.planner_url) or {}
+        except BrowserOperationCancelled as exc:
+            self._event("recovery", f"Planner tab cleanup cancelled ({exc}); extraction will report it", "warning")
+            return False
         except Exception as exc:
             self._event("recovery", f"Planner tab cleanup failed ({exc}); extraction will report it", "warning")
             return False
@@ -2690,18 +2742,31 @@ class RelayRunner:
             self._event("recovery", "Fresh Planner tab is not verified ready; relay will park without sending a Planner request", "warning")
         return ready
 
+    def _planner_tab_state(self):
+        """One queued, read-only tab selection probe (or None unsupported)."""
+        state_fn = getattr(self.adapters, "planner_tab_state", None)
+        if not callable(state_fn):
+            return None
+        with self._browser_op("tab-state"):
+            return state_fn(self.planner_url)
+
     def _ensure_planner_tab(self):
         """Open the saved Planner URL at most once when no usable tab exists."""
         if self._planner_tab_opened:
             return
-        state_fn = getattr(self.adapters, "planner_tab_state", None)
-        if not callable(state_fn):
-            return
         try:
-            state = state_fn(self.planner_url)
+            state = self._planner_tab_state()
+        except BrowserOperationCancelled:
+            raise
         except Exception as exc:
             self._planner_tab_opened = True
             self._event("recovery", f"Planner tab state unavailable ({exc}); not retrying this run", "warning")
+            return
+        self._maybe_open_planner_tab(state)
+
+    def _maybe_open_planner_tab(self, state=None):
+        """Open the saved URL once per run; never when a usable tab exists."""
+        if self._planner_tab_opened:
             return
         if isinstance(state, dict) and state.get("usable"):
             return
@@ -2710,10 +2775,31 @@ class RelayRunner:
         if not callable(opener):
             return
         try:
-            opener(self.planner_url)
+            with self._browser_op("tab-open"):
+                opener(self.planner_url)
             self._event("recovery", "No usable Planner tab; opened the saved Planner URL once")
+        except BrowserOperationCancelled:
+            raise
         except Exception as exc:
             self._event("recovery", f"Could not open the saved Planner URL ({exc}); not retrying this run", "warning")
+
+    def _probe_parked_planner_tab(self):
+        """One bounded lightweight probe while parked; True when usable again."""
+        try:
+            state = self._planner_tab_state()
+        except BrowserOperationCancelled:
+            raise
+        except Exception as exc:
+            state = None
+            self._event("recovery", f"Planner tab probe failed ({exc})", "warning")
+        with self.lock:
+            self.state["planner_tab_next_check"] = time.time() + 30.0
+            self._save()
+        if isinstance(state, dict) and state.get("usable"):
+            self._clear_planner_tab_unresolved()
+            return True
+        self._maybe_open_planner_tab(state)
+        return False
 
     @staticmethod
     def _planner_tab_issue(msg):
@@ -2730,13 +2816,13 @@ class RelayRunner:
 
         Tab selection/extraction being unresolved is not a promptless reply:
         the one-time re-ask and timeout-driven prompt recovery must not run.
-        The Planner's next usable message resumes the relay; one recovery
-        request records the local blocker for the operator.
+        The next probe is lightweight and bounded; the Planner's next usable
+        message resumes the relay. One recovery request records the blocker.
         """
-        self._ensure_planner_tab()
         with self.lock:
             self.state["phase"] = "waiting_for_planner"
             self.state["planner_wait_deadline"] = None
+            self.state["planner_tab_next_check"] = time.time() + 30.0
             first = not self.state.get("planner_tab_unresolved")
             self.state["planner_tab_unresolved"] = True
             if first:
@@ -2750,6 +2836,7 @@ class RelayRunner:
         if not self.state.get("planner_tab_unresolved"):
             return
         self.state["planner_tab_unresolved"] = False
+        self.state["planner_tab_next_check"] = None
         self._close_recovery_source(
             "planner-tab", decision="SELF_HEALED",
             note="Planner produced a usable message; tab extraction recovered")
@@ -2957,7 +3044,8 @@ class RelayRunner:
         read = getattr(self.adapters, "read_planner_draft", None)
         if not callable(read):
             return None, None
-        draft = read(self.planner_url)
+        with self._browser_op("draft"):
+            draft = read(self.planner_url)
         if not isinstance(draft, str) or not self._normalize_planner_text(draft):
             return None, None
         draft_sha = hashlib.sha256(self._normalize_planner_text(draft).encode("utf8")).hexdigest()
@@ -3018,7 +3106,8 @@ class RelayRunner:
         if not clearable_sha:
             return False
         try:
-            cleared = clear(self.planner_url, clearable_sha)
+            with self._browser_op("clear-draft"):
+                cleared = clear(self.planner_url, clearable_sha)
         except Exception:
             return False
         if not cleared:
@@ -3049,13 +3138,15 @@ class RelayRunner:
     def _planner_readiness(self, expected_text=None):
         check = getattr(self.adapters, "planner_readiness", None)
         if check:
-            readiness = check(self.planner_url, expected_text)
+            with self._browser_op("readiness"):
+                readiness = check(self.planner_url, expected_text)
             self._raise_on_max_length(readiness)
             self._record_planner_observation(readiness)
             return readiness
         # Compatibility path for injected/test adapters. Production adapters
         # inspect generation and the exact conversation composer in the DOM.
-        msg = self.adapters.planner_latest(self.planner_url)
+        with self._browser_op("extract"):
+            msg = self.adapters.planner_latest(self.planner_url)
         self._raise_on_max_length(msg)
         if not msg:
             readiness = {"ready": True, "busy": False}
@@ -3206,7 +3297,8 @@ class RelayRunner:
         return False
 
     def _planner_receipt(self, operation):
-        messages = self.adapters.verify_delivery(self.planner_url, require_complete=False)
+        with self._browser_op("receipt", operation_id=operation.get("operation_id")):
+            messages = self.adapters.verify_delivery(self.planner_url, require_complete=False)
         baseline_ids = operation.get("destination_baseline_ids")
         if not isinstance(baseline_ids, list):
             raise RuntimeError("Planner receipt baseline is missing for this session")
@@ -3244,6 +3336,67 @@ class RelayRunner:
                 note(stage)
             except Exception:
                 pass
+
+    def _browser_valid(self):
+        """Lock-free validity check for a queued browser operation.
+
+        Cancels stale work after Stop, a binding change, or a new
+        execution generation (Resume/swap). Read-only: it must never take
+        the engine lock while the transport condition is held.
+        """
+        binding = (self.planner_url, self.worker_session)
+        run_started = self.state.get("run_started_at")
+        epoch = self._master_epoch
+
+        def valid():
+            # Stop cancels queued work; Pause drains (it must still deliver a
+            # pending report), so it is not a cancellation condition.
+            if self.running and (self.manual_stop_requested or self.stop_event.is_set()):
+                return False
+            if (self.planner_url, self.worker_session) != binding:
+                return False
+            if self.state.get("run_started_at") != run_started:
+                return False
+            if self._master_epoch != epoch:
+                return False
+            return True
+        return valid
+
+    @contextlib.contextmanager
+    def _browser_op(self, operation, operation_id=None, valid=None, stage=None):
+        """Queue one Planner browser operation on the shared profile.
+
+        Every Planner-bound adapter call (tab discovery, readiness,
+        extraction, draft inspection, submission, receipt, refresh, open,
+        close, Start cleanup) runs under this single FIFO queue, so slots
+        sharing one Chrome profile/CDP endpoint never drive the browser
+        concurrently. The hold covers only the operation itself and is
+        released between polling intervals and receipt waits.
+
+        Lock-order audit: callers may hold this engine's own RLock (Start
+        admission does), so the order is engine lock -> transport. The
+        transport condition is held only transiently for bookkeeping and
+        never across a subprocess; an owner thread of another engine never
+        takes this engine's lock, and nested same-thread acquires are
+        reentrant, so no cycle exists. Never call acquire/release while
+        holding the transport's condition lock (that is internal only).
+        """
+        acquire = getattr(self.adapters, "acquire_transport", None)
+        if not callable(acquire):
+            yield None
+            return
+        identity = self._transport_identity(operation, operation_id)
+        record = acquire(identity, valid if valid is not None else self._browser_valid(),
+                         TRANSPORT_HOLD_TIMEOUT)
+        if record is False:
+            raise BrowserOperationCancelled(
+                f"Browser {operation} operation was cancelled before execution")
+        try:
+            if stage:
+                self._note_transport_stage(stage)
+            yield record
+        finally:
+            self.adapters.release_transport()
 
     def _worker_receipt(self, operation):
         messages = self.adapters.worker_destination_messages(self.worker_session)
@@ -3306,7 +3459,10 @@ class RelayRunner:
         confirmed = False
         try:
             while not self.stop_event.is_set():
-                readiness = self._planner_readiness(operation["text"])
+                try:
+                    readiness = self._planner_readiness(operation["text"])
+                except BrowserOperationCancelled:
+                    return
                 snapshot = (readiness.get("busy"), readiness.get("streaming"),
                             readiness.get("latest_message_is_assistant"),
                             readiness.get("composer_count"), readiness.get("composer_visible"),
@@ -3408,23 +3564,24 @@ class RelayRunner:
                         self._note_transport_stage("verifying")
                         if isinstance(submitted, dict) and submitted.get("filled_verified"):
                             self._event("delivery", "Payload filled; complete normalized composer content verified; verifying delivery receipt", "info")
-                        try:
-                            receipt = self._wait_for_planner_receipt(operation)
-                        except Exception:
-                            self._note_transport_outcome(
-                                "uncertain",
-                                "stopped_during_verification" if self.stop_event.is_set() else "receipt_unconfirmed",
-                                transport_record)
-                            raise
-                        self.confirm_delivery(operation, receipt)
-                        confirmed = True
-                        self._note_transport_outcome("confirmed", "receipt_verified", transport_record)
-                        return
                     finally:
                         # Release on every exit path — success, uncertain,
-                        # timeout, or stop — so a failure never wedges the
-                        # shared transport for other projects.
+                        # timeout, or stop. The receipt wait below runs
+                        # outside ownership so a long wait never monopolizes
+                        # the shared browser queue for other slots.
                         self.adapters.release_transport()
+                    try:
+                        receipt = self._wait_for_planner_receipt(operation)
+                    except Exception:
+                        self._note_transport_outcome(
+                            "uncertain",
+                            "stopped_during_verification" if self.stop_event.is_set() else "receipt_unconfirmed",
+                            transport_record)
+                        raise
+                    self.confirm_delivery(operation, receipt)
+                    confirmed = True
+                    self._note_transport_outcome("confirmed", "receipt_verified", transport_record)
+                    return
 
                 busy = bool(readiness.get("busy"))
                 if busy:
@@ -3498,7 +3655,10 @@ class RelayRunner:
         deadline = time.monotonic() + self.receipt_timeout
         refreshed = False
         while True:
-            receipt = self._planner_receipt(operation)
+            try:
+                receipt = self._planner_receipt(operation)
+            except BrowserOperationCancelled:
+                raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
             if receipt: return receipt
             if time.monotonic() >= deadline:
                 if refreshed:
@@ -3507,7 +3667,10 @@ class RelayRunner:
                 if refresh:
                     self._event("reload", "Planner reload via receipt-verification refresh")
                     try:
-                        refresh(self.planner_url)
+                        with self._browser_op("refresh"):
+                            refresh(self.planner_url)
+                    except BrowserOperationCancelled:
+                        raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
                     except Exception:
                         pass  # cooldown deferral: keep polling receipts; never fence on refresh alone
                 refreshed = True
@@ -3757,7 +3920,10 @@ Based on priorities and queue, prompt please."""
             if refresh:
                 self._event("reload", f"Planner reload via recovery refresh (trigger={reason}, attempt={self.planner_recovery_attempts})")
                 try:
-                    refresh(self.planner_url)
+                    with self._browser_op("refresh"):
+                        refresh(self.planner_url)
+                except BrowserOperationCancelled:
+                    return
                 except Exception:
                     if self.planner_recovery_attempts < 2:
                         raise
@@ -3765,8 +3931,10 @@ Based on priorities and queue, prompt please."""
                     if not reopen:
                         raise
                     self._event("reload", f"Planner reopen via recovery (trigger={reason}, attempt={self.planner_recovery_attempts})")
-                    reopen(self.planner_url)
-            latest = self.adapters.planner_latest(self.planner_url)
+                    with self._browser_op("reopen"):
+                        reopen(self.planner_url)
+            with self._browser_op("extract"):
+                latest = self.adapters.planner_latest(self.planner_url)
             if latest and latest.get("load_limited"):
                 # Still load-limited after refresh: double the backoff
                 # (300s -> 1800s cap) and park. Refreshing on every retry
@@ -3776,10 +3944,15 @@ Based on priorities and queue, prompt please."""
                 self._load_limit_noted = True
                 with self.lock:
                     self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_backoff"] = True
                     self.state["planner_wait_deadline"] = time.time() + self._load_limit_backoff
                     self._save()
                 self._event("wait", f"Planner conversation still load-limited after refresh; backing off {int(self._load_limit_backoff)}s", "warning")
                 return
+            if isinstance(latest, dict) and (latest.get("id") or latest.get("text")):
+                # A healthy observation recovered the conversation: normal
+                # polling cadence applies again.
+                self.state["planner_backoff"] = False
             readiness = self._planner_readiness()
             latest_blocks = latest.get("writing_blocks") if latest else None
             latest_prompts = [block.strip() for block in latest_blocks
@@ -3809,8 +3982,10 @@ Based on priorities and queue, prompt please."""
                 reopen = getattr(self.adapters, "reopen_planner", None) if tab_unusable else None
                 if reopen:
                     self._event("reload", f"Planner reopen via recovery readiness failure (trigger={reason}, attempt={self.planner_recovery_attempts})")
-                    reopen(self.planner_url)
-                    latest = self.adapters.planner_latest(self.planner_url)
+                    with self._browser_op("reopen"):
+                        reopen(self.planner_url)
+                    with self._browser_op("extract"):
+                        latest = self.adapters.planner_latest(self.planner_url)
                     readiness = self._planner_readiness()
                     if latest and latest.get("id") != self.state.get("last_planner_id"):
                         self._event("recovery", "Planner reopen revealed a new response; processing it")
@@ -3844,6 +4019,10 @@ Based on priorities and queue, prompt please."""
                 self._submit_and_confirm_planner(operation)
                 return
             raise RuntimeError(readiness.get("reason") or "Planner remained unavailable after local recovery")
+        except BrowserOperationCancelled:
+            # Stop/Pause/binding change invalidated a queued browser
+            # operation: end quietly, the loop's lifecycle owns the rest.
+            return
         except Exception as exc:
             if self.planner_recovery_attempts < 3 or not self.master_worker_session:
                 with self.lock:

@@ -2399,7 +2399,8 @@ class App:
             engine = self._engine_for_pair(target_id, pair_id=stored_pair.get("id"))
             if engine.status()["status"] != "stopped":
                 raise ValueError("Stop this pair before verifying it")
-            result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
+            with engine._browser_op("verify"):
+                result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
             if result.get("ok") is not True: raise RuntimeError(result.get("error") or "Connection verification failed")
             self.last_error = None
             engine._event("verify", "Planner conversation and Worker session identities verified")
@@ -2551,15 +2552,19 @@ class App:
                     raise ValueError(result.get("error") or "Connection verification failed")
                 return {"message": "Planner conversation and Worker session identities verified", **result}
             if action == "refresh_planner":
-                self.adapters.refresh_planner(engine.planner_url,
-                                              owner=self._transport_owner(engine, "refresh", project_id))
+                with engine._browser_op("refresh"):
+                    self.adapters.refresh_planner(
+                        engine.planner_url,
+                        owner=self._transport_owner(engine, "refresh", project_id))
                 engine._event("verify", "Planner tab refreshed by operator")
                 return {"ok": True, "planner_refreshed": True, "project_id": project_id,
                         "pair_id": pair_key,
                         "message": "Planner tab reloaded; conversation identity re-verified"}
             if action == "open_planner":
-                result = self.adapters.open_planner(engine.planner_url,
-                                                   owner=self._transport_owner(engine, "open", project_id))
+                with engine._browser_op("open"):
+                    result = self.adapters.open_planner(
+                        engine.planner_url,
+                        owner=self._transport_owner(engine, "open", project_id))
                 engine._event("open", "Planner tab opened by operator")
                 message = ("Planner tab opened in TerminalBot's browser and brought to the front" if result.get("opened")
                            else "Planner tab was already open in TerminalBot's browser; brought to the front")

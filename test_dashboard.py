@@ -1648,7 +1648,7 @@ class MultiProjectHttpTests(unittest.TestCase):
                     pass
             server.shutdown(); thread.join(); server.server_close()
 
-    def test_slow_admission_does_not_block_independent_project(self):
+    def test_slow_admission_serializes_browser_but_keeps_project_controls_independent(self):
         app = App(self.tmp.name, adapters=_BlockingVerifyAdapters(), dev_root=self.devroot)
         app.save_project({"name": "EngineB",
                           "planner_url": "https://chatgpt.com/c/engine-b",
@@ -1657,6 +1657,9 @@ class MultiProjectHttpTests(unittest.TestCase):
         other = next(p["id"] for p in app.projects if p["id"] != selected)
         server, thread = self.serve(app)
         started = []
+        started_b = []
+        waiter = None
+        b_waiter = None
         try:
             base = f"http://127.0.0.1:{server.server_port}"
             csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
@@ -1674,19 +1677,28 @@ class MultiProjectHttpTests(unittest.TestCase):
                 while not app.adapters.entered.is_set() and time.time() < deadline:
                     time.sleep(0.05)
                 self.assertTrue(app.adapters.entered.is_set(), "admission did not start")
-                # Independent project controls work while A is blocked.
+                # App-level independence is preserved: selection and status
+                # work while A's browser operation is gated.
                 posted, _ = self.api(base, csrf, "/api/projects/select", {"id": other})
                 self.assertTrue(posted.get("ok"), posted)
-                started_b, _ = self.api(base, csrf, "/api/start", {"project_id": other})
-                self.assertTrue(started_b.get("ok"), started_b)
                 state = json.loads(urlopen(base + "/api/status").read())
-                self.assertEqual(state["engines"][other]["status"], "running")
                 self.assertEqual(state["selected_project_id"], other)
+                # The shared Chrome profile admits ONE browser operation at a
+                # time, so B's Start queues instead of driving the browser.
+                b_waiter = threading.Thread(
+                    target=lambda: started_b.append(self.api(base, csrf, "/api/start", {"project_id": other})))
+                b_waiter.start()
+                time.sleep(1.0)
+                self.assertEqual(started_b, [], "B must wait for the shared browser queue")
             finally:
                 app.adapters.gate.set()
                 waiter.join(timeout=60)
                 self.assertFalse(waiter.is_alive())
+                if b_waiter is not None:
+                    b_waiter.join(timeout=60)
+                    self.assertFalse(b_waiter.is_alive())
             self.assertTrue(started and started[0][0].get("ok"), started)
+            self.assertTrue(started_b and started_b[0][0].get("ok"), started_b)
             state = json.loads(urlopen(base + "/api/status").read())
             self.assertEqual(state["engines"][selected]["status"], "running")
             self.assertEqual(state["engines"][other]["status"], "running")
