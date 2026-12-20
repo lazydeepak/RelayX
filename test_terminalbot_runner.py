@@ -1718,6 +1718,25 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(runner.running)
         self.assertEqual(adapters.sent_worker, [])
 
+    def test_kickoff_is_deferred_when_worker_becomes_busy_after_admission(self):
+        # Admission checked once; the Worker can start a turn before the
+        # kickoff is actually sent. Re-check at send time and continue the
+        # running Worker turn instead of asking the Planner for more work.
+        adapters = FakeAdapters(); adapters.worker_busy = True
+        runner = self.make(adapters)
+        runner.state["expected_speaker"] = "planner"
+        runner.state["phase"] = "waiting_for_planner"
+        self.assertTrue(runner._defer_kickoff_for_busy_worker())
+        self.assertEqual(runner.state["expected_speaker"], "worker")
+        self.assertEqual(runner.state["phase"], "waiting_for_worker")
+        self.assertEqual(runner.state["worker_response_baseline_id"], adapters.worker["id"])
+        self.assertEqual(adapters.sent_planner, [])
+
+    def test_kickoff_proceeds_when_worker_is_idle_at_send_time(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        self.assertFalse(runner._defer_kickoff_for_busy_worker())
+
     def test_start_probe_failure_falls_back_to_extract_decision(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         checks = {"n": 0}
@@ -2082,6 +2101,16 @@ class RelayRunnerTests(unittest.TestCase):
             kwargs["stdout"].write(json.dumps({"messages": []}))
             return SimpleNamespace(returncode=0, stderr="")
         return LiveAdapters(self.tmp.name, runner=fake_process)
+
+    def test_worker_state_keeps_busy_stamp_newer_than_terminal_assistant(self):
+        # A new turn can start before the paged assistant window exposes its
+        # first message. The older terminal message must not clear the newer
+        # busy stamp: that sent a fresh-start kickoff into a busy Worker.
+        adapter = self._worker_state_adapter(
+            {"updated": 30, "busy": 25, "idle": 8},
+            [{"id": "m1", "type": "assistant", "time": {"created": 5, "completed": 7},
+              "finish": "stop", "content": [{"type": "text", "text": "done"}]}])
+        self.assertTrue(adapter.worker_state("ses_x")["busy"])
 
     def test_worker_state_stale_busy_after_aborted_turn_is_not_busy(self):
         # Regression (live 2026-12-15): an aborted Worker turn left

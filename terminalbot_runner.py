@@ -717,6 +717,7 @@ class LiveAdapters:
             # Fast path failed; fall back to the full export so receipts never degrade.
             messages = self._worker_messages(session, updated)
         busy = bool(timing.get("busy") and timing.get("busy", 0) > timing.get("idle", 0))
+        busy_since = timing.get("busy") or 0
         # Session timing alone can lie after an aborted turn: OpenCode may
         # leave busy>idle stamped forever (observed live: an aborted step on
         # 2026-12-14 left busy=true for the next fresh run, which then
@@ -733,7 +734,14 @@ class LiveAdapters:
             role = info.get("role", newest.get("type"))
             if role == "assistant":
                 if finish == "error" or error or finish in ("stop", "length"):
-                    busy = False
+                    # Only clear the busy stamp when the terminal message is
+                    # at least as new as it. A newer busy stamp means another
+                    # turn started after that message (the paged assistant
+                    # window can lag a just-created turn); clearing it there
+                    # sends a fresh-start kickoff into a busy Worker.
+                    terminal_at = timing_of.get("completed") or timing_of.get("created") or 0
+                    if not busy_since or terminal_at >= busy_since:
+                        busy = False
                 elif timing_of.get("completed") is None and finish is None:
                     busy = True
         latest = self._completed_worker_message(messages)
@@ -2266,7 +2274,8 @@ class RelayRunner:
                         continue
                     if self._kickoff_pending:
                         self._kickoff_pending = False
-                        self._send_startup_kickoff()
+                        if not self._defer_kickoff_for_busy_worker():
+                            self._send_startup_kickoff()
                     if self.state["expected_speaker"] == "planner": self._planner_turn()
                     else: self._worker_turn()
                 except Exception as exc:
@@ -3395,6 +3404,31 @@ Based on priorities and queue, prompt please."""
         self._event("extract", "Fresh start; requesting the next Worker prompt from Planner")
         self._begin_operation(operation)
         self._submit_and_confirm_planner(operation)
+
+    def _defer_kickoff_for_busy_worker(self):
+        """Re-check Worker activity immediately before a fresh-start kickoff.
+
+        Admission checks once, but the Worker can become busy between that
+        check and the kickoff send. If it is busy now, continue its running
+        turn (same state as the admission busy branch) instead of asking the
+        Planner for more work. Returns True when the kickoff was deferred.
+        """
+        state_fn = getattr(self.adapters, "worker_state", None)
+        if not callable(state_fn):
+            return False
+        try:
+            worker_state = state_fn(self.worker_session, cache_seconds=0.0) or {}
+        except TypeError:
+            worker_state = state_fn(self.worker_session) or {}
+        if not worker_state.get("busy"):
+            return False
+        latest_worker = worker_state.get("latest_completed")
+        self.state["expected_speaker"] = "worker"
+        self.state["phase"] = "waiting_for_worker"
+        self.state["planner_wait_deadline"] = None
+        self.state["worker_response_baseline_id"] = latest_worker.get("id") if latest_worker else None
+        self._event("wait", "Worker session is busy; fresh-start kickoff deferred until the current turn finishes", "info")
+        return True
 
     def _trigger_planner_recovery(self, reason="recovery"):
         """Recover Planner locally before escalating to the Recovery Agent."""
