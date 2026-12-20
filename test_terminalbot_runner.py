@@ -2920,6 +2920,31 @@ class RelayRunnerTests(unittest.TestCase):
         finally:
             release_holder.set()
 
+    def test_parked_tab_does_not_retry_queued_report_in_a_tight_loop(self):
+        adapters = FakeAdapters()
+        adapters.worker_busy = True
+        runner = self.make(adapters)
+        calls = []
+        runner._trigger_planner_recovery = lambda reason="recovery": calls.append(reason)
+        operation = runner._new_operation("worker_to_planner", "worker-report", "report")
+        runner.state.update({"pending": operation,
+                             "planner_tab_unresolved": True,
+                             "planner_tab_next_check": time.time() + 30,
+                             "planner_wait_deadline": None,
+                             "expected_speaker": "worker"})
+        runner.running = True
+        thread = threading.Thread(target=runner._loop, daemon=True)
+        thread.start()
+        time.sleep(0.3)
+        runner.stop_event.set()
+        runner.manual_stop_requested = True
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(calls, [], "a parked tab must not re-trigger recovery every loop")
+        self.assertFalse(runner._queued_report_recovery_due(operation))
+        runner.state["planner_tab_unresolved"] = False
+        self.assertTrue(runner._queued_report_recovery_due(operation))
+
     def test_queue_operations_keep_pending_delivery_evidence(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)

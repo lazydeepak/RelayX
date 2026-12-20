@@ -2415,10 +2415,7 @@ class RelayRunner:
                             self._event("error", "Delivery fenced pending destination reconciliation", "error")
                         self.stop_event.wait(self.interval)
                         continue
-                    if (queued and queued.get("direction") == "worker_to_planner"
-                            and not queued.get("submission_attempted")
-                            and (self.state.get("planner_wait_deadline") is None
-                                 or time.time() >= self.state.get("planner_wait_deadline"))):
+                    if self._queued_report_recovery_due(queued):
                         self._trigger_planner_recovery(reason="queued_report_deadline")
                         self.stop_event.wait(self.interval)
                         continue
@@ -2508,6 +2505,22 @@ class RelayRunner:
                     self._save()
                 self.running = False
                 self._release_runtime_lock()
+
+    def _queued_report_recovery_due(self, operation):
+        """True when local Planner recovery may retry a queued Worker report.
+
+        A parked tab (unresolved extraction) or a load-limit backoff is
+        already waiting on a bounded, lightweight check: retrying recovery
+        every loop would hammer the Planner and re-arm the tab park forever.
+        """
+        if not operation or operation.get("direction") != "worker_to_planner":
+            return False
+        if operation.get("submission_attempted"):
+            return False
+        if self.state.get("planner_tab_unresolved") or self.state.get("planner_backoff"):
+            return False
+        deadline = self.state.get("planner_wait_deadline")
+        return deadline is None or time.time() >= deadline
 
     def _planner_turn(self):
         # Load-limit backoff: do not run a full extraction every wake. The
