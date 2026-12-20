@@ -301,6 +301,10 @@ let engineState = {};
 // Overview cockpit is showing (null = the project's active pair).
 let pairEngineState = {};
 let cockpitPairId = null;
+// Last viewed slot per project (localStorage presentation preference only).
+// Viewing a slot never makes it current; this only restores what the
+// cockpit was showing after a reload.
+let cockpitPairPrefs = {};
 // Transport snapshot acceptance (t2b): ordering by (boot_id, snapshot_seq);
 // freshness by client monotonic receipt time. See acceptTransportSnapshot.
 let lastStatusNowText = '';
@@ -342,6 +346,7 @@ try {
   sidebarCollapsedGroups = JSON.parse(localStorage.getItem('tb-ui03-sidebar-groups') || '{}');
   sidebarCollapsed = localStorage.getItem('tb-ui03-sidebar-collapsed') === '1';
   pairDrawerCollapsed = localStorage.getItem('tb-ui03-pair-drawer') === '1';
+  cockpitPairPrefs = JSON.parse(localStorage.getItem('tb-ui03-cockpit-pairs') || '{}');
   const savedPage = localStorage.getItem('tb-ui03-page');
   if (['overview', 'projects', 'endpoints', 'activity', 'attention', 'configuration', 'help'].includes(savedPage)) pageView = savedPage;
 } catch (e) { /* private mode / quota / node harness: in-memory defaults */ }
@@ -941,7 +946,11 @@ async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
   // Assign after selectProject (see openSlotConfiguration): a successful
   // selection clears editingPairId/cockpitPairId.
   editingPairId = pairId || null;
-  if (pairId && dest === 'overview') cockpitPairId = pairId;
+  if (pairId && dest === 'overview') {
+    cockpitPairId = pairId;
+    cockpitPairPrefs[projectId] = pairId;
+    persistUi03('tb-ui03-cockpit-pairs', cockpitPairPrefs);
+  }
   renderProjectNav();
   renderActiveOverview();
   const selector = dest === 'endpoints' && pairId
@@ -1106,7 +1115,8 @@ function renderProjectNav() {
       const byId = (previewProjects || []).find((project) => project.id === navView.slice('project:'.length));
       crumb.textContent = byId ? displayName(byId, previewProjects) : 'Overview';
     } else if (selectedProject) {
-      crumb.textContent = formatSlotIdentity(selectedProject);
+      const viewedPair = (selectedProject.pairs_raw || []).find((pair) => pair.id === cockpitPairId) || null;
+      crumb.textContent = formatSlotIdentity(selectedProject, viewedPair);
     } else {
       crumb.textContent = { all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview';
     }
@@ -1227,6 +1237,11 @@ function renderProjectNav() {
         if (!group.collapsed) {
           const pairsWrap = document.createElement('div');
           pairsWrap.className = 'sidebar-group-pairs';
+          // Highlight the slot the cockpit is viewing, not only the
+          // project's active pair (viewing never makes a slot current).
+          const viewedPairId = project.id === selectedProjectId
+            ? (group.pairs.some((entry) => entry.id === cockpitPairId) ? cockpitPairId : project.active_pair_id)
+            : null;
           for (const pair of group.pairs) {
             const configured = pairConfigured(pair);
             const isCurrent = pair.id === project.active_pair_id;
@@ -1263,7 +1278,7 @@ function renderProjectNav() {
             else if (configured && isCurrent) { tone = 'stopped'; statusLabel = 'Stopped'; }
             else if (configured) { tone = 'standby'; }
             else { tone = 'stopped'; statusLabel = 'Not configured'; }
-            const selectedContext = isCurrent && project.id === selectedProjectId;
+            const selectedContext = pair.id === viewedPairId;
             const slotName = formatSlotName(pair);
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -1786,7 +1801,7 @@ async function selectProject(id) {
   if (projectEditing && dirty && !confirm('Switch projects and discard your unsaved edits?')) return;
   const mine = ++selectSeq;
   const result = await post('/api/projects/select', { id });
-  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; editingPairId = null; cockpitPairId = null; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
+  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; editingPairId = null; cockpitPairId = cockpitPairPrefs[id] || null; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
 }
 async function startOneProject(id, pairId) {
   // One Start with the target captured up front (project + optional
@@ -3538,6 +3553,13 @@ function updateCockpit() {
   if (!panel) return;
   const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
   if (!project || pageView !== 'overview') { panel.hidden = true; return; }
+  // Restore the slot this project was last viewed in. A stale id (rotated
+  // pair) falls back to the project's active pair below.
+  if (cockpitPairId && !(project.pairs_raw || []).some((entry) => entry.id === cockpitPairId)) cockpitPairId = null;
+  if (!cockpitPairId) {
+    const savedPair = cockpitPairPrefs[project.id];
+    if (savedPair && (project.pairs_raw || []).some((entry) => entry.id === savedPair)) cockpitPairId = savedPair;
+  }
   // The cockpit follows the slot chosen in the pair selector/sidebar;
   // with none chosen it shows the project's active (current) pair.
   const pair = ((project.pairs_raw || []).find((entry) => entry.id === cockpitPairId)
@@ -3614,6 +3636,10 @@ function updateCockpit() {
         void selectSidebarPair(targetProjectId, targetPairId || '', 'overview');
       } else {
         cockpitPairId = targetPairId || null;
+        if (targetPairId && selectedProjectId) {
+          cockpitPairPrefs[selectedProjectId] = targetPairId;
+          persistUi03('tb-ui03-cockpit-pairs', cockpitPairPrefs);
+        }
         renderActiveOverview();
       }
     };

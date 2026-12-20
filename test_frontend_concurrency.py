@@ -97,6 +97,7 @@ let previewProjects = [];
 let engineState = {};
 let pairEngineState = {};
 let cockpitPairId = null;
+let cockpitPairPrefs = {};
 let cardBusy = {};
 let projectNotes = {};
 let funnelCollapsed = {};
@@ -225,6 +226,12 @@ await selectSidebarPair("proj-b", "pair-misc", 'overview');
 assert.equal(selectedProjectId, "proj-b");
 assert.equal(editingPairId, "pair-misc");
 assert.equal(cockpitPairId, "pair-misc");
+// The viewed slot is remembered per project and restored on reselection.
+assert.equal(cockpitPairPrefs["proj-b"], "pair-misc");
+cockpitPairId = null;
+cockpitPairPrefs["proj-b"] = "pair-rev";
+await selectProject("proj-b");
+assert.equal(cockpitPairId, "pair-rev");
 console.log("slot target survives project select");
 '''
         self.assertIn("slot target survives project select", run_node(script))
@@ -378,6 +385,7 @@ let previewProjects = [
 let selectedProjectId = "proj-od";
 let pairEngineState = {};
 let cockpitPairId = null;
+let cockpitPairPrefs = {};
 let engineState = {
   "proj-bot": { status: "running", phase: "waiting_for_worker", busy: false,
     pending_detail: { direction: "worker_to_planner", stage: "verifying", submission_attempted: true },
@@ -1075,6 +1083,7 @@ let engineState = { p1: { status: 'running', phase: 'waiting_for_worker', expect
 let selectedProjectId = 'p1';
 let pairEngineState = {};
 let cockpitPairId = null;
+let cockpitPairPrefs = {};
 let pageView = 'overview';
 let cardBusy = {}; let requestBusy = false;
 let lastStatusAt = Date.now();
@@ -1347,6 +1356,7 @@ let previewProjects = [{
 }];
 let selectedProjectId = "proj-od";
 let cockpitPairId = "pair-rev";
+let cockpitPairPrefs = {};
 let lastStatusAt = Date.now();
 function pairConfigured(pair) { return !!(pair.planner_url && pair.worker_session); }
 function isPairPaused() { return false; }
