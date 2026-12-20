@@ -39,10 +39,12 @@ dependency). Automated CI runs the same four checks (`ruff check .`,
 
 ## Model facts an agent gets wrong
 
-- A project owns exactly three fixed slots: `development`, `misc`, `reviewer`.
-  Engines are keyed by **pair id**, not project id (`App.engines`), and every
-  configured slot has its own lock file `automation-<pair_id>.lock` under the
-  runtime dir. The process-wide lock stays `automation.lock`.
+- A project owns three canonical slots (`development`, `misc`, `reviewer`) plus
+  any user-added custom slots; `_fixed_pair_slots` always normalizes the
+  canonical three in. Engines are keyed by **pair id**, not project id
+  (`App.engines`), and every configured slot has its own lock file
+  `automation-<pair_id>.lock` under the runtime dir. The process-wide lock
+  stays `automation.lock`.
 - `/api/status` keeps the legacy per-project `engines` map (active pair only)
   and adds `pair_engines` keyed by pair id. UI aggregates use `pair_engines`.
 - Pair-scoped actions (`/api/start`, `/api/stop`, `/api/pause`, `/api/resume`,
@@ -139,8 +141,9 @@ handling.
 
 ### Slot health monitoring and recovery
 
-Every project owns slots (Development / Misc works / Reviewer) that run
-independently. Monitor per slot, never per project alone.
+Every project owns slots (canonical Development / Misc works / Reviewer plus
+any custom slots) that run independently. Monitor per slot, never per project
+alone.
 
 - **Data source:** `GET /api/status` on the dashboard. Read
   `pair_engines` (keyed by pair id: project_id, status, phase, pending,
@@ -158,7 +161,8 @@ independently. Monitor per slot, never per project alone.
   - Load-limited Planner (temporary-limit banner): engine backs off and
     preserves queued reports; never refresh-loop. Wait for the limit to lift.
   - Maximum-length conversation: rotate the Planner binding (Operator).
-  - Prompt-less Planner reply: the relay re-asks once automatically; as
+  - Prompt-less or ambiguous Planner reply: the relay re-asks once
+    automatically; ordinary prose is otherwise dispatched in full. As
     Recovery, make at most one specific nudge, then stop per the playbook.
   - Worker unavailable: the engine retries; never replace the session or
     terminate shared processes.
