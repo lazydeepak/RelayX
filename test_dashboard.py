@@ -24,6 +24,7 @@ class FakeAdapters:
         self.worker_messages = []
         self.ambiguous_worker = False
         self.worker_busy = False
+        self.early_accept = False
         self.auto_ack = True
         self.delay_receipt_polls = 0
         self.delay_worker_receipt_polls = 0
@@ -115,19 +116,26 @@ class FakeAdapters:
         return list(self.planner_messages)
     match_planner_receipt = staticmethod(LiveAdapters.match_planner_receipt)
 
-    def deliver_worker(self, session, text):
+    def deliver_worker(self, session, text, message_id=None):
         self.sent_worker.append((session, text))
         if self.ambiguous_worker:
             raise RuntimeError("synthetic timeout after submit boundary")
         self.n += 1
-        receipt = {"id": f"worker-user-{self.n}", "text": text, "role": "user"}
+        receipt_id = message_id or f"worker-user-{self.n}"
+        receipt = {"id": receipt_id, "text": text, "role": "user"}
         self.pending_worker_receipt = receipt if self.delay_worker_receipt_polls else None
         if not self.delay_worker_receipt_polls:
             self.worker_messages.append(receipt)
         self.worker_receipt_polls = 0
         self.worker = {"id": f"worker-reply-{self.n}", "text": f"reply:{text}",
                        "role": "assistant", "completed": True}
-        return {"confirmed": True, "destination_message_id": f"worker-user-{self.n}"}
+        if self.early_accept:
+            # The real prompt API returns the accepted user-message identity
+            # before the agent finishes; the Worker starts executing at once.
+            self.worker_busy = True
+            return {"accepted": True, "destination_message_id": receipt["id"],
+                    "provenance": "test.early_accept"}
+        return {"confirmed": True, "destination_message_id": receipt_id}
 
     def submit_message(self, url, text, owner=None):
         # Same ownership discipline as LiveAdapters: the engine normally

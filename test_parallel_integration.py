@@ -575,7 +575,8 @@ class SharedDiagnosticLogTests(unittest.TestCase):
         def deliver(session):
             try:
                 LiveAdapters(tempfile.gettempdir(),
-                             runner=failing_runner(session)).deliver_worker(session, "probe")
+                             runner=failing_runner(session),
+                             worker_delivery="cli").deliver_worker(session, "probe")
                 errors[session] = "unexpected-ok"
             except RuntimeError as exc:
                 errors[session] = str(exc)

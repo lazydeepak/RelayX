@@ -60,6 +60,7 @@ def _empty_state(url, session):
         "prompt_recovery_attempted": False,
         "prompt_recovery_exhausted": False,
         "prompt_recovery_source_id": None,
+        "worker_acceptance": None,
         "phase": "stopped", "planner_wait_deadline": None,
         "run_started_at": None, "paused_at": None, "paused_seconds": 0.0, "run_ended_at": None,
         "cycle_count": 0, "total_cycle_count": 0, "turn_count": 0, "cycle_leg": None, "turn_started_at": None,
@@ -389,10 +390,16 @@ class LiveAdapters:
     """Real destinations. No call is made until the operator starts the relay."""
     WORKER_EXPORT_CACHE_SECONDS = 3.0
 
-    def __init__(self, adapter_dir, opencode_bin="opencode", runner=subprocess.run):
+    def __init__(self, adapter_dir, opencode_bin="opencode", runner=subprocess.run,
+                 worker_delivery="http_prompt"):
         self.adapter_dir = Path(adapter_dir)
         self.opencode_bin = opencode_bin
         self.runner = runner
+        if worker_delivery not in ("http_prompt", "cli"):
+            raise ValueError("worker_delivery must be 'http_prompt' or 'cli'")
+        # HTTP prompt submission is the default; the legacy blocking CLI is
+        # available only by explicit selection.
+        self.worker_delivery = worker_delivery
         self._worker_cache = {}
         self._call_lock = threading.Lock()
         self._call_cache = {}
@@ -519,7 +526,13 @@ class LiveAdapters:
 
     @staticmethod
     def _json(result):
-        for line in reversed((result.stdout or "").splitlines()):
+        raw = (result.stdout or "").strip()
+        if raw:
+            try:
+                return json.loads(raw)
+            except ValueError:
+                pass
+        for line in reversed(raw.splitlines()):
             try: return json.loads(line)
             except ValueError: continue
         return {}
@@ -760,7 +773,9 @@ class LiveAdapters:
                 return {"id": info.get("id", msg.get("id")), "text": text, "role": "assistant", "completed": True}
         return None
 
-    def deliver_worker(self, session, text):
+    def deliver_worker(self, session, text, message_id=None):
+        if self.worker_delivery == "http_prompt":
+            return self._deliver_worker_prompt(session, text, message_id)
         command = [self.opencode_bin, "run", "--session", session, "--format", "json", text]
         kwargs = dict(capture_output=True, text=True, env=os.environ.copy())
         # Run the Worker delivery in its own session so Ctrl+C aimed at the
@@ -812,6 +827,78 @@ class LiveAdapters:
         # extra exact-text/unique-message acceptance rule on its session export;
         # extract the completed assistant response there and relay it unchanged.
         return {"confirmed": True, "provenance": "opencode.run.completed"}
+
+    def _deliver_worker_prompt(self, session, text, message_id):
+        """Submit one prompt over the OpenCode HTTP API and return acceptance.
+
+        The endpoint returns once the message is queued, not when the agent
+        finishes. queue mode preserves the relay's wait-for-idle discipline.
+        No model, agent or auto-approval override is sent: the bound session's
+        existing model and permissions apply, exactly as with `opencode run`.
+        """
+        if not message_id:
+            raise RuntimeError("HTTP Worker prompt requires a deterministic message id")
+        payload = {"id": message_id, "text": text, "resume": True, "delivery": "queue"}
+        command = [self.opencode_bin, "api", "session.prompt",
+                   "--param", f"sessionID={session}",
+                   "--data", json.dumps(payload, ensure_ascii=False)]
+        try:
+            result = self.runner(command, capture_output=True, text=True,
+                                 timeout=60, env=os.environ.copy())
+        except subprocess.TimeoutExpired as exc:
+            # The message may or may not have been queued. Never retry or fall
+            # back to the CLI automatically: the deterministic message id makes
+            # a deliberate retry idempotent, but an uncertain submit is fenced.
+            raise RuntimeError(
+                f"Worker prompt HTTP submission timed out after 60s; delivery is uncertain. "
+                f"Incident: worker_prompt_http_timeout. Phase: worker prompt acceptance. "
+                f"Session: {session}.") from exc
+        if result.returncode:
+            raise RuntimeError(self._prompt_http_error(result, session))
+        data = self._json(result).get("data")
+        if not isinstance(data, dict):
+            raise RuntimeError(
+                f"Worker prompt HTTP response carried no message identity; delivery is uncertain. "
+                f"Incident: worker_prompt_http. Phase: worker prompt acceptance. Session: {session}.")
+        checks = (
+            (data.get("sessionID") == session, "session identity"),
+            (data.get("type") == "user", "user message type"),
+            (data.get("id") == message_id, "message identity"),
+            (data.get("delivery") == "queue", "queue delivery mode"),
+            (((data.get("payload") or {}).get("text")) == text, "payload text"),
+        )
+        for ok, label in checks:
+            if not ok:
+                raise RuntimeError(
+                    f"Worker prompt HTTP response failed {label} verification; delivery is uncertain. "
+                    f"Incident: worker_prompt_http. Phase: worker prompt acceptance. Session: {session}. "
+                    f"Expected id={message_id} session={session} delivery=queue.")
+        return {"accepted": True, "destination_message_id": data["id"],
+                "provenance": "opencode.session.prompt"}
+
+    @staticmethod
+    def _prompt_http_error(result, session):
+        raw = (result.stderr or result.stdout or "").strip()
+        tag = ""
+        for line in reversed(raw.splitlines()):
+            try:
+                value = json.loads(line)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(value, dict):
+                error = value.get("error")
+                tag = str(value.get("_tag") or (error.get("type") if isinstance(error, dict) else error) or "")
+                break
+        summary = {
+            "UnauthorizedError": "OpenCode rejected the Worker prompt authentication",
+            "SessionNotFoundError": "OpenCode could not find the bound Worker session",
+            "LocationNotFoundError": "OpenCode could not find the Worker session location",
+            "ConflictError": "OpenCode rejected the Worker prompt identity as a conflict",
+            "InvalidRequestError": "OpenCode rejected the Worker prompt request",
+            "SkillLoadError": "OpenCode could not load a required skill for the Worker prompt",
+        }.get(tag, "OpenCode rejected the Worker prompt")
+        return (f"{summary} Incident: worker_prompt_http. Phase: worker prompt acceptance. "
+                f"Session: {session}. Detail: {raw[-800:]}")
 
     @staticmethod
     def _classify_worker_failure(result):
@@ -2634,8 +2721,12 @@ class RelayRunner:
         self.worker_connection_stage = 0
         self.worker_connection_retry_at = None
         msg = worker_state.get("latest")
-        if worker_state.get("busy") or not msg:
-            if worker_state.get("busy"):
+        accepted = self.state.get("worker_acceptance") or None
+        # Accepted but the Worker has not produced a new assistant message
+        # yet: use the bounded wait/recovery path instead of parking.
+        accepted_idle = bool(accepted and (not msg or msg.get("id") == accepted.get("baseline_id")))
+        if worker_state.get("busy") or not msg or accepted_idle:
+            if worker_state.get("busy") or accepted_idle:
                 marker = worker_state.get("progress_marker")
                 if marker is not None and marker != self.worker_progress_marker:
                     self.worker_progress_marker = marker
@@ -2666,6 +2757,7 @@ class RelayRunner:
         if not msg.get("completed") or msg.get("role") != "assistant" or not msg.get("id") or not msg.get("text"):
             return
         if msg["id"] in (self.state.get("last_worker_id"), self.state.get("worker_response_baseline_id")): return
+        self.state["worker_acceptance"] = None
         queued = self.state.get("pending")
         if (queued and queued.get("direction") == "worker_to_planner"
                 and queued.get("source_id") == msg["id"]
@@ -3031,6 +3123,38 @@ class RelayRunner:
                 "payload_sha256": operation["payload_sha256"],
                 "payload_bytes": operation["payload_bytes"]}
 
+    def _accepted_worker_receipt(self, operation, message_id):
+        """Verify an adapter-reported accepted user message by identity.
+
+        Acceptance is reported by the transport; this proves the exact bound
+        session contains that exact message with the dispatched payload before
+        the relay commits it. Worker execution is not awaited here.
+        """
+        baseline = set(operation.get("destination_baseline_ids") or [])
+        deadline = time.monotonic() + self.receipt_timeout
+        while True:
+            messages = self.adapters.worker_destination_messages(self.worker_session)
+            matches = [row for row in messages if row.get("id") == message_id]
+            if len(matches) > 1:
+                raise RuntimeError("Multiple Worker messages share the accepted identity; delivery is unresolved")
+            if matches:
+                row = matches[0]
+                if message_id in baseline:
+                    raise RuntimeError("Accepted Worker message predates the delivery baseline; refusing to confirm")
+                if row.get("role") != "user":
+                    raise RuntimeError("Accepted Worker message is not a user message; delivery is unresolved")
+                if not self._same_payload(operation["text"], row.get("text", "")):
+                    raise RuntimeError("Accepted Worker message payload does not match the dispatched prompt; delivery is unresolved")
+                return {"confirmed": True, "session_id": self.worker_session,
+                        "destination_message_id": message_id,
+                        "provenance": "opencode.session.user_message",
+                        "payload_sha256": operation["payload_sha256"],
+                        "payload_bytes": operation["payload_bytes"]}
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Worker accepted the prompt but the accepted message was not verifiable; delivery is unresolved")
+            if self.stop_event.wait(min(self.receipt_poll_interval, max(0, deadline - time.monotonic()))):
+                raise RuntimeError("Stopped while Worker acceptance was unconfirmed")
+
     def _submit_and_confirm_planner(self, operation):
         self._assert_operation_attribution(operation)
         last_wait_phase = None
@@ -3280,17 +3404,55 @@ class RelayRunner:
             if self.stop_event.wait(min(max(0.05, poll), remaining)):
                 return False
 
+    def _worker_prompt_message_id(self, operation):
+        """Deterministic client message identity for idempotent HTTP submission.
+
+        Scoped by Worker session and operation identity, so a retry of the
+        same operation reuses the id (the API returns the original item) and
+        the same id can never be replayed into a different session.
+        """
+        seed = (f"{self.worker_session}\0{operation.get('operation_id') or ''}"
+                f"\0{operation.get('payload_sha256') or ''}")
+        return "msg_" + hashlib.sha256(seed.encode("utf8")).hexdigest()[:24]
+
     def _submit_and_confirm_worker(self, operation):
         self._assert_operation_attribution(operation)
         if self.stop_event.is_set():
             return
         if not self._wait_for_worker_idle_before_submit(operation):
             return
+        # Persist the client message identity before any submission: a crash or
+        # timeout must leave the exact idempotency key in the journal.
+        operation["prompt_message_id"] = self._worker_prompt_message_id(operation)
         operation["submission_attempted"] = True
         operation["stage"] = "submitting"
         self._set_operation(operation, "submitting")
         self._record_attempt(operation)
-        self.adapters.deliver_worker(self.worker_session, operation["text"])
+        acceptance = self.adapters.deliver_worker(self.worker_session, operation["text"],
+                                                  message_id=operation["prompt_message_id"])
+        if isinstance(acceptance, dict) and acceptance.get("accepted"):
+            message_id = acceptance.get("destination_message_id")
+            if not message_id:
+                raise RuntimeError("Worker accepted the prompt without a message identity; delivery is unresolved")
+            operation["acceptance_provenance"] = acceptance.get("provenance") or "worker.accepted"
+            # Persist the accepted identity before verifying it: a crash here
+            # must leave the exact message ID in evidence, never just an
+            # attempted send with no destination.
+            operation["accepted_message_id"] = message_id
+            operation["accepted_at"] = time.time()
+            operation["stage"] = "verifying"
+            self._set_operation(operation, "verifying")
+            receipt = self._accepted_worker_receipt(operation, message_id)
+            # From here the Worker may execute independently. Track the
+            # acceptance so an idle Worker (no new assistant message yet)
+            # uses the bounded Worker wait/recovery path instead of parking.
+            self.state["worker_acceptance"] = {
+                "message_id": message_id,
+                "baseline_id": operation.get("worker_response_baseline_id"),
+                "accepted_at": time.time(),
+            }
+            self.confirm_delivery(operation, receipt)
+            return
         operation["stage"] = "verifying"
         self._set_operation(operation, "verifying")
         deadline = time.monotonic() + self.receipt_timeout
@@ -3359,6 +3521,7 @@ class RelayRunner:
                 self.state["phase"] = "waiting_for_planner_completion"
                 self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
             else:
+                self.state["worker_acceptance"] = None
                 self.state["last_worker_id"] = operation["source_id"]
                 self.state["last_confirmed_turn"] = {"planner_id": self.state.get("last_planner_id"),
                     "worker_id": operation["source_id"], "planner_receipt": receipt,

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import subprocess
 import tempfile
 import threading
 import time
@@ -1428,7 +1429,8 @@ class RelayRunnerTests(unittest.TestCase):
         runner._begin_operation(operation)
         runner._submit_and_confirm_worker(operation)
         self.assertEqual(adapters.sent_worker, [("ses_one", "delayed HELLO-10")])
-        self.assertEqual(runner.state["last_confirmed_delivery"]["receipt"]["destination_message_id"], "worker-user-1")
+        self.assertEqual(runner.state["last_confirmed_delivery"]["receipt"]["destination_message_id"],
+                         operation["prompt_message_id"])
         self.assertEqual(runner.state["expected_speaker"], "worker")
         self.assertIsNone(runner.state["unresolved"])
 
@@ -1468,6 +1470,116 @@ class RelayRunnerTests(unittest.TestCase):
             runner._submit_and_confirm_worker(operation)
         self.assertFalse(operation.get("submission_attempted"))
         self.assertEqual(adapters.sent_worker, [])
+
+    def _early_worker_operation(self, runner, text="early HELLO-10"):
+        operation = runner._new_operation("planner_to_worker", "planner-early", text)
+        operation["destination_baseline_ids"] = []
+        operation["worker_response_baseline_id"] = "worker-old"
+        runner._begin_operation(operation)
+        return operation
+
+    def test_early_acceptance_confirms_before_execution_completes(self):
+        adapters = FakeAdapters(); adapters.early_accept = True
+        runner = self.make(adapters)
+        operation = self._early_worker_operation(runner)
+        runner._submit_and_confirm_worker(operation)
+        self.assertEqual(adapters.sent_worker, [("ses_one", "early HELLO-10")])
+        self.assertTrue(adapters.worker_busy)  # execution started independently
+        self.assertEqual(runner.state["expected_speaker"], "worker")
+        self.assertEqual(runner.state["phase"], "waiting_for_worker")
+        self.assertIsNone(runner.state["pending"])
+        self.assertEqual(runner.state["last_confirmed_delivery"]["receipt"]["destination_message_id"],
+                         operation["prompt_message_id"])
+        # Executing: the relay waits for completion, never re-dispatches.
+        runner._worker_turn()
+        self.assertEqual(adapters.sent_worker, [("ses_one", "early HELLO-10")])
+
+    def test_early_acceptance_completed_report_continues_the_cycle(self):
+        adapters = FakeAdapters(); adapters.early_accept = True
+        runner = self.make(adapters)
+        operation = self._early_worker_operation(runner)
+        runner._submit_and_confirm_worker(operation)
+        adapters.worker_busy = False
+        runner._worker_turn()
+        self.assertEqual(adapters.sent_planner[0][1], "reply:early HELLO-10")
+
+    def test_early_acceptance_accepted_but_idle_does_not_redispatch(self):
+        adapters = FakeAdapters(); adapters.early_accept = True
+        runner = self.make(adapters)
+        operation = self._early_worker_operation(runner)
+        runner._submit_and_confirm_worker(operation)
+        adapters.worker_busy = False
+        adapters.worker = {"id": "worker-old", "text": "old reply", "role": "assistant",
+                           "completed": True}
+        runner._worker_turn()
+        self.assertEqual(adapters.sent_worker, [("ses_one", "early HELLO-10")])
+        self.assertEqual(adapters.sent_planner, [])
+        self.assertEqual(runner.state["phase"], "waiting_for_worker")
+        # Idle acceptance uses the bounded wait/recovery path.
+        self.assertIsNotNone(runner.worker_wait_started_at)
+        runner.worker_wait_timeout = 0.01
+        runner.worker_wait_started_at -= 1
+        runner._worker_turn()
+        self.assertTrue(runner.worker_recovery_attempted)
+
+    def test_early_acceptance_unverifiable_message_times_out(self):
+        adapters = FakeAdapters()
+        def deliver(session, text, message_id=None):
+            adapters.sent_worker.append((session, text))
+            return {"accepted": True, "destination_message_id": "msg_missing"}
+        adapters.deliver_worker = deliver
+        runner = self.make(adapters)
+        runner.receipt_timeout = 0.05
+        runner.receipt_poll_interval = 0.01
+        operation = self._early_worker_operation(runner)
+        with self.assertRaisesRegex(RuntimeError, "not verifiable"):
+            runner._submit_and_confirm_worker(operation)
+        self.assertTrue(operation.get("submission_attempted"))
+        uncertain = runner._read_pair_journal().get("uncertain")
+        self.assertIsNotNone(uncertain)
+        self.assertEqual(uncertain.get("accepted_message_id"), "msg_missing")
+        self.assertTrue(str(uncertain.get("prompt_message_id")).startswith("msg_"))
+
+    def test_early_acceptance_ambiguous_message_identity_is_rejected(self):
+        adapters = FakeAdapters()
+        def deliver(session, text, message_id=None):
+            adapters.sent_worker.append((session, text))
+            adapters.worker_messages.extend([
+                {"id": "worker-user-9", "text": text, "role": "user"},
+                {"id": "worker-user-9", "text": text, "role": "user"},
+            ])
+            return {"accepted": True, "destination_message_id": "worker-user-9"}
+        adapters.deliver_worker = deliver
+        runner = self.make(adapters)
+        operation = self._early_worker_operation(runner)
+        with self.assertRaisesRegex(RuntimeError, "share the accepted identity"):
+            runner._submit_and_confirm_worker(operation)
+
+    def test_early_acceptance_payload_mismatch_is_rejected(self):
+        adapters = FakeAdapters()
+        def deliver(session, text, message_id=None):
+            adapters.sent_worker.append((session, text))
+            adapters.worker_messages.append(
+                {"id": "worker-user-8", "text": "different payload", "role": "user"})
+            return {"accepted": True, "destination_message_id": "worker-user-8"}
+        adapters.deliver_worker = deliver
+        runner = self.make(adapters)
+        operation = self._early_worker_operation(runner)
+        with self.assertRaisesRegex(RuntimeError, "payload does not match"):
+            runner._submit_and_confirm_worker(operation)
+
+    def test_early_acceptance_restart_keeps_evidence_and_fences_resend(self):
+        adapters = FakeAdapters(); adapters.early_accept = True
+        runner = self.make(adapters)
+        operation = self._early_worker_operation(runner)
+        runner._submit_and_confirm_worker(operation)
+        restarted = self.make(adapters)
+        journal = restarted._read_pair_journal()
+        self.assertEqual(journal["awaiting_worker"]["worker_receipt"]["destination_message_id"],
+                         operation["prompt_message_id"])
+        unsafe = restarted._unsafe_operation()
+        self.assertIn("awaits report/reconciliation", unsafe.get("reason", ""))
+        self.assertTrue(restarted.dispatched_planner_payloads)
 
     def test_operation_attribution_blocks_cross_worker_or_project_delivery(self):
         adapters = FakeAdapters()
@@ -1984,7 +2096,7 @@ class RelayRunnerTests(unittest.TestCase):
             calls.append(command)
             options.append(kwargs)
             return SimpleNamespace(returncode=0, stdout='{}', stderr='')
-        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process, worker_delivery="cli")
         receipt = adapter.deliver_worker("ses_selected", "Worker response payload")
         self.assertTrue(receipt["confirmed"])
         self.assertEqual(receipt["provenance"], "opencode.run.completed")
@@ -2012,9 +2124,114 @@ class RelayRunnerTests(unittest.TestCase):
         def fake_process(*_args, **_kwargs):
             return SimpleNamespace(returncode=130, stdout="", stderr="")
 
-        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process, worker_delivery="cli")
         with self.assertRaisesRegex(RuntimeError, "Incident: unknown_worker_failure"):
             adapter.deliver_worker("ses_selected", "Worker response payload")
+
+    @staticmethod
+    def _prompt_response(session, message_id, text, **overrides):
+        data = {"id": message_id, "sessionID": session, "time": {"created": 1},
+                "type": "user", "payload": {"text": text}, "delivery": "queue"}
+        data.update(overrides)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"data": data}), stderr="")
+
+    def test_worker_prompt_message_id_is_deterministic_and_session_scoped(self):
+        runner = self.make(FakeAdapters())
+        operation = runner._new_operation("planner_to_worker", "planner-id", "payload")
+        first = runner._worker_prompt_message_id(operation)
+        self.assertEqual(first, runner._worker_prompt_message_id(dict(operation)))
+        self.assertTrue(first.startswith("msg_"))
+        changed = dict(operation); changed["payload_sha256"] = "0" * 64
+        self.assertNotEqual(first, runner._worker_prompt_message_id(changed))
+        other = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_two",
+                            FakeAdapters(), watermark=False)
+        self.assertNotEqual(first, other._worker_prompt_message_id(operation))
+
+    def test_worker_prompt_http_submits_queued_deterministic_message(self):
+        calls = []
+        def fake_process(command, **kwargs):
+            calls.append(command)
+            return self._prompt_response("ses_selected", "msg_abc", "Worker response payload")
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        receipt = adapter.deliver_worker("ses_selected", "Worker response payload",
+                                         message_id="msg_abc")
+        self.assertEqual(receipt, {"accepted": True, "destination_message_id": "msg_abc",
+                                   "provenance": "opencode.session.prompt"})
+        self.assertEqual(len(calls), 1)
+        command = calls[0]
+        self.assertEqual(command[1:4], ["api", "session.prompt", "--param"])
+        self.assertIn("sessionID=ses_selected", command)
+        payload = json.loads(command[command.index("--data") + 1])
+        self.assertEqual(payload, {"id": "msg_abc", "text": "Worker response payload",
+                                   "resume": True, "delivery": "queue"})
+        self.assertNotIn("run", command)
+
+    def test_worker_prompt_http_requires_message_id(self):
+        adapter = LiveAdapters(self.tmp.name, runner=lambda *_a, **_k: None)
+        with self.assertRaisesRegex(RuntimeError, "deterministic message id"):
+            adapter.deliver_worker("ses_selected", "payload")
+
+    def test_worker_prompt_http_rejects_identity_and_payload_mismatches(self):
+        cases = [
+            ({"sessionID": "ses_other"}, "session identity"),
+            ({"id": "msg_other"}, "message identity"),
+            ({"type": "assistant"}, "user message type"),
+            ({"delivery": "steer"}, "queue delivery mode"),
+            ({"payload": {"text": "different"}}, "payload text"),
+        ]
+        for overrides, label in cases:
+            def fake_process(command, _overrides=overrides, **kwargs):
+                return self._prompt_response("ses_selected", "msg_abc",
+                                             "payload", **_overrides)
+            adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+            with self.subTest(label=label), self.assertRaisesRegex(RuntimeError, label):
+                adapter.deliver_worker("ses_selected", "payload", message_id="msg_abc")
+
+    def test_worker_prompt_http_failure_never_falls_back_to_cli(self):
+        calls = []
+        def fake_process(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=1, stdout="",
+                                   stderr='{"_tag":"ConflictError","message":"id already used"}')
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        with self.assertRaisesRegex(RuntimeError, "worker_prompt_http"):
+            adapter.deliver_worker("ses_selected", "payload", message_id="msg_abc")
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("run", calls[0])
+
+    def test_worker_prompt_http_timeout_is_uncertain_and_not_retried(self):
+        calls = []
+        def fake_process(command, **kwargs):
+            calls.append(command)
+            raise subprocess.TimeoutExpired(command, 60)
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        with self.assertRaisesRegex(RuntimeError, "timed out after 60s; delivery is uncertain"):
+            adapter.deliver_worker("ses_selected", "payload", message_id="msg_abc")
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("run", calls[0])
+
+    def test_worker_prompt_http_duplicate_id_reuses_same_identity(self):
+        calls = []
+        def fake_process(command, **kwargs):
+            calls.append(command)
+            return self._prompt_response("ses_selected", "msg_same", "same payload")
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        first = adapter.deliver_worker("ses_selected", "same payload", message_id="msg_same")
+        second = adapter.deliver_worker("ses_selected", "same payload", message_id="msg_same")
+        self.assertEqual(first["destination_message_id"], second["destination_message_id"])
+        payloads = [json.loads(command[command.index("--data") + 1]) for command in calls]
+        self.assertEqual([row["id"] for row in payloads], ["msg_same", "msg_same"])
+
+    def test_worker_delivery_mode_is_validated_and_cli_is_explicit(self):
+        with self.assertRaisesRegex(ValueError, "worker_delivery"):
+            LiveAdapters(self.tmp.name, worker_delivery="unknown")
+        calls = []
+        def fake_process(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout='{}', stderr='')
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process, worker_delivery="cli")
+        adapter.deliver_worker("ses_selected", "payload")
+        self.assertEqual(calls[0][1], "run")
 
     def test_worker_failure_classification_ignores_quota_discussion_in_worker_output(self):
         result = SimpleNamespace(

@@ -817,7 +817,7 @@ class ProjectLifecycleTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 1, stdout="out-" + session,
                                               stderr="err-" + session)
 
-        adapters = LiveAdapters(tempfile.gettempdir(), runner=fake_run)
+        adapters = LiveAdapters(tempfile.gettempdir(), runner=fake_run, worker_delivery="cli")
         errors = {}
         import pathlib
         target = pathlib.Path(tempfile.gettempdir()) / "terminalbot-opencode-debug.log"
