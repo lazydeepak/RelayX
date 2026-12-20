@@ -244,6 +244,19 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             _patch_profile_source("no profile markers present")
 
+    def test_runtime_dom_snapshot_accepts_node_level_assistant_identity(self):
+        from terminalbot_dashboard import _patch_chatgpt_dom_source
+        with tarfile.open(ARCHIVE, "r:gz") as archive:
+            source = archive.extractfile("relay-beacon-cli/chatgpt_dom.js").read().decode("utf8")
+        patched = _patch_chatgpt_dom_source(source)
+        self.assertIn("node.hasAttribute('data-chatgpt-selection-message-id')", patched)
+        self.assertIn("node.hasAttribute('data-chatgpt-search-message-ids')", patched)
+
+    def test_patch_chatgpt_dom_source_rejects_unrecognized_snapshot(self):
+        from terminalbot_dashboard import _patch_chatgpt_dom_source
+        with self.assertRaises(RuntimeError):
+            _patch_chatgpt_dom_source("no assistant identity filter present")
+
     def test_planner_reopen_command_reaches_reopen_branch(self):
         from terminalbot_dashboard import ROOT
         source = (ROOT / "send_chatgpt.js").read_text()

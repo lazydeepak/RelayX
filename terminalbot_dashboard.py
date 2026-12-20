@@ -659,6 +659,26 @@ def _patch_cdp_defaults_source(text):
     return patched
 
 
+def _patch_chatgpt_dom_source(text):
+    """Accept assistant identity carried on the turn node itself.
+
+    Current ChatGPT can render the newest assistant turn without a descendant
+    identity element, putting ``data-chatgpt-search-message-ids`` on the turn
+    container instead. grabSnapshot's identity() already reads that attribute,
+    but its candidate filter only searched descendants and therefore dropped
+    the newest reply, leaving the relay on an older watermark.
+    """
+    anchor = ("Boolean(node.querySelector('[data-chatgpt-selection-message-id], "
+              "[data-chatgpt-search-message-ids]'))")
+    replacement = ("(Boolean(node.querySelector('[data-chatgpt-selection-message-id], "
+                   "[data-chatgpt-search-message-ids]'))"
+                   " || node.hasAttribute('data-chatgpt-selection-message-id')"
+                   " || node.hasAttribute('data-chatgpt-search-message-ids'))")
+    if anchor not in text:
+        raise RuntimeError("pinned ChatGPT DOM snapshot has an unsupported assistant identity format")
+    return text.replace(anchor, replacement, 1)
+
+
 def _prepare_runtime(runtime):
     runtime = Path(runtime)
     runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -680,6 +700,8 @@ def _prepare_runtime(runtime):
                 text = _patch_cdp_port_source(text)
                 text = _patch_profile_source(text)
                 text = _patch_cdp_defaults_source(text)
+            elif target.name == "chatgpt_dom.js":
+                text = _patch_chatgpt_dom_source(text)
             target.write_text(text, encoding="utf8")
     shutil.copy2(ROOT / "send_chatgpt.js", adapter_dir / "send_chatgpt.js")
     shutil.copy2(ROOT / "chatgpt_composer.mjs", adapter_dir / "chatgpt_composer.mjs")
