@@ -210,6 +210,14 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("writing_blocks: await page.evaluate", patched)
         self.assertIn("max_length: await page.evaluate", patched)
         self.assertIn("reached the maximum length", patched)
+        # Duplicate conversation tabs: the visible tab wins over a hidden one.
+        self.assertIn("pageCandidates.push(p)", patched)
+        self.assertIn("document.visibilityState === 'visible'", patched)
+
+    def test_patch_extractor_source_rejects_unrecognized_tab_selection(self):
+        from terminalbot_dashboard import _patch_extractor_source
+        with self.assertRaises(RuntimeError):
+            _patch_extractor_source("no tab selection loop present")
 
     def test_terminalbot_targets_its_own_cdp_port_9223(self):
         from terminalbot_dashboard import ROOT, _patch_cdp_port_source

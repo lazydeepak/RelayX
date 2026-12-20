@@ -596,6 +596,37 @@ def _migrate_pairs_to_projects(saved):
 
 
 def _patch_extractor_source(text):
+    # Duplicate tabs for one conversation accumulate after verify/open
+    # cycles. Prefer the visible tab: the old loop kept the LAST match, so a
+    # hidden stale tab could win and the relay would never see newer turns.
+    tab_anchor = """  let page = null;
+  for (const ctx of browser.contexts()) {
+    for (const p of ctx.pages()) {
+      try {
+        if (convId && exactConversationMatch(p.url(), convId)) page = p;
+      } catch {}
+    }
+  }
+"""
+    tab_patch = """  const pageCandidates = [];
+  for (const ctx of browser.contexts()) {
+    for (const p of ctx.pages()) {
+      try {
+        if (convId && exactConversationMatch(p.url(), convId)) pageCandidates.push(p);
+      } catch {}
+    }
+  }
+  let page = null;
+  for (const candidate of pageCandidates) {
+    try {
+      if (await candidate.evaluate(() => document.visibilityState === 'visible')) { page = candidate; break; }
+    } catch {}
+  }
+  if (!page) page = pageCandidates[pageCandidates.length - 1] || null;
+"""
+    if tab_anchor not in text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported duplicate-tab selection format")
+    text = text.replace(tab_anchor, tab_patch, 1)
     text = text.replace("conversation_url: page.url(),", "conversation_url: page.url(),\n        conversation_id: convId,\n        latest_message_is_assistant: snap?.latest_message_is_assistant === true,")
     prompt_anchor = "        extracted_text: snap.text,"
     prompt_field = '''        extracted_text: snap.text,
