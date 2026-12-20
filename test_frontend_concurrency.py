@@ -346,7 +346,7 @@ console.log("transport helpers verified against corpus");
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
-            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
+            "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "mountDraftConfig", "loadProjectActivity", "renderActiveOverview",
@@ -983,6 +983,12 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".status-pill.attention { color: var(--warn);", css)
         self.assertIn('#active_overview_summary[data-tone="attention"]', css)
 
+    def test_overflow_menu_closes_on_outside_click_escape_and_action(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("!cockpitMore.contains(event.target)", source)
+        self.assertIn("cockpitMore.open = false", source)
+        self.assertIn("cockpitMore.querySelectorAll('.overflow-menu-list button')", source)
+
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, ["focusSignature", "captureListFocus", "restoreListFocus"])
@@ -1063,7 +1069,7 @@ console.log("relay notifications deduped and labelled");
 
     def test_update_cockpit_start_stop_states_without_scope_errors(self):
         source = HTML.read_text(encoding="utf8")
-        funcs = extract_functions(source, ["updateCockpit", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor"])
+        funcs = extract_functions(source, ["updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "backendOperationLabel", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor"])
         script = r"""
 const elements = {};
 function fakeEl(id) {
@@ -1097,6 +1103,12 @@ assert.equal(elements.cockpit_panel.hidden, false);
 assert.equal(elements.cockpit_start.disabled, true);
 assert.equal(elements.cockpit_stop.disabled, false);
 assert.match(elements.cockpit_counters.textContent, /Total 9/);
+// Current Activity: normal execution stays compact (no health/action rows).
+assert.equal(elements.cockpit_now_title.textContent, 'Worker executing');
+assert.equal(elements.cockpit_now_receipt.hidden, true);
+assert.equal(elements.cockpit_now_health_row.hidden, true);
+assert.equal(elements.cockpit_now_action_row.hidden, true);
+assert.match(elements.cockpit_now_next.textContent, /sends the report to Planner/);
 // Start vs Resume stays explicit per state: paused offers Start fresh
 // (discards the remembered position) beside Resume turn flow (continues it).
 engineState.p1 = { ...engineState.p1, status: 'paused', phase: 'paused' };
@@ -1106,11 +1118,17 @@ assert.equal(elements.cockpit_start.disabled, false);
 assert.match(elements.cockpit_start.title, /discard the paused turn position/);
 assert.equal(elements.cockpit_pause.textContent, 'Resume turn flow');
 assert.match(elements.cockpit_pause.title, /no fresh kickstart/);
+assert.equal(elements.cockpit_now_title.textContent, 'Paused at a safe boundary');
+assert.equal(elements.cockpit_now_receipt.textContent, 'Paused');
+assert.equal(elements.cockpit_now_health_row.hidden, true);
+assert.equal(elements.cockpit_now_action_row.hidden, false);
 engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped' };
 updateCockpit();
 assert.equal(elements.cockpit_start.textContent, 'Start fresh');
 assert.equal(elements.cockpit_pause.textContent, 'Pause unavailable');
 assert.equal(elements.cockpit_pause.disabled, true);
+assert.equal(elements.cockpit_now_title.textContent, 'Relay stopped · Worker still running');
+assert.equal(elements.cockpit_now_health_row.hidden, true);
 // Soft rotation reminder at ~150 exchanges on the current conversation.
 previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
 updateCockpit();
@@ -1127,15 +1145,45 @@ assert.equal(flowCalls, 0);
 engineState.p1 = { ...engineState.p1, expected_speaker: 'planner' };
 updateCockpit();
 assert.equal(flowCalls, 1);
+// Pending receipt and unresolved are distinct, non-repetitive rows.
+engineState.p1 = { ...engineState.p1, status: 'running', phase: 'submitting',
+  pending_detail: { direction: 'planner_to_worker', stage: 'submitting', submission_attempted: true },
+  expected_speaker: 'planner' };
+updateCockpit();
+assert.equal(elements.cockpit_now_title.textContent, 'Sending prompt to Worker');
+assert.equal(elements.cockpit_now_receipt.textContent, 'Receipt pending');
+assert.equal(elements.cockpit_now_receipt.hidden, false);
+assert.equal(elements.cockpit_now_health_row.hidden, true);
+engineState.p1 = { ...engineState.p1, phase: 'unresolved',
+  unresolved: { reason: 'ambiguous receipt' }, pending_detail: null };
+updateCockpit();
+assert.equal(elements.cockpit_now_title.textContent, 'Delivery unresolved');
+assert.equal(elements.cockpit_now_receipt.textContent, 'Unresolved');
+assert.equal(elements.cockpit_now_health_row.hidden, false);
+assert.match(elements.cockpit_now_health.textContent, /unresolved delivery/);
+assert.equal(elements.cockpit_now_action_row.hidden, false);
+assert.match(elements.cockpit_now_action.textContent, /Stop/);
 console.log("cockpit start/stop states ok");
 """
         self.assertIn("cockpit start/stop states ok", run_node(script))
         self.assertIn("Start and Resume are different", source)
         self.assertIn("After Stop there is nothing to resume: use Start fresh.", source)
 
+    def test_cockpit_activity_precedes_flow_and_details_collapse(self):
+        source = HTML.read_text(encoding="utf8")
+        # Current Activity sits above the animation; technical fields live
+        # inside a Relay Details disclosure that starts collapsed.
+        self.assertLess(source.index('id="cockpit_now"'), source.index('id="cockpit_flow"'))
+        self.assertIn('id="cockpit_details_disclosure"', source)
+        self.assertLess(source.index('id="cockpit_details_disclosure"'), source.index('id="cockpit_endpoints"'))
+        details_tag = re.search(r'<details class="cockpit-details-disclosure"[^>]*>', source).group(0)
+        self.assertNotIn(' open', details_tag)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn(".cockpit-now {", css)
+
     def test_relay_flow_svg_states_and_edges(self):
         source = HTML.read_text(encoding="utf8")
-        funcs = extract_functions(source, ["projectFlowStates", "pendingDirectionTarget", "buildRelayFlowSvg"])
+        funcs = extract_functions(source, ["projectFlowStates", "plannerObservationView", "pendingDirectionTarget", "buildRelayFlowSvg"])
         script = r"""
 class SvgNode {
   constructor(tag) { this.tagName = tag; this.attrs = {}; this.children = []; this.textContent = ''; }
@@ -1168,6 +1216,25 @@ const done = buildRelayFlowSvg(project, { ...eng, pending_detail: null, expected
   last_confirmed_delivery: { direction: 'planner_to_worker' }, worker_observation: { state: 'idle' } });
 const doneAll = flatten(done);
 assert.ok(doneAll.some((n) => String(n.attrs.class || '').includes('tb-flow-check')));
+// Planner observation drives the verdict node, but only while fresh.
+const nowSeconds = Date.now() / 1000;
+const plannerEng = (observation) => ({ ...eng, pending_detail: null, expected_speaker: 'planner',
+  last_confirmed_delivery: null, worker_observation: { state: 'idle' },
+  planner_observation: observation });
+const busyAll = flatten(buildRelayFlowSvg(project, plannerEng(
+  { state: 'busy', busy: true, ready: false, observed_at: nowSeconds })));
+assert.ok(busyAll.some((n) => n.textContent === 'Generating'));
+assert.ok(busyAll.some((n) => String(n.attrs.class || '').includes('tb-node--active')));
+const readyAll = flatten(buildRelayFlowSvg(project, plannerEng(
+  { state: 'ready', busy: false, ready: true, observed_at: nowSeconds })));
+assert.ok(readyAll.some((n) => n.textContent === 'Waiting'));
+const staleAll = flatten(buildRelayFlowSvg(project, plannerEng(
+  { state: 'busy', busy: true, ready: false, observed_at: nowSeconds - 600 })));
+assert.ok(staleAll.some((n) => String(n.textContent).startsWith('Busy · ')));
+assert.ok(!staleAll.some((n) => String(n.attrs.class || '').includes('tb-node--active')));
+const unknownAll = flatten(buildRelayFlowSvg(project, plannerEng(
+  { state: 'unknown', busy: null, ready: null, observed_at: null })));
+assert.ok(unknownAll.some((n) => n.textContent === 'Unavailable'));
 console.log("relay flow svg states ok");
 """
         self.assertIn("relay flow svg states ok", run_node(script))

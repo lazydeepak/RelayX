@@ -108,11 +108,32 @@
         </details>
       </div>
     </div>
+    <section class="cockpit-now" id="cockpit_now" aria-label="Current activity">
+      <div class="cockpit-now-eyebrow">Current activity</div>
+      <div class="cockpit-now-main">
+        <div class="cockpit-now-copy">
+          <h3 class="cockpit-now-title" id="cockpit_now_title">Coordination</h3>
+          <p class="cockpit-now-summary" id="cockpit_now_summary"></p>
+        </div>
+        <span class="chip cockpit-now-receipt" id="cockpit_now_receipt" hidden></span>
+      </div>
+      <dl class="cockpit-now-facts">
+        <div class="cockpit-now-fact" id="cockpit_now_health_row" hidden><dt>Health</dt><dd id="cockpit_now_health"></dd></div>
+        <div class="cockpit-now-fact" id="cockpit_now_action_row" hidden><dt>Action</dt><dd id="cockpit_now_action"></dd></div>
+        <div class="cockpit-now-fact"><dt>Next</dt><dd id="cockpit_now_next"></dd></div>
+      </dl>
+    </section>
     <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
-    <div class="cockpit-flow-caption sub" id="cockpit_flow_caption"></div>
-    <div class="ovx-endpoint-strip" id="cockpit_endpoints" role="group" aria-label="Endpoint and evidence summary"></div>
-    <div class="cockpit-activity" id="cockpit_activity" aria-label="Recent selected-slot activity"></div>
-    <div class="cockpit-details" id="cockpit_details"></div>
+    <div class="cockpit-section-label" id="cockpit_activity_label">Activity history</div>
+    <div class="cockpit-activity" id="cockpit_activity" aria-labelledby="cockpit_activity_label"></div>
+    <details class="cockpit-details-disclosure" id="cockpit_details_disclosure">
+      <summary><span>Relay Details</span><span class="sub">phase · IDs · endpoint snapshot</span></summary>
+      <div class="cockpit-details-body">
+        <div class="cockpit-flow-caption sub" id="cockpit_flow_caption"></div>
+        <div class="ovx-endpoint-strip" id="cockpit_endpoints" role="group" aria-label="Endpoint and evidence summary"></div>
+        <div class="cockpit-details" id="cockpit_details"></div>
+      </div>
+    </details>
   </section>
   <div class="relay-notifications" id="relay_notifications" role="status" aria-live="polite" aria-label="Live relay phase and turn notifications">
     <div class="relay-notif-head"><span class="label">Live turn</span><span class="sub" id="relay_notifications_freshness"></span></div>
@@ -3113,12 +3134,37 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     }
   });
 }
+function plannerObservationView(eng) {
+  const obs = (eng && eng.planner_observation) || {};
+  const observedAt = Number(obs.observed_at) || 0;
+  const ageSeconds = observedAt ? Math.max(0, Math.round(Date.now() / 1000 - observedAt)) : null;
+  // An old probe must not drive a live animation: mark it stale and stop
+  // claiming the Planner is currently generating.
+  const fresh = ageSeconds !== null && ageSeconds <= 45;
+  const busy = obs.state === 'busy' || obs.busy === true;
+  const ready = obs.state === 'ready' || obs.ready === true;
+  const known = !!(obs.state && obs.state !== 'unknown');
+  const ageText = ageSeconds === null ? 'never observed'
+    : ageSeconds < 90 ? `${ageSeconds}s ago` : `${Math.round(ageSeconds / 60)}m ago`;
+  if (known && busy) {
+    return { state: obs.state, busy, ready, ageSeconds, ageText, fresh, known,
+             label: fresh ? 'Generating' : `Busy · ${ageText}`,
+             tone: fresh ? 'active' : 'held' };
+  }
+  if (known && ready) {
+    return { state: obs.state, busy, ready, ageSeconds, ageText, fresh, known,
+             label: fresh ? 'Waiting' : `Ready · ${ageText}`, tone: 'info' };
+  }
+  return { state: obs.state || 'unknown', busy, ready, ageSeconds, ageText, fresh, known,
+           label: 'Unavailable', tone: 'held' };
+}
 function projectFlowStates(eng) {
   const pending = (eng && eng.pending_detail) || null;
   const dir = pending ? pending.direction : null;
   const obs = (eng && eng.worker_observation) || {};
   const expected = (eng && eng.expected_speaker) || null;
   const lastDir = eng && eng.last_confirmed_delivery ? eng.last_confirmed_delivery.direction : null;
+  const plannerView = plannerObservationView(eng);
   const workerBusyOnHandoff = dir === 'planner_to_worker' && obs.state === 'busy';
   const plannerOut = workerBusyOnHandoff ? 'Delivered'
     : dir === 'planner_to_worker' ? 'Sending'
@@ -3131,12 +3177,14 @@ function projectFlowStates(eng) {
   const plannerBack = dir === 'worker_to_planner'
     ? (pending.submission_attempted ? 'Verifying' : 'Queued · not sent')
     : workerBusyOnHandoff ? 'Idle'
-    : expected === 'planner' ? (isStopped ? 'Idle' : 'Waiting')
-    : lastDir === 'worker_to_planner' ? 'Delivered' : 'Idle';
+    : expected === 'planner' ? (isStopped ? 'Idle' : plannerView.label)
+    : lastDir === 'worker_to_planner' ? 'Delivered'
+    : lastDir === 'planner_to_worker' ? 'Received' : 'Idle';
   return [
     { label: 'Planner', state: plannerOut },
     { label: 'Worker', state: worker },
-    { label: 'Planner verdict', state: plannerBack },
+    { label: 'Planner verdict', state: plannerBack,
+      tone: expected === 'planner' && !isStopped ? plannerView.tone : undefined },
   ];
 }
 function projectActiveSpeaker(eng) {
@@ -3252,6 +3300,7 @@ function liveStateDetail(project, eng) {
     ['Current turn', String(projectActiveSpeaker(eng) || '—')],
     ['Phase', `${phaseLabel(eng.phase || '') || 'Unknown'}${eng.phase_elapsed_seconds != null ? ` · ${formatDurationHMS(eng.phase_elapsed_seconds)}` : ''}`],
     ['Backend operation', backendOperationLabel(eng)],
+    ['Planner probe', (() => { const view = plannerObservationView(eng); return `${view.state}${view.busy ? ' · busy' : view.ready ? ' · ready' : ''} · ${view.ageText}`; })()],
     ['Expected next', expected],
     ['Browser transport', transportStateForProject(project.id)],
     ['Delivery', delivery],
@@ -3410,11 +3459,14 @@ function pendingDirectionTarget(eng) {
 function flowSignature(project, eng) {
   const pending = (eng && eng.pending_detail) || null;
   const obs = (eng && eng.worker_observation) || {};
+  const plannerView = plannerObservationView(eng);
   return JSON.stringify([
     project.id, project.name || '',
     eng && eng.status, eng && eng.expected_speaker,
     pending ? [pending.direction, pending.stage, !!pending.submission_attempted] : null,
     obs.state,
+    plannerView.state, plannerView.busy, plannerView.ready, plannerView.fresh,
+    plannerView.ageSeconds === null ? null : Math.floor(plannerView.ageSeconds / 60),
     ((eng && eng.last_confirmed_delivery) || {}).direction || null,
     !!(eng && eng.unresolved),
   ]);
@@ -3434,7 +3486,7 @@ function buildRelayFlowSvg(project, eng) {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const toneFor = (state, index) => {
     if (unresolved) return 'error';
-    if (['Delivered', 'Confirmed'].includes(state)) return 'good';
+    if (['Delivered', 'Confirmed', 'Received'].includes(state)) return 'good';
     if (['Sending', 'Requesting prompt', 'Executing', 'Busy', 'Receiving payload', 'Verifying'].includes(state)
       || (index === 1 && String(state).startsWith('Busy'))) return 'active';
     if (String(state).startsWith('Queued') || String(state).startsWith('Busy')) return 'held';
@@ -3493,7 +3545,7 @@ function buildRelayFlowSvg(project, eng) {
   svg.append(drawEdge(1, 'Worker → Planner', pending && pending.direction === 'worker_to_planner', unresolved));
   centers.forEach((x, index) => {
     const node = states[index] || { label: '', state: 'Idle' };
-    const tone = toneFor(node.state, index);
+    const tone = node.tone || toneFor(node.state, index);
     const group = el('g', { className: `tb-node tb-node--${tone}` });
     group.append(el('text', { className: 'tb-step', x: String(x), y: '26' }, `0${index + 1}`));
     // The soft halo is a live/attention signal: an idle node keeps only its
@@ -3676,6 +3728,7 @@ function updateCockpit() {
     stopBtn.title = 'Stop relay transport — ends the run; afterwards use Start fresh (Resume needs a paused turn)';
   }
   updateCockpitDetails(project, eng, pair);
+  updateCockpitNow(eng);
   const configureBtn = $('cockpit_configure');
   if (configureBtn) {
     const configuredPair = pairConfigured(pair);
@@ -3841,6 +3894,122 @@ function updateCockpitDetails(project, eng, pair) {
     if (liveState) rows.push(liveState);
   }
   details.replaceChildren(...rows);
+}
+function updateCockpitNow(eng) {
+  const model = cockpitNowModel(eng);
+  const title = $('cockpit_now_title');
+  if (title) title.textContent = model.title;
+  const summary = $('cockpit_now_summary');
+  if (summary) summary.textContent = model.summary;
+  const receipt = $('cockpit_now_receipt');
+  if (receipt) {
+    receipt.hidden = !model.receipt;
+    if (model.receipt) {
+      receipt.textContent = model.receipt.text;
+      receipt.className = `chip cockpit-now-receipt tone-${model.receipt.tone}`;
+    }
+  }
+  const health = $('cockpit_now_health');
+  if (health) health.textContent = model.health || '';
+  const healthRow = $('cockpit_now_health_row');
+  if (healthRow) healthRow.hidden = !model.health;
+  const action = $('cockpit_now_action');
+  if (action) action.textContent = model.action || '';
+  const actionRow = $('cockpit_now_action_row');
+  if (actionRow) actionRow.hidden = !model.action;
+  const next = $('cockpit_now_next');
+  if (next) next.textContent = model.next || '';
+}
+function cockpitNowModel(eng) {
+  const e = eng || {};
+  const pending = e.pending_detail || null;
+  const dir = pending ? pending.direction : null;
+  const stage = pending ? pending.stage : null;
+  const obs = e.worker_observation || {};
+  const paused = isPairPaused(e);
+  const unresolved = !!e.unresolved;
+  const error = e.error ? String(e.error) : '';
+  const recovery = Number(e.recovery_open) || 0;
+  const expected = e.expected_speaker || null;
+  const plannerWait = e.planner_wait_seconds_remaining;
+  let title = 'Relay idle';
+  let summary = 'No relay operation is in progress.';
+  let receipt = null;
+  let next = 'Start fresh to begin a new session';
+  if (unresolved) {
+    title = 'Delivery unresolved';
+    summary = 'The last delivery could not be confirmed. The payload is preserved and will not be resent automatically.';
+    receipt = { text: 'Unresolved', tone: 'bad' };
+    next = 'Operator reconciliation; no automatic retry or resend';
+  } else if (paused) {
+    title = 'Paused at a safe boundary';
+    summary = 'No delivery is in flight. Resume continues the remembered turn; Start fresh begins a new session.';
+    receipt = { text: 'Paused', tone: 'paused' };
+    next = 'Resume → continue this turn · Start fresh → new session';
+  } else if (e.status === 'starting') {
+    title = 'Starting relay';
+    summary = 'Verifying the Planner and Worker connections before the relay loop begins.';
+    next = 'Admission completes → relay begins';
+  } else if (e.status === 'stopped') {
+    title = obs.state === 'busy' ? 'Relay stopped · Worker still running' : 'Relay stopped';
+    summary = obs.state === 'busy'
+      ? 'The Worker turn continues, but no relay operation is running.'
+      : 'No relay operation is running.';
+    next = 'Start fresh to relay again';
+  } else if (pending && dir === 'planner_to_worker') {
+    title = stage === 'submitting' ? 'Sending prompt to Worker'
+      : stage === 'verifying' ? 'Verifying Worker receipt'
+      : stage === 'preparing' ? 'Preparing Worker delivery' : 'Delivering prompt to Worker';
+    summary = stage === 'verifying'
+      ? 'The prompt was submitted; RelayX is checking the Worker receipt.'
+      : stage === 'submitting'
+        ? 'RelayX submitted the Planner prompt and is verifying the Worker receipt.'
+        : 'RelayX is delivering the Planner prompt to the Worker.';
+    if (obs.state === 'busy') summary += ' The Worker session is busy; the receipt is not confirmed yet.';
+    receipt = { text: 'Receipt pending', tone: 'pending' };
+    next = 'Confirm Worker receipt → wait for the Worker to finish';
+  } else if (pending && (dir === 'worker_to_planner' || dir === 'terminalbot_to_planner')) {
+    const what = dir === 'worker_to_planner' ? 'Worker report' : 'Planner request';
+    title = stage === 'waiting_for_planner_ready' ? 'Waiting for Planner readiness'
+      : stage === 'submitting' ? `Sending ${what} to Planner`
+      : stage === 'verifying' ? 'Verifying Planner receipt' : 'Delivering message to Planner';
+    summary = stage === 'waiting_for_planner_ready'
+      ? `The ${what} is queued and will be submitted when the Planner composer is ready.`
+      : `RelayX is submitting the ${what} to the Planner and verifying the receipt.`;
+    receipt = { text: 'Receipt pending', tone: 'pending' };
+    next = stage === 'waiting_for_planner_ready'
+      ? 'Planner ready → submit → confirm receipt'
+      : 'Confirm Planner receipt → wait for the next Planner prompt';
+  } else if (obs.state === 'busy') {
+    title = 'Worker executing';
+    summary = 'RelayX is waiting for the Worker to finish this turn. No delivery is in flight.';
+    next = 'Worker finishes → RelayX sends the report to Planner';
+  } else if (expected === 'planner') {
+    const plannerView = plannerObservationView(e);
+    title = 'Waiting for Planner';
+    summary = plannerWait != null
+      ? `The Planner response window has ${formatDurationHMS(plannerWait)} remaining.`
+      : plannerView.busy && plannerView.fresh ? 'ChatGPT is generating a response.'
+      : plannerView.ready && plannerView.fresh ? 'ChatGPT is ready; waiting for a completed response.'
+      : plannerView.known ? `Planner state is stale: last observed ${plannerView.state}, ${plannerView.ageText}.`
+      : 'No Planner observation is available; waiting for the next completed message.';
+    next = 'Planner replies with the next Worker prompt';
+  } else if (expected === 'worker') {
+    title = 'Waiting for Worker';
+    summary = 'RelayX is waiting for the Worker to complete its turn.';
+    next = 'Worker finishes → RelayX sends the report to Planner';
+  }
+  const healthParts = [];
+  if (unresolved) healthParts.push('Attention: unresolved delivery');
+  if (error) healthParts.push(`Error: ${error}`);
+  if (recovery) healthParts.push(`${recovery} Recovery action${recovery === 1 ? '' : 's'} open`);
+  const health = healthParts.join(' · ');
+  let action = '';
+  if (unresolved) action = 'Stop to end the run and keep evidence. Open Planner or Refresh Planner to inspect the connection.';
+  else if (error) action = 'Stop or Refresh Planner; check Relay Details for the exact error.';
+  else if (paused) action = 'Resume to continue this turn, or Start fresh to begin a new session.';
+  else if (recovery) action = 'Review the Recovery request on the Attention page.';
+  return { title, summary, receipt, health, action, next };
 }
 function updateStopAllButton() {
   const btn = $('stop_all_projects');
@@ -4546,6 +4715,24 @@ const cockpitVerifyBtn = $('cockpit_verify');
 if (cockpitVerifyBtn) cockpitVerifyBtn.onclick = () => {
   if (selectedProjectId) connectionAction('verify', selectedProjectId, 'Verified', cockpitPairIdForSelected());
 };
+const cockpitMore = $('cockpit_more');
+if (cockpitMore) {
+  const closeCockpitMore = () => { if (cockpitMore.open) cockpitMore.open = false; };
+  // <details> only toggles from its summary: close it like a real menu.
+  document.addEventListener('click', (event) => {
+    if (cockpitMore.open && !cockpitMore.contains(event.target)) closeCockpitMore();
+  });
+  cockpitMore.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !cockpitMore.open) return;
+    event.preventDefault();
+    closeCockpitMore();
+    const summary = cockpitMore.querySelector('summary');
+    if (summary && typeof summary.focus === 'function') summary.focus();
+  });
+  cockpitMore.querySelectorAll('.overflow-menu-list button').forEach((button) => {
+    button.addEventListener('click', closeCockpitMore);
+  });
+}
 if (typeof document.querySelectorAll === 'function') {
   document.querySelectorAll('[data-nav-view]').forEach((btn) => {
     btn.onclick = () => {
