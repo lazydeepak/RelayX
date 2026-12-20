@@ -2543,7 +2543,12 @@ class RelayRunner:
             r"(?:the\s+)?next\s+worker\s+prompt(?:\*\*)?\s*:?[ \t]*$")
         match = heading.search(text)
         if not match:
-            return []
+            # Project-specific Planner formats vary. Owner decision: when no
+            # explicit boundary exists, dispatch the completed reply in full.
+            # The caller still requires exactly one prompt, and the
+            # dispatched-payload hash guard prevents replay.
+            full = text.strip()
+            return [full] if full else []
         level = len(match.group(1) or "")
         body_start = match.end()
         body_end = len(text)
@@ -3826,10 +3831,10 @@ Based on priorities and queue, prompt please."""
         source_guidance = {
             "planner-prompt": (
                 "Resolution protocol for a promptless Planner reply:\n"
-                "- RESOLVED requires evidence that the Planner reply contains exactly one dispatchable Worker prompt: a structured writing block, or a standalone 'Next Worker prompt' section. Name that evidence.\n"
-                "- Prose task text (for example 'NEXT:' / 'TASK:' blocks) is NOT dispatchable. Never execute it yourself, never forward it as a Worker job, and never treat it as resolved.\n"
+                "- RESOLVED requires evidence that the Planner reply contains exactly one dispatchable Worker prompt: a single structured writing block, a standalone 'Next Worker prompt' section, or one unambiguous full reply (the relay's last-resort whole-reply path). Name that evidence.\n"
+                "- Do not execute the reply yourself. Several writing blocks or no usable text is ambiguous: never forward it as a Worker job and never treat it as resolved.\n"
                 "- If the Planner tab shows a temporary load-limit banner, the conversation is not loading at all: do not refresh or reopen it repeatedly, do not treat the absence of a prompt as a promptless reply, and report UNRESOLVED (cooldown/operator guidance needed) while leaving pending evidence untouched.\n"
-                "- If no structured prompt exists, the correct verdict is UNRESOLVED: state that the operator must guide the Planner to emit the next Worker prompt as a writing block (or under a standalone 'Next Worker prompt' heading); the relay accepts a later structured reply. Do not invent a prompt.\n"
+                "- If no single prompt exists, the correct verdict is UNRESOLVED: state that the operator must guide the Planner to emit exactly one Worker prompt as a writing block (or under a standalone 'Next Worker prompt' heading); the relay accepts a later structured reply. Do not invent a prompt.\n"
                 "- Use STOP_AUTOMATION only if the Planner repeatedly cannot produce a structured prompt even after guidance.\n\n"),
             "worker-stall": (
                 "Resolution protocol for a stalled Worker:\n"

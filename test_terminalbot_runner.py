@@ -339,6 +339,22 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["phase"], "waiting_for_planner")
         runner.stop()
 
+    def test_whole_reply_duplicate_is_suppressed(self):
+        # Whole-reply provenance must not bypass the dispatched-payload hash:
+        # the same full text under a new message id is still a replay.
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        runner.start()
+        text = "TASK: same whole job.\nREPORT: done."
+        adapters.planner = {"id": "planner-whole-1", "text": text, "writing_blocks": [],
+                            "role": "assistant", "completed": True}
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+        adapters.planner = {"id": "planner-whole-2", "text": text, "writing_blocks": [],
+                            "role": "assistant", "completed": True}
+        time.sleep(.1)
+        self.assertEqual(len(adapters.sent_worker), 1)
+        runner.stop()
+
     def test_dispatched_hashes_persist_across_restart(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         runner = self.make(adapters)
@@ -535,7 +551,8 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         payload = calls[0][-1]
         self.assertIn("Resolution protocol for a promptless Planner reply", payload)
-        self.assertIn("NOT dispatchable", payload)
+        self.assertIn("one unambiguous full reply", payload)
+        self.assertIn("Do not execute the reply yourself", payload)
         self.assertIn("operator must guide the Planner", payload)
         self.assertIn("writing block", payload)
         self.assertIn("temporary load-limit", payload)
@@ -605,7 +622,10 @@ class RelayRunnerTests(unittest.TestCase):
 
     def test_prompt_scan_parks_in_waiting_not_timeout(self):
         adapters = FakeAdapters()
-        adapters.planner = {"id": "planner-scan-1", "text": "NEXT: TASK: prose only",
+        # An explicit heading with an empty body yields no prompt, so the
+        # bounded re-scan path still applies (whole-reply mode otherwise
+        # dispatches any non-empty reply immediately).
+        adapters.planner = {"id": "planner-scan-1", "text": "Next Worker prompt:\n",
                             "writing_blocks": [], "role": "assistant", "completed": True}
         runner = self.make(adapters)
         runner._planner_turn()
@@ -985,26 +1005,26 @@ class RelayRunnerTests(unittest.TestCase):
             runner.start()
         self.assertNotEqual(runner.status()["status"], "starting")
 
-    def test_scoped_planner_hold_suppresses_dispatch_without_global_stop(self):
+    def test_scoped_planner_hold_prose_is_dispatched_whole(self):
         adapters = FakeAdapters()
         runner = self.make(adapters, prompt_scan_window=0)
         runner.start()
         adapters.planner = {"id": "planner-hold", "text": "Planner decision: HOLD. No new Worker job authorized.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
-        self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
-        self.assertIn("Worker prompt not found", adapters.sent_planner[0][1])
-        self.assertEqual(adapters.sent_worker, [])
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+        self.assertIn("Planner decision: HOLD", adapters.sent_worker[0][1])
+        self.assertEqual(adapters.sent_planner, [])
         runner.stop()
 
-    def test_global_hold_prose_does_not_stop_missing_prompt_recovery(self):
+    def test_global_hold_prose_is_dispatched_whole(self):
         adapters = FakeAdapters()
         runner = self.make(adapters, prompt_scan_window=0)
         runner.start()
         adapters.planner = {"id": "planner-global-hold", "text": "GLOBAL_HOLD: no work may proceed.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
-        self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+        self.assertIn("GLOBAL_HOLD", adapters.sent_worker[0][1])
         self.assertNotEqual(runner.state["phase"], "planner_hold")
-        self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
     def test_missing_prompt_requests_one_generated_worker_prompt(self):
@@ -1013,7 +1033,8 @@ class RelayRunnerTests(unittest.TestCase):
         runner.start()
         adapters.planner = {"id": "planner-recommendation",
                             "text": "BOT-OBS-01E is selected as the next proposed job, but this review does not itself dispatch or authorize that job.",
-                            "role": "assistant", "completed": True, "writing_blocks": []}
+                            "role": "assistant", "completed": True,
+                            "writing_blocks": ["ambiguous prompt one", "ambiguous prompt two"]}
         self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
         self.assertIn("Worker prompt not found", adapters.sent_planner[0][1])
         self.assertEqual(adapters.sent_worker, [])
@@ -1053,6 +1074,15 @@ class RelayRunnerTests(unittest.TestCase):
         runner._planner_turn()
         self.assertEqual(adapters.sent_worker, [("ses_one", "exact Worker prompt only")])
 
+    def test_whole_reply_is_forwarded_when_no_boundary_exists(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = self.make(adapters)
+        text = "TASK:\nDo the thing.\n\nREPORT:\nDone."
+        adapters.planner = {"id": "planner-whole", "text": text, "writing_blocks": [],
+                            "role": "assistant", "completed": True}
+        runner._planner_turn()
+        self.assertEqual(adapters.sent_worker, [("ses_one", text)])
+
     def test_explicit_next_worker_prompt_section_is_forwarded_without_dom_block(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         runner = self.make(adapters)
@@ -1076,9 +1106,9 @@ class RelayRunnerTests(unittest.TestCase):
     def test_prompt_detection_rechecks_same_completed_turn_for_delayed_widget(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         snapshots = [
-            {"id": "planner-delayed-widget", "text": "A prompt is being rendered.",
+            {"id": "planner-delayed-widget", "text": "Next Worker prompt:\n",
              "writing_blocks": [], "role": "assistant", "completed": True},
-            {"id": "planner-delayed-widget", "text": "A prompt is being rendered.",
+            {"id": "planner-delayed-widget", "text": "Next Worker prompt:\n",
              "writing_blocks": ["late rendered Worker prompt"],
              "role": "assistant", "completed": True},
         ]
@@ -1094,7 +1124,8 @@ class RelayRunnerTests(unittest.TestCase):
         adapters = FakeAdapters(); adapters.auto_ack = False
         runner = self.make(adapters, prompt_scan_window=0)
         adapters.planner = {"id": "planner-no-block", "text": "No structured prompt.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         self.assertEqual(adapters.sent_planner[0][1],
                          "Worker prompt not found. Please generate the next Worker prompt.")
@@ -1112,7 +1143,8 @@ class RelayRunnerTests(unittest.TestCase):
         adapters = FakeAdapters(); adapters.auto_ack = False
         runner = self.make(adapters, prompt_scan_window=0)
         adapters.planner = {"id": "planner-identity", "text": "No prompt.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         recovery = runner._read_pair_journal()["prompt_recovery"]
         digest, length = runner._planner_observation_identity("No prompt.")
@@ -1123,10 +1155,12 @@ class RelayRunnerTests(unittest.TestCase):
         adapters = FakeAdapters(); adapters.auto_ack = False
         runner = self.make(adapters, prompt_scan_window=0)
         adapters.planner = {"id": "planner-mutated", "text": "No prompt.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         adapters.planner = {"id": "planner-mutated", "text": "Changed content.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         self.assertEqual(len(adapters.sent_planner), 1)
         self.assertEqual(runner.state["phase"], "planner_identity_conflict")
@@ -1136,7 +1170,8 @@ class RelayRunnerTests(unittest.TestCase):
         adapters = FakeAdapters(); adapters.auto_ack = False
         runner = self.make(adapters, prompt_scan_window=0)
         adapters.planner = {"id": "planner-legacy", "text": "No prompt.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         journal = runner._read_pair_journal()
         journal["prompt_recovery"].pop("content_sha256")
@@ -1159,7 +1194,8 @@ class RelayRunnerTests(unittest.TestCase):
                              interval=.01, master_worker_session="ses_master", master_runner=master_runner,
                              prompt_scan_window=0)
         adapters.planner = {"id": "planner-recovery-boundary", "text": "No prompt.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         self.assertEqual(len(adapters.sent_planner), 1)
 
@@ -1174,9 +1210,11 @@ class RelayRunnerTests(unittest.TestCase):
         first = FakeAdapters(); first.auto_ack = False
         second = FakeAdapters(); second.auto_ack = False
         first.planner = {"id": "same-planner-id", "text": "No prompt one.",
-                         "writing_blocks": [], "role": "assistant", "completed": True}
+                         "writing_blocks": ["ambiguous one", "ambiguous two"],
+                         "role": "assistant", "completed": True}
         second.planner = {"id": "same-planner-id", "text": "No prompt two.",
-                          "writing_blocks": [], "role": "assistant", "completed": True}
+                          "writing_blocks": ["ambiguous one", "ambiguous two"],
+                          "role": "assistant", "completed": True}
         runner_one = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-one", "ses_one", first,
                                  prompt_scan_window=0)
         runner_two = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-two", "ses_two", second,
@@ -1200,10 +1238,12 @@ class RelayRunnerTests(unittest.TestCase):
                              interval=.01, master_worker_session="ses_master", master_runner=master_runner,
                              prompt_scan_window=0)
         adapters.planner = {"id": "planner-no-block-1", "text": "No prompt one.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         adapters.planner = {"id": "planner-no-block-2", "text": "Still no prompt.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         self.assertEqual(runner.state["phase"], "waiting_for_planner")
         self.assertFalse(runner.stop_event.is_set())
@@ -1252,22 +1292,22 @@ class RelayRunnerTests(unittest.TestCase):
         )
         adapters.planner = {
             "id": "planner-missing-1", "text": "No prompt.",
-            "writing_blocks": [], "role": "assistant", "completed": True,
+            "writing_blocks": ["ambiguous one", "ambiguous two"], "role": "assistant", "completed": True,
         }
         runner._planner_turn()
         adapters.planner = {
             "id": "planner-missing-2", "text": "Still no prompt.",
-            "writing_blocks": [], "role": "assistant", "completed": True,
+            "writing_blocks": ["ambiguous one", "ambiguous two"], "role": "assistant", "completed": True,
         }
         runner._planner_turn()
         self.assertEqual(len(master_calls), 1)
         self.assertTrue(runner.state["prompt_recovery_exhausted"])
 
-        # A non-dispatchable status response is observed after escalation.
+        # An ambiguous status response is observed after escalation.
         adapters.planner = {
             "id": "planner-status-after-escalation",
             "text": "Assignment complete; remain stopped.",
-            "writing_blocks": [], "role": "assistant", "completed": True,
+            "writing_blocks": ["ambiguous one", "ambiguous two"], "role": "assistant", "completed": True,
         }
         runner._planner_turn()
         self.assertEqual(len(adapters.sent_planner), 1)
@@ -1301,10 +1341,12 @@ class RelayRunnerTests(unittest.TestCase):
                              interval=.01, master_worker_session="ses_master", master_runner=master_runner,
                              prompt_scan_window=0)
         adapters.planner = {"id": "planner-no-block-1", "text": "No prompt one.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         adapters.planner = {"id": "planner-no-block-2", "text": "Still no prompt.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         self.assertEqual(runner.state["prompt_recovery_exhausted"], True)
         self.assertIsNone(runner.state["planner_wait_deadline"])
@@ -1312,7 +1354,8 @@ class RelayRunnerTests(unittest.TestCase):
         # Further prose is observed, but does not trigger another prompt or
         # Master escalation. A later structured Planner prompt remains eligible.
         adapters.planner = {"id": "planner-more-prose", "text": "Still awaiting owner decision.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         runner._planner_turn()
         self.assertEqual(len(adapters.sent_planner), 1)
         self.assertEqual(len(master_calls), 1)
@@ -1322,7 +1365,8 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertTrue(recovered.state["prompt_recovery_exhausted"])
         adapters.planner = {"id": "planner-after-restart-prose",
                             "text": "Still waiting for an owner decision.",
-                            "writing_blocks": [], "role": "assistant", "completed": True}
+                            "writing_blocks": ["ambiguous one", "ambiguous two"],
+                            "role": "assistant", "completed": True}
         recovered._planner_turn()
         self.assertEqual(len(adapters.sent_planner), 1)
         self.assertEqual(len(master_calls), 1)
@@ -1599,18 +1643,19 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         self.assertEqual(adapters.sent_planner, [])
 
-    def test_resume_promptless_reply_is_treated_as_pending_work(self):
-        """A completed assistant reply with no Worker prompt must not be consumed
-        as a silent watermark on (re)start: the engine asks for the prompt, as
-        before, instead of sitting idle forever."""
+    def test_resume_preexisting_whole_reply_is_baselined_not_resent(self):
+        """Whole-reply mode treats a preexisting completed reply like any other
+        prompt: it is already dispatched evidence and must not be re-sent on
+        (re)start."""
         adapters = FakeAdapters()
         adapters.planner = {"id": "planner-promptless-reply", "text": "Review complete, 05G verdict.",
                             "role": "assistant", "completed": True, "writing_blocks": []}
         runner = self.make(adapters, prompt_scan_window=0)
         runner.start()
-        self.assertTrue(self.wait_for(lambda: any("Worker prompt not found" in item[1]
-                                                  for item in adapters.sent_planner), timeout=3))
-        self.assertTrue(runner.state["prompt_recovery_attempted"])
+        time.sleep(.1)
+        self.assertEqual(adapters.sent_planner, [])
+        self.assertEqual(adapters.sent_worker, [])
+        self.assertEqual(runner.state["last_planner_id"], "planner-promptless-reply")
         runner.stop()
 
     def test_resume_reply_with_block_stays_bound_never_resent(self):

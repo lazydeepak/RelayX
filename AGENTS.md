@@ -180,15 +180,15 @@ independently. Monitor per slot, never per project alone.
 ### Playbook for "Planner reply did not contain a Worker prompt"
 
 A reply is dispatchable only when exactly one prompt is found: one non-empty
-`writing_blocks` entry, or a standalone `Next Worker prompt:` section.
-Prose task text and literal `<WritingBlock>…</WritingBlock>` tags in the
-message text are NOT dispatchable — never forward or execute them, and never
-echo tag syntax in a nudge.
+`writing_blocks` entry, a standalone `Next Worker prompt:` section, or (last
+resort, owner decision 2026-12-20) the complete reply text when neither
+explicit boundary exists. The relay delivers text verbatim and never
+interprets `<WritingBlock>` tag syntax as markup.
 
-The relay handles the first promptless reply itself: it sends "Worker prompt
-not found. Please generate the next Worker prompt." once and only escalates
-if the next reply is still promptless. When you receive that escalation, do
-not immediately stop; follow this order:
+The relay handles the first promptless (zero or ambiguous) reply itself: it
+sends "Worker prompt not found. Please generate the next Worker prompt." once
+and only escalates if the next reply is still promptless. When you receive
+that escalation, do not immediately stop; follow this order:
 
 1. **Make at most one specific nudge.** Ask whether there are other workable
    jobs that do not require the pending owner authorization, or ask the
