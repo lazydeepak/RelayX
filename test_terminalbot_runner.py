@@ -2677,5 +2677,90 @@ class RelayRunnerTests(unittest.TestCase):
         recovered.stop()
         self.assertEqual(len(adapters.sent_planner), submits)
 
+    def test_start_resets_planner_tabs_once(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        try:
+            resets = [call for call in adapters.planner_tab_calls if call[0] == "reset"]
+            self.assertEqual(len(resets), 1)
+            self.assertEqual(resets[0][1], runner.planner_url)
+        finally:
+            runner.stop()
+
+    def test_running_relay_reuses_healthy_planner_tab(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        adapters.planner = {"id": None, "text": "", "role": "other", "completed": True,
+                            "diagnostics": {"tab_selection": []},
+                            "error_reason": "No Planner tab for this conversation; not opening another during extraction"}
+        runner._planner_turn()
+        self.assertEqual([call[0] for call in adapters.planner_tab_calls], ["state"])
+        self.assertEqual(adapters.opened_planner_calls, [])
+
+    def test_missing_planner_tab_opens_once_per_run(self):
+        adapters = FakeAdapters()
+        adapters.planner_tab_usable = False
+        runner = self.make(adapters)
+        adapters.planner = {"id": None, "text": "", "role": "other", "completed": True,
+                            "diagnostics": {"tab_selection": []},
+                            "error_reason": "No Planner tab for this conversation; not opening another during extraction"}
+        for _ in range(3):
+            runner._planner_turn()
+        self.assertEqual(adapters.opened_planner_calls, [runner.planner_url])
+
+    def test_tab_extraction_failure_never_triggers_another_planner_request(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        adapters.planner = {"id": None, "text": "", "role": "other", "completed": True,
+                            "diagnostics": {"tab_selection": [{"url": "https://chatgpt.com/c/x"}]},
+                            "error_reason": "Ambiguous Planner tabs for this conversation (2 equally eligible); close duplicates before extracting"}
+        runner._planner_turn()
+        self.assertIsNone(runner.state["planner_wait_deadline"])
+        self.assertEqual(adapters.sent_planner, [])
+        for _ in range(2):
+            runner._planner_turn()
+        self.assertEqual(adapters.sent_planner, [])
+        requests = [r for r in runner._read_pair_journal().get("recovery_requests") or []
+                    if r.get("source") == "planner-tab"]
+        self.assertEqual(len(requests), 1)
+
+    def test_start_with_unverified_fresh_tab_parks_without_planner_request(self):
+        adapters = FakeAdapters()
+        adapters.planner_reset_ready = False
+        runner = self.make(adapters)
+        runner.start(kickoff=True)
+        try:
+            self.assertFalse(runner._kickoff_pending)
+            self.assertTrue(runner.state.get("planner_tab_unresolved"))
+            self.assertEqual(runner.state.get("phase"), "waiting_for_planner")
+            self.assertIsNone(runner.state.get("planner_wait_deadline"))
+            self.assertEqual(adapters.sent_planner, [])
+        finally:
+            runner.stop()
+
+    def test_start_with_shared_planner_conversation_skips_tab_cleanup(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start(shared_planner=True)
+        try:
+            self.assertEqual([call for call in adapters.planner_tab_calls if call[0] == "reset"], [])
+            self.assertEqual([call[0] for call in adapters.planner_tab_calls], ["state"])
+        finally:
+            runner.stop()
+
+    def test_planner_tab_lifecycle_preserves_prepared_delivery_evidence(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        operation = runner._new_operation("planner_to_worker", "planner-task", "TASK: exact payload")
+        journal = runner._read_pair_journal()
+        journal["uncertain"] = {**operation, "reason": "prepared"}
+        runner._write_pair_journal(journal)
+        before = runner._read_pair_journal()["uncertain"]
+        runner._reset_planner_tabs()
+        adapters.planner_tab_usable = False
+        runner._ensure_planner_tab()
+        self.assertEqual(runner._read_pair_journal()["uncertain"], before)
+
 
 if __name__ == "__main__": unittest.main()

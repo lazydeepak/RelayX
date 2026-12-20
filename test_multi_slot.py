@@ -102,6 +102,27 @@ class TestMultiSlot(unittest.TestCase):
                 with self.subTest(dup=dup):
                     with self.assertRaises(ValueError):
                         app.add_slot("proj_test_00000000000001", dup)
+    def test_start_skips_planner_tab_cleanup_when_conversation_is_shared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _runtime, _dev_root, adapters = self._make_app(tmp)
+            project = app.projects[0]
+            misc_pair = next(q for q in project["pairs"] if q["slot"] == "misc")
+            # Shared conversation: normally blocked at save, but archived or
+            # manual states can still expose it. Cleanup must not close it.
+            misc_pair["planner_url"] = DEFAULTS["planner_url"]
+            misc_pair["worker_session"] = "ses_shared_misc"
+            try:
+                self.assertTrue(app._planner_shared_with_other_pair(project["id"], "p-dev"))
+                app.mutate("start", {"project_id": project["id"], "pair_id": "p-dev"})
+                self.assertEqual([call for call in adapters.planner_tab_calls
+                                  if call[0] == "reset"], [])
+                self.assertEqual([call[0] for call in adapters.planner_tab_calls], ["state"])
+            finally:
+                for engine in list(app.engines.values()):
+                    try:
+                        engine.stop()
+                    except Exception:
+                        pass
 
 
 if __name__ == "__main__":

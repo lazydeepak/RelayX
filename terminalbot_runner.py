@@ -538,7 +538,7 @@ class LiveAdapters:
         return {}
 
     def _extract(self, url):
-        result = self.runner(["node", str(self.adapter_dir / "extract_chatgpt.js"), url],
+        result = self.runner(["node", str(self.adapter_dir / "extract_chatgpt.js"), url, "--no-open"],
                              capture_output=True, text=True, timeout=75,
                              env={**os.environ, "BOT_CHATGPT_URL": url})
         if result.returncode:
@@ -1103,6 +1103,24 @@ class LiveAdapters:
         finally:
             self.release_transport()
 
+    def planner_tab_state(self, url):
+        """Read-only Planner tab selection evidence for this pair."""
+        result = self.runner(["node", str(self.adapter_dir / "planner_tabs.mjs"), "state", url],
+                             capture_output=True, text=True, timeout=60, env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or payload.get("ok") is not True:
+            raise RuntimeError(payload.get("reason") or "Planner tab state read failed")
+        return payload
+
+    def reset_planner_tabs(self, url):
+        """Start-only cleanup: close this conversation's tabs, open one fresh."""
+        result = self.runner(["node", str(self.adapter_dir / "planner_tabs.mjs"), "reset", url],
+                             capture_output=True, text=True, timeout=180, env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or payload.get("ok") is not True:
+            raise RuntimeError(payload.get("reason") or "Planner tab reset failed")
+        return payload
+
     def reopen_planner(self, url, owner=None):
         """Close and reopen the owned Planner tab, then take a read-only snapshot.
 
@@ -1360,6 +1378,9 @@ class RelayRunner:
         # Start performs slow browser/OpenCode preflight while holding the lock;
         # status() must stay responsive and report the explicit starting state.
         self._starting = False
+        # One-shot Planner tab lifecycle for this run: Start resets tabs,
+        # then the engine opens the saved URL at most once more.
+        self._planner_tab_opened = False
         self._cycle_ledger_error = None
         self._last_status = None
         self.master_stop_authorized = False
@@ -1858,7 +1879,7 @@ class RelayRunner:
     def verify(self):
         return self.adapters.verify(self.planner_url, self.worker_session)
 
-    def start(self, kickoff=False, heal=False):
+    def start(self, kickoff=False, heal=False, shared_planner=False):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
             # Start is operator-authoritative and always begins fresh; prior
@@ -1895,14 +1916,14 @@ class RelayRunner:
                 os.close(self._lock_fd); self._lock_fd = None
                 raise RuntimeError("Another TerminalBot automation loop already owns this runtime")
             try:
-                self._admit_fresh_run(kickoff=kickoff, heal=heal)
+                self._admit_fresh_run(kickoff=kickoff, heal=heal, shared_planner=shared_planner)
             except Exception as exc:
                 self._starting = False
                 self._event("error", f"Automation did not start: {exc}", "error")
                 self._release_runtime_lock()
                 raise
 
-    def _admit_fresh_run(self, kickoff=False, heal=False):
+    def _admit_fresh_run(self, kickoff=False, heal=False, shared_planner=False):
         """Verify both destinations, establish baselines, and launch the loop.
 
         Caller must hold the relay lock and the runtime lock. Always begins
@@ -1946,6 +1967,13 @@ class RelayRunner:
                                                  and observed.get("latest_message_is_assistant"))
                 except Exception:
                     planner_was_streaming = False
+                # Start-only tab cleanup: close this pair's stale duplicates
+                # and open one fresh tab from the saved URL before baselining.
+                # An unverified fresh tab parks the relay below instead of
+                # sending any Planner request.
+                tab_ready = self._reset_planner_tabs(shared=shared_planner)
+                if tab_ready is False:
+                    kickoff = False
                 self.adapters.verify(self.planner_url, self.worker_session)
                 planner = self.adapters.planner_latest(self.planner_url)
                 worker_state = self.adapters.worker_state(self.worker_session)
@@ -2019,7 +2047,19 @@ class RelayRunner:
                     self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = None
                     self._kickoff_pending = bool(kickoff)
-                journal = self._read_pair_journal()
+                if tab_ready is False and not worker_busy and not planner_active:
+                    # Fresh tab could not be verified: park without a kickoff
+                    # or any Planner request. The loop's extraction path
+                    # reports/parks further and the Planner's next usable
+                    # message resumes the relay.
+                    self._planner_tab_opened = True
+                    self.state["planner_tab_unresolved"] = True
+                    self.state["phase"] = "waiting_for_planner"
+                    self.state["planner_wait_deadline"] = None
+                    self._event(
+                        "wait",
+                        "Fresh Planner tab is not verified ready; relay parked without sending a Planner request",
+                        "warning")
                 journal["emergency_stopped"] = False
                 journal["operator_intent"] = {"value": "running", "updated_at": time.time()}
                 self._write_pair_journal(journal)
@@ -2479,8 +2519,12 @@ class RelayRunner:
             self._wait_for_planner("waiting_for_planner_completion")
             return
         if not msg or msg.get("role") != "assistant" or not msg.get("id") or not msg.get("text"):
+            if self._planner_tab_issue(msg):
+                self._park_planner_tab_unresolved()
+                return
             self._wait_for_planner("waiting_for_planner")
             return
+        self._clear_planner_tab_unresolved()
         observation_sha256, observation_length = self._planner_observation_identity(msg["text"])
         # A restart can restore the one-request recovery flags before it has
         # established an in-memory Planner watermark. The journal source ID is
@@ -2614,6 +2658,102 @@ class RelayRunner:
         self._set_operation(operation, "delivering_to_worker")
         self._event("extract", "New completed Planner assistant message extracted")
         self._submit_and_confirm_worker(operation)
+
+    def _reset_planner_tabs(self, shared=False):
+        """Start-only Planner tab lifecycle: one fresh tab for this pair.
+
+        Returns True when the resulting tab is verified ready, False when it
+        is not (the relay then parks without sending a Planner request), or
+        None when the adapters do not support tab lifecycle operations.
+
+        A Planner conversation shared with another configured slot is never
+        closed: tabs cannot be attributed to a slot, so cleanup would close
+        the other slot's tab. In that case only ensure one usable tab exists.
+        """
+        self._planner_tab_opened = False
+        if shared:
+            self._ensure_planner_tab()
+            return True
+        reset = getattr(self.adapters, "reset_planner_tabs", None)
+        if not callable(reset):
+            return None
+        try:
+            result = reset(self.planner_url) or {}
+        except Exception as exc:
+            self._event("recovery", f"Planner tab cleanup failed ({exc}); extraction will report it", "warning")
+            return False
+        closed = len(result.get("closed") or []) if isinstance(result, dict) else 0
+        self._event("recovery",
+                    f"Planner tab cleanup at Start: closed {closed} matching tab(s); using one fresh tab")
+        ready = bool(isinstance(result, dict) and result.get("ready"))
+        if not ready:
+            self._event("recovery", "Fresh Planner tab is not verified ready; relay will park without sending a Planner request", "warning")
+        return ready
+
+    def _ensure_planner_tab(self):
+        """Open the saved Planner URL at most once when no usable tab exists."""
+        if self._planner_tab_opened:
+            return
+        state_fn = getattr(self.adapters, "planner_tab_state", None)
+        if not callable(state_fn):
+            return
+        try:
+            state = state_fn(self.planner_url)
+        except Exception as exc:
+            self._planner_tab_opened = True
+            self._event("recovery", f"Planner tab state unavailable ({exc}); not retrying this run", "warning")
+            return
+        if isinstance(state, dict) and state.get("usable"):
+            return
+        self._planner_tab_opened = True
+        opener = getattr(self.adapters, "open_planner", None)
+        if not callable(opener):
+            return
+        try:
+            opener(self.planner_url)
+            self._event("recovery", "No usable Planner tab; opened the saved Planner URL once")
+        except Exception as exc:
+            self._event("recovery", f"Could not open the saved Planner URL ({exc}); not retrying this run", "warning")
+
+    @staticmethod
+    def _planner_tab_issue(msg):
+        """True when extraction failed on Planner tab identity/health."""
+        if not isinstance(msg, dict):
+            return False
+        diagnostics = msg.get("diagnostics")
+        if isinstance(diagnostics, dict) and "tab_selection" in diagnostics:
+            return True
+        return "Planner tab" in str(msg.get("error_reason") or "")
+
+    def _park_planner_tab_unresolved(self):
+        """Wait without sending another Planner request for a tab problem.
+
+        Tab selection/extraction being unresolved is not a promptless reply:
+        the one-time re-ask and timeout-driven prompt recovery must not run.
+        The Planner's next usable message resumes the relay; one recovery
+        request records the local blocker for the operator.
+        """
+        self._ensure_planner_tab()
+        with self.lock:
+            self.state["phase"] = "waiting_for_planner"
+            self.state["planner_wait_deadline"] = None
+            first = not self.state.get("planner_tab_unresolved")
+            self.state["planner_tab_unresolved"] = True
+            if first:
+                self._event("wait", "Planner tab/extraction unresolved; waiting without sending another Planner request", "warning")
+                self._record_recovery_request(
+                    "Planner tab selection/extraction is unresolved for this pair. Inspect duplicate or broken Planner tabs; the relay is not sending further Planner requests.",
+                    source="planner-tab", dedup_key=f"planner-tab:{self.planner_url}")
+            self._save()
+
+    def _clear_planner_tab_unresolved(self):
+        if not self.state.get("planner_tab_unresolved"):
+            return
+        self.state["planner_tab_unresolved"] = False
+        self._close_recovery_source(
+            "planner-tab", decision="SELF_HEALED",
+            note="Planner produced a usable message; tab extraction recovered")
+        self._event("recovery", "Planner tab/extraction recovered; resuming normal relay")
 
     @staticmethod
     def _planner_prompt_blocks(msg):

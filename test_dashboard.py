@@ -35,6 +35,11 @@ class FakeAdapters:
         self.worker_receipt_polls = 0
         self.n = 0
         self.verified = []
+        # Planner tab lifecycle (Start reset + at-most-one open while running).
+        self.planner_tab_usable = True
+        self.planner_reset_ready = True
+        self.planner_tab_calls = []
+        self.opened_planner_calls = []
         # Shared-browser transport coordination (Concern 1): mirrors the
         # LiveAdapters ownership contract so multi-engine tests exercise
         # the same acquire/release discipline as production.
@@ -78,6 +83,7 @@ class FakeAdapters:
 
     def open_planner(self, url, owner=None):
         self.opened_planner = (url,)
+        self.opened_planner_calls.append(url)
         identity = {"planner_url": url, "operation": "open"}
         if owner:
             identity.update(owner)
@@ -89,6 +95,18 @@ class FakeAdapters:
             return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1], "opened": True, "url": url}
         finally:
             self.release_transport()
+
+    def planner_tab_state(self, url):
+        self.planner_tab_calls.append(("state", url))
+        return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1],
+                "usable": self.planner_tab_usable, "selected_url": url if self.planner_tab_usable else None,
+                "ambiguous": False, "reason": None, "tabs": []}
+
+    def reset_planner_tabs(self, url):
+        self.planner_tab_calls.append(("reset", url))
+        return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1],
+                "closed": ["old-tab-1", "old-tab-2"], "opened": url,
+                "ready": self.planner_reset_ready, "kept": []}
 
     def planner_latest(self, url):
         value = dict(self.planner)
@@ -210,9 +228,15 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("writing_blocks: await page.evaluate", patched)
         self.assertIn("max_length: await page.evaluate", patched)
         self.assertIn("reached the maximum length", patched)
-        # Duplicate conversation tabs: the visible tab wins over a hidden one.
+        # Duplicate conversation tabs: shared identity/health/exact/visible
+        # selection; never an arbitrary last candidate.
         self.assertIn("pageCandidates.push(p)", patched)
-        self.assertIn("document.visibilityState === 'visible'", patched)
+        self.assertIn("import { selectPlannerTab } from './chatgpt_composer.mjs';", patched)
+        self.assertIn("selectPlannerTab(pageCandidates, TARGET_URL)", patched)
+        self.assertNotIn("pageCandidates[pageCandidates.length - 1]", patched)
+        # Extraction never opens tabs by itself; the engine owns tab opens.
+        self.assertIn("NO_OPEN_FLAG", patched)
+        self.assertIn("not opening another during extraction", patched)
 
     def test_patch_extractor_source_rejects_unrecognized_tab_selection(self):
         from terminalbot_dashboard import _patch_extractor_source

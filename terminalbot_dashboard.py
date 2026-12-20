@@ -597,8 +597,17 @@ def _migrate_pairs_to_projects(saved):
 
 def _patch_extractor_source(text):
     # Duplicate tabs for one conversation accumulate after verify/open
-    # cycles. Prefer the visible tab: the old loop kept the LAST match, so a
-    # hidden stale tab could win and the relay would never see newer turns.
+    # cycles. Selection is shared with send_chatgpt.js: identity first, then
+    # page health, exact saved URL, visibility; equally eligible tabs are
+    # reported as ambiguous instead of picking an arbitrary one. A broken tab
+    # is never eligible even when its URL matches exactly.
+    dom_import = "from './chatgpt_dom.js';"
+    if dom_import not in text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported module import format")
+    text = text.replace(
+        dom_import,
+        dom_import + "\nimport { selectPlannerTab } from './chatgpt_composer.mjs';",
+        1)
     tab_anchor = """  let page = null;
   for (const ctx of browser.contexts()) {
     for (const p of ctx.pages()) {
@@ -616,17 +625,42 @@ def _patch_extractor_source(text):
       } catch {}
     }
   }
-  let page = null;
-  for (const candidate of pageCandidates) {
-    try {
-      if (await candidate.evaluate(() => document.visibilityState === 'visible')) { page = candidate; break; }
-    } catch {}
+  const selection = await selectPlannerTab(pageCandidates, TARGET_URL);
+  let page = selection.page;
+  if (!page && pageCandidates.length) {
+    fail(selection.reason, { tab_selection: selection.probed });
+    return;
   }
-  if (!page) page = pageCandidates[pageCandidates.length - 1] || null;
 """
     if tab_anchor not in text:
         raise RuntimeError("pinned ChatGPT extractor has an unsupported duplicate-tab selection format")
     text = text.replace(tab_anchor, tab_patch, 1)
+    # Extraction never opens tabs on its own: the engine's tab lifecycle owns
+    # opens (Start reset, then at most one open while running), so a failed
+    # navigation can never accumulate a new tab every poll.
+    flags_anchor = "const REFRESH_IF_IDLE_FLAG = process.argv.includes('--refresh-if-idle');"
+    if flags_anchor not in text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported flag list")
+    text = text.replace(flags_anchor, flags_anchor + "\nconst NO_OPEN_FLAG = process.argv.includes('--no-open');", 1)
+    open_anchor = """    if (!page) {
+      const ctx = browser.contexts()[0] || (await browser.newContext());
+      page = await ctx.newPage();
+      await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      openedNew = true;
+    }"""
+    open_patch = """    if (!page) {
+      if (NO_OPEN_FLAG) {
+        fail('No Planner tab for this conversation; not opening another during extraction', { tab_selection: [] });
+        return;
+      }
+      const ctx = browser.contexts()[0] || (await browser.newContext());
+      page = await ctx.newPage();
+      await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      openedNew = true;
+    }"""
+    if open_anchor not in text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported tab-open format")
+    text = text.replace(open_anchor, open_patch, 1)
     text = text.replace("conversation_url: page.url(),", "conversation_url: page.url(),\n        conversation_id: convId,\n        latest_message_is_assistant: snap?.latest_message_is_assistant === true,")
     prompt_anchor = "        extracted_text: snap.text,"
     prompt_field = '''        extracted_text: snap.text,
@@ -736,6 +770,7 @@ def _prepare_runtime(runtime):
             target.write_text(text, encoding="utf8")
     shutil.copy2(ROOT / "send_chatgpt.js", adapter_dir / "send_chatgpt.js")
     shutil.copy2(ROOT / "chatgpt_composer.mjs", adapter_dir / "chatgpt_composer.mjs")
+    shutil.copy2(ROOT / "planner_tabs.mjs", adapter_dir / "planner_tabs.mjs")
     package = runtime / "package.json"
     if not package.exists():
         package.write_text(json.dumps({"private": True, "type": "module", "dependencies": {"playwright": "1.65.1"}}, indent=2) + "\n")
@@ -996,7 +1031,7 @@ class App:
                 try:
                     self._host_begin_admission(pair_key)
                     try:
-                        relay.start()
+                        relay.start(shared_planner=self._planner_shared_with_other_pair(project["id"], pair_key))
                     finally:
                         self._host_end_admission(pair_key)
                 except Exception as exc:
@@ -1026,6 +1061,34 @@ class App:
             if pair is not None and not _pair_is_configured(pair):
                 return pair
         return None
+
+    @staticmethod
+    def _planner_conversation_key(url):
+        match = re.search(r"/c/([^/?#]+)", str(url or ""))
+        return match.group(1).lower() if match else None
+
+    def _planner_shared_with_other_pair(self, project_id, pair_id):
+        """True when another configured slot uses this Planner conversation.
+
+        Tabs cannot be attributed to a slot, so Start tab cleanup must not
+        close a conversation another slot may be driving.
+        """
+        target = None
+        for project in self.projects:
+            for pair in project.get("pairs") or []:
+                if project.get("id") == project_id and pair.get("id") == pair_id:
+                    target = pair
+        key = self._planner_conversation_key((target or {}).get("planner_url"))
+        if not key:
+            return False
+        for project in self.projects:
+            for pair in project.get("pairs") or []:
+                if project.get("id") == project_id and pair.get("id") == pair_id:
+                    continue
+                if (_pair_is_configured(pair)
+                        and self._planner_conversation_key(pair.get("planner_url")) == key):
+                    return True
+        return False
 
     def _find_project_for_new_pair(self, typed_name, settings):
         """Existing project a no-id save should add a pair to, if any.
@@ -2503,9 +2566,10 @@ class App:
                 return {"ok": True, **result, "project_id": project_id,
                         "pair_id": pair_key, "message": message}
             if action == "start":
+                shared_planner = self._planner_shared_with_other_pair(project_id, pair_key)
                 self._host_begin_admission(pair_key)
                 try:
-                    engine.start(kickoff=True, heal=True)
+                    engine.start(kickoff=True, heal=True, shared_planner=shared_planner)
                 finally:
                     self._host_end_admission(pair_key)
                 self.last_error = None

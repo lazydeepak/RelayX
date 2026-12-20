@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -26,15 +26,14 @@ try {
   if (!browserOwnershipMatches(commandLine.arguments, profile, cdpPort)) throw new Error('CDP browser ownership could not be verified');
   const context = browser.contexts()[0];
   const pageCandidates = context.pages().filter((item) => conversationIdFromUrl(item.url()) === expectedId);
-  let page = pageCandidates[0] || null;
-  if (pageCandidates.length > 1) {
-    // Duplicate tabs for one conversation accumulate after verify/open
-    // cycles; prefer a visible one over whichever stale tab came first.
-    for (const candidate of pageCandidates) {
-      try {
-        if (await candidate.evaluate(() => document.visibilityState === 'visible')) { page = candidate; break; }
-      } catch { /* stale/closed tab: try the next candidate */ }
-    }
+  const selection = await selectPlannerTab(pageCandidates, url);
+  let page = selection.page;
+  if (!page && pageCandidates.length) {
+    // Never fall back to an arbitrary duplicate: a broken exact-URL tab or
+    // two equally eligible tabs must be reported, not silently read.
+    const selectionError = new Error(selection.reason);
+    selectionError.evidence = { tab_selection: selection.probed, ambiguous: selection.ambiguous };
+    throw selectionError;
   }
   let openedTab = false;
   if (!page) {

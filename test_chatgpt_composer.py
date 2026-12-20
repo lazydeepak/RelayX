@@ -76,6 +76,50 @@ for (const count of [0,2]) {
 console.log('missing/ambiguous guarded');'''
         self.assertIn("missing/ambiguous guarded", self.run_node(script))
 
+    def test_planner_tab_selection_is_health_first_exact_then_visible_and_reports_ambiguity(self):
+        script = r'''import assert from 'node:assert/strict';
+import {selectPlannerTab} from './chatgpt_composer.mjs';
+const id='6b27b110-4eec-83ec-9863-d943f3891217';
+const saved=`https://chatgpt.com/g/g-p-6a9d699a8a488191a554385d74bb9422-odarehub/c/${id}`;
+const short=`https://chatgpt.com/g/g-p-6a9d699a8a488191a554385d74bb9422/c/${id}`;
+const healthy={readyState:'complete',visibilityState:'visible',errorBanner:false,composer:true,messages:2};
+const broken={readyState:'complete',visibilityState:'visible',errorBanner:true,composer:false,messages:0};
+const make=(url,facts)=>({url:()=>url,evaluate:async()=>facts});
+// A broken tab is never eligible, even when its URL is the exact binding.
+let r=await selectPlannerTab([make(saved,broken),make(short,healthy)],saved);
+assert.equal(r.page&&r.page.url(),short);
+// Among healthy tabs the exact saved URL wins over visibility.
+r=await selectPlannerTab([make(short,healthy),make(saved,{...healthy,visibilityState:'hidden'})],saved);
+assert.equal(r.page&&r.page.url(),saved);
+// Equally eligible tabs are ambiguity, never an arbitrary pick.
+r=await selectPlannerTab([make(saved,healthy),make(saved,healthy)],saved);
+assert.equal(r.page,null);assert.equal(r.ambiguous,true);assert.match(r.reason,/Ambiguous/);
+// No healthy tab: reported, never a broken fallback.
+r=await selectPlannerTab([make(saved,broken)],saved);
+assert.equal(r.page,null);assert.match(r.reason,/No healthy/);
+// Identity mismatch is ignored even if the page looks healthy.
+r=await selectPlannerTab([make('https://chatgpt.com/c/other',healthy)],saved);
+assert.equal(r.page,null);
+console.log('planner tab selection passed');'''
+        self.assertIn("planner tab selection passed", self.run_node(script))
+
+    def test_planner_tab_cleanup_plan_closes_only_this_conversation(self):
+        script = r'''import assert from 'node:assert/strict';
+import {planPlannerTabCleanup} from './chatgpt_composer.mjs';
+const id='6b27b110-4eec-83ec-9863-d943f3891217';
+const saved=`https://chatgpt.com/g/g-p-6a9d699a8a488191a554385d74bb9422-odarehub/c/${id}`;
+const short=`https://chatgpt.com/g/g-p-6a9d699a8a488191a554385d74bb9422/c/${id}`;
+const otherSlot='https://chatgpt.com/g/g-p-6a9d699a8a488191a554385d74bb9422-odarehub/c/6b241096-e860-83e8-95e5-d3cf947d58d4';
+const unrelated='https://example.test/settings';
+const pages=[saved,short,otherSlot,unrelated].map(url=>({url:()=>url}));
+const plan=planPlannerTabCleanup(pages,saved);
+assert.equal(plan.conversationId,id);
+assert.deepEqual(plan.close,[saved,short]);
+assert.deepEqual(plan.keep,[otherSlot,unrelated]);
+assert.equal(plan.open,saved);
+console.log('planner tab cleanup plan passed');'''
+        self.assertIn("planner tab cleanup plan passed", self.run_node(script))
+
     def test_full_payload_comparison_ignores_dom_whitespace_layout_only(self):
         script = r'''import assert from 'node:assert/strict';
 import {normalizePlannerText,plannerTextMatches} from './chatgpt_composer.mjs';
@@ -484,7 +528,8 @@ console.log('script click safeguard passed');"""
         click = source.index("await clickPlannerSendButton(send, composer, page, text, {")
         verify = source.index("verifyComposerBeforeSend(composer, page, text)")
         assert verify < click, "re-verification must precede the click"
-        assert "document.visibilityState === 'visible'" in source
+        assert "selectPlannerTab(pageCandidates, url)" in source
+        assert "selectionError.evidence = { tab_selection: selection.probed" in source
         # Click failure carries observed evidence to the outer handler.
         assert "failure.evidence = described.evidence" in source
         assert "error.evidence" in source

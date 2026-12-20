@@ -310,3 +310,131 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
   }
   return transport(composer);
 }
+
+/** Conversation id from a Planner URL, without importing the DOM module. */
+function plannerConversationId(value) {
+  try {
+    const parts = new URL(String(value || '')).pathname.split('/').filter(Boolean);
+    const index = parts.lastIndexOf('c');
+    return index >= 0 ? (parts[index + 1] || '') : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Normalize a Planner tab URL for exact-binding comparison. */
+export function normalizePlannerTabUrl(value) {
+  try {
+    const parsed = new URL(String(value || ''));
+    return `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Read the DOM facts that decide whether a Planner tab is safe to extract:
+ * hydrated page, no blocking error banner, and a usable conversation surface.
+ * @param {any} page Playwright page
+ */
+export async function probePlannerTab(page) {
+  return await page.evaluate(() => {
+    const banners = Array.from(document.querySelectorAll(
+      '[role="alert"], [data-testid*="error"], .text-token-text-error'))
+      .map((el) => (el.textContent || '').trim()).filter(Boolean);
+    const errorBanner = banners.some((text) => /couldn.t open this chat|something went wrong/i.test(text));
+    const composer = Boolean(document.querySelector(
+      '#prompt-textarea, form [contenteditable="true"][role="textbox"], [contenteditable="true"][role="textbox"], textarea[tabindex="0"]'));
+    const messages = document.querySelectorAll(
+      '[data-message-author-role], [data-testid^="conversation-turn"]').length;
+    return {
+      visibilityState: document.visibilityState,
+      readyState: document.readyState,
+      errorBanner,
+      composer,
+      messages,
+    };
+  });
+}
+
+/**
+ * Deterministically choose one Planner tab for a conversation.
+ *
+ * Conversation identity is checked first, then page health: a broken tab is
+ * never eligible, even when its URL matches exactly. Among healthy tabs the
+ * exact target URL wins, then visibility. Equally eligible tabs are reported
+ * as ambiguous instead of picking an arbitrary one (a stale duplicate tab
+ * silently kept the relay reading an already-consumed turn).
+ *
+ * @param {any[]} candidates Playwright pages already scoped to one conversation
+ * @param {string} targetUrl The saved Planner binding URL
+ * @returns {Promise<{page: any, reason: string|null, ambiguous: boolean, probed: object[]}>}
+ */
+export async function selectPlannerTab(candidates, targetUrl) {
+  const targetConversationId = plannerConversationId(targetUrl);
+  const exactUrl = normalizePlannerTabUrl(targetUrl);
+  const rows = [];
+  for (const page of candidates || []) {
+    let url;
+    try { url = page.url(); } catch { continue; }
+    if (targetConversationId && plannerConversationId(url) !== targetConversationId) continue;
+    let facts;
+    try { facts = await probePlannerTab(page); } catch { facts = null; }
+    const healthy = Boolean(facts
+      && facts.readyState === 'complete'
+      && !facts.errorBanner
+      && (facts.composer || facts.messages > 0));
+    rows.push({
+      page, url,
+      exact: Boolean(exactUrl) && normalizePlannerTabUrl(url) === exactUrl,
+      visible: Boolean(facts && facts.visibilityState === 'visible'),
+      healthy,
+      errorBanner: facts ? facts.errorBanner : null,
+      composer: facts ? facts.composer : null,
+      messages: facts ? facts.messages : null,
+    });
+  }
+  const probed = rows.map(({ page: _page, ...rest }) => rest);
+  const healthyRows = rows.filter((row) => row.healthy);
+  if (!healthyRows.length) {
+    return { page: null, ambiguous: false,
+      reason: rows.length
+        ? 'No healthy Planner tab for this conversation (unhydrated, error banner, or missing composer)'
+        : 'No Planner tab for this conversation',
+      probed };
+  }
+  const exactRows = healthyRows.filter((row) => row.exact);
+  const pool = exactRows.length ? exactRows : healthyRows;
+  const visiblePool = pool.filter((row) => row.visible);
+  const finalists = visiblePool.length ? visiblePool : pool;
+  if (finalists.length > 1) {
+    return { page: null, ambiguous: true,
+      reason: `Ambiguous Planner tabs for this conversation (${finalists.length} equally eligible); close duplicates before extracting`,
+      probed };
+  }
+  return { page: finalists[0].page, ambiguous: false, reason: null, probed };
+}
+
+/**
+ * Plan the Start-only tab cleanup for one pair's conversation.
+ *
+ * Only tabs whose conversation id matches the saved Planner URL are closed;
+ * every other tab (other slots, other projects, unrelated pages) is kept.
+ * Draft/generation checks are intentionally not part of this decision
+ * (owner decision): Start owns the fresh tab.
+ *
+ * @param {any[]} candidates Playwright pages
+ * @param {string} targetUrl The saved Planner binding URL
+ */
+export function planPlannerTabCleanup(candidates, targetUrl) {
+  const conversationId = plannerConversationId(targetUrl);
+  const close = [];
+  const keep = [];
+  for (const page of candidates || []) {
+    let url;
+    try { url = page.url(); } catch { continue; }
+    if (conversationId && plannerConversationId(url) === conversationId) close.push(url);
+    else keep.push(url);
+  }
+  return { conversationId, close, keep, open: targetUrl };
+}
