@@ -82,6 +82,27 @@ def _planner_cycle_key(url):
     return f"url:{normalized}"
 
 
+#: Version of the additive durable-resume record stored in the pair journal.
+RESUME_SCHEMA = 1
+
+
+def _resume_binding(planner_url, worker_session, pair_id=None, project_id=None):
+    """Exact continuity binding for one pair.
+
+    Identity is the project, the pair, the canonical Planner conversation
+    (gizmo and short ``/c/`` forms are equivalent) and the exact Worker
+    session. The fingerprint changes on any rotation.
+    """
+    planner_key = _planner_cycle_key(planner_url)
+    fingerprint = hashlib.sha256("\0".join([
+        str(project_id or ""), str(pair_id or ""),
+        planner_key, str(worker_session or ""),
+    ]).encode("utf8")).hexdigest()
+    return {"project_id": project_id, "pair_id": pair_id,
+            "planner_url": planner_url, "planner_key": planner_key,
+            "worker_session": worker_session, "fingerprint": fingerprint}
+
+
 def _empty_state(url, session):
     return {
         "planner_url": url, "worker_session": session,
@@ -2081,6 +2102,14 @@ class RelayRunner:
                 for c in (_journal.get("confirmed_deliveries") or []) if isinstance(c, dict)}
             if _uncertain.get("operation_id") not in _confirmed_ids:
                 self._restored_pending = dict(_uncertain)
+        # Slice 1: validated durable-resume evidence is loaded but not yet
+        # applied to lifecycle state (restoration is a later slice).
+        self.resume_unavailable_reason = None
+        self._restored_resume = self._load_resume_record()
+        # Transcript-ordering guard: set when a restored boundary must be
+        # proven to precede any candidate Planner message.
+        self._boundary_guard = False
+        self._apply_restored_resume()
 
     def _pair_journal_path(self):
         identity = hashlib.sha256(f"{self.planner_url}\0{self.worker_session}".encode()).hexdigest()
@@ -2213,6 +2242,19 @@ class RelayRunner:
             ledger = {**ledger, "total_cycle_count": seeded["total_cycle_count"],
                       "counted_operation_ids": counted, "updated_at": time.time()}
         total = ledger["total_cycle_count"]
+        # A resume record may carry an older or newer counter than the ledger.
+        # Never overwrite the ledger from it: keep the higher value in memory
+        # and surface the disagreement for the operator.
+        record = getattr(self, "_restored_resume", None) or {}
+        recorded = (record.get("cycle") or {}).get("total_cycle_count")
+        if isinstance(recorded, int) and not isinstance(recorded, bool) and recorded != total:
+            if recorded > total:
+                self._event("wait", f"Resume cycle total {recorded} exceeds the ledger {total}; "
+                                    "using the higher value without rewriting the ledger", "warning")
+                total = recorded
+            else:
+                self._event("wait", f"Resume cycle total {recorded} is older than the ledger "
+                                    f"{total}; keeping the ledger value", "warning")
         if hasattr(self, "state"):
             self.state["total_cycle_count"] = total
         if total and (reconciled or not self._cycle_ledger_path().exists()):
@@ -2256,6 +2298,92 @@ class RelayRunner:
             self.state["total_cycle_count"] = total
         return total
 
+    def _resume_record_locked(self, journal, state_overrides=None):
+        """Build the additive durable-resume record (caller holds the lock).
+
+        It references operation identities already held by the journal; it
+        never duplicates receipts or payload text.
+        """
+        state = dict(self.state)
+        if state_overrides:
+            state.update(state_overrides)
+        pending = state.get("pending") or {}
+        uncertain = (journal or {}).get("uncertain") or {}
+        awaiting = (journal or {}).get("awaiting_worker") or {}
+        last = ((journal or {}).get("last_confirmed") or {}).get("operation") or {}
+        phase = state.get("phase")
+        return {
+            "schema": RESUME_SCHEMA,
+            "binding": _resume_binding(self.planner_url, self.worker_session,
+                                       getattr(self, "pair_id", None),
+                                       getattr(self, "project_id", None)),
+            "intent": ((journal or {}).get("operator_intent") or {}).get("value"),
+            "resumable_phase": (state.get("resumable_phase")
+                                or (phase if phase not in (None, "paused") else None)),
+            "expected_speaker": state.get("expected_speaker"),
+            "last_planner_id": state.get("last_planner_id"),
+            "last_worker_id": state.get("last_worker_id"),
+            "last_confirmed": ({key: last.get(key)
+                                for key in ("operation_id", "direction", "source_id")}
+                               if last else None),
+            "pending_ref": ({key: pending.get(key)
+                             for key in ("operation_id", "direction", "stage", "submission_attempted")}
+                            if pending else None),
+            "awaiting_worker_ref": ({key: awaiting.get(key)
+                                     for key in ("source_id", "worker_response_baseline_id")}
+                                    if awaiting else None),
+            "uncertain_ref": ({key: uncertain.get(key)
+                               for key in ("operation_id", "direction", "submission_attempted")}
+                              if uncertain else None),
+            "cycle": {"cycle_count": state.get("cycle_count"),
+                      "total_cycle_count": state.get("total_cycle_count"),
+                      "turn_count": state.get("turn_count"),
+                      "cycle_leg": state.get("cycle_leg")},
+            "paused_at": state.get("paused_at"),
+            "paused_seconds": state.get("paused_seconds"),
+            "pause_requested_at": state.get("pause_requested_at"),
+            "pause_completed_at": state.get("pause_completed_at"),
+            "generation": getattr(self, "_master_epoch", None),
+            "recorded_at": time.time(),
+        }
+
+    def _attach_resume_locked(self, journal, state_overrides=None):
+        journal["engine_resume"] = self._resume_record_locked(journal, state_overrides)
+        return journal["engine_resume"]
+
+    def _resume_record_rejection(self, record):
+        """Actionable reason the record cannot be trusted, or None."""
+        if not isinstance(record, dict):
+            return "resume evidence is malformed"
+        if record.get("schema") != RESUME_SCHEMA:
+            return f"resume evidence schema {record.get('schema')!r} is unsupported"
+        binding = record.get("binding")
+        if not isinstance(binding, dict):
+            return "resume evidence binding is missing"
+        expected = _resume_binding(self.planner_url, self.worker_session,
+                                   getattr(self, "pair_id", None),
+                                   getattr(self, "project_id", None))
+        for field in ("project_id", "pair_id", "planner_key", "worker_session", "fingerprint"):
+            if binding.get(field) != expected.get(field):
+                return f"resume evidence binding mismatch ({field})"
+        return None
+
+    def _load_resume_record(self):
+        """Validated resume record from this pair's journal, or None."""
+        try:
+            journal = self._read_pair_journal()
+        except Exception as exc:  # binding mismatch / unreadable journal
+            self.resume_unavailable_reason = f"resume evidence unreadable: {exc}"
+            return None
+        record = journal.get("engine_resume")
+        if record is None:
+            return None
+        reason = self._resume_record_rejection(record)
+        if reason:
+            self.resume_unavailable_reason = reason
+            return None
+        return record
+
     def _record_attempt(self, operation):
         with self.lock:
             journal = self._read_pair_journal()
@@ -2263,17 +2391,26 @@ class RelayRunner:
             if existing and existing.get("operation_id") != operation["operation_id"]:
                 raise RuntimeError("Another delivery remains uncertain; refusing to submit")
             journal["uncertain"] = dict(operation)
+            self._attach_resume_locked(journal, {"pending": operation})
             self._write_pair_journal(journal)
 
-    def _record_confirmed(self, operation, receipt):
+    def _record_confirmed(self, operation, receipt, state_overrides=None, expected_revision=None):
+        """Durably record one confirmed receipt, then advance the cycle total.
+
+        The single atomic journal replacement carries the confirmation
+        evidence, the cleared uncertain entry, and (through engine_resume) the
+        consumed watermarks, expected speaker and cycle advancement. Callers
+        apply the same state_overrides to memory only after this returns.
+        """
         with self.lock:
+            if expected_revision is not None and self._journal_revision() != expected_revision:
+                raise RuntimeError("Pair journal changed concurrently; confirmation not committed")
             journal = self._read_pair_journal()
             if operation["direction"] == "planner_to_worker":
                 raw_digest = operation.get("raw_payload_sha256") or self._payload_fingerprint(operation["text"])[0]
                 hashes = set(journal.get("dispatched_raw_hashes") or [])
                 hashes.add(raw_digest)
                 journal["dispatched_raw_hashes"] = sorted(hashes)
-                self.dispatched_planner_payloads = hashes
                 journal["awaiting_worker"] = {"source_id": operation["source_id"],
                                               "worker_response_baseline_id": operation.get("worker_response_baseline_id"),
                                               "worker_receipt": receipt}
@@ -2300,9 +2437,79 @@ class RelayRunner:
             # trim, so no count is ever lost.
             journal["confirmed_deliveries"] = journal["confirmed_deliveries"][-50:]
             journal["last_confirmed"] = confirmation
+            self._attach_resume_locked(journal, state_overrides)
             self._write_pair_journal(journal)
+            if operation["direction"] == "planner_to_worker":
+                self.dispatched_planner_payloads = set(journal.get("dispatched_raw_hashes") or [])
             if completes_cycle:
                 self._increment_total_cycle_count(operation.get("operation_id"))
+            return confirmation
+
+    def _journal_revision(self):
+        """Cheap identity of the journal file to detect concurrent writers."""
+        try:
+            info = os.stat(self._pair_journal_path())
+        except OSError:
+            return None
+        return (info.st_mtime_ns, info.st_size)
+
+    def _confirmation_updates(self, operation, receipt):
+        """Complete post-confirmation memory state, computed before any write."""
+        now = time.time()
+        direction = operation["direction"]
+        updates = {
+            "last_confirmed_operation_id": operation["operation_id"],
+            "last_confirmed_delivery": {
+                "operation_id": operation["operation_id"], "direction": direction,
+                "source_id": operation["source_id"],
+                "payload_sha256": operation["payload_sha256"],
+                "payload_bytes": operation["payload_bytes"], "receipt": receipt,
+                "confirmed_at": now},
+            "turn_started_at": now,
+            "pending": None,
+            "unresolved": None,
+        }
+        if direction in ("planner_to_worker", "worker_to_planner"):
+            updates["turn_count"] = int(self.state.get("turn_count") or 0) + 1
+        if direction == "planner_to_worker":
+            updates["cycle_leg"] = "planner_to_worker"
+        elif direction == "worker_to_planner" and self.state.get("cycle_leg") == "planner_to_worker":
+            # A full Planner → Worker → Planner round trip is one cycle.
+            updates["cycle_count"] = int(self.state.get("cycle_count") or 0) + 1
+            updates["cycle_leg"] = None
+        if direction == "planner_to_worker":
+            updates["last_planner_id"] = operation["source_id"]
+            updates["worker_response_baseline_id"] = operation.get("worker_response_baseline_id")
+            updates["expected_speaker"] = "worker"
+            updates["phase"] = "waiting_for_worker"
+            updates["planner_wait_deadline"] = None
+        elif direction == "terminalbot_to_planner":
+            # Only a source that IS a Planner message may advance the Planner
+            # watermark; synthetic kickoff/recovery sources never do.
+            if operation.get("bind_source_to_planner_watermark"):
+                updates["last_planner_id"] = operation["source_id"]
+            updates["expected_speaker"] = "planner"
+            updates["phase"] = "waiting_for_planner_completion"
+            updates["planner_wait_deadline"] = now + self.planner_wait_timeout
+        else:
+            updates["worker_acceptance"] = None
+            updates["last_worker_id"] = operation["source_id"]
+            updates["last_confirmed_turn"] = {
+                "planner_id": self.state.get("last_planner_id"),
+                "worker_id": operation["source_id"],
+                "planner_receipt": receipt,
+                "operation_id": operation["operation_id"]}
+            updates["expected_speaker"] = "planner"
+            updates["phase"] = "waiting_for_planner"
+            updates["planner_wait_deadline"] = now + self.planner_wait_timeout
+        return updates
+
+    def _apply_confirmed_state(self, operation, updates):
+        """Apply committed confirmation to memory (only after durable write)."""
+        self.state.update(updates)
+        if operation["direction"] == "planner_to_worker":
+            self.dispatched_planner_payloads.add(
+                operation.get("raw_payload_sha256") or operation["payload_sha256"])
 
     def _record_prompt_recovery(self, attempted, exhausted, source_id=None,
                                 content_sha256=None, content_length=None):
@@ -2346,10 +2553,29 @@ class RelayRunner:
         self._record_prompt_recovery(False, False)
 
     def _record_operator_intent(self, intent):
+        """Persist operator intent together with continuity evidence.
+
+        One atomic journal replacement records the intent and the current
+        resumable position, so a crash cannot separate them.
+        """
         with self.lock:
             journal = self._read_pair_journal()
             journal["operator_intent"] = {"value": intent, "updated_at": time.time()}
+            self._attach_resume_locked(journal)
             self._write_pair_journal(journal)
+
+    def _persist_resume(self):
+        """Persist continuity evidence at a meaningful lifecycle boundary only."""
+        try:
+            with self.lock:
+                journal = self._read_pair_journal()
+                self._attach_resume_locked(journal)
+                self._write_pair_journal(journal)
+        except Exception as exc:
+            try:
+                self._event("error", f"Resume evidence could not be persisted: {exc}", "error")
+            except Exception:
+                pass
 
     def _unsafe_operation(self):
         # Legacy records have no reliable pair binding. Fence rather than discard them.
@@ -2507,12 +2733,14 @@ class RelayRunner:
         with self._browser_op("verify"):
             return self.adapters.verify(self.planner_url, self.worker_session)
 
-    def start(self, kickoff=False, heal=False, shared_planner=False):
+    def start(self, kickoff=False, heal=False, shared_planner=False, restore=False):
         with self.lock:
             if self.running: raise RuntimeError("Automation is already running")
             # Start is operator-authoritative and always begins fresh; prior
             # uncertain state is retained as evidence, never re-sent, never blocking.
-            self._supersede_stale_start_blockers()
+            # A restoration must inspect that evidence instead of superseding it.
+            if not restore:
+                self._supersede_stale_start_blockers()
             self.state = _empty_state(self.planner_url, self.worker_session)
             self.master_approved_stop = False
             self.master_stop_authorized = False
@@ -2544,14 +2772,16 @@ class RelayRunner:
                 os.close(self._lock_fd); self._lock_fd = None
                 raise RuntimeError("Another RelayX automation loop already owns this runtime")
             try:
-                self._admit_fresh_run(kickoff=kickoff, heal=heal, shared_planner=shared_planner)
+                self._admit_fresh_run(kickoff=kickoff, heal=heal, shared_planner=shared_planner,
+                                          restore=restore)
             except Exception as exc:
                 self._starting = False
                 self._event("error", f"Automation did not start: {exc}", "error")
                 self._release_runtime_lock()
                 raise
 
-    def _admit_fresh_run(self, kickoff=False, heal=False, shared_planner=False):
+    def _admit_fresh_run(self, kickoff=False, heal=False, shared_planner=False,
+                         restore=False):
         """Verify both destinations, establish baselines, and launch the loop.
 
         Caller must hold the relay lock and the runtime lock. Always begins
@@ -2642,7 +2872,9 @@ class RelayRunner:
                 if preflight_rows:
                     self.state.setdefault("activity", []).extend(preflight_rows)
                 latest_worker = worker_state.get("latest_completed")
-                if worker_busy:
+                if restore and self._restore_continuity(planner, worker_state):
+                    pass
+                elif worker_busy:
                     # Continue an already-running Worker turn after its completion.
                     self.state["expected_speaker"] = "worker"
                     self.state["phase"] = "waiting_for_worker"
@@ -2700,8 +2932,13 @@ class RelayRunner:
                 self.stop_event.clear()
                 self.state["run_started_at"] = time.time()
                 self.state["turn_started_at"] = self.state["run_started_at"]
+                self.state["resumable_phase"] = None
                 self.running = True
                 self._starting = False
+                # Successful admission boundary: persist the verified start
+                # position. A failed admission never reaches this write, so
+                # prior resume evidence is preserved.
+                self._persist_resume()
                 self._event("start", "New session started; Planner and Worker baselines established")
                 self.thread = threading.Thread(target=self._loop, name="relayx-relay", daemon=True)
                 self.thread.start()
@@ -2802,6 +3039,10 @@ class RelayRunner:
         with self.lock:
             if not self.running: return {"ok": True, "status": "stopped"}
             self.pause_requested = True
+            # Keep the actual execution position separate from paused intent.
+            if self.state.get("phase") not in (None, "paused"):
+                self.state["resumable_phase"] = self.state.get("phase")
+            self.state["pause_requested_at"] = time.time()
             self._master_epoch += 1  # MP-02D: pausing ends this generation.
             try:
                 self._record_operator_intent("paused")
@@ -2963,7 +3204,12 @@ class RelayRunner:
                         self.state["turn_started_at"] = float(self.state["turn_started_at"]) + paused_for
                 self.state["paused_at"] = None
                 self.state["run_ended_at"] = None
+                self.state["resumable_phase"] = None
                 self._record_operator_intent("running")
+                if getattr(self, "_restored_resume", None):
+                    # Manual Resume after a restart applies the same transcript
+                    # ordering safeguard as automatic restoration.
+                    self._boundary_guard = True
                 self.running = True
                 self._master_epoch += 1  # MP-02D: resuming starts a new generation.
                 self._event("resume", "Operator resumed after session identity and activity checks")
@@ -3116,12 +3362,18 @@ class RelayRunner:
                 if ((self.stop_event.is_set() or self.pause_requested) and not self.state.get("pending")
                         and not self.state.get("unresolved") and self.state.get("phase") not in
                         ("planner_timeout", "worker_prompt_unavailable")):
-                    self.state["phase"] = "paused" if self.pause_requested else "stopped"
                     if self.pause_requested:
+                        if self.state.get("phase") not in (None, "paused"):
+                            self.state.setdefault("resumable_phase", self.state.get("phase"))
+                        self.state["phase"] = "paused"
                         self.state["paused_at"] = time.time()
+                        self.state["pause_completed_at"] = self.state["paused_at"]
                     else:
+                        self.state["phase"] = "stopped"
                         self.state["run_ended_at"] = time.time()
                     self._save()
+                    # Meaningful boundary: persist intent + position together.
+                    self._persist_resume()
                 self.running = False
                 self._release_runtime_lock()
 
@@ -3346,6 +3598,189 @@ class RelayRunner:
         deadline = self.state.get("planner_wait_deadline")
         return deadline is None or time.time() >= deadline
 
+    def _apply_restored_resume(self):
+        """Restore validated resume evidence into state before any decision.
+
+        Paused intent becomes a genuinely resumable paused slot (Resume is
+        offered). Stopped intent stays stopped. Running intent is applied
+        only during admission, under auto-resume policy.
+        """
+        record = getattr(self, "_restored_resume", None)
+        if not record:
+            return
+        intent = record.get("intent")
+        cycle = record.get("cycle") or {}
+        if intent == "paused":
+            try:
+                journal = self._read_pair_journal()
+            except Exception:
+                journal = {}
+            uncertain_ref = record.get("uncertain_ref") or {}
+            live_uncertain = journal.get("uncertain") or {}
+            if (uncertain_ref.get("operation_id")
+                    and live_uncertain.get("operation_id") != uncertain_ref.get("operation_id")):
+                self.resume_unavailable_reason = (
+                    "paused resume evidence conflicts with the delivery journal")
+                self.state["phase"] = "stopped"
+                return
+            awaiting_ref = record.get("awaiting_worker_ref") or {}
+            live_awaiting = journal.get("awaiting_worker") or {}
+            if (awaiting_ref.get("source_id")
+                    and live_awaiting.get("source_id") != awaiting_ref.get("source_id")):
+                self.resume_unavailable_reason = (
+                    "paused resume evidence conflicts with the Worker journal")
+                self.state["phase"] = "stopped"
+                return
+            self.state.update({
+                "phase": "paused",
+                "resumable_phase": record.get("resumable_phase"),
+                "paused_at": record.get("paused_at") or time.time(),
+                "paused_seconds": record.get("paused_seconds") or 0.0,
+                "expected_speaker": record.get("expected_speaker") or "planner",
+                "last_planner_id": record.get("last_planner_id"),
+                "last_worker_id": record.get("last_worker_id"),
+                "cycle_count": cycle.get("cycle_count") or 0,
+                "total_cycle_count": cycle.get("total_cycle_count") or 0,
+                "turn_count": cycle.get("turn_count") or 0,
+                "cycle_leg": cycle.get("cycle_leg"),
+            })
+        elif intent == "stopped":
+            self.state["phase"] = "stopped"
+
+    def _park_resume(self, reason):
+        """Park automatic continuation with an actionable reason.
+
+        Never dispatches, kickoffs or resubmits; the operator must inspect and
+        decide (Start fresh remains explicitly authorized).
+        """
+        with self.lock:
+            self.resume_unavailable_reason = reason
+            self._boundary_guard = True
+            self.state["phase"] = "waiting_for_planner"
+            self.state["planner_wait_deadline"] = None
+            self._save()
+        self._event("wait", f"Automatic continuation unavailable: {reason}", "warning")
+        try:
+            self._record_recovery_request(
+                "Automatic continuation after restart is unavailable: " + reason +
+                ". Inspect the Planner and choose Start fresh or reconciliation; "
+                "nothing was resent.",
+                source="resume-unavailable",
+                dedup_key=f"resume-unavailable:{self.planner_url}:{reason[:80]}")
+        except Exception:
+            pass
+
+    def _planner_ordering(self, msg):
+        """Chronological relation of a candidate to the saved boundary.
+
+        Returns newer / same / older / unknown. A different message ID alone
+        never establishes newer: the authoritative rendered transcript must
+        contain both identities in order.
+        """
+        boundary = self.state.get("last_planner_id")
+        current = (msg or {}).get("id")
+        if not boundary or not current:
+            return "unknown"
+        ids = [turn.get("id") for turn in (msg.get("all_turns") or [])
+               if isinstance(turn, dict) and turn.get("id")]
+        if current not in ids:
+            ids.append(current)
+        if boundary not in ids:
+            return "unknown"
+        delta = ids.index(current) - ids.index(boundary)
+        return "newer" if delta > 0 else "same" if delta == 0 else "older"
+
+    def _restore_continuity(self, planner, worker_state):
+        """Restore a durable boundary for non-kickoff admission.
+
+        Returns True when the decision is made here (continue, adopt or park);
+        False only when existing pending-restore rules must handle the work.
+        Explicit Start (kickoff=True) never reaches this.
+        """
+        record = getattr(self, "_restored_resume", None)
+        journal = self._read_pair_journal()
+        latest_worker = worker_state.get("latest_completed") or {}
+        if record:
+            if record.get("intent") != "running":
+                return False
+            uncertain_ref = record.get("uncertain_ref") or {}
+            if uncertain_ref.get("operation_id"):
+                live = journal.get("uncertain") or {}
+                if live.get("operation_id") != uncertain_ref.get("operation_id"):
+                    self._park_resume("resume evidence conflicts with the delivery journal")
+                else:
+                    self._park_resume("an attempted delivery is unconfirmed; reconcile it before continuing")
+                return True
+            pending_ref = record.get("pending_ref") or {}
+            if pending_ref.get("operation_id"):
+                if pending_ref.get("submission_attempted"):
+                    self._park_resume("a pending delivery was attempted; reconcile it before continuing")
+                    return True
+                return False  # prepared-but-unattempted follows existing restore rules
+            cycle = record.get("cycle") or {}
+            self.state["last_planner_id"] = record.get("last_planner_id")
+            self.state["last_worker_id"] = record.get("last_worker_id")
+            self.state["cycle_count"] = cycle.get("cycle_count") or 0
+            self.state["turn_count"] = cycle.get("turn_count") or 0
+            self.state["cycle_leg"] = cycle.get("cycle_leg")
+            awaiting = record.get("awaiting_worker_ref") or {}
+            live_awaiting = journal.get("awaiting_worker") or {}
+            if (awaiting.get("source_id")
+                    and live_awaiting.get("source_id") != awaiting.get("source_id")):
+                self._park_resume("awaiting Worker evidence conflicts with the journal")
+                return True
+            expected = record.get("expected_speaker") or "planner"
+            if worker_state.get("busy") and (expected == "worker" or awaiting.get("source_id")):
+                # Adopt the executing Worker turn; never redispatch it.
+                self.state["expected_speaker"] = "worker"
+                self.state["phase"] = "waiting_for_worker"
+                self.state["worker_response_baseline_id"] = awaiting.get("worker_response_baseline_id")
+                return True
+            if awaiting.get("source_id") and latest_worker.get("id") \
+                    and latest_worker.get("id") != awaiting.get("worker_response_baseline_id"):
+                # Worker completed while offline: set the saved baseline so the
+                # normal Worker turn forwards that exact report exactly once.
+                self.state["expected_speaker"] = "worker"
+                self.state["phase"] = "waiting_for_worker"
+                self.state["last_worker_id"] = awaiting.get("worker_response_baseline_id")
+                self.state["worker_response_baseline_id"] = awaiting.get("worker_response_baseline_id")
+                return True
+            latest = planner or {}
+            if latest.get("role") == "assistant" and not latest.get("completed"):
+                # Planner still generating: consume once complete.
+                self.state["expected_speaker"] = "planner"
+                self.state["phase"] = "waiting_for_planner_completion"
+                self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                self._boundary_guard = True
+                return True
+            self.state["expected_speaker"] = record.get("expected_speaker") or "planner"
+            self.state["phase"] = "waiting_for_planner"
+            self.state["planner_wait_deadline"] = None
+            self._boundary_guard = True
+            return True
+        # Backward compatibility: derive only from authoritative journal data.
+        uncertain = journal.get("uncertain") or {}
+        awaiting = journal.get("awaiting_worker") or {}
+        last = ((journal.get("last_confirmed") or {}).get("operation") or {})
+        if uncertain.get("operation_id"):
+            self._park_resume("no resume evidence and an unconfirmed delivery exists")
+            return True
+        if awaiting.get("source_id"):
+            self.state["last_worker_id"] = awaiting.get("worker_response_baseline_id")
+            self.state["worker_response_baseline_id"] = awaiting.get("worker_response_baseline_id")
+            self.state["expected_speaker"] = "worker"
+            self.state["phase"] = "waiting_for_worker"
+            return True
+        if last.get("direction") == "planner_to_worker" and last.get("source_id"):
+            self.state["last_planner_id"] = last.get("source_id")
+            self.state["expected_speaker"] = "planner"
+            self.state["phase"] = "waiting_for_planner"
+            self.state["planner_wait_deadline"] = None
+            self._boundary_guard = True
+            return True
+        self._park_resume("no durable resume evidence for this pair")
+        return True
+
     def _planner_turn(self):
         # Load-limit cooldown: do not run a full extraction every wake. The
         # deadline stays authoritative; at expiry exactly one controlled
@@ -3365,6 +3800,10 @@ class RelayRunner:
         if (self.state.get("browser_failure_backoff")
                 and (self.state.get("planner_wait_deadline") or 0) > time.time()):
             # Bounded retry backoff after a failed browser operation.
+            self._wait_for_planner("waiting_for_planner")
+            return
+        if self.resume_unavailable_reason and self._boundary_guard:
+            # Parked restoration: never dispatch from ambiguous continuity.
             self._wait_for_planner("waiting_for_planner")
             return
         # Parked tab: one lightweight, bounded probe per window instead of a
@@ -3399,6 +3838,18 @@ class RelayRunner:
         except BrowserOperationCancelled:
             return
         self._raise_on_max_length(msg)
+        if self._boundary_guard and not self.resume_unavailable_reason:
+            ordering = self._planner_ordering(msg)
+            if ordering == "older":
+                self._wait_for_planner("waiting_for_planner")
+                return
+            if ordering == "unknown":
+                self._park_resume(
+                    "Planner transcript does not establish that the latest message "
+                    "follows the saved boundary")
+                return
+            if ordering == "newer":
+                self._boundary_guard = False
         if msg and (msg.get("load_limited") or msg.get("rate_limited")):
             # 429/load-limit: prompt presence cannot be judged. Park until
             # the cooldown deadline; never classify as a promptless reply and
@@ -4801,7 +5252,12 @@ class RelayRunner:
         return self._submit_and_confirm_worker(operation)
 
     def confirm_delivery(self, operation, receipt):
-        """Commit one uniquely verified receipt and advance this session's turn."""
+        """Commit one uniquely verified receipt and advance this session's turn.
+
+        Durable first: one atomic journal replacement carries the confirmation
+        evidence, consumed watermarks, expected speaker, cycle advancement and
+        engine_resume. In-memory state advances only after that write commits.
+        """
         if not receipt or receipt.get("confirmed") is not True or not receipt.get("destination_message_id"):
             raise RuntimeError("A stable destination receipt is required to commit delivery")
         with self.lock:
@@ -4810,56 +5266,11 @@ class RelayRunner:
             active = self.state.get("pending") or self.state.get("unresolved")
             if not active or active.get("operation_id") != operation["operation_id"]:
                 raise RuntimeError("Operation identity changed before receipt commit")
-            self._record_confirmed(operation, receipt)
-            record = {"operation_id": operation["operation_id"], "direction": operation["direction"],
-                      "source_id": operation["source_id"], "payload_sha256": operation["payload_sha256"],
-                      "payload_bytes": operation["payload_bytes"], "receipt": receipt,
-                      "confirmed_at": time.time()}
-            self.state["last_confirmed_operation_id"] = operation["operation_id"]
-            self.state["last_confirmed_delivery"] = record
-            self.state["turn_started_at"] = time.time()
-            direction = operation["direction"]
-            if direction in ("planner_to_worker", "worker_to_planner"):
-                self.state["turn_count"] = int(self.state.get("turn_count") or 0) + 1
-            if direction == "planner_to_worker":
-                self.state["cycle_leg"] = "planner_to_worker"
-            elif direction == "worker_to_planner" and self.state.get("cycle_leg") == "planner_to_worker":
-                # A full Planner → Worker → Planner round trip is one cycle.
-                self.state["cycle_count"] = int(self.state.get("cycle_count") or 0) + 1
-                self.state["cycle_leg"] = None
-            if operation["direction"] == "planner_to_worker":
-                self.dispatched_planner_payloads.add(operation.get("raw_payload_sha256") or operation["payload_sha256"])
-            if operation["direction"] == "planner_to_worker":
-                # Prompt-recovery state is cleared when _planner_turn accepts a
-                # genuinely new structured prompt, before delivery begins.
-                # Delivery confirmation alone is not sufficient: a hold or
-                # escalation response can be delivered through this direction
-                # without starting a new coordination cycle.
-                self.state["last_planner_id"] = operation["source_id"]
-                self.state["worker_response_baseline_id"] = operation.get("worker_response_baseline_id")
-                self.state["expected_speaker"] = "worker"
-                self.state["phase"] = "waiting_for_worker"
-                self.state["planner_wait_deadline"] = None
-            elif operation["direction"] == "terminalbot_to_planner":
-                # Only a source that IS a Planner message may advance the
-                # Planner watermark. Synthetic sources (kickoff, recovery
-                # nudges) would clobber it and re-dispatch historical turns.
-                if operation.get("bind_source_to_planner_watermark"):
-                    self.state["last_planner_id"] = operation["source_id"]
-                self.state["expected_speaker"] = "planner"
-                self.state["phase"] = "waiting_for_planner_completion"
-                self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
-            else:
-                self.state["worker_acceptance"] = None
-                self.state["last_worker_id"] = operation["source_id"]
-                self.state["last_confirmed_turn"] = {"planner_id": self.state.get("last_planner_id"),
-                    "worker_id": operation["source_id"], "planner_receipt": receipt,
-                    "operation_id": operation["operation_id"]}
-                self.state["expected_speaker"] = "planner"
-                self.state["phase"] = "waiting_for_planner"
-                self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
-            self.state["pending"] = None
-            self.state["unresolved"] = None
+            updates = self._confirmation_updates(operation, receipt)
+            revision = self._journal_revision()
+            self._record_confirmed(operation, receipt, state_overrides=updates,
+                                   expected_revision=revision)
+            self._apply_confirmed_state(operation, updates)
             message = ("Planner → Worker delivery confirmed" if operation["direction"] == "planner_to_worker"
                        else "RelayX → Planner prompt request confirmed" if operation["direction"] == "terminalbot_to_planner"
                        else "Worker → Planner delivery confirmed; turn advanced")
@@ -5783,4 +6194,16 @@ Based on priorities and queue, prompt please."""
                     "worker_wait_timeout": self.worker_wait_timeout,
                     "planner_cooldown": self._planner_cooldown_snapshot(),
                     "send_diagnosis": self.state.get("send_diagnosis"),
+                    "resume": {
+                        "available": self.state.get("phase") == "paused",
+                        "saved_phase": self.state.get("resumable_phase"),
+                        "expected_speaker": self.state.get("expected_speaker"),
+                        "restored": bool(getattr(self, "_restored_resume", None)),
+                        "status": ("paused" if self.state.get("phase") == "paused"
+                                   else "parked" if self.resume_unavailable_reason
+                                   else "restored" if getattr(self, "_restored_resume", None)
+                                   else "none"),
+                        "reason": self.resume_unavailable_reason,
+                        "reconciliation_required": bool(unresolved),
+                    },
                     "planner_observation": getattr(self, "last_planner_observation", None)}

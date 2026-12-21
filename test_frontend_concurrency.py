@@ -348,7 +348,7 @@ console.log("transport helpers verified against corpus");
             "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
             "updateActivityPage", "updateAttentionPage",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
-            "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
+            "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail", "resumeView",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "mountDraftConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
@@ -1351,7 +1351,7 @@ class MultiSlotFrontendTests(unittest.TestCase):
             "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor",
             "pairPayload", "activatePair", "projectPairEngines",
             "engineForPairByIds", "updateEndpointsPage", "displayName",
-            "shortId", "shortPlanner", "pairLabel",
+            "shortId", "shortPlanner", "pairLabel", "resumeView",
         ])
         script = r'''
 class El {
@@ -1635,6 +1635,32 @@ console.log("binding drawer attention reasons verified");
         self.assertIn("slotSelect.setAttribute('aria-label', 'Pair slot')", source)
         self.assertIn("Slot — Planner/Worker below edit this pair", source)
         self.assertIn("duplicateBindingMessage(isDraft ? null : projectId, values, null)", source)
+
+    def test_resume_view_gates_on_reconciliation_and_restoration(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["resumeView"])
+        script = r"""
+import assert from "node:assert/strict";
+""" + "\n".join(funcs.values()) + r"""
+const restored = resumeView({ phase: 'paused', expected_speaker: 'planner',
+  resume: { available: true, restored: true, saved_phase: 'waiting_for_planner',
+            expected_speaker: 'planner', status: 'paused', reason: null,
+            reconciliation_required: false } });
+assert.equal(restored.available, true);
+assert.equal(restored.restored, true);
+assert.equal(restored.savedPhase, 'waiting_for_planner');
+const blocked = resumeView({ phase: 'paused', unresolved: true,
+  resume: { available: true, reconciliation_required: true } });
+assert.equal(blocked.available, false);
+assert.match(blocked.reason, /Reconciliation required/);
+const parked = resumeView({ resume: { available: false, reason: 'no durable resume evidence for this pair', status: 'parked' } });
+assert.equal(parked.available, false);
+assert.match(parked.reason, /no durable resume evidence/);
+const other = resumeView({ resume: { available: true, restored: false } });
+assert.equal(other.restored, false);
+console.log('resume view passed');
+"""
+        self.assertIn("resume view passed", run_node(script))
 
 
 if __name__ == "__main__":

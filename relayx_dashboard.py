@@ -1119,6 +1119,11 @@ class App:
                         relay._event("auto_resume", f"Auto-resume skipped; staying paused: pair journal unreadable ({exc})", "warning")
                     continue
                 intent = (journal.get("operator_intent") or {}).get("value")
+                if intent in ("paused", "stopped"):
+                    # Operator intent is authoritative across restarts: a
+                    # requested/completed Pause or a Stop is never undone by
+                    # auto-resume, even with opt-in.
+                    continue
                 if not opted_in and intent != "running":
                     continue
                 if bool(journal.get("emergency_stopped")) or relay.emergency_stopped:
@@ -1132,7 +1137,8 @@ class App:
                 try:
                     self._host_begin_admission(pair_key)
                     try:
-                        relay.start(shared_planner=self._planner_shared_with_other_pair(project["id"], pair_key))
+                        relay.start(shared_planner=self._planner_shared_with_other_pair(project["id"], pair_key),
+                                    restore=True)
                     finally:
                         self._host_end_admission(pair_key)
                 except Exception as exc:
@@ -1561,6 +1567,7 @@ class App:
                         "recovery_requests": [],
                         "planner_cooldown": None,
                         "send_diagnosis": None,
+                        "resume": None,
                         "error": error,
                         **self._binding_fields(project_id, pair=pair),
                         **self._engine_detail_fields(None),
@@ -1590,6 +1597,7 @@ class App:
                     "recovery_requests": [dict(r) for r in open_recovery],
                     "planner_cooldown": reported.get("planner_cooldown"),
                     "send_diagnosis": reported.get("send_diagnosis"),
+                    "resume": reported.get("resume"),
                     "error": error,
                     **self._binding_fields(project_id, engine, pair=pair),
                     **self._engine_detail_fields(engine, reported)}

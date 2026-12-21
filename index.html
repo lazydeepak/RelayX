@@ -744,9 +744,12 @@ function updateEndpointsPage() {
         actions.append(mkPairBtn('Pause', () => pauseProject(project.id, pair.id),
           busy || pairEng.status !== 'running',
           `Pause after current turn — ${slotNameText}`));
+        const resumeState = resumeView(pairEng);
         actions.append(mkPairBtn('Resume', () => resumeProject(project.id, pair.id),
-          busy || !pairPaused,
-          `Resume paused turn — ${slotNameText}`));
+          busy || !pairPaused || !resumeState.available,
+          resumeState.reason
+            ? `Resume blocked: ${resumeState.reason}`
+            : `Resume paused turn${resumeState.restored ? ' (restored after restart)' : ''} — ${slotNameText}`));
         actions.append(mkPairBtn('Stop', () => stopProject(project.id, pair.id),
           busy || !(pairRunning || pairPaused),
           `Stop — ${slotNameText}`));
@@ -1523,6 +1526,21 @@ function backgroundSubmissionView(data) {
   const on = !!(data && data.background_submission);
   return { on, state: on ? 'On' : 'Off',
     effective: `Effective mode: ${on ? 'background' : 'foreground'}` };
+}
+// Resume presentation: available only for a paused/restored turn and never
+// while a delivery needs reconciliation. Start stays the fresh alternative.
+function resumeView(eng) {
+  const resume = (eng && eng.resume) || {};
+  const reconciliation = !!(resume.reconciliation_required || (eng && eng.unresolved));
+  return {
+    available: !!resume.available && !reconciliation,
+    restored: !!resume.restored,
+    savedPhase: resume.saved_phase || null,
+    expected: resume.expected_speaker || (eng && eng.expected_speaker) || null,
+    status: resume.status || 'none',
+    reason: reconciliation ? 'Reconciliation required before Resume'
+      : (resume.reason || ''),
+  };
 }
 async function toggleBackgroundSubmission(toggle, postFn) {
   const current = !!(toggle && toggle.getAttribute('aria-checked') === 'true');
@@ -3373,6 +3391,16 @@ function liveStateDetail(project, eng) {
     ['Delivery', delivery],
     ['Waiting reason', liveStateWaitingReason(eng)],
     ['Retry', liveStateRetryText(eng, project.id)],
+    ...(() => {
+      const view = resumeView(eng);
+      const rows = [];
+      if (view.available) {
+        rows.push(['Resume', `available${view.restored ? ' · restored turn' : ''}${view.savedPhase ? ` · saved phase ${phaseLabel(view.savedPhase) || view.savedPhase}` : ''}${view.expected ? ` · expected ${view.expected}` : ''}`]);
+      }
+      if (view.reason) rows.push(['Resume blocked', view.reason]);
+      if (view.restored) rows.push(['Restoration', view.status]);
+      return rows;
+    })(),
     ...(eng.send_diagnosis && eng.send_diagnosis.message ? [['Send diagnosis', eng.send_diagnosis.message]] : []),
     ...(plannerCooldownText(eng.planner_cooldown) ? [['Planner cooldown', plannerCooldownText(eng.planner_cooldown)]] : []),
     ['Last transition', last && last.message ? `${last.time || ''} · ${String(last.message).slice(0, 140)}` : '—'],
