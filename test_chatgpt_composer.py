@@ -151,6 +151,134 @@ console.log('passive http scoped');'''
                 self.assertGreaterEqual(observe, 0, f"observation must precede {marker}")
                 index = nav + 1
 
+    def test_create_planner_tab_background_uses_cdp_without_activation(self):
+        script = r'''import assert from 'node:assert/strict';
+import {createPlannerTab} from './chatgpt_composer.mjs';
+let marker=null;
+const targetPage={url:()=>marker};
+const unrelated={url:()=>'https://chatgpt.com/c/other'};
+let pages=[unrelated];
+const closed=[];
+const session={
+  send:async (method,params)=>{
+    if(method==='Target.createTarget'){marker=params.url;pages=[...pages,targetPage];return {targetId:'t1'};}
+    if(method==='Target.getTargets')return {targetInfos:[{targetId:'t1',url:marker}]};
+    if(method==='Target.closeTarget'){closed.push(params.targetId);return {};}
+    return {};
+  },
+  detach:async()=>{}};
+const browser={newBrowserCDPSession:async()=>session};
+const context={pages:()=>pages,newPage:async()=>{throw Error('must not open a foreground tab');},newCDPSession:async()=>({send:async (method)=>method==='Target.getTargetInfo'?{targetInfo:{targetId:'t1'}}:{},detach:async()=>{}})};
+const result=await createPlannerTab({browser,context,timeoutMs:50});
+assert.equal(result.page,targetPage);
+assert.equal(result.targetId,'t1');
+assert.equal(result.foreground,false);
+assert.deepEqual(closed,[]);
+console.log('background tab creation passed');'''
+        self.assertIn("background tab creation passed", self.run_node(script))
+
+    def test_create_planner_tab_foreground_for_operator(self):
+        script = r'''import assert from 'node:assert/strict';
+import {createPlannerTab} from './chatgpt_composer.mjs';
+const page={url:()=>'https://chatgpt.com/c/conv1'};
+const browser={newBrowserCDPSession:async()=>{throw Error('foreground must not use CDP');}};
+const context={newPage:async()=>page};
+const result=await createPlannerTab({browser,context,foreground:true});
+assert.equal(result.page,page);
+assert.equal(result.foreground,true);
+assert.equal(result.targetId,null);
+console.log('operator foreground tab passed');'''
+        self.assertIn("operator foreground tab passed", self.run_node(script))
+
+    def test_create_planner_tab_failure_never_falls_back_to_foreground(self):
+        script = r'''import assert from 'node:assert/strict';
+import {createPlannerTab} from './chatgpt_composer.mjs';
+const session={send:async (method)=>{if(method==='Target.createTarget')throw Error('cdp unavailable');return {};},detach:async()=>{}};
+const browser={newBrowserCDPSession:async()=>session};
+const context={pages:()=>[],newPage:async()=>{throw Error('must not open a foreground tab');}};
+await assert.rejects(createPlannerTab({browser,context}),/cdp unavailable/);
+console.log('no automatic foreground fallback');'''
+        self.assertIn("no automatic foreground fallback", self.run_node(script))
+
+    def test_target_discovery_failure_closes_only_its_target(self):
+        script = r'''import assert from 'node:assert/strict';
+import {createPlannerTab} from './chatgpt_composer.mjs';
+const closed=[];
+const session={
+  send:async (method,params)=>{
+    if(method==='Target.createTarget')return {targetId:'t9'};
+    if(method==='Target.getTargets')return {targetInfos:[{targetId:'t9',url:'about:blank#relayx-other'}]};
+    if(method==='Target.closeTarget'){closed.push(params.targetId);return {};}
+    return {};
+  },
+  detach:async()=>{}};
+const browser={newBrowserCDPSession:async()=>session};
+const context={pages:()=>[],newPage:async()=>{throw Error('must not open a foreground tab');}};
+await assert.rejects(createPlannerTab({browser,context,timeoutMs:20}),/identity could not be verified/);
+assert.deepEqual(closed,['t9']);
+console.log('target identity failure closed');'''
+        self.assertIn("target identity failure closed", self.run_node(script))
+
+    def test_marker_match_with_wrong_target_identity_fails_closed(self):
+        script = r'''import assert from 'node:assert/strict';
+import {createPlannerTab} from './chatgpt_composer.mjs';
+let marker=null;const closed=[];
+const page={url:()=>marker};
+const session={
+  send:async (method,params)=>{
+    if(method==='Target.createTarget'){marker=params.url;return {targetId:'t-created'};}
+    if(method==='Target.getTargets')return {targetInfos:[{targetId:'t-created',url:marker}]};
+    if(method==='Target.closeTarget'){closed.push(params.targetId);return {};}
+    return {};
+  },detach:async()=>{}};
+const browser={newBrowserCDPSession:async()=>session};
+const context={pages:()=>[page],
+  newCDPSession:async()=>({send:async (method)=>method==='Target.getTargetInfo'?{targetInfo:{targetId:'t-other'}}:{},detach:async()=>{}}),
+  newPage:async()=>{throw Error('must not open a foreground tab');}};
+await assert.rejects(createPlannerTab({browser,context,timeoutMs:50}),/does not match created target/);
+assert.deepEqual(closed,['t-created']);
+console.log('target identity mismatch failed closed');'''
+        self.assertIn("target identity mismatch failed closed", self.run_node(script))
+
+    def test_concurrent_unrelated_tab_creation_stays_isolated(self):
+        script = r'''import assert from 'node:assert/strict';
+import {createPlannerTab} from './chatgpt_composer.mjs';
+let pages=[];const markers=new Map();const closed=[];let seq=0;
+const makeSession=(id)=>({
+  send:async (method,params)=>{
+    if(method==='Target.createTarget'){markers.set(id,params.url);pages=[...pages,{url:()=>markers.get(id)}];return {targetId:id};}
+    if(method==='Target.getTargets')return {targetInfos:[...markers].map(([targetId,url])=>({targetId,url}))};
+    if(method==='Target.closeTarget'){closed.push([id,params.targetId]);return {};}
+    return {};
+  },detach:async()=>{}});
+const browser={newBrowserCDPSession:async()=>makeSession(`t${++seq}`)};
+const context={pages:()=>pages,
+  newCDPSession:async (page)=>({send:async (method)=>method==='Target.getTargetInfo'
+    ? {targetInfo:{targetId:[...markers].find(([,u])=>u===page.url())?.[0]}} : {},detach:async()=>{}}),
+  newPage:async()=>{throw Error('no foreground');}};
+const [a,b]=await Promise.all([
+  createPlannerTab({browser,context,timeoutMs:50}),
+  createPlannerTab({browser,context,timeoutMs:50})]);
+assert.notEqual(a.page,b.page);
+assert.equal(a.page.url(),markers.get(a.targetId));
+assert.equal(b.page.url(),markers.get(b.targetId));
+assert.deepEqual(closed,[]);
+console.log('concurrent background tabs isolated');'''
+        self.assertIn("concurrent background tabs isolated", self.run_node(script))
+
+    def test_automated_navigation_paths_stay_background(self):
+        send = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
+        tabs = (ROOT / "planner_tabs.mjs").read_text(encoding="utf8")
+        self.assertIn("const foreground = process.argv.includes('--foreground');", send)
+        # Foreground activation is operator-only.
+        self.assertIn("if (foreground) await page.bringToFront();", send)
+        # Automated open (when no tab exists) and recovery reopen are background.
+        self.assertIn("createPlannerTab({ browser, context, foreground })", send)
+        self.assertIn("createPlannerTab({ browser, context, foreground: false })", send)
+        self.assertIn("createPlannerTab({ browser, context, foreground: false })", tabs)
+        # Title polling is bounded and non-rAF.
+        self.assertIn("polling: 500", send)
+
     def test_full_payload_comparison_ignores_dom_whitespace_layout_only(self):
         script = r'''import assert from 'node:assert/strict';
 import {normalizePlannerText,plannerTextMatches} from './chatgpt_composer.mjs';

@@ -3,9 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
+const foreground = process.argv.includes('--foreground');
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
 let browser;
 let submissionAttempted = false;
@@ -38,7 +39,8 @@ try {
   let openedTab = false;
   let passiveHttp = [];
   if (!page) {
-    page = await context.newPage();
+    const created = await createPlannerTab({ browser, context, foreground });
+    page = created.page;
     // Observation starts before the navigation this open performs.
     passiveHttp = observePassiveHttp(page, expectedId);
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -53,7 +55,8 @@ try {
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');
     } else if (operation === 'verify-reopen') {
       await page.close();
-      page = await context.newPage();
+      const created = await createPlannerTab({ browser, context, foreground: false });
+      page = created.page;
       passiveHttp = observePassiveHttp(page, expectedId);
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during reopen');
@@ -67,9 +70,9 @@ try {
     if (passiveHttp.length) await page.waitForTimeout(300);
     out({ ok: true, conversation_id: expectedId, messages, passive_http: passiveHttp });
   } else if (operation === 'open') {
-    // Operator shortcut: make sure the owned tab exists, is the front-most tab
-    // of the dedicated automation browser, and points at the Planner URL.
-    await page.bringToFront();
+    // Operator shortcut: explicit Open Planner is the only path that takes
+    // foreground focus; automated callers keep the tab in the background.
+    if (foreground) await page.bringToFront();
     if (passiveHttp.length) await page.waitForTimeout(300);
     out({ ok: true, conversation_id: expectedId, opened: openedTab, url: page.url(), passive_http: passiveHttp });
   } else if (operation === 'title') {

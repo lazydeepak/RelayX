@@ -473,3 +473,67 @@ export function observePassiveHttp(page, conversationId) {
   } catch { /* page already gone: observation is best-effort */ }
   return rows;
 }
+
+/**
+ * Create a Planner tab without stealing operator focus when possible.
+ *
+ * Foreground (explicit operator Open Planner) uses a normal new tab and lets
+ * the caller bring it to front. Automated paths create the target through CDP
+ * with `background: true` and bind it to a unique marker URL, so discovery
+ * proves the Playwright page belongs to the exact returned targetId - never
+ * about:blank, page order, or a newly observed page count. On any failure only
+ * that created target is closed and a recoverable error is thrown: automated
+ * paths never fall back to stealing focus.
+ *
+ * The caller navigates and attaches passive observation AFTER this returns, so
+ * observation always starts before navigation.
+ */
+export async function createPlannerTab({ browser, context, foreground = false, timeoutMs = 30000 }) {
+  if (foreground) {
+    const page = await context.newPage();
+    return { page, foreground: true, targetId: null };
+  }
+  const marker = `about:blank#relayx-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  let targetId = null;
+  const session = await browser.newBrowserCDPSession();
+  try {
+    const created = await session.send('Target.createTarget', { url: marker, background: true });
+    targetId = created && created.targetId;
+    if (!targetId) throw new Error('Background Planner tab creation returned no target identity');
+    const targets = await session.send('Target.getTargets');
+    const infos = (targets && targets.targetInfos) || [];
+    const exact = infos.find((info) => info.targetId === targetId);
+    if (!exact || exact.url !== marker) {
+      throw new Error('Background Planner tab identity could not be verified');
+    }
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = context.pages().find((item) => {
+        try { return item.url() === marker; } catch { return false; }
+      });
+      if (found) {
+        // Marker URL proves discovery; the page-scoped CDP session proves the
+        // discovered page IS the target this operation created.
+        const pageSession = await context.newCDPSession(found);
+        try {
+          const info = await pageSession.send('Target.getTargetInfo');
+          const actualId = info && info.targetInfo && info.targetInfo.targetId;
+          if (actualId !== targetId) {
+            throw new Error(
+              `Discovered Planner tab target ${actualId || 'unknown'} does not match created target ${targetId}`);
+          }
+        } finally {
+          await pageSession.detach().catch(() => {});
+        }
+        return { page: found, foreground: false, targetId };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error('Background Planner tab was created but not discovered in this browser');
+  } catch (error) {
+    if (targetId) await session.send('Target.closeTarget', { targetId }).catch(() => {});
+    throw error;
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}

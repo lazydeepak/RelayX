@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl } from './chatgpt_dom.js';
-import { observePassiveHttp, planPlannerTabCleanup, probePlannerTab, selectPlannerTab } from './chatgpt_composer.mjs';
+import { createPlannerTab, observePassiveHttp, planPlannerTabCleanup, probePlannerTab, selectPlannerTab } from './chatgpt_composer.mjs';
 
 const [operation, url] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -64,7 +64,8 @@ try {
       const target = page.url();
       try { await page.close(); closed.push(target); } catch { /* already gone */ }
     }
-    const page = await context.newPage();
+    const created = await createPlannerTab({ browser, context, foreground: false });
+    const page = created.page;
     // Observation starts before the fresh-tab navigation.
     const passiveHttp = observePassiveHttp(page, expectedId);
     try {

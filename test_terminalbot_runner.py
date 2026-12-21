@@ -3295,6 +3295,53 @@ class RelayRunnerTests(unittest.TestCase):
         finally:
             runner.stop()
 
+    def test_open_adapter_requests_foreground_only_when_asked(self):
+        calls = []
+
+        def fake_process(command, **kwargs):
+            calls.append(list(command))
+            return SimpleNamespace(returncode=0, stdout=json.dumps(
+                {"ok": True, "conversation_id": "conv1", "opened": False,
+                 "url": "https://chatgpt.com/c/conv1"}), stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter.cdp_port_reachable = lambda: True
+        adapter.open_planner("https://chatgpt.com/c/conv1")
+        self.assertNotIn("--foreground", calls[-1])
+        adapter.open_planner("https://chatgpt.com/c/conv1", foreground=True)
+        self.assertIn("--foreground", calls[-1])
+
+    def test_background_open_respects_shared_queue_across_slots(self):
+        adapters = FakeAdapters()
+        first = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-a", "ses_a",
+                            adapters, interval=.01, watermark=False)
+        second = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-b", "ses_b",
+                             adapters, interval=.01, watermark=False)
+        order = []
+        release = threading.Event()
+
+        def hold():
+            with first._browser_op("hold"):
+                order.append("hold-start")
+                release.wait(5)
+                order.append("hold-end")
+
+        def queued_open():
+            with second._browser_op("open"):
+                order.append("open")
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        time.sleep(0.1)
+        opener = threading.Thread(target=queued_open)
+        opener.start()
+        time.sleep(0.1)
+        self.assertEqual(order, ["hold-start"])
+        release.set()
+        holder.join(10)
+        opener.join(10)
+        self.assertEqual(order, ["hold-start", "hold-end", "open"])
+
     def test_queue_operations_keep_pending_delivery_evidence(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)

@@ -1133,12 +1133,13 @@ class LiveAdapters:
         """Passive HTTP rows observed during the last refresh/reopen."""
         return list(self._last_planner_snapshot_http)
 
-    def open_planner(self, url, owner=None):
-        """Open (claim or create) the owned Planner tab in the dedicated browser
-        and bring it to the front. Read-only apart from bringToFront/goto.
+    def open_planner(self, url, owner=None, foreground=False):
+        """Open (claim or create) the owned Planner tab in the dedicated browser.
 
-        Bringing a tab to the front steals focus from whatever the browser is
-        doing, so even this operator path takes shared transport ownership.
+        Automated callers keep the tab in the background; only an explicit
+        operator Open Planner requests foreground activation. Creating or
+        activating tabs is focus-affecting, so even this path takes shared
+        transport ownership.
         """
         # Open Planner is also an operator recovery path. Unlike Start, it
         # must heal a stopped dedicated browser before invoking the CDP-backed
@@ -1152,7 +1153,10 @@ class LiveAdapters:
         if record is False:
             raise RuntimeError("Planner open coalesced with an identical live transport")
         try:
-            result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "open", url],
+            command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "open", url]
+            if foreground:
+                command.append("--foreground")
+            result = self.runner(command,
                                  capture_output=True, text=True, timeout=60, env=os.environ.copy())
             payload = self._json(result)
             if result.returncode or payload.get("ok") is not True:

@@ -606,7 +606,7 @@ def _patch_extractor_source(text):
         raise RuntimeError("pinned ChatGPT extractor has an unsupported module import format")
     text = text.replace(
         dom_import,
-        dom_import + "\nimport { observePassiveHttp, selectPlannerTab } from './chatgpt_composer.mjs';",
+        dom_import + "\nimport { createPlannerTab, observePassiveHttp, selectPlannerTab } from './chatgpt_composer.mjs';",
         1)
     tab_anchor = """  let page = null;
   for (const ctx of browser.contexts()) {
@@ -655,7 +655,8 @@ def _patch_extractor_source(text):
         return;
       }
       const ctx = browser.contexts()[0] || (await browser.newContext());
-      page = await ctx.newPage();
+      const created = await createPlannerTab({ browser, context: ctx, foreground: false });
+      page = created.page;
       await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
       openedNew = true;
     }"""
@@ -2581,7 +2582,8 @@ class App:
                 with engine._browser_op("open"):
                     result = self.adapters.open_planner(
                         engine.planner_url,
-                        owner=self._transport_owner(engine, "open", project_id))
+                        owner=self._transport_owner(engine, "open", project_id),
+                        foreground=True)
                 engine._event("open", "Planner tab opened by operator")
                 message = ("Planner tab opened in TerminalBot's browser and brought to the front" if result.get("opened")
                            else "Planner tab was already open in TerminalBot's browser; brought to the front")

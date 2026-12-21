@@ -40,6 +40,7 @@ class FakeAdapters:
         self.planner_reset_ready = True
         self.planner_tab_calls = []
         self.opened_planner_calls = []
+        self.opened_planner_foreground = []
         # Shared-browser transport coordination (Concern 1): mirrors the
         # LiveAdapters ownership contract so multi-engine tests exercise
         # the same acquire/release discipline as production.
@@ -81,9 +82,10 @@ class FakeAdapters:
         finally:
             self.release_transport()
 
-    def open_planner(self, url, owner=None):
+    def open_planner(self, url, owner=None, foreground=False):
         self.opened_planner = (url,)
         self.opened_planner_calls.append(url)
+        self.opened_planner_foreground.append(foreground)
         identity = {"planner_url": url, "operation": "open"}
         if owner:
             identity.update(owner)
@@ -231,7 +233,7 @@ class DashboardTests(unittest.TestCase):
         # Duplicate conversation tabs: shared identity/health/exact/visible
         # selection; never an arbitrary last candidate.
         self.assertIn("pageCandidates.push(p)", patched)
-        self.assertIn("import { observePassiveHttp, selectPlannerTab } from './chatgpt_composer.mjs';", patched)
+        self.assertIn("import { createPlannerTab, observePassiveHttp, selectPlannerTab } from './chatgpt_composer.mjs';", patched)
         self.assertIn("selectPlannerTab(pageCandidates, TARGET_URL)", patched)
         self.assertNotIn("pageCandidates[pageCandidates.length - 1]", patched)
         # Extraction never opens tabs by itself; the engine owns tab opens.
@@ -239,7 +241,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("not opening another during extraction", patched)
         # Passive HTTP observation for the bound conversation only.
         self.assertIn("observePassiveHttp(page, convId)", patched)
-        self.assertIn("import { observePassiveHttp, selectPlannerTab }", patched)
+        self.assertIn("import { createPlannerTab, observePassiveHttp, selectPlannerTab }", patched)
         self.assertIn("passive_http: passiveHttp", patched)
 
     def test_patch_extractor_source_rejects_unrecognized_tab_selection(self):
@@ -570,6 +572,7 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(opened["ok"])
         self.assertIn("Planner tab", opened["message"])
         self.assertIn("brought to the front", opened["message"])
+        self.assertEqual(self.adapters.opened_planner_foreground, [True])
         verified = app.mutate("verify", {"planner_url": "https://chatgpt.com/c/form", "worker_session": "ses_form"})
         self.assertIn("verified", verified["message"])
 
