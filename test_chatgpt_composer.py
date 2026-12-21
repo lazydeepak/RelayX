@@ -120,6 +120,37 @@ assert.equal(plan.open,saved);
 console.log('planner tab cleanup plan passed');'''
         self.assertIn("planner tab cleanup plan passed", self.run_node(script))
 
+    def test_passive_http_observation_is_conversation_scoped_and_reads_retry_after(self):
+        script = r'''import assert from 'node:assert/strict';
+import {observePassiveHttp} from './chatgpt_composer.mjs';
+const handlers={};
+const page={on:(event,fn)=>{handlers[event]=fn;}};
+const rows=observePassiveHttp(page,'conv-1');
+handlers.response({url:()=>'https://chatgpt.com/backend-api/conversations/conv-1',status:()=>429,headers:async()=>({'retry-after':'120'})});
+handlers.response({url:()=>'https://chatgpt.com/backend-api/conversations/other',status:()=>500,headers:async()=>({})});
+handlers.console({location:()=>({url:'https://chatgpt.com/backend-api/conversations/conv-1'}),text:()=>'Failed to load resource: the server responded with a status of 429 ()'});
+await new Promise(r=>setTimeout(r,0));
+assert.equal(rows.length,2);
+assert.equal(rows[0].status,429);
+assert.equal(rows[0].retry_after,'120');
+assert.equal(rows[1].source,'console');
+console.log('passive http scoped');'''
+        self.assertIn("passive http scoped", self.run_node(script))
+
+    def test_navigation_paths_start_observation_before_navigating(self):
+        send = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
+        tabs = (ROOT / "planner_tabs.mjs").read_text(encoding="utf8")
+        for source, marker in ((send, "await page.goto(url"), (send, "await page.reload("),
+                               (tabs, "await page.goto(url")):
+            index = 0
+            while True:
+                nav = source.find(marker, index)
+                if nav < 0:
+                    break
+                observe = source.rfind("observePassiveHttp(page, expectedId)", 0, nav)
+                self.assertGreaterEqual(observe, 0, f"observation must precede {marker}")
+                index = nav + 1
+
     def test_full_payload_comparison_ignores_dom_whitespace_layout_only(self):
         script = r'''import assert from 'node:assert/strict';
 import {normalizePlannerText,plannerTextMatches} from './chatgpt_composer.mjs';
@@ -515,13 +546,15 @@ console.log('script click safeguard passed');"""
 
     def test_submit_path_wiring_is_ordered_and_evidenced(self):
         # send_chatgpt.js needs a live browser + chatgpt_dom and cannot run
-        # here; this pins the wiring contract instead: focus before refresh,
-        # full-text re-verify before click, evidence on click failure.
+        # here; this pins the wiring contract instead: normal submit performs
+        # no page reload, full-text re-verify before click, evidence on
+        # click failure.
         source = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
         focus_section = source.index("Focus the target tab before doing anything else")
         bring = source.index("await page.bringToFront()", focus_section)
-        reload = source.index("await page.reload(", focus_section)
-        assert focus_section < bring < reload, "focus must precede refresh in submit"
+        assert bring > focus_section
+        submit_section = source[focus_section:source.index("const readiness = await plannerReadiness", focus_section)]
+        assert "await page.reload(" not in submit_section, "normal submit must not reload the Planner page"
         assert "verifyComposerBeforeSend(composer, page, text)" in source
         assert "describeSendEvidence({" in source
         assert "submissionAttempted = true" in source

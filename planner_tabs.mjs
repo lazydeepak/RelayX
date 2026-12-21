@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl } from './chatgpt_dom.js';
-import { planPlannerTabCleanup, probePlannerTab, selectPlannerTab } from './chatgpt_composer.mjs';
+import { observePassiveHttp, planPlannerTabCleanup, probePlannerTab, selectPlannerTab } from './chatgpt_composer.mjs';
 
 const [operation, url] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -65,6 +65,8 @@ try {
       try { await page.close(); closed.push(target); } catch { /* already gone */ }
     }
     const page = await context.newPage();
+    // Observation starts before the fresh-tab navigation.
+    const passiveHttp = observePassiveHttp(page, expectedId);
     try {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
     } catch (error) {
@@ -74,10 +76,11 @@ try {
       throw error;
     }
     const settled = await waitForOpenedTab(page, expectedId);
+    if (passiveHttp.length) await page.waitForTimeout(300);
     out({ ok: true, conversation_id: expectedId, closed, opened: page.url(),
       ready: settled.ready, identity_ok: settled.identityOk,
       reason: settled.ready ? null : 'Opened Planner tab is not verified ready yet; extraction will report it',
-      kept: plan.keep });
+      kept: plan.keep, passive_http: passiveHttp });
   }
 } catch (error) {
   out({ ok: false, reason: String(error?.message || error) }, 1);

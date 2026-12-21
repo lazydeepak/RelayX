@@ -606,7 +606,7 @@ def _patch_extractor_source(text):
         raise RuntimeError("pinned ChatGPT extractor has an unsupported module import format")
     text = text.replace(
         dom_import,
-        dom_import + "\nimport { selectPlannerTab } from './chatgpt_composer.mjs';",
+        dom_import + "\nimport { observePassiveHttp, selectPlannerTab } from './chatgpt_composer.mjs';",
         1)
     tab_anchor = """  let page = null;
   for (const ctx of browser.contexts()) {
@@ -631,6 +631,7 @@ def _patch_extractor_source(text):
     fail(selection.reason, { tab_selection: selection.probed });
     return;
   }
+  const passiveHttp = [];
 """
     if tab_anchor not in text:
         raise RuntimeError("pinned ChatGPT extractor has an unsupported duplicate-tab selection format")
@@ -661,6 +662,20 @@ def _patch_extractor_source(text):
     if open_anchor not in text:
         raise RuntimeError("pinned ChatGPT extractor has an unsupported tab-open format")
     text = text.replace(open_anchor, open_patch, 1)
+    # Passive HTTP observation for THIS conversation only: listen to responses
+    # and console errors the page itself produces (no request is generated).
+    # Bounded to this CLI invocation: a 429 that happened before we attached is
+    # not replayed, so absence is not evidence of health.
+    ready_anchor = "    let readiness = await pageReadiness(page, convId);"
+    passive_observer = "    passiveHttp.push(...observePassiveHttp(page, convId));\n"
+    if ready_anchor not in text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported readiness entry point")
+    text = text.replace(ready_anchor, passive_observer + ready_anchor, 1)
+    diagnostics_anchor = "      opened_new_tab: openedNew,"
+    if diagnostics_anchor not in text:
+        raise RuntimeError("pinned ChatGPT extractor has an unsupported diagnostics format")
+    text = text.replace(diagnostics_anchor,
+                        diagnostics_anchor + "\n      passive_http: passiveHttp,", 1)
     text = text.replace("conversation_url: page.url(),", "conversation_url: page.url(),\n        conversation_id: convId,\n        latest_message_is_assistant: snap?.latest_message_is_assistant === true,")
     prompt_anchor = "        extracted_text: snap.text,"
     prompt_field = '''        extracted_text: snap.text,
@@ -1448,6 +1463,7 @@ class App:
                                      "total_cycle_count": activity["exchanges"], "turn_count": 0,
                                      "turn_elapsed_seconds": None},
                         "recovery_requests": [],
+                        "planner_cooldown": None,
                         "error": error,
                         **self._binding_fields(project_id, pair=pair),
                         **self._engine_detail_fields(None),
@@ -1475,6 +1491,7 @@ class App:
                         "turn_elapsed_seconds": counters.get("turn_elapsed_seconds"),
                     },
                     "recovery_requests": [dict(r) for r in open_recovery],
+                    "planner_cooldown": reported.get("planner_cooldown"),
                     "error": error,
                     **self._binding_fields(project_id, engine, pair=pair),
                     **self._engine_detail_fields(engine, reported)}

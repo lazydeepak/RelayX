@@ -7,7 +7,13 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from terminalbot_runner import BrowserOperationCancelled, LiveAdapters, PlannerNotReady, RelayRunner
+from terminalbot_runner import (
+    BrowserOperationCancelled,
+    LiveAdapters,
+    PlannerNotReady,
+    RelayRunner,
+    _retry_after_seconds,
+)
 from test_dashboard import FakeAdapters
 
 
@@ -703,38 +709,43 @@ class RelayRunnerTests(unittest.TestCase):
         deadline = runner.state["planner_wait_deadline"]
         self.assertIsNotNone(deadline)
         self.assertGreater(deadline, time.time())
-        self.assertLessEqual(deadline, time.time() + 301)
+        self.assertLessEqual(deadline, time.time() + 61)
+        self.assertEqual(runner.state["planner_backoff_seconds"], 60.0)
         self.assertEqual(adapters.sent_planner, [])
-        # A second tick inside the backoff neither extends the deadline nor
+        # A second tick inside the cooldown neither extends the deadline nor
         # re-emits the notice.
         runner._planner_turn()
         self.assertEqual(runner.state["planner_wait_deadline"], deadline)
-        waits = [a for a in runner.state["activity"] if "load temporarily limited" in a["message"]]
+        waits = [a for a in runner.state["activity"] if "cooling down" in a["message"]]
         self.assertEqual(len(waits), 1)
-        # Once the backoff deadline expires the turn falls through to the
-        # normal timeout path so recovery refreshes exactly once per window.
+        # At expiry the single controlled probe still sees the limit, so the
+        # next cooldown step applies instead of a refresh/reopen/retry.
         runner.state["planner_wait_deadline"] = time.time() - 1
         runner._planner_turn()
-        self.assertEqual(runner.state["phase"], "planner_timeout")
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
+        self.assertEqual(runner.state["planner_backoff_seconds"], 120.0)
 
-    def test_recovery_refreshes_once_then_parks_when_still_load_limited(self):
-        # At backoff expiry recovery gets exactly one refresh attempt; if
-        # the conversation is still load-limited afterwards it parks with
-        # the doubled backoff instead of reopening/retrying in a loop.
+    def test_recovery_does_not_refresh_or_reopen_while_backed_off(self):
+        # A conversation in 429/timeout cooldown gets no refresh, reopen, or
+        # retry: recovery only re-parks and advances the cooldown at expiry.
         adapters = FakeAdapters()
         adapters.planner = {"id": "planner-limited-1", "text": "", "writing_blocks": [],
                             "role": "other", "completed": False, "load_limited": True}
         refresh_calls = []
         adapters.refresh_planner = lambda url: refresh_calls.append(url)
         runner = self.make(adapters)
-        runner._load_limit_noted = True
-        runner._load_limit_backoff = 300.0
-        before = time.time()
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 300.0,
+                             "planner_wait_deadline": time.time() - 1})
         runner._trigger_planner_recovery()
-        self.assertEqual(refresh_calls, [runner.planner_url])
+        self.assertEqual(refresh_calls, [])
         self.assertEqual(runner.state["phase"], "waiting_for_planner")
-        self.assertGreaterEqual(runner.state["planner_wait_deadline"], before + 590)
-        self.assertLessEqual(runner.state["planner_wait_deadline"], time.time() + 601)
+        self.assertEqual(runner.state["planner_backoff_seconds"], 600.0)
+        self.assertGreaterEqual(runner.state["planner_wait_deadline"], time.time() + 590)
+        # Inside the window nothing is doubled or refreshed either.
+        deadline = runner.state["planner_wait_deadline"]
+        runner._trigger_planner_recovery()
+        self.assertEqual(refresh_calls, [])
+        self.assertEqual(runner.state["planner_wait_deadline"], deadline)
 
     def test_adapter_reload_guard_and_submit_skip_after_fresh_refresh(self):
         calls = []
@@ -776,14 +787,14 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn("conv1", adapter._last_reload_at)
         calls.clear()
         payload = adapter.submit_message(url, "hello")
-        self.assertTrue(payload["reload_skipped"])
-        self.assertIn("--no-reload", calls[-1])
-        calls.clear()
-        adapter._last_reload_at.clear()
-        payload = adapter.submit_message(url, "hello again")
-        self.assertFalse(payload["reload_skipped"])
+        # Normal healthy submit performs no reload and never asks for one.
+        self.assertNotIn("reload_skipped", payload)
         self.assertNotIn("--no-reload", calls[-1])
-        self.assertIn("conv1", adapter._last_reload_at)
+        self.assertIn("submit", calls[-1])
+        latest = adapter.planner_latest(url)
+        self.assertIn("extraction_seconds", latest)
+        self.assertGreaterEqual(latest["extraction_seconds"], 0)
+        self.assertTrue(latest["rate_limited"])
 
     def test_structured_prompt_acceptance_clears_journal_prompt_recovery(self):
         adapters = FakeAdapters()
@@ -2944,6 +2955,345 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(runner._queued_report_recovery_due(operation))
         runner.state["planner_tab_unresolved"] = False
         self.assertTrue(runner._queued_report_recovery_due(operation))
+
+    def test_extraction_timeout_backs_off_this_conversation_without_retry(self):
+        adapters = FakeAdapters()
+        calls = []
+
+        def timed_out(url):
+            calls.append(url)
+            raise subprocess.TimeoutExpired(cmd=["node", "extract_chatgpt.js"], timeout=75,
+                                            stderr='[ChatGPT Tab State] errors="429 Too Many Requests"')
+
+        adapters.planner_latest = timed_out
+        runner = self.make(adapters)
+        runner._planner_turn()
+        self.assertTrue(runner.state.get("planner_backoff"))
+        self.assertEqual(runner.state.get("planner_backoff_seconds"), 60.0)
+        self.assertGreater(runner.state.get("planner_wait_deadline"), time.time())
+        self.assertEqual(runner.state.get("phase"), "waiting_for_planner")
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any("429 Too Many Requests" in (row.get("message") or "")
+                            for row in runner.state["activity"]))
+        # No further extraction before the deadline.
+        runner._planner_turn()
+        self.assertEqual(len(calls), 1)
+        self.assertGreaterEqual(runner._idle_interval(), 30.0)
+        # Recovery at expiry advances the cooldown instead of refreshing.
+        runner.state["planner_wait_deadline"] = time.time() - 1
+        refreshed = []
+        adapters.refresh_planner = lambda url: refreshed.append(url)
+        runner._trigger_planner_recovery()
+        self.assertEqual(refreshed, [])
+        self.assertEqual(runner.state.get("planner_backoff_seconds"), 120.0)
+
+    def test_one_conversation_backoff_leaves_another_conversation_running(self):
+        adapters = FakeAdapters()
+        backed = RelayRunner(self.tmp.name, "https://chatgpt.com/c/backed", "ses_backed",
+                             adapters, interval=.01, watermark=False)
+        healthy = RelayRunner(self.tmp.name, "https://chatgpt.com/c/healthy", "ses_healthy",
+                              adapters, interval=.01, watermark=False)
+        reads = []
+        original = adapters.planner_latest
+
+        def planner_latest(url):
+            if "backed" in url:
+                raise subprocess.TimeoutExpired(cmd=["node", "extract"], timeout=75,
+                                                stderr="HTTP 429 Too Many Requests")
+            reads.append(url)
+            return original(url)
+
+        adapters.planner_latest = planner_latest
+        backed._planner_turn()
+        self.assertTrue(backed.state.get("planner_backoff"))
+        healthy.state["last_planner_id"] = adapters.planner["id"]
+        healthy._planner_turn()
+        self.assertEqual(reads, ["https://chatgpt.com/c/healthy"])
+        self.assertFalse(healthy.state.get("planner_backoff"))
+
+    def test_verified_recovery_resets_conversation_cooldown(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 300.0,
+                             "planner_wait_deadline": time.time() - 1,
+                             "last_planner_id": adapters.planner["id"]})
+        runner._planner_turn()
+        self.assertFalse(runner.state.get("planner_backoff"))
+        self.assertEqual(runner.state.get("planner_backoff_seconds"), 0.0)
+
+    def test_normal_healthy_cycle_performs_no_planner_refresh(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        try:
+            adapters.planner = {"id": "planner-job", "text": "job", "role": "assistant", "completed": True}
+            self.assertTrue(self.wait_for(lambda: runner.state.get("cycle_count") == 1))
+            reloads = [row for row in runner.state["activity"] if row.get("kind") == "reload"]
+            self.assertEqual(reloads, [], "a healthy cycle must not reload the Planner page")
+            self.assertFalse(hasattr(adapters, "refreshed_planner"))
+        finally:
+            runner.stop()
+
+    def test_zero_browser_operations_during_cooldown(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        calls = []
+        adapters.refresh_planner = lambda url: calls.append("refresh")
+        adapters.open_planner = lambda url, owner=None: calls.append("open")
+        original = adapters.planner_latest
+        adapters.planner_latest = lambda url: (calls.append("extract"), original(url))[1]
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 60.0,
+                             "planner_wait_deadline": time.time() + 60})
+        for _ in range(3):
+            runner._planner_turn()
+        self.assertEqual(calls, [], "cooldown must not drive the browser")
+
+    def test_cooldown_expiry_performs_one_controlled_reload_and_health_check(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        reloads, reads = [], []
+        adapters.refresh_planner = lambda url: reloads.append(url)
+        original = adapters.planner_latest
+        adapters.planner_latest = lambda url: (reads.append(url), original(url))[1]
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 60.0,
+                             "planner_wait_deadline": time.time() - 1,
+                             "last_planner_id": adapters.planner["id"]})
+        runner._planner_turn()
+        self.assertEqual(reloads, [runner.planner_url], "exactly one controlled reload")
+        self.assertEqual(len(reads), 1, "one health verification extraction")
+        self.assertFalse(runner.state.get("planner_backoff"), "verified health resets cooldown")
+
+    def test_receipt_verification_suspends_during_cooldown(self):
+        adapters = FakeAdapters()
+        adapters.auto_ack = False
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.01, watermark=False,
+                             receipt_timeout=.1, receipt_poll_interval=.02)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        polls, refreshes = [], []
+        original = adapters.verify_delivery
+        adapters.verify_delivery = lambda url, require_complete=True: (
+            polls.append(time.time()), original(url, require_complete))[1]
+        adapters.refresh_planner = lambda url: refreshes.append(url)
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 60.0,
+                             "planner_wait_deadline": time.time() + 0.3})
+        outcome = []
+
+        def wait_receipt():
+            try:
+                outcome.append(runner._wait_for_planner_receipt(operation))
+            except Exception as exc:  # noqa: BLE001 - recorded for assertion
+                outcome.append(type(exc).__name__)
+
+        thread = threading.Thread(target=wait_receipt)
+        thread.start()
+        try:
+            time.sleep(0.15)
+            self.assertEqual(polls, [], "no receipt poll during cooldown")
+            runner.state["planner_backoff"] = False
+            adapters.planner_messages.append({"id": "planner-user-1", "text": "report"})
+            thread.join(10)
+        finally:
+            runner.state["planner_backoff"] = False
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(polls)
+        self.assertEqual(refreshes, [], "cooldown must not trigger a receipt refresh")
+        self.assertIsInstance(outcome[0], dict)
+
+    def test_no_duplicate_submission_across_cooldown(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        operation = runner._new_operation("terminalbot_to_planner", "kickoff-test", "prompt please")
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 60.0,
+                             "planner_wait_deadline": time.time() + 0.2})
+        thread = threading.Thread(target=runner._submit_and_confirm_planner, args=(operation,))
+        thread.start()
+        try:
+            time.sleep(0.1)
+            self.assertEqual(adapters.sent_planner, [], "no submission during cooldown")
+        finally:
+            runner.state["planner_backoff"] = False
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(adapters.sent_planner), 1, "exactly one submission after recovery")
+
+    def test_timeout_rate_limit_evidence_is_not_any_429_substring(self):
+        runner = self.make(FakeAdapters())
+        self.assertFalse(runner._timeout_is_rate_limited("turn 429 completed in 12s"))
+        self.assertFalse(runner._timeout_is_rate_limited(""))
+        self.assertTrue(runner._timeout_is_rate_limited("HTTP 429 Too Many Requests"))
+        self.assertTrue(runner._timeout_is_rate_limited("status of 429 ()"))
+        self.assertTrue(runner._timeout_is_rate_limited("rate limited by provider"))
+
+    def test_passive_http_429_is_confirmed_but_banner_is_only_inferred(self):
+        payloads = [
+            {"conversation_url": "https://chatgpt.com/c/conv1",
+             "message_identifier": "m1", "extracted_text": "hello",
+             "writing_blocks": ["hello"], "latest_message_is_assistant": True,
+             "completion_status": "completed", "conversation_id": "conv1",
+             "diagnostics": {"tab_state": {"errorBanners": []},
+                             "passive_http": [{"source": "response", "status": 429,
+                                               "url": "https://chatgpt.com/backend-api/conversations/conv1"}]},
+             "all_turns": []},
+            {"conversation_url": "https://chatgpt.com/c/conv1",
+             "message_identifier": "m2", "extracted_text": "hello",
+             "writing_blocks": ["hello"], "latest_message_is_assistant": True,
+             "completion_status": "completed", "conversation_id": "conv1",
+             "diagnostics": {"tab_state": {"errorBanners": ["Too many requests, please wait."]}},
+             "all_turns": []},
+        ]
+
+        def fake_process(command, **kwargs):
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payloads.pop(0)), stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        url = "https://chatgpt.com/c/conv1"
+        confirmed = adapter.planner_latest(url)
+        self.assertTrue(confirmed["rate_limited_confirmed"])
+        self.assertFalse(confirmed["rate_limited_inferred"])
+        inferred = adapter.planner_latest(url)
+        self.assertFalse(inferred["rate_limited_confirmed"])
+        self.assertTrue(inferred["rate_limited_inferred"])
+
+    def test_http_429_during_controlled_reload_rearms_cooldown(self):
+        adapters = FakeAdapters()
+        adapters.last_refresh_http = [{"source": "response", "status": 429,
+                                       "retry_after": "120",
+                                       "url": "https://chatgpt.com/backend-api/conversations/x"}]
+        runner = self.make(adapters)
+        reads = []
+        adapters.planner_latest = lambda url: (
+            reads.append(url), {"id": None, "text": "", "role": "other", "completed": True})[1]
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 60.0,
+                             "planner_wait_deadline": time.time() - 1})
+        runner._planner_turn()
+        self.assertEqual(reads, [], "no extraction after the reload observed HTTP 429")
+        self.assertTrue(runner.state.get("planner_backoff"))
+        self.assertEqual(runner.state.get("planner_backoff_evidence"), "confirmed-429")
+        self.assertGreaterEqual(runner.state.get("planner_backoff_seconds"), 120.0)
+
+    def test_retry_after_seconds_parses_seconds_and_http_date(self):
+        self.assertEqual(_retry_after_seconds("90"), 90.0)
+        self.assertIsNone(_retry_after_seconds(""))
+        self.assertIsNone(_retry_after_seconds("garbage"))
+        future = time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(time.time() + 120))
+        self.assertGreater(_retry_after_seconds(future), 100.0)
+
+    def test_receipt_wait_performs_controlled_reload_at_cooldown_expiry(self):
+        adapters = FakeAdapters()
+        adapters.auto_ack = False
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, interval=.01, watermark=False,
+                             receipt_timeout=.6, receipt_poll_interval=.02)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        reloads = []
+        adapters.refresh_planner = lambda url: reloads.append(url)
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 60.0,
+                             "planner_wait_deadline": time.time() + 0.1})
+        outcome = []
+
+        def wait_receipt():
+            try:
+                outcome.append(runner._wait_for_planner_receipt(operation))
+            except Exception as exc:  # noqa: BLE001 - recorded for assertion
+                outcome.append(type(exc).__name__)
+
+        thread = threading.Thread(target=wait_receipt)
+        thread.start()
+        try:
+            time.sleep(0.3)
+            self.assertEqual(reloads, [runner.planner_url], "one controlled reload at expiry")
+            adapters.planner_messages.append({"id": "planner-user-1", "text": "report"})
+            thread.join(10)
+        finally:
+            runner.state["planner_backoff"] = False
+        self.assertFalse(thread.is_alive())
+        self.assertIsInstance(outcome[0], dict)
+
+    def test_stop_during_cooldown_ends_wait_without_queue_leak(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 600.0,
+                             "planner_wait_deadline": time.time() + 600})
+        outcome = []
+
+        def wait_receipt():
+            try:
+                runner._wait_for_planner_receipt(operation)
+            except Exception as exc:  # noqa: BLE001 - recorded for assertion
+                outcome.append(str(exc))
+
+        thread = threading.Thread(target=wait_receipt)
+        thread.start()
+        time.sleep(0.1)
+        runner.stop_event.set()
+        runner.manual_stop_requested = True
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(outcome and "Stopped" in outcome[0])
+        record = adapters.acquire_transport({"project_id": "probe", "operation": "probe"})
+        self.assertTrue(record, "no queue ownership leaked by the stopped wait")
+        adapters.release_transport()
+
+    def test_status_exposes_planner_cooldown_reason_remaining_and_attempt(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.state.update({"planner_backoff": True, "planner_backoff_seconds": 120.0,
+                             "planner_backoff_evidence": "confirmed-429",
+                             "planner_backoff_attempt": 2,
+                             "planner_wait_deadline": time.time() + 100})
+        snapshot = runner.status().get("planner_cooldown") or {}
+        self.assertEqual(snapshot.get("reason"), "confirmed-429")
+        self.assertEqual(snapshot.get("attempt"), 2)
+        self.assertGreater(snapshot.get("remaining_seconds"), 90)
+        self.assertTrue(snapshot.get("active"))
+
+    def test_refresh_adapter_propagates_passive_http_429_and_retry_after(self):
+        def fake_process(command, **kwargs):
+            if "verify-refresh" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "ok": True, "conversation_id": "conv1", "messages": [],
+                    "passive_http": [{"source": "response", "status": 429, "retry_after": "90",
+                                      "url": "https://chatgpt.com/backend-api/conversations/conv1"}]}), stderr="")
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        url = "https://chatgpt.com/c/conv1"
+        adapter.refresh_planner(url)
+        self.assertEqual([row["status"] for row in adapter.last_refresh_http], [429])
+        self.assertGreater(adapter._load_limit_remaining(url), 80)
+
+    def test_reset_adapter_propagates_passive_http_429(self):
+        def fake_process(command, **kwargs):
+            if "planner_tabs.mjs" in str(command):
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "ok": True, "conversation_id": "conv1", "closed": [],
+                    "opened": "https://chatgpt.com/c/conv1", "ready": True,
+                    "passive_http": [{"source": "response", "status": 429, "retry_after": "45"}]}), stderr="")
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        url = "https://chatgpt.com/c/conv1"
+        adapter.reset_planner_tabs(url)
+        self.assertEqual(adapter.last_refresh_http[0]["status"], 429)
+        self.assertGreater(adapter._load_limit_remaining(url), 40)
+
+    def test_start_tab_open_429_parks_without_kickoff(self):
+        adapters = FakeAdapters()
+        adapters.last_refresh_http = [{"source": "response", "status": 429, "retry_after": "90"}]
+        runner = self.make(adapters)
+        runner.start(kickoff=True)
+        try:
+            self.assertFalse(runner._kickoff_pending)
+            self.assertTrue(runner.state.get("planner_tab_unresolved"))
+            self.assertEqual(runner.state.get("phase"), "waiting_for_planner")
+            self.assertEqual(adapters.sent_planner, [])
+        finally:
+            runner.stop()
 
     def test_queue_operations_keep_pending_delivery_evidence(self):
         adapters = FakeAdapters()

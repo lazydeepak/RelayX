@@ -231,12 +231,16 @@ class DashboardTests(unittest.TestCase):
         # Duplicate conversation tabs: shared identity/health/exact/visible
         # selection; never an arbitrary last candidate.
         self.assertIn("pageCandidates.push(p)", patched)
-        self.assertIn("import { selectPlannerTab } from './chatgpt_composer.mjs';", patched)
+        self.assertIn("import { observePassiveHttp, selectPlannerTab } from './chatgpt_composer.mjs';", patched)
         self.assertIn("selectPlannerTab(pageCandidates, TARGET_URL)", patched)
         self.assertNotIn("pageCandidates[pageCandidates.length - 1]", patched)
         # Extraction never opens tabs by itself; the engine owns tab opens.
         self.assertIn("NO_OPEN_FLAG", patched)
         self.assertIn("not opening another during extraction", patched)
+        # Passive HTTP observation for the bound conversation only.
+        self.assertIn("observePassiveHttp(page, convId)", patched)
+        self.assertIn("import { observePassiveHttp, selectPlannerTab }", patched)
+        self.assertIn("passive_http: passiveHttp", patched)
 
     def test_patch_extractor_source_rejects_unrecognized_tab_selection(self):
         from terminalbot_dashboard import _patch_extractor_source

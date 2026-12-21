@@ -339,6 +339,7 @@ console.log("transport helpers verified against corpus");
             "transportIsStale", "isHistoricalOutcome", "transportQueueRows",
             "phaseLabel", "stageLabel", "projectFlowStates", "projectActiveSpeaker",
             "projectConfidence", "cardDefaultExpanded", "currentActivityText",
+            "plannerCooldownText",
             "visibleProjectsForNav", "projectLifecycleRank", "sortProjectsForDisplay",
             "applyProjectSearch", "dynamicProjectTabs", "renderProjectNav",
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
@@ -1033,7 +1034,7 @@ console.log("focus restored after rebuild");
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, [
             "shortId", "shortPlanner", "pairLabel", "displayName", "phaseLabel",
-            "stageLabel", "formatDurationHMS", "updateRelayNotifications",
+            "stageLabel", "formatDurationHMS", "plannerCooldownText", "updateRelayNotifications",
             "pairEngine", "isPairPaused", "pairEngFor", "projectPairEngines", "pairConfigured",
             "backendOperationLabel", "transportStateForProject", "transportLabel"])
         script = r"""
@@ -1054,6 +1055,12 @@ let pairEngineState = {};
 """ + "\n" + "\n".join(funcs.values()) + r"""
 import assert from "node:assert/strict";
 assert.equal(phaseLabel('verifying'), 'Verifying delivery receipt');
+assert.equal(plannerCooldownText(null), '');
+assert.equal(plannerCooldownText({ active: false }), '');
+assert.equal(plannerCooldownText({ active: true, reason: 'confirmed-429', remaining_seconds: 125, attempt: 2 }),
+  'Rate limited · HTTP 429 confirmed · 00:02:05 left · attempt 2');
+assert.equal(plannerCooldownText({ active: true, reason: 'load-limit', remaining_seconds: 60, attempt: 1 }),
+  'Rate limited · Load limit · 00:01:00 left · attempt 1');
 updateRelayNotifications();
 assert.equal(replaceCalls, 1);
 assert.match(container.children[0].textContent, /Bot\.Dev · Verifying delivery receipt · Expected Worker · Prepared · Preparing Planner submission · Transport: Unavailable · Turn 00:02:05 · Cycle 0 · Total 24 · Worker response extracted/);

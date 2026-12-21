@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -102,6 +103,19 @@ class TestMultiSlot(unittest.TestCase):
                 with self.subTest(dup=dup):
                     with self.assertRaises(ValueError):
                         app.add_slot("proj_test_00000000000001", dup)
+    def test_pair_engine_status_exposes_planner_cooldown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _runtime, _dev_root, _adapters = self._make_app(tmp)
+            engine = app._engine_for_pair("proj_test_00000000000001", pair_id="p-dev")
+            engine.state.update({"planner_backoff": True, "planner_backoff_seconds": 120.0,
+                                 "planner_backoff_evidence": "confirmed-429",
+                                 "planner_backoff_attempt": 2,
+                                 "planner_wait_deadline": time.time() + 100})
+            summary = app.status()["pair_engines"]["p-dev"]
+            self.assertEqual(summary["planner_cooldown"]["reason"], "confirmed-429")
+            self.assertEqual(summary["planner_cooldown"]["attempt"], 2)
+            self.assertGreater(summary["planner_cooldown"]["remaining_seconds"], 90)
+
     def test_start_skips_planner_tab_cleanup_when_conversation_is_shared(self):
         with tempfile.TemporaryDirectory() as tmp:
             app, _runtime, _dev_root, adapters = self._make_app(tmp)

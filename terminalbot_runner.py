@@ -17,6 +17,7 @@ import time
 import unicodedata
 import uuid
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
@@ -41,6 +42,26 @@ class BrowserOperationCancelled(RuntimeError):
     Raised instead of running a stale operation after Stop, a binding
     change, or a new execution generation.
     """
+
+
+def _retry_after_seconds(value):
+    """Parse an HTTP Retry-After value (delta-seconds or HTTP-date)."""
+    if value in (None, ""):
+        return None
+    text = str(value).strip()
+    try:
+        return max(0.0, float(text))
+    except (TypeError, ValueError):
+        pass
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0.0, when.timestamp() - time.time())
 
 
 def _planner_cycle_key(url):
@@ -430,11 +451,31 @@ class LiveAdapters:
         self._load_limit_until = {}
         self._last_reload_at = {}
         self._last_verified_at = {}
+        # Passive HTTP evidence gathered during the last Planner navigation
+        # (refresh/reopen): browser-observed statuses + Retry-After.
+        self._last_planner_snapshot_http = []
 
     @staticmethod
     def _conversation_key(url):
         parts = urlparse(url or "").path.rstrip("/").split("/")
         return parts[-1] if len(parts) >= 2 and parts[-2] == "c" else (url or "")
+
+    def _note_passive_http(self, url, rows):
+        """Record passively observed HTTP rows for this conversation.
+
+        Conversation-scoped: a 429 extends only this conversation's
+        load-limit guard, by Retry-After when the provider exposed it.
+        """
+        rows = [row for row in (rows or []) if isinstance(row, dict)]
+        self._last_planner_snapshot_http = rows
+        observed_429 = [row for row in rows if row.get("status") == 429]
+        if observed_429:
+            retry_after = _retry_after_seconds(next(
+                (row.get("retry_after") for row in observed_429 if row.get("retry_after")), None))
+            with self._reload_lock:
+                self._load_limit_until[self._conversation_key(url)] = (
+                    time.time() + (retry_after if retry_after else 60.0))
+        return rows
 
     def _load_limit_remaining(self, url):
         key = self._conversation_key(url)
@@ -455,17 +496,7 @@ class LiveAdapters:
         with self._reload_lock:
             self._last_verified_at[self._conversation_key(url)] = time.time()
 
-    def _reload_recently(self, url, window=120.0):
-        # Freshness requires evidence AFTER the reload: a verified
-        # extract/readiness observation at or after the reload time.
-        # A bare timestamp must not skip the submit reload when the tab
-        # has since navigated, failed to hydrate, or become load-limited.
-        key = self._conversation_key(url)
-        with self._reload_lock:
-            last_reload = self._last_reload_at.get(key, 0)
-            last_verified = self._last_verified_at.get(key, 0)
-        return bool(last_reload and last_verified >= last_reload
-                    and time.time() - last_reload <= window)
+
 
     def acquire_transport(self, owner, valid=None, hold_timeout=None):
         """Hold exclusive browser transport ownership (see _BrowserTransport).
@@ -547,9 +578,11 @@ class LiveAdapters:
         return {}
 
     def _extract(self, url):
+        started = time.monotonic()
         result = self.runner(["node", str(self.adapter_dir / "extract_chatgpt.js"), url, "--no-open"],
                              capture_output=True, text=True, timeout=75,
                              env={**os.environ, "BOT_CHATGPT_URL": url})
+        extraction_seconds = round(time.monotonic() - started, 3)
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout or "Planner extraction failed")[-1500:])
         data = self._json(result)
@@ -560,18 +593,31 @@ class LiveAdapters:
         if not expected_id or conv_id(data.get("conversation_url")) != expected_id:
             raise RuntimeError("Planner extractor observed a different conversation")
         turn = next((m for m in reversed(data.get("all_turns", [])) if m.get("id")), None)
-        load_limited = any(
-            "temporary limit" in str(b).lower()
-            for b in (((data.get("diagnostics") or {}).get("tab_state") or {}).get("errorBanners") or []))
+        tab_state = (data.get("diagnostics") or {}).get("tab_state") or {}
+        banners = [str(b) for b in (tab_state.get("errorBanners") or [])]
+        load_limited = any("temporary limit" in b.lower() for b in banners)
+        # Confirmed 429 requires a browser-observed HTTP status for this
+        # conversation (passive response/console observation). Banner text is
+        # only inferred rate-limit evidence; a bare "429" string anywhere in
+        # the text is never treated as confirmation.
+        passive_http = [row for row in ((data.get("diagnostics") or {}).get("passive_http") or [])
+                        if isinstance(row, dict)]
+        rate_limited_confirmed = any(row.get("status") == 429 for row in passive_http)
+        rate_limited_inferred = bool(load_limited or re.search(
+            r"too many requests|rate[ -]limit", " ".join(banners), re.I))
+        rate_limited = bool(rate_limited_confirmed or rate_limited_inferred)
+        auth_blocked = bool(tab_state.get("authBlocked"))
         conv_key = self._conversation_key(url)
         with self._reload_lock:
-            if load_limited:
+            if load_limited or rate_limited:
                 # Set the expiry only on transition into the limited state.
                 # Rolling it forward on every poll would keep the guard
                 # permanently closed (refresh could never be attempted again
-                # even after ChatGPT's window lifts); the runner-level
-                # backoff (300s doubling to 1800s) governs retry cadence.
-                self._load_limit_until.setdefault(conv_key, time.time() + 300.0)
+                # even after ChatGPT's window lifts). The window equals the
+                # first cooldown step; it is our conservative guard, not
+                # provider Retry-After evidence, so it never extends the
+                # approved 60/120/300/600 schedule.
+                self._load_limit_until.setdefault(conv_key, time.time() + 60.0)
                 self._last_reload_at.pop(conv_key, None)
             else:
                 self._load_limit_until.pop(conv_key, None)
@@ -589,6 +635,11 @@ class LiveAdapters:
             # reply nor a generation in progress: classify it separately so
             # callers back off instead of refresh-looping (see _planner_turn).
             "load_limited": load_limited,
+            "rate_limited": rate_limited,
+            "rate_limited_confirmed": rate_limited_confirmed,
+            "rate_limited_inferred": rate_limited_inferred,
+            "auth_blocked": auth_blocked,
+            "extraction_seconds": extraction_seconds,
             # ChatGPT's per-conversation maximum length: the conversation can
             # no longer accept or produce messages, so no relay work is
             # possible on this Planner URL until the binding is rotated.
@@ -1077,6 +1128,11 @@ class LiveAdapters:
         finally:
             self.release_transport()
 
+    @property
+    def last_refresh_http(self):
+        """Passive HTTP rows observed during the last refresh/reopen."""
+        return list(self._last_planner_snapshot_http)
+
     def open_planner(self, url, owner=None):
         """Open (claim or create) the owned Planner tab in the dedicated browser
         and bring it to the front. Read-only apart from bringToFront/goto.
@@ -1104,6 +1160,7 @@ class LiveAdapters:
             expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
             if payload.get("conversation_id") != expected_id:
                 raise RuntimeError("Opened Planner tab belongs to a different conversation")
+            self._note_passive_http(url, payload.get("passive_http"))
             self.note_transport_outcome("completed", "tab_open_verified", record)
             return payload
         except Exception:
@@ -1128,6 +1185,7 @@ class LiveAdapters:
         payload = self._json(result)
         if result.returncode or payload.get("ok") is not True:
             raise RuntimeError(payload.get("reason") or "Planner tab reset failed")
+        self._note_passive_http(url, payload.get("passive_http"))
         return payload
 
     def reopen_planner(self, url, owner=None):
@@ -1214,6 +1272,7 @@ class LiveAdapters:
         messages = payload.get("messages")
         if not isinstance(messages, list) or (require_complete and any(not row.get("id") for row in messages)):
             raise RuntimeError("Planner baseline has incomplete message identities")
+        self._note_passive_http(url, payload.get("passive_http"))
         if messages:
             with self._reload_lock:
                 conv_key = self._conversation_key(url)
@@ -1306,17 +1365,10 @@ class LiveAdapters:
             self.release_transport()
             raise PlannerNotReady(f"Planner conversation load-limited; submission deferred {int(remaining)}s")
         try:
-            recent_reload = self._reload_recently(url)
             command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text]
-            if recent_reload:
-                command.append("--no-reload")
             result = self.runner(command,
                                  capture_output=True, text=True, timeout=600, env=os.environ.copy())
-            if not recent_reload:
-                self._note_reload(url)
         except subprocess.TimeoutExpired as exc:
-            if not recent_reload:
-                self._note_reload(url)
             raise PlannerSubmissionError("Planner submit process timed out; send outcome is uncertain", True) from exc
         finally:
             # Only releases this call's nesting level; an engine-held outer
@@ -1328,7 +1380,6 @@ class LiveAdapters:
         if result.returncode or payload.get("submitted") is not True:
             raise PlannerSubmissionError(self._submission_reason(payload),
                                          payload.get("submission_attempted", payload.get("submitted") is True))
-        payload["reload_skipped"] = recent_reload
         return payload
 
     @staticmethod
@@ -1417,8 +1468,6 @@ class RelayRunner:
         self.dispatched_planner_payloads = set(self._read_pair_journal().get("dispatched_raw_hashes") or [])
         self.planner_recovery_attempts = 0
         self.planner_recovery_requests = set()
-        self._load_limit_backoff = 300.0
-        self._load_limit_noted = False
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
         self._kickoff_pending = False
@@ -2506,6 +2555,157 @@ class RelayRunner:
                 self.running = False
                 self._release_runtime_lock()
 
+    # Confirmed 429 cooldown schedule (Owner): 60 -> 120 -> 300 -> 600 max.
+    # A longer provider window (Retry-After or the adapter's observed
+    # load-limit guard) always wins over the next schedule step.
+    PLANNER_COOLDOWN_STEPS = (60.0, 120.0, 300.0, 600.0)
+
+    def _next_planner_backoff(self, advance=True, retry_after=None):
+        current = float(self.state.get("planner_backoff_seconds") or 0.0)
+        if not advance and current > 0:
+            return current
+        step = next((value for value in self.PLANNER_COOLDOWN_STEPS if value > current),
+                    self.PLANNER_COOLDOWN_STEPS[-1])
+        if retry_after is not None:
+            try:
+                step = max(step, float(retry_after))
+            except (TypeError, ValueError):
+                pass
+        return step
+
+    @staticmethod
+    def _timeout_is_rate_limited(detail):
+        """True only for explicit 429/rate-limit evidence in timeout output.
+
+        A bare number 429 anywhere in the text is not evidence; require an
+        HTTP-status context or an explicit rate-limit phrase.
+        """
+        text = str(detail or "")
+        return bool(re.search(
+            r"HTTP\s*429|status(?:\s+of)?\s*429|\b429\s+too\s+many\s+requests|"
+            r"too\s+many\s+requests|rate[ -]limit(?:ed|ing)?|temporary\s+limit",
+            text, re.I))
+
+    def _planner_cooldown_remaining(self):
+        """Seconds left in this conversation's 429 cooldown (0 when inactive)."""
+        if not self.state.get("planner_backoff"):
+            return 0.0
+        return max(0.0, (self.state.get("planner_wait_deadline") or 0) - time.time())
+
+    def _planner_cooldown_snapshot(self):
+        """Operator-facing cooldown reason, remaining time, and attempt count."""
+        active = bool(self.state.get("planner_backoff"))
+        return {
+            "active": active,
+            "reason": self.state.get("planner_backoff_evidence") if active else None,
+            "remaining_seconds": int(self._planner_cooldown_remaining()) if active else None,
+            "step_seconds": self.state.get("planner_backoff_seconds") if active else None,
+            "attempt": int(self.state.get("planner_backoff_attempt") or 0) if active else 0,
+            "recovery_attempted": bool(self.state.get("planner_backoff_recovery_done")) if active else False,
+        }
+
+    def _note_planner_backoff(self, detail=None, advance=True, retry_after=None,
+                              evidence="inferred"):
+        """Cooldown THIS conversation only; never refresh, reopen, retry, or prompt.
+
+        Conversation-scoped by construction (one engine = one Planner URL).
+        Other slots keep their cadence and the shared browser queue is left
+        unchanged; a cooled-down conversation holds no queue ownership while
+        it waits. At expiry exactly one controlled reload plus health
+        verification runs (see _planner_turn), then the next step applies.
+
+        ``evidence`` labels what was actually observed: ``confirmed-429``
+        (browser-reported HTTP status), ``load-limit`` (ChatGPT's own limit
+        banner), or ``inferred`` (stderr/rate-limit text only).
+        """
+        with self.lock:
+            backoff = self._next_planner_backoff(advance=advance, retry_after=retry_after)
+            self.state["planner_backoff"] = True
+            self.state["planner_backoff_seconds"] = backoff
+            self.state["planner_backoff_evidence"] = evidence
+            self.state["planner_backoff_attempt"] = int(self.state.get("planner_backoff_attempt") or 0) + 1
+            self.state["planner_backoff_recovery_done"] = False
+            self.state["phase"] = "waiting_for_planner"
+            self.state["planner_wait_deadline"] = time.time() + backoff
+            self._save()
+        label = {"confirmed-429": "Planner HTTP 429 confirmed",
+                 "load-limit": "Planner load limit reported",
+                 "inferred": "Planner rate limit inferred"}.get(evidence, "Planner conversation")
+        message = (f"{label}; cooling down {int(backoff)}s "
+                   "(no refresh, reopen, retry, or Planner prompt)")
+        if detail:
+            message += f" | {str(detail).strip()[-300:]}"
+        self._event("wait", message, "warning")
+        return backoff
+
+    def _hold_planner_backoff(self):
+        """Recovery entered while backed off: re-park instead of acting."""
+        deadline = self.state.get("planner_wait_deadline") or 0
+        if time.time() >= deadline:
+            self._note_planner_backoff(advance=True)
+            return
+        with self.lock:
+            self.state["phase"] = "waiting_for_planner"
+            self._save()
+
+    def _controlled_planner_reload(self):
+        """Exactly one queued reload at cooldown expiry, then health check.
+
+        Extraction alone against an unchanged broken page proves nothing, so
+        the expiry attempt reloads the saved conversation once through the
+        shared browser queue. A 429 observed *during that reload* (passive
+        response/console observation) re-arms the cooldown with confirmed
+        evidence and any Retry-After; the caller then skips extraction.
+        Failure is reported, never retried here; otherwise the following
+        extraction is the health verification.
+
+        Returns True when the reload re-armed the cooldown.
+        """
+        if self.state.get("planner_backoff_recovery_done"):
+            return False
+        self.state["planner_backoff_recovery_done"] = True
+        refresh = getattr(self.adapters, "refresh_planner", None)
+        if not callable(refresh):
+            return False
+        try:
+            with self._browser_op("refresh"):
+                refresh(self.planner_url)
+        except BrowserOperationCancelled:
+            raise
+        except Exception as exc:
+            self._event("wait", f"Controlled Planner reload at cooldown expiry failed ({exc}); verifying health without retry", "warning")
+            return False
+        observed = getattr(self.adapters, "last_refresh_http", None) or []
+        observed_429 = [row for row in observed if isinstance(row, dict) and row.get("status") == 429]
+        if observed_429:
+            retry_after = _retry_after_seconds(next(
+                (row.get("retry_after") for row in observed_429 if row.get("retry_after")), None))
+            self._event("reload", "Controlled Planner reload observed HTTP 429", "warning")
+            self._note_planner_backoff(detail="controlled reload observed HTTP 429",
+                                       evidence="confirmed-429", retry_after=retry_after)
+            return True
+        self._event("reload", "Controlled Planner reload at cooldown expiry")
+        return False
+
+    def _cooldown_step(self):
+        """One stop-responsive cooldown step for a thread that is waiting.
+
+        Returns "waiting" (still cooling), "limited" (the controlled reload
+        observed another 429 and re-armed the cooldown), "recovered" (the one
+        controlled reload ran, or no cooldown is active), or "stopped".
+        """
+        if not self.state.get("planner_backoff"):
+            return "recovered"
+        remaining = self._planner_cooldown_remaining()
+        if remaining > 0:
+            if self.stop_event.wait(min(remaining, 5.0)):
+                return "stopped"
+            return "waiting"
+        try:
+            return "limited" if self._controlled_planner_reload() else "recovered"
+        except BrowserOperationCancelled:
+            return "stopped"
+
     def _queued_report_recovery_due(self, operation):
         """True when local Planner recovery may retry a queued Worker report.
 
@@ -2523,13 +2723,20 @@ class RelayRunner:
         return deadline is None or time.time() >= deadline
 
     def _planner_turn(self):
-        # Load-limit backoff: do not run a full extraction every wake. The
-        # deadline stays authoritative and fires recovery exactly once when
-        # it expires; the wait path preserves it without a timeout.
+        # Load-limit cooldown: do not run a full extraction every wake. The
+        # deadline stays authoritative; at expiry exactly one controlled
+        # reload (through the shared queue) plus one health verification run.
         if self.state.get("planner_backoff"):
-            remaining = (self.state.get("planner_wait_deadline") or 0) - time.time()
+            remaining = self._planner_cooldown_remaining()
             if remaining > 0:
                 self._wait_for_planner("waiting_for_planner")
+                return
+            try:
+                if self._controlled_planner_reload():
+                    # The reload itself observed HTTP 429: cooldown re-armed,
+                    # skip extraction.
+                    return
+            except BrowserOperationCancelled:
                 return
         # Parked tab: one lightweight, bounded probe per window instead of a
         # full extraction every tick. A usable tab falls through to normal
@@ -2545,37 +2752,51 @@ class RelayRunner:
         try:
             with self._browser_op("extract"):
                 msg = self.adapters.planner_latest(self.planner_url)
+        except subprocess.TimeoutExpired as exc:
+            detail = exc.stderr or exc.output or ""
+            if isinstance(detail, bytes):
+                detail = detail.decode("utf8", "replace")
+            # Only explicit 429/rate-limit evidence enters the cooldown, and a
+            # stderr match is labeled inferred, never confirmed. A generic
+            # timeout, auth failure or inaccessible conversation keeps the
+            # existing recovery path so the classes stay distinguishable.
+            if self._timeout_is_rate_limited(detail):
+                self._note_planner_backoff(
+                    detail=f"extraction timed out after {exc.timeout}s | {detail}",
+                    evidence="inferred")
+                return
+            raise
         except BrowserOperationCancelled:
             return
         self._raise_on_max_length(msg)
-        if msg and msg.get("load_limited"):
-            # Conversation itself is not loading (ChatGPT temporary limit):
-            # prompt presence cannot be judged. Park until the backoff
-            # deadline instead of classifying this as a promptless reply or
-            # letting timeout recovery refresh/reload in a tight loop.
-            # Any pending operation/report stays preserved untouched. An
-            # already-set future deadline is kept (never extended per tick);
-            # once it expires, fall through so _wait_for_planner fires the
-            # timeout and recovery refreshes exactly once per backoff.
-            backoff = getattr(self, "_load_limit_backoff", 300.0)
-            existing_deadline = self.state.get("planner_wait_deadline")
-            if not existing_deadline or time.time() < existing_deadline:
-                with self.lock:
-                    self.state["phase"] = "waiting_for_planner"
-                    self.state["planner_backoff"] = True
-                    if not existing_deadline:
-                        self.state["planner_wait_deadline"] = time.time() + backoff
-                    self._save()
-                if not getattr(self, "_load_limit_noted", False):
-                    self._load_limit_noted = True
-                    self._event("wait", f"Planner conversation load temporarily limited; backing off {int(backoff)}s before retry (pending delivery preserved)", "warning")
+        if msg and (msg.get("load_limited") or msg.get("rate_limited")):
+            # 429/load-limit: prompt presence cannot be judged. Park until
+            # the cooldown deadline; never classify as a promptless reply and
+            # never refresh/reopen/retry this conversation. Pending
+            # operations/reports stay untouched.
+            remaining = self._planner_cooldown_remaining()
+            if remaining > 0:
+                self._wait_for_planner("waiting_for_planner")
                 return
-            # Backoff expired: fall through to the normal wait/timeout path
-            # below (recovery will refresh once and double the backoff).
-        else:
-            self._load_limit_noted = False
-            self._load_limit_backoff = 300.0
-            self.state["planner_backoff"] = False
+            # Deadline expired: the controlled reload and this extraction were
+            # the recovery attempt, and the conversation is still limited ->
+            # next cooldown step.
+            evidence = ("load-limit" if msg.get("load_limited")
+                        else ("confirmed-429" if msg.get("rate_limited_confirmed") else "inferred"))
+            self._note_planner_backoff(
+                detail=("ChatGPT temporary load limit" if msg.get("load_limited")
+                        else "ChatGPT rate limit"),
+                evidence=evidence)
+            return
+        if self.state.get("planner_backoff"):
+            # Verified recovery: reset the conversation cooldown.
+            with self.lock:
+                self.state["planner_backoff"] = False
+                self.state["planner_backoff_seconds"] = 0.0
+                self.state["planner_backoff_attempt"] = 0
+                self.state["planner_backoff_recovery_done"] = False
+                self._save()
+            self._event("recovery", "Planner conversation recovered; cooldown reset")
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
             self._wait_for_planner("waiting_for_planner_completion")
             return
@@ -2717,7 +2938,9 @@ class RelayRunner:
         operation["destination_baseline_ids"] = self._worker_destination_ids()
         operation["stage"] = "prepared"
         self._set_operation(operation, "delivering_to_worker")
-        self._event("extract", "New completed Planner assistant message extracted")
+        seconds = msg.get("extraction_seconds")
+        self._event("extract", "New completed Planner assistant message extracted"
+                    + (f" ({seconds}s)" if isinstance(seconds, (int, float)) else ""))
         self._submit_and_confirm_worker(operation)
 
     def _reset_planner_tabs(self, shared=False):
@@ -2750,6 +2973,14 @@ class RelayRunner:
         closed = len(result.get("closed") or []) if isinstance(result, dict) else 0
         self._event("recovery",
                     f"Planner tab cleanup at Start: closed {closed} matching tab(s); using one fresh tab")
+        observed = getattr(self.adapters, "last_refresh_http", None) or []
+        observed_429 = [row for row in observed if isinstance(row, dict) and row.get("status") == 429]
+        if observed_429:
+            retry_after = _retry_after_seconds(next(
+                (row.get("retry_after") for row in observed_429 if row.get("retry_after")), None))
+            self._event("wait", "Start tab open observed HTTP 429"
+                        + (f"; Retry-After {int(retry_after)}s" if retry_after else ""), "warning")
+            return False
         ready = bool(isinstance(result, dict) and result.get("ready"))
         if not ready:
             self._event("recovery", "Fresh Planner tab is not verified ready; relay will park without sending a Planner request", "warning")
@@ -2819,6 +3050,8 @@ class RelayRunner:
         """True when extraction failed on Planner tab identity/health."""
         if not isinstance(msg, dict):
             return False
+        if msg.get("auth_blocked"):
+            return True
         diagnostics = msg.get("diagnostics")
         if isinstance(diagnostics, dict) and "tab_selection" in diagnostics:
             return True
@@ -3472,6 +3705,13 @@ class RelayRunner:
         confirmed = False
         try:
             while not self.stop_event.is_set():
+                if self.state.get("planner_backoff"):
+                    step = self._cooldown_step()
+                    if step in ("waiting", "limited"):
+                        continue
+                    if step == "stopped":
+                        return
+                    # recovered: continue with normal readiness
                 try:
                     readiness = self._planner_readiness(operation["text"])
                 except BrowserOperationCancelled:
@@ -3543,8 +3783,6 @@ class RelayRunner:
                         self._record_attempt(operation)
                         try:
                             submitted = self.adapters.submit_message(self.planner_url, operation["text"])
-                            if isinstance(submitted, dict) and submitted.get("reload_skipped"):
-                                self._event("reload", "Planner reload skipped before feeding (fresh refresh within 120s)")
                         except PlannerNotReady as exc:
                             self._note_deferred(operation, str(exc))
                             self._note_transport_outcome("deferred", "planner_not_ready", transport_record)
@@ -3668,6 +3906,19 @@ class RelayRunner:
         deadline = time.monotonic() + self.receipt_timeout
         refreshed = False
         while True:
+            if self.state.get("planner_backoff"):
+                # Suspend receipt verification during cooldown: no browser
+                # operation, no refresh, no duplicate submission, and the
+                # receipt deadline is paused rather than failed early. At
+                # expiry this thread itself runs the one controlled reload.
+                started = time.monotonic()
+                step = self._cooldown_step()
+                deadline += time.monotonic() - started
+                if step == "stopped":
+                    raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
+                if step in ("waiting", "limited"):
+                    continue
+                # recovered: resume receipt verification below
             try:
                 receipt = self._planner_receipt(operation)
             except BrowserOperationCancelled:
@@ -3918,6 +4169,12 @@ Based on priorities and queue, prompt please."""
         """Recover Planner locally before escalating to the Recovery Agent."""
         if self.stop_event.is_set():
             return
+        if self.state.get("planner_backoff"):
+            # Conversation-scoped backoff (429 / repeated extraction
+            # timeouts): no refresh, reopen, retry, or Planner prompt here.
+            # Other conversations are separate engines and keep running.
+            self._hold_planner_backoff()
+            return
         queued_operation = self.state.get("pending")
         if (queued_operation and (queued_operation.get("direction") != "worker_to_planner"
                                   or queued_operation.get("submission_attempted"))):
@@ -3946,26 +4203,29 @@ Based on priorities and queue, prompt please."""
                     self._event("reload", f"Planner reopen via recovery (trigger={reason}, attempt={self.planner_recovery_attempts})")
                     with self._browser_op("reopen"):
                         reopen(self.planner_url)
-            with self._browser_op("extract"):
-                latest = self.adapters.planner_latest(self.planner_url)
-            if latest and latest.get("load_limited"):
-                # Still load-limited after refresh: double the backoff
-                # (300s -> 1800s cap) and park. Refreshing on every retry
-                # is what trips/extends the limit; pending stays preserved.
-                self._load_limit_backoff = min(
-                    max(getattr(self, "_load_limit_backoff", 300.0) * 2, 600.0), 1800.0)
-                self._load_limit_noted = True
-                with self.lock:
-                    self.state["phase"] = "waiting_for_planner"
-                    self.state["planner_backoff"] = True
-                    self.state["planner_wait_deadline"] = time.time() + self._load_limit_backoff
-                    self._save()
-                self._event("wait", f"Planner conversation still load-limited after refresh; backing off {int(self._load_limit_backoff)}s", "warning")
+            try:
+                with self._browser_op("extract"):
+                    latest = self.adapters.planner_latest(self.planner_url)
+            except subprocess.TimeoutExpired as exc:
+                detail = exc.stderr or exc.output or ""
+                if isinstance(detail, bytes):
+                    detail = detail.decode("utf8", "replace")
+                self._note_planner_backoff(detail=detail)
                 return
-            if isinstance(latest, dict) and (latest.get("id") or latest.get("text")):
-                # A healthy observation recovered the conversation: normal
-                # polling cadence applies again.
-                self.state["planner_backoff"] = False
+            if latest and (latest.get("load_limited") or latest.get("rate_limited")):
+                # Still limited after the one refresh: enter/advance the
+                # conversation cooldown and stop acting on it.
+                self._note_planner_backoff(detail="ChatGPT temporary load limit")
+                return
+            if self.state.get("planner_backoff"):
+                # Verified recovery: reset the conversation cooldown.
+                with self.lock:
+                    self.state["planner_backoff"] = False
+                    self.state["planner_backoff_seconds"] = 0.0
+                    self.state["planner_backoff_attempt"] = 0
+                    self.state["planner_backoff_recovery_done"] = False
+                    self._save()
+                self._event("recovery", "Planner conversation recovered; cooldown reset")
             readiness = self._planner_readiness()
             latest_blocks = latest.get("writing_blocks") if latest else None
             latest_prompts = [block.strip() for block in latest_blocks
@@ -4686,6 +4946,7 @@ Based on priorities and queue, prompt please."""
                          "paused": False, "cycle_count": 0,
                          "total_cycle_count": int(self.state.get("total_cycle_count") or 0),
                          "turn_count": 0, "turn_elapsed_seconds": None},
+            "planner_cooldown": self._planner_cooldown_snapshot(),
             "activity": []}
         if self._starting:
             return {**snapshot, "status": "starting", "phase": "starting"}
@@ -4752,4 +5013,5 @@ Based on priorities and queue, prompt please."""
                     "worker_wait_seconds": (time.time() - self.worker_wait_started_at
                                              if self.worker_wait_started_at else 0),
                     "worker_wait_timeout": self.worker_wait_timeout,
+                    "planner_cooldown": self._planner_cooldown_snapshot(),
                     "planner_observation": getattr(self, "last_planner_observation", None)}

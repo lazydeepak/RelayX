@@ -438,3 +438,38 @@ export function planPlannerTabCleanup(candidates, targetUrl) {
   }
   return { conversationId, close, keep, open: targetUrl };
 }
+
+// Passive HTTP observation for the bound conversation during a navigation the
+// caller already performs. Generates no request and never replays history: a
+// 429 that happened before attach is invisible. Retry-After is attached when
+// the browser exposes it.
+export function observePassiveHttp(page, conversationId) {
+  const rows = [];
+  const record = (source, status, url) => {
+    const row = { source, status, retry_after: null, url: String(url || '').slice(0, 300) };
+    rows.push(row);
+    return row;
+  };
+  try {
+    page.on('response', (response) => {
+      try {
+        const target = response.url() || '';
+        if (!target.includes(conversationId)) return;
+        const row = record('response', response.status(), target);
+        Promise.resolve(response.headers()).then((headers) => {
+          if (headers && headers['retry-after']) row.retry_after = headers['retry-after'];
+        }).catch(() => { /* headers unavailable: keep the observed status */ });
+      } catch { /* page closing: nothing to observe */ }
+    });
+    page.on('console', (message) => {
+      try {
+        const location = (message.location && message.location().url) || '';
+        const text = message.text() || '';
+        if (location.includes(conversationId) && /\b429\b|too many requests/i.test(text)) {
+          record('console', 429, location);
+        }
+      } catch { /* ignore console message shape changes */ }
+    });
+  } catch { /* page already gone: observation is best-effort */ }
+  return rows;
+}

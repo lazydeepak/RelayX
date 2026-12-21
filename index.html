@@ -1486,6 +1486,21 @@ function phaseLabel(phase) {
 function stageLabel(stage) {
   return String(stage || 'idle').replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 }
+// Planner 429 cooldown as already reported by /api/status: reason, remaining
+// time, and retry attempt. No extra probe or poll is added here.
+function plannerCooldownText(cooldown) {
+  if (!cooldown || !cooldown.active) return '';
+  const reasons = {
+    'confirmed-429': 'HTTP 429 confirmed',
+    'load-limit': 'Load limit',
+    'inferred': 'Rate limit inferred',
+  };
+  const reason = reasons[cooldown.reason] || 'Rate limited';
+  const remaining = cooldown.remaining_seconds != null
+    ? `${formatDurationHMS(cooldown.remaining_seconds)} left` : 'cooling down';
+  const attempt = cooldown.attempt ? `attempt ${cooldown.attempt}` : '';
+  return ['Rate limited', reason, remaining, attempt].filter(Boolean).join(' · ');
+}
 
 function recoveryAge(seconds) {
   const value = Math.max(0, Number(seconds) || 0);
@@ -3306,6 +3321,7 @@ function liveStateDetail(project, eng) {
     ['Delivery', delivery],
     ['Waiting reason', liveStateWaitingReason(eng)],
     ['Retry', liveStateRetryText(eng, project.id)],
+    ...(plannerCooldownText(eng.planner_cooldown) ? [['Planner cooldown', plannerCooldownText(eng.planner_cooldown)]] : []),
     ['Last transition', last && last.message ? `${last.time || ''} · ${String(last.message).slice(0, 140)}` : '—'],
     ['Backend state identifier', eng.phase || '—', true],
   ];
@@ -4043,6 +4059,8 @@ function updateRelayNotifications() {
     // ("Bot · Development"): never print it twice.
     const pairLabelText = formatSlotIdentity(project, pair);
     const parts = [pairLabelText, phaseLabel(eng.phase || eng.status || 'Unknown')];
+    const cooldownText = plannerCooldownText(eng.planner_cooldown);
+    if (cooldownText) parts.push(cooldownText);
     if (eng.expected_speaker) {
       const expected = String(eng.expected_speaker);
       parts.push(`Expected ${expected.charAt(0).toUpperCase()}${expected.slice(1)}`);

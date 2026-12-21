@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
@@ -36,8 +36,11 @@ try {
     throw selectionError;
   }
   let openedTab = false;
+  let passiveHttp = [];
   if (!page) {
     page = await context.newPage();
+    // Observation starts before the navigation this open performs.
+    passiveHttp = observePassiveHttp(page, expectedId);
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
     openedTab = true;
   }
@@ -45,11 +48,13 @@ try {
 
   if (operation === 'verify' || operation === 'verify-refresh' || operation === 'verify-reopen') {
     if (operation === 'verify-refresh') {
+      passiveHttp = observePassiveHttp(page, expectedId);
       await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');
     } else if (operation === 'verify-reopen') {
       await page.close();
       page = await context.newPage();
+      passiveHttp = observePassiveHttp(page, expectedId);
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during reopen');
     }
@@ -58,12 +63,15 @@ try {
     // never accept a prefix as proof of full-payload delivery.
     await expandCollapsedPlannerUserMessages(page);
     const messages = await readUserMessages(page);
-    out({ ok: true, conversation_id: expectedId, messages });
+    // Let passively collected response-header lookups settle (no request).
+    if (passiveHttp.length) await page.waitForTimeout(300);
+    out({ ok: true, conversation_id: expectedId, messages, passive_http: passiveHttp });
   } else if (operation === 'open') {
     // Operator shortcut: make sure the owned tab exists, is the front-most tab
     // of the dedicated automation browser, and points at the Planner URL.
     await page.bringToFront();
-    out({ ok: true, conversation_id: expectedId, opened: openedTab, url: page.url() });
+    if (passiveHttp.length) await page.waitForTimeout(300);
+    out({ ok: true, conversation_id: expectedId, opened: openedTab, url: page.url(), passive_http: passiveHttp });
   } else if (operation === 'title') {
     // Read-only: report the bound conversation's tab title (the real
     // project name). A freshly opened tab may not have settled its title
@@ -123,17 +131,7 @@ try {
     } catch {
       throw new Error('Planner tab could not be brought to front; no send attempted');
     }
-    if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation changed before refresh');
-    // Refresh before feeding: the owner may have talked to Planner from
-    // another device, invisible to this tab until reload. Reload first so
-    // the readiness guard sees the newest state (including any owner turn
-    // now generating) instead of feeding a stale page. The caller may pass
-    // --no-reload when it just refreshed+verified this conversation within
-    // the freshness window; identity and readiness guards below still run.
-    if (!process.argv.slice(5).includes('--no-reload')) {
-      await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
-    }
-    if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed during refresh');
+    if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed before submit');
     await page.locator(plannerComposerSelector(expectedId)).first()
       .waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
     const readiness = await plannerReadiness(page, expectedId, { allowDraft: true, expectedText: text });
@@ -246,8 +244,7 @@ try {
   await browser?.close().catch(() => {});
 }
 
-async function plannerReadiness(page, conversationId, { allowDraft = false, expectedText = '' } = {}) {
-  if (conversationIdFromUrl(page.url()) !== conversationId) {
+async function plannerReadiness(page, conversationId, { allowDraft = false, expectedText = '' } = {}) {  if (conversationIdFromUrl(page.url()) !== conversationId) {
     return { ready: false, busy: false, reason: 'Planner conversation identity mismatch' };
   }
   const snapshot = await page.evaluate(grabSnapshot);
