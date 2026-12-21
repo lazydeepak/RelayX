@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -919,6 +920,7 @@ class App:
         self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
         self.lock = threading.RLock()
         self.operation_busy = False
+        self._shutting_down = False
         # Pair-keyed engine registry: every configured slot (pair) of a
         # project owns its own engine, so several slots of one project can
         # run at once (each with its own lock file) alongside other
@@ -2649,6 +2651,58 @@ class App:
             message += f"; {len(failed)} failed"
         return {"ok": not failed, "stopped": stopped, "failed": failed, "message": message}
 
+    def shutdown(self, wait_timeout=None):
+        """Coordinated, idempotent host shutdown for every engine.
+
+        Signals ALL engines before waiting for any one, preserves operator
+        intent and delivery evidence, and never equals pressing Stop.
+        """
+        with self.lock:
+            first = not self._shutting_down
+            self._shutting_down = True
+        engines = list(self.engines.values())
+        if first:
+            for engine in engines:
+                try:
+                    engine.request_shutdown()
+                except Exception:  # noqa: BLE001 - one engine must not block others
+                    pass
+        timeout = SHUTDOWN_WAIT_TIMEOUT if wait_timeout is None else wait_timeout
+        deadline = time.monotonic() + timeout
+        results = []
+        for engine in engines:
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                results.append(engine.await_shutdown(remaining))
+            except Exception as exc:  # noqa: BLE001 - recorded, never silent
+                results.append({"ok": False, "error": str(exc)})
+        incomplete = [row for row in results if not row.get("ok")]
+        return {"ok": not incomplete, "engines": results, "incomplete": incomplete,
+                "already": not first,
+                "message": (None if not incomplete else
+                            f"{len(incomplete)} engine(s) still terminating; runtime "
+                            "ownership is retained")}
+
+    def await_shutdown_settlement(self, poll=1.0, report_every=30.0):
+        """Wait (non-destructively) until every engine loop has quiesced.
+
+        Keeps runtime ownership while termination is unverified; reports the
+        blocking pairs periodically instead of waiting silently.
+        """
+        last = 0.0
+        while True:
+            engines = [engine for engine in list(self.engines.values())
+                       if getattr(engine, "thread", None) is not None and engine.thread.is_alive()]
+            if not engines:
+                return {"ok": True}
+            if time.monotonic() - last >= report_every:
+                last = time.monotonic()
+                names = ", ".join(str(engine.pair_id or "pair") for engine in engines)
+                print(f"Waiting for {len(engines)} browser adapter operation(s) to terminate "
+                      f"({names}); runtime ownership is retained. Forced SIGKILL is outside "
+                      "the graceful-shutdown guarantee.", flush=True)
+            time.sleep(poll)
+
     def mutate(self, action, data=None):
         # Every mutating dashboard action targets one explicit project
         # and, when pair_id is given, one explicit slot of that project,
@@ -2657,6 +2711,8 @@ class App:
         # Lifecycle concurrency is tracked per pair so one slot's (or
         # project's) operation never blocks another's (MP-02B + slots).
         data = data or {}
+        if action in ("start", "resume") and getattr(self, "_shutting_down", False):
+            raise ValueError("Host shutdown in progress; no new relay operations")
         if action == "verify" and str(data.get("planner_url") or "").strip() and not data.get("project_id"):
             # Draft/candidate verify (Add-project funnel Verify button):
             # the entered URL is the target — never the selected project.
@@ -2942,6 +2998,39 @@ def make_server(app, port=DEFAULT_PORT, host="127.0.0.1"):
     server = _ReusableThreadingHTTPServer((host, port), Handler); server.app = app; return server
 
 
+SHUTDOWN_WAIT_TIMEOUT = 200.0
+
+
+def install_shutdown_handlers(app, server, signals=None):
+    """Route SIGINT/SIGTERM through one coordinated, idempotent shutdown.
+
+    The handler itself only starts a shutdown thread (no engine locks in
+    signal context). ``server.shutdown()`` runs from that thread, never from
+    the thread blocked in ``serve_forever``. Returns an event set once the
+    coordinated shutdown finished.
+    """
+    stop_event = threading.Event()
+    guard = threading.Lock()
+
+    def request_shutdown(*_args):
+        if not guard.acquire(blocking=False):
+            return
+        def run():
+            try:
+                app.shutdown()
+            finally:
+                try:
+                    server.shutdown()
+                except Exception:
+                    pass
+                stop_event.set()
+        threading.Thread(target=run, name="relayx-shutdown", daemon=True).start()
+
+    for signum in (signals or (signal.SIGINT, signal.SIGTERM)):
+        signal.signal(signum, request_shutdown)
+    return stop_event
+
+
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=str(DEFAULT_RUNTIME)); parser.add_argument("--port", type=int, default=DEFAULT_PORT); parser.add_argument("--host", default="127.0.0.1", help="Interface to bind (default loopback only; use the Tailnet IP for tailnet access, never expose publicly — the dashboard has no login)"); parser.add_argument("--open", action="store_true")
     args = parser.parse_args(); app = App(args.runtime)
@@ -2950,12 +3039,15 @@ def main():
     shown_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     url = f"http://{shown_host}:{server.server_port}/"; print(url, flush=True)
     if args.open: webbrowser.open(url)
+    install_shutdown_handlers(app, server)
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally:
-        for engine in list(app.engines.values()):
-            try: engine.stop()
-            except Exception: pass
+        # Non-destructive: never converts host shutdown into operator Stop.
+        result = app.shutdown()
+        if not result.get("ok"):
+            print(result.get("message") or "Host shutdown incomplete", flush=True)
+            app.await_shutdown_settlement()
         server.server_close()
 
 

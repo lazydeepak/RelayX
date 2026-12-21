@@ -2009,6 +2009,9 @@ class RelayRunner:
         # Start performs slow browser/OpenCode preflight while holding the lock;
         # status() must stay responsive and report the explicit starting state.
         self._starting = False
+        # Host shutdown is distinct from operator Stop: it never rewrites
+        # persisted operator intent or delivery evidence.
+        self._shutting_down = False
         # One-shot Planner tab lifecycle for this run: Start resets tabs,
         # then the engine opens the saved URL at most once more.
         self._planner_tab_opened = False
@@ -2735,6 +2738,8 @@ class RelayRunner:
 
     def start(self, kickoff=False, heal=False, shared_planner=False, restore=False):
         with self.lock:
+            if self._shutting_down:
+                raise RuntimeError("Host shutdown in progress; no new relay operations")
             if self.running: raise RuntimeError("Automation is already running")
             # Start is operator-authoritative and always begins fresh; prior
             # uncertain state is retained as evidence, never re-sent, never blocking.
@@ -3008,6 +3013,44 @@ class RelayRunner:
                 os.close(self._lock_fd)
                 self._lock_fd = None
 
+    def request_shutdown(self):
+        """Phase 1: close admission and cancel queued work (never joins)."""
+        with self.lock:
+            first = not self._shutting_down
+            self._shutting_down = True
+            self.manual_stop_requested = True
+            self.stop_event.set()
+        return first
+
+    def await_shutdown(self, timeout=10):
+        """Phase 2: bounded join. Ownership stays with a live loop thread."""
+        thread = self.thread
+        if thread is not None:
+            thread.join(timeout)
+        with self.lock:
+            alive = thread is not None and thread.is_alive()
+            if alive:
+                self._event(
+                    "shutdown",
+                    "Host shutdown timed out joining the relay loop; browser ownership "
+                    "retained until the adapter operation ends", "warning")
+            else:
+                self._event(
+                    "shutdown",
+                    "Host shutdown complete; operator intent and delivery evidence preserved",
+                    "info")
+            return {"ok": not alive, "status": "stopping" if alive else "shutdown",
+                    "pair_id": self.pair_id}
+
+    def shutdown(self, timeout=10):
+        """Non-destructive host shutdown for this engine (request + await).
+
+        Never rewrites persisted operator intent, resume boundaries,
+        watermarks, pending or uncertain deliveries, or Worker references.
+        """
+        self.request_shutdown()
+        return self.await_shutdown(timeout)
+
     def stop(self, timeout=10):
         """Stop relay transport without terminating the shared OpenCode service."""
         with self.lock:
@@ -3135,6 +3178,8 @@ class RelayRunner:
     def resume(self):
         """Resume after binding both destinations and capturing a fresh safe boundary."""
         with self.lock:
+            if self._shutting_down:
+                return {"ok": False, "status": "shutting_down"}
             if self.running:
                 return {"ok": False, "status": "already_running"}
             if self.state.get("phase") != "paused":
