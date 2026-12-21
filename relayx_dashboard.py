@@ -1723,6 +1723,7 @@ class App:
                 "observation_metrics": (self.adapters.observation_metrics()
                                          if callable(getattr(self.adapters, "observation_metrics", None))
                                          else None),
+                "runtime": str(self.runtime),
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
                 "history_retention_days": self.history_retention_days,
                 "background_submission": bool(getattr(self, "background_submission", False)),
@@ -3032,7 +3033,7 @@ def install_shutdown_handlers(app, server, signals=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=str(DEFAULT_RUNTIME)); parser.add_argument("--port", type=int, default=DEFAULT_PORT); parser.add_argument("--host", default="127.0.0.1", help="Interface to bind (default loopback only; use the Tailnet IP for tailnet access, never expose publicly — the dashboard has no login)"); parser.add_argument("--open", action="store_true")
+    parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=None, help="Runtime directory (omitted: resolve automatically, adopting an existing legacy runtime)"); parser.add_argument("--port", type=int, default=DEFAULT_PORT); parser.add_argument("--host", default="127.0.0.1", help="Interface to bind (default loopback only; use the Tailnet IP for tailnet access, never expose publicly — the dashboard has no login)"); parser.add_argument("--open", action="store_true")
     args = parser.parse_args(); app = App(args.runtime)
     try: server = make_server(app, args.port, args.host)
     except OSError as exc: print(f"Failed to bind {args.host}:{args.port}: {exc}", flush=True); raise SystemExit(1)
