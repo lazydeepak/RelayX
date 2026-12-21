@@ -264,16 +264,21 @@ class ProjectEnginesTests(unittest.TestCase):
         second = threading.Thread(target=create, args=("EngineB", "ses_race_b", "second"))
         second.start()
         # Operator browser calls share one queue: the second title lookup
-        # waits for the first instead of running concurrently.
-        time.sleep(0.2)
+        # waits for the first instead of running concurrently. Wait for the
+        # queue evidence instead of a fixed sleep (deterministic under load).
+        deadline = time.time() + 10
+        while time.time() < deadline and not app.adapters._transport._waiters:
+            time.sleep(0.01)
+        self.assertTrue(app.adapters._transport._waiters, "second save did not queue")
         self.assertTrue(second.is_alive())
         app.adapters.gate.set()
         second.join(timeout=60)
         first.join(timeout=60)
         self.assertFalse(second.is_alive())
         self.assertFalse(first.is_alive())
-        self.assertEqual(outcomes.get("first"), "ok")
-        self.assertEqual(outcomes.get("second"), "duplicate")
+        # Exactly one create wins; after the shared title read either
+        # thread may commit first, so assert the invariant, not the role.
+        self.assertEqual(sorted(outcomes.values()), ["duplicate", "ok"])
         urls = [(p.get("pairs") or [{}])[0].get("planner_url") for p in app.projects]
         self.assertEqual(urls.count("https://chatgpt.com/c/race"), 1)
 
@@ -500,7 +505,11 @@ class ProjectLifecycleTests(unittest.TestCase):
 
             savior = threading.Thread(target=save_second)
             savior.start()
-            time.sleep(0.2)
+            deadline = time.time() + 10
+            while time.time() < deadline and not app.adapters._transport._waiters:
+                time.sleep(0.01)
+            self.assertTrue(app.adapters._transport._waiters,
+                            "operator browser work did not queue")
             self.assertTrue(savior.is_alive(),
                             "operator browser work waits for the shared queue")
         finally:

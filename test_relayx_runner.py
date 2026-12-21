@@ -2590,16 +2590,31 @@ class RelayRunnerTests(unittest.TestCase):
 
         def fake_process(command, **kwargs):
             commands.append(command)
+            if "print" in command:
+                loaded = command[-1].endswith("com.terminalbot.chrome")
+                return SimpleNamespace(returncode=0 if loaded else 113,
+                                       stdout="state = running\n" if loaded else "",
+                                       stderr="" if loaded else "Could not find service")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
 
         adapter = LiveAdapters(self.tmp.name, runner=fake_process)
         adapter.cdp_port_reachable = lambda: True
         adapter.launch_dedicated_browser(wait_timeout=1.0)
+        self.assertTrue(commands)
         self.assertEqual(commands[0][0], "launchctl")
+        self.assertFalse(any("kickstart" in command for command in commands),
+                         "a healthy browser is reused, never force-restarted")
 
     def test_launch_dedicated_browser_raises_when_port_never_comes_up(self):
-        adapter = LiveAdapters(self.tmp.name,
-                               runner=lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="", stderr=""))
+        def fake_process(command, **kwargs):
+            if "print" in command:
+                loaded = command[-1].endswith("com.terminalbot.chrome")
+                return SimpleNamespace(returncode=0 if loaded else 113,
+                                       stdout="state = running\n" if loaded else "",
+                                       stderr="" if loaded else "Could not find service")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
         adapter.cdp_port_reachable = lambda: False
         with self.assertRaisesRegex(RuntimeError, "never came up"):
             adapter.launch_dedicated_browser(wait_timeout=0.05)

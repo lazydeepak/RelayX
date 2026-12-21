@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import json
 import os
+import plistlib
 import re
 import shutil
 import signal
@@ -653,6 +654,66 @@ def browser_operation(adapters, operation, identity=None, valid=None, hold_timeo
         yield record
     finally:
         adapters.release_transport()
+
+
+# Dedicated Chrome LaunchAgent identity. The canonical label is the target;
+# the legacy label stays supported until an explicit offline migration.
+LAUNCH_AGENT_LEGACY_LABEL = "com.terminalbot.chrome"
+LAUNCH_AGENT_CANONICAL_LABEL = "com.relayx.chrome"
+LAUNCH_AGENT_LOG_NAME = "chrome-9223.log"
+CDP_PORT = 9223
+
+
+def launch_agent_plist_path(label, home=None):
+    home = Path(home) if home is not None else Path.home()
+    return home / "Library" / "LaunchAgents" / f"{label}.plist"
+
+
+def configured_chrome_profile(env=None):
+    """Expected Chrome profile, matching the JS resolver's default."""
+    env = env if env is not None else os.environ
+    value = env.get("RELAYX_CHROME_PROFILE") or env.get("BOT_CHROME_PROFILE")
+    return Path(value).expanduser() if value else Path.home() / ".terminalbot" / "chrome-profile"
+
+
+def planner_profile_from_plist(path):
+    """--user-data-dir from a LaunchAgent plist, or None when unreadable."""
+    try:
+        with open(path, "rb") as stream:
+            data = plistlib.load(stream)
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return None
+    for argument in data.get("ProgramArguments") or []:
+        if str(argument).startswith("--user-data-dir="):
+            return str(argument).split("=", 1)[1]
+    return None
+
+
+def resolve_launch_agent(loaded, plists_present):
+    """Pick exactly one Chrome LaunchAgent, or refuse. Never both.
+
+    Existing legacy-only installations keep using the legacy agent until an
+    explicit migration; canonical-only installations use the canonical one.
+    """
+    loaded = set(loaded)
+    plists_present = set(plists_present)
+    legacy, canonical = LAUNCH_AGENT_LEGACY_LABEL, LAUNCH_AGENT_CANONICAL_LABEL
+    if legacy in loaded and canonical in loaded:
+        raise RuntimeError(
+            "both RelayX Chrome LaunchAgents are loaded; refusing to choose or to stop either")
+    if canonical in loaded:
+        return canonical, "loaded"
+    if legacy in loaded:
+        return legacy, "loaded"
+    if canonical in plists_present and legacy in plists_present:
+        raise RuntimeError(
+            "both RelayX Chrome LaunchAgent plists exist but neither is loaded; "
+            "resolve the conflict explicitly")
+    if canonical in plists_present:
+        return canonical, "installed"
+    if legacy in plists_present:
+        return legacy, "installed"
+    raise RuntimeError("no RelayX Chrome LaunchAgent is installed")
 
 
 class LiveAdapters:
@@ -1398,7 +1459,7 @@ class LiveAdapters:
         return {"classification": "unknown_worker_failure",
                 "summary": "The Worker delivery stopped before a final report was confirmed; the cause is unknown."}
 
-    def cdp_port_reachable(self, port=9223, timeout=1.0):
+    def cdp_port_reachable(self, port=CDP_PORT, timeout=1.0):
         """Cheap TCP probe of RelayX's dedicated automation browser."""
         import socket
         try:
@@ -1407,36 +1468,105 @@ class LiveAdapters:
         except OSError:
             return False
 
+    def _agent_loaded(self, label):
+        result = self.runner(["launchctl", "print", f"gui/{os.getuid()}/{label}"],
+                             capture_output=True, text=True, timeout=30)
+        returncode = getattr(result, "returncode", 1)
+        stdout = getattr(result, "stdout", "") or ""
+        stderr = getattr(result, "stderr", "") or ""
+        if returncode == 0:
+            return True, stdout
+        message = (stderr or stdout).lower()
+        if returncode == 113 or "could not find service" in message or "no such process" in message:
+            return False, stdout
+        # An inspection failure is not proof that the agent is absent.
+        raise RuntimeError(
+            f"launchctl inspection failed for {label}: {(stderr or stdout).strip()[-300:]}")
+
+    def _launch_agent_snapshot(self):
+        labels = (LAUNCH_AGENT_LEGACY_LABEL, LAUNCH_AGENT_CANONICAL_LABEL)
+        loaded, running = [], {}
+        for label in labels:
+            present, output = self._agent_loaded(label)
+            if present:
+                loaded.append(label)
+                running[label] = "state = running" in output
+        return {"loaded": loaded, "running": running,
+                "plists": [label for label in labels if launch_agent_plist_path(label).exists()]}
+
+    def _verify_cdp_endpoint(self):
+        """Refuse an existing CDP endpoint whose agent/profile cannot be proven."""
+        snapshot = self._launch_agent_snapshot()
+        try:
+            label, _availability = resolve_launch_agent(snapshot["loaded"], snapshot["plists"])
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"CDP endpoint on 127.0.0.1:{CDP_PORT} is reachable but its LaunchAgent "
+                f"ownership cannot be verified ({exc}); refusing to use or terminate it") from None
+        plist_profile = planner_profile_from_plist(launch_agent_plist_path(label))
+        expected = configured_chrome_profile()
+        if plist_profile and Path(plist_profile).expanduser() != expected:
+            raise RuntimeError(
+                f"CDP endpoint on 127.0.0.1:{CDP_PORT} belongs to Chrome profile "
+                f"{plist_profile!r}, not the configured {str(expected)!r}; refusing to use or terminate it")
+        return label
+
     def launch_dedicated_browser(self, wait_timeout=10.0):
-        """Ensure RelayX's dedicated Chrome (9223, ~/.terminalbot profile)
-        is running via its LaunchAgent; raises if it cannot be started."""
+        """Ensure RelayX's dedicated Chrome is running without killing a healthy one.
+
+        Never issues an unconditional ``kickstart -k``: an already healthy
+        browser is reused, the first start attempt is non-destructive, and a
+        forced restart happens at most once after a bounded failure.
+        """
+        if self.cdp_port_reachable():
+            self._verify_cdp_endpoint()
+            return {"ok": True, "reused": True}
+        snapshot = self._launch_agent_snapshot()
+        label, availability = resolve_launch_agent(snapshot["loaded"], snapshot["plists"])
+        expected_profile = configured_chrome_profile()
+        plist_profile = planner_profile_from_plist(launch_agent_plist_path(label))
+        if plist_profile and Path(plist_profile).expanduser() != expected_profile:
+            raise RuntimeError(
+                f"LaunchAgent {label} is configured for Chrome profile {plist_profile!r}, "
+                f"not {str(expected_profile)!r}; refusing to start or restart it")
         uid = os.getuid()
-        service = f"gui/{uid}/com.terminalbot.chrome"
-        detail = ""
-        first = self.runner(["launchctl", "kickstart", "-k", service],
-                            capture_output=True, text=True, timeout=30)
-        if first.returncode == 0:
-            ok = True
-        else:
-            plist = str(Path.home() / "Library" / "LaunchAgents" / "com.terminalbot.chrome.plist")
+        service = f"gui/{uid}/{label}"
+        if availability == "installed":
+            plist = str(launch_agent_plist_path(label))
             boot = self.runner(["launchctl", "bootstrap", f"gui/{uid}", plist],
                                capture_output=True, text=True, timeout=30)
-            if boot.returncode == 0:
-                second = self.runner(["launchctl", "kickstart", "-k", service],
-                                     capture_output=True, text=True, timeout=30)
-                ok = second.returncode == 0
-                detail = (second.stderr or second.stdout or "").strip()
-            else:
-                ok = False
-                detail = (boot.stderr or boot.stdout or first.stderr or first.stdout or "").strip()
-        if not ok:
-            raise RuntimeError(f"Dedicated browser could not be launched via launchd{': ' + detail[-800:] if detail else ''}")
+            if boot.returncode != 0:
+                detail = (boot.stderr or boot.stdout or "").strip()
+                raise RuntimeError(
+                    "Dedicated browser LaunchAgent could not be bootstrapped"
+                    + (f": {detail[-800:]}" if detail else ""))
+        first = self.runner(["launchctl", "kickstart", service],
+                            capture_output=True, text=True, timeout=30)
         deadline = time.time() + wait_timeout
         while time.time() < deadline:
             if self.cdp_port_reachable():
-                return True
+                return {"ok": True, "label": label, "forced": False}
             time.sleep(0.25)
-        raise RuntimeError("Dedicated browser launched via launchd but 127.0.0.1:9223 never came up")
+        # Bounded, single forced restart only after the non-destructive start
+        # did not produce a reachable endpoint. It requires a verifiably
+        # running owned service and an unreachable endpoint, so it can never
+        # target a healthy, manually launched or unverified Chrome.
+        snapshot = self._launch_agent_snapshot()
+        if not snapshot["running"].get(label) or self.cdp_port_reachable():
+            raise RuntimeError(
+                "Dedicated browser did not become reachable and its service is not verifiably "
+                "running; refusing a forced restart")
+        second = self.runner(["launchctl", "kickstart", "-k", service],
+                             capture_output=True, text=True, timeout=30)
+        detail = (second.stderr or second.stdout or first.stderr or first.stdout or "").strip()
+        deadline = time.time() + wait_timeout
+        while time.time() < deadline:
+            if self.cdp_port_reachable():
+                return {"ok": True, "label": label, "forced": True}
+            time.sleep(0.25)
+        raise RuntimeError(
+            "Dedicated browser launched via launchd but 127.0.0.1:9223 never came up"
+            + (f": {detail[-800:]}" if detail else ""))
 
     def preflight(self, planner_url, worker_session, owner=None):
         """Heal what is safely openable before Start; check-only for what is
