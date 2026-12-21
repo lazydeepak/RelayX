@@ -7,7 +7,7 @@ HTTP dashboard + vanilla JS frontend, no build step.
 
 ```sh
 npm run dev          # live dashboard on 127.0.0.1:5555 (serve-tailnet.sh defaults to loopback)
-npm run dev:local    # same direct entry (python3 terminalbot.py)
+npm run dev:local    # same direct entry (python3 relayx.py)
 python3 -m pytest -q                     # FULL suite (includes node-driven frontend tests)
 python3 -m pytest test_multi_slot.py -q  # one file
 python3 -m pytest test_dashboard.py -q -k stop_all  # one test pattern
@@ -15,7 +15,7 @@ ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
 ```
 
 `npm test` runs only three test files — use `python3 -m pytest -q` for the real
-full suite. `python3 terminalbot.py [--host IP] [--port N]` is the direct entry.
+full suite. `python3 relayx.py [--host IP] [--port N]` is the direct entry.
 
 Check-chain prerequisites: run `npm install` first (eslint/tsc), and `ruff` is
 installed separately (configured in `pyproject.toml` but not a declared
@@ -25,10 +25,10 @@ dependency). Automated CI runs the same four checks (`ruff check .`,
 
 ## Where things live
 
-- `terminalbot.py` — compatibility entry; real code in `terminalbot_dashboard.py`.
-- `terminalbot_dashboard.py` — `App` (settings/projects registry, HTTP API,
+- `relayx.py` — entry point; real code in `relayx_dashboard.py`. `terminalbot.py`, `terminalbot_dashboard.py` and `terminalbot_runner.py` are legacy compatibility aliases (one implementation, no duplicate state).
+- `relayx_dashboard.py` — `App` (settings/projects registry, HTTP API,
   engine orchestration, Master token pinning), `Handler`, `main()`.
-- `terminalbot_runner.py` — `RelayRunner` (the relay loop/state machine),
+- `relayx_runner.py` — `RelayRunner` (the relay loop/state machine),
   `LiveAdapters` (Planner DOM + OpenCode CLI), `_BrowserTransport` (shared
   FIFO browser transport), pair-journal and cycle-ledger code.
 - `index.html` + `dashboard.css` — whole frontend, single file each.
@@ -76,7 +76,7 @@ dependency). Automated CI runs the same four checks (`ruff check .`,
 - The `adapters/` directory is **regenerated on every dashboard start** from
   this repo (`send_chatgpt.js`, `chatgpt_composer.mjs`) plus the pinned archive
   in `controller/releases/` (patched by `_patch_*` in
-  `terminalbot_dashboard.py`). Hand edits there vanish on restart; change the
+  `relayx_dashboard.py`). Hand edits there vanish on restart; change the
   repo files instead. Backups before touching live copies.
 - Live dashboard: `http://127.0.0.1:5555` (process launched detached via
   `npm run dev:local`). Tailnet access is Tailscale Serve (see
@@ -87,7 +87,7 @@ dependency). Automated CI runs the same four checks (`ruff check .`,
   immediate and can fence an in-flight adapter call as uncertain, so Pause
   first if a turn must finish); find the listener with
   `lsof -nP -iTCP:5555 -sTCP:LISTEN` and verify its command line is
-  `terminalbot.py` before killing it; also stop its launcher parent (the npm
+  `relayx.py` (or the legacy `terminalbot.py` shim during the rename) before killing it; also stop its launcher parent (the npm
   wrapper when started via npm); relaunch, then verify the port and
   `/api/status`.
 - Never start/stop/rebind a pair, send Planner messages, or restart the live

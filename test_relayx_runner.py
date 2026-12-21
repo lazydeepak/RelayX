@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from terminalbot_runner import (
+from relayx_runner import (
     TRANSPORT_HOLD_TIMEOUT,
     BrowserOperationCancelled,
     BrowserTerminationUnverified,
@@ -1436,9 +1436,9 @@ class RelayRunnerTests(unittest.TestCase):
 
     def test_hello10_post_baseline_opencode_prompt_receipt_confirms_once(self):
         adapters = FakeAdapters()
-        payload = ("Hi, Worker! 👋\n\nPlanner here. Testing our simplified TerminalBot relay.\n\n"
-                   "Test marker: TERMINALBOT-HELLO-10\n\nPlease reply:\n\n"
-                   "“Hello Planner! I received TERMINALBOT-HELLO-10 successfully.”\n\n"
+        payload = ("Hi, Worker! 👋\n\nPlanner here. Testing our simplified RelayX relay.\n\n"
+                   "Test marker: RELAYX-HELLO-10\n\nPlease reply:\n\n"
+                   "“Hello Planner! I received RELAYX-HELLO-10 successfully.”\n\n"
                    "No coding or project changes. Just testing Planner → Worker → Planner communication.")
         adapters.worker_messages = [
             {"id": "historical-hello10", "role": "user", "text": f'"{payload}"'},
@@ -3748,7 +3748,7 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn("receipt", ops)
 
     def test_lifecycle_verify_paths_use_shared_queue(self):
-        source = (Path(__file__).resolve().parent / "terminalbot_runner.py").read_text(encoding="utf8")
+        source = (Path(__file__).resolve().parent / "relayx_runner.py").read_text(encoding="utf8")
         self.assertIn('with self._browser_op("resume-verify"):', source)
         self.assertIn('with self._browser_op("resume-baseline"):', source)
         self.assertGreaterEqual(source.count('with self._browser_op("verify"):'), 2)
@@ -3895,7 +3895,7 @@ class RelayRunnerTests(unittest.TestCase):
             def wait(self, timeout=None):
                 raise subprocess.TimeoutExpired(cmd="adapter", timeout=timeout)
 
-        with mock.patch("terminalbot_runner.os.killpg") as killpg:
+        with mock.patch("relayx_runner.os.killpg") as killpg:
             killpg.return_value = None
             with self.assertRaisesRegex(BrowserTerminationUnverified, "ownership retained"):
                 _terminate_owned_process_group(Unkillable(), grace=0.01, reap_timeout=0.01)
@@ -3993,7 +3993,7 @@ class RelayRunnerTests(unittest.TestCase):
             return None
 
         state = {"alive": True}
-        with mock.patch("terminalbot_runner.os.killpg", side_effect=killpg):
+        with mock.patch("relayx_runner.os.killpg", side_effect=killpg):
             thread = threading.Thread(target=waiter)
             thread.start()
             time.sleep(0.2)
@@ -4181,6 +4181,22 @@ class RelayRunnerTests(unittest.TestCase):
         b.join(10)
         self.assertLess(timings.get("b_acquired", 99), 5.0)
         self.assertGreaterEqual(timings.get("b_acquired", 0), 0.1)
+
+    def test_extraction_passes_canonical_and_legacy_url_env(self):
+        seen = {}
+
+        def fake_process(command, **kwargs):
+            seen.update(kwargs.get("env") or {})
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "conversation_url": "https://chatgpt.com/c/conv1", "message_identifier": "m1",
+                "extracted_text": "hi", "writing_blocks": ["hi"],
+                "latest_message_is_assistant": True, "completion_status": "completed",
+                "conversation_id": "conv1", "diagnostics": {}, "all_turns": []}), stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter.planner_latest("https://chatgpt.com/c/conv1")
+        self.assertEqual(seen.get("RELAYX_CHATGPT_URL"), "https://chatgpt.com/c/conv1")
+        self.assertEqual(seen.get("BOT_CHATGPT_URL"), "https://chatgpt.com/c/conv1")
 
     def test_queue_operations_keep_pending_delivery_evidence(self):
         adapters = FakeAdapters()

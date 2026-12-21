@@ -33,7 +33,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from terminalbot_runner import (
+from relayx_runner import (
     RelayRunner,
     _master_session_state,
     _master_session_states,

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   TerminalBot dashboard design system
+   RelayX dashboard design system
    One governed stylesheet: tokens → base → layout → components → responsive.
    ========================================================================== */
 
@@ -1421,7 +1421,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 /* Small-screen navigation like Bot Relay Beacon (<=760px): no side drawer.
    A tall fixed bottom Menu bar stays visible/tappable; the workspace panel
    opens anchored above it with 52px targets in a 3-column grid (2 columns
-   <=400px), mirroring Bot's bottom-bar popover. TerminalBot adaptation:
+   <=400px), mirroring Bot's bottom-bar popover. RelayX adaptation:
    pairs search/groups stay full-width touch rows inside the scrollable
    panel. This supersedes the earlier <=740px left-drawer rules above. */
 @media (max-width: 760px) {

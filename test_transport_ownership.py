@@ -20,8 +20,8 @@ import time
 import unittest
 from pathlib import Path
 
-from terminalbot_dashboard import App
-from terminalbot_runner import LiveAdapters, PlannerSubmissionError, RelayRunner, _binding_id
+from relayx_dashboard import App
+from relayx_runner import LiveAdapters, PlannerSubmissionError, RelayRunner, _binding_id
 from test_dashboard import FakeAdapters
 
 

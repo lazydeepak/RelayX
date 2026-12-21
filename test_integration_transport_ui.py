@@ -18,8 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.request import urlopen
 
-from terminalbot_dashboard import App, make_server
-from terminalbot_runner import RelayRunner, _binding_id
+from relayx_dashboard import App, make_server
+from relayx_runner import RelayRunner, _binding_id
 from test_dashboard import FakeAdapters
 from test_frontend_concurrency import extract_const, extract_functions, run_node
 

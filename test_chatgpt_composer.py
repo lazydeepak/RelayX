@@ -371,6 +371,15 @@ assert.deepEqual(calls,[]);
 console.log('background methods independent');'''
         self.assertIn("background methods independent", self.run_node(script))
 
+    def test_chrome_profile_env_precedence(self):
+        script = r'''import assert from 'node:assert/strict';
+import {resolveChromeProfile} from './chatgpt_composer.mjs';
+assert.equal(resolveChromeProfile({}, '/home/u'), '/home/u/.terminalbot/chrome-profile');
+assert.equal(resolveChromeProfile({BOT_CHROME_PROFILE:'/legacy'}, '/home/u'), '/legacy');
+assert.equal(resolveChromeProfile({BOT_CHROME_PROFILE:'/legacy', RELAYX_CHROME_PROFILE:'/canonical'}, '/home/u'), '/canonical');
+console.log('profile env precedence passed');'''
+        self.assertIn("profile env precedence passed", self.run_node(script))
+
     def test_full_payload_comparison_ignores_dom_whitespace_layout_only(self):
         script = r'''import assert from 'node:assert/strict';
 import {normalizePlannerText,plannerTextMatches} from './chatgpt_composer.mjs';

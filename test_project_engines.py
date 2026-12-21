@@ -17,8 +17,8 @@ import threading
 import time
 import unittest
 
-from terminalbot_dashboard import App, PairValidationError
-from terminalbot_runner import LiveAdapters, _planner_cycle_key
+from relayx_dashboard import App, PairValidationError
+from relayx_runner import LiveAdapters, _planner_cycle_key
 from test_dashboard import FakeAdapters
 
 
@@ -551,7 +551,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.assertFalse((current_other.get("pairs") or [{}])[0].get("planner_url", "").endswith("/c/rotated"))
 
     def test_duplicate_endpoint_prevented_across_projects(self):
-        from terminalbot_dashboard import PairValidationError as PVE
+        from relayx_dashboard import PairValidationError as PVE
         app, selected, other = self.two_project_app()
         selected_url = next(p for p in app.projects if p["id"] == selected)["pairs"][0]["planner_url"]
         app.select_project(other)
@@ -719,7 +719,7 @@ class ProjectLifecycleTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertTrue(app.adapters.entered.is_set(), "admission did not start")
             app.select_project(other)
-            from terminalbot_dashboard import PairValidationError as PVE
+            from relayx_dashboard import PairValidationError as PVE
             selected_url = next(p for p in app.projects if p["id"] == selected)["pairs"][0]["planner_url"]
             with self.assertRaises(PVE):
                 app.save_project({"id": other, "name": "EngineB",
@@ -837,7 +837,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         adapters = LiveAdapters(tempfile.gettempdir(), runner=fake_run, worker_delivery="cli")
         errors = {}
         import pathlib
-        target = pathlib.Path(tempfile.gettempdir()) / "terminalbot-opencode-debug.log"
+        target = pathlib.Path(tempfile.gettempdir()) / "relayx-opencode-debug.log"
         if target.exists():
             target.unlink()
 

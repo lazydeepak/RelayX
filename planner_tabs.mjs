@@ -14,14 +14,14 @@ import { chromium } from 'playwright';
 import os from 'node:os';
 import path from 'node:path';
 import { browserOwnershipMatches, conversationIdFromUrl } from './chatgpt_dom.js';
-import { createPlannerTab, observePassiveHttp, planPlannerTabCleanup, probePlannerTab, selectPlannerTab } from './chatgpt_composer.mjs';
+import { createPlannerTab, observePassiveHttp, planPlannerTabCleanup, probePlannerTab, resolveChromeProfile, selectPlannerTab } from './chatgpt_composer.mjs';
 
 const [operation, url] = process.argv.slice(2);
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
 let browser;
 
 async function connect() {
-  const profile = path.resolve(process.env.BOT_CHROME_PROFILE || path.join(os.homedir(), '.terminalbot/chrome-profile'));
+  const profile = path.resolve(resolveChromeProfile(process.env, os.homedir()));
   browser = await chromium.connectOverCDP('http://127.0.0.1:9223', { noDefaults: true });
   const cdp = await browser.newBrowserCDPSession();
   const commandLine = await cdp.send('Browser.getBrowserCommandLine');

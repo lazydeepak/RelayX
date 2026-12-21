@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from terminalbot import DEFAULT_PORT, App, make_server, validate_settings
-from terminalbot_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch_extractor_source
-from terminalbot_runner import LiveAdapters, PlannerNotReady, RelayRunner, _BrowserTransport
+from relayx import DEFAULT_PORT, App, make_server, validate_settings
+from relayx_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch_extractor_source
+from relayx_runner import LiveAdapters, PlannerNotReady, RelayRunner, _BrowserTransport
 
 
 class FakeAdapters:
@@ -255,12 +255,12 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("passive_http: passiveHttp", patched)
 
     def test_patch_extractor_source_rejects_unrecognized_tab_selection(self):
-        from terminalbot_dashboard import _patch_extractor_source
+        from relayx_dashboard import _patch_extractor_source
         with self.assertRaises(RuntimeError):
             _patch_extractor_source("no tab selection loop present")
 
-    def test_terminalbot_targets_its_own_cdp_port_9223(self):
-        from terminalbot_dashboard import ROOT, _patch_cdp_port_source
+    def test_relayx_targets_its_own_cdp_port_9223(self):
+        from relayx_dashboard import ROOT, _patch_cdp_port_source
         with tarfile.open(ARCHIVE, "r:gz") as archive:
             member = archive.extractfile("relay-beacon-cli/extract_chatgpt.js")
             source = member.read().decode("utf8")
@@ -272,12 +272,12 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("9222", (ROOT / "send_chatgpt.js").read_text())
 
     def test_patch_cdp_port_source_rejects_unrecognized_extractor(self):
-        from terminalbot_dashboard import _patch_cdp_port_source
+        from relayx_dashboard import _patch_cdp_port_source
         with self.assertRaises(RuntimeError):
             _patch_cdp_port_source("no port markers present")
 
-    def test_terminalbot_uses_its_own_profile_directory(self):
-        from terminalbot_dashboard import ROOT, _patch_profile_source
+    def test_relayx_uses_its_own_profile_directory(self):
+        from relayx_dashboard import ROOT, _patch_profile_source
         with tarfile.open(ARCHIVE, "r:gz") as archive:
             member = archive.extractfile("relay-beacon-cli/extract_chatgpt.js")
             source = member.read().decode("utf8")
@@ -285,15 +285,123 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn(".agent-relay", patched)
         self.assertIn(".terminalbot", patched)
         self.assertNotIn(".agent-relay", (ROOT / "send_chatgpt.js").read_text())
-        self.assertIn(".terminalbot/chrome-profile", (ROOT / "send_chatgpt.js").read_text())
+        # The default authenticated profile path is preserved during the
+        # rebrand; it lives in the shared composer module now.
+        self.assertIn(".terminalbot/chrome-profile", (ROOT / "chatgpt_composer.mjs").read_text())
+
+    def test_legacy_module_aliases_share_one_implementation(self):
+        import relayx_dashboard
+        import relayx_runner
+        import terminalbot_dashboard
+        import terminalbot_runner
+        from relayx import App
+        from terminalbot import App as LegacyApp
+        self.assertIs(terminalbot_dashboard, relayx_dashboard)
+        self.assertIs(terminalbot_runner, relayx_runner)
+        self.assertIs(LegacyApp, App)
+
+    def test_legacy_and_canonical_entries_share_runtime_identity(self):
+        import relayx
+        import relayx_dashboard
+        import terminalbot
+        import terminalbot_dashboard
+        self.assertIs(terminalbot.main, relayx.main)
+        self.assertIs(terminalbot.App, relayx.App)
+        self.assertEqual(terminalbot_dashboard.DEFAULT_PORT, relayx_dashboard.DEFAULT_PORT)
+        self.assertEqual(terminalbot_dashboard.DEFAULT_RUNTIME, relayx_dashboard.DEFAULT_RUNTIME)
+
+    def test_legacy_and_canonical_entries_contend_for_one_runtime_lock(self):
+        import subprocess
+        import sys
+
+        from relayx_dashboard import ROOT
+        holder_code = (
+            "import sys, time\n"
+            "from relayx_dashboard import App\n"
+            "from test_dashboard import FakeAdapters\n"
+            "app = App(sys.argv[1], adapters=FakeAdapters(), dev_root=sys.argv[2])\n"
+            "app._host_begin_admission('fixture')\n"
+            "print('locked', flush=True)\n"
+            "time.sleep(60)\n")
+        attempt_code = (
+            "import sys\n"
+            "from terminalbot_dashboard import App\n"
+            "from test_dashboard import FakeAdapters\n"
+            "app = App(sys.argv[1], adapters=FakeAdapters(), dev_root=sys.argv[2])\n"
+            "try:\n"
+            "    app._host_begin_admission('fixture')\n"
+            "except Exception as exc:\n"
+            "    print('blocked:' + type(exc).__name__, flush=True)\n"
+            "    sys.exit(3)\n"
+            "print('acquired', flush=True)\n"
+            "app._host_end_admission('fixture')\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / "runtime"
+            dev = Path(tmp) / "dev"
+            dev.mkdir()
+            holder = subprocess.Popen(
+                [sys.executable, "-c", holder_code, str(runtime), str(dev)],
+                cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "locked")
+                blocked = subprocess.run(
+                    [sys.executable, "-c", attempt_code, str(runtime), str(dev)],
+                    cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+                self.assertEqual(blocked.returncode, 3, blocked.stderr)
+                self.assertIn("blocked:", blocked.stdout)
+            finally:
+                holder.terminate()
+                holder.wait(timeout=30)
+            after = subprocess.run(
+                [sys.executable, "-c", attempt_code, str(runtime), str(dev)],
+                cwd=str(ROOT), capture_output=True, text=True, timeout=60)
+            self.assertEqual(after.returncode, 0, after.stderr)
+            self.assertIn("acquired", after.stdout)
+
+    def test_package_and_launcher_use_canonical_entry(self):
+        from relayx_dashboard import ROOT
+        package = json.loads((ROOT / "package.json").read_text(encoding="utf8"))
+        self.assertEqual(package["scripts"]["dev:local"], "python3 relayx.py")
+        self.assertIn("test_relayx_runner.py", package["scripts"]["test"])
+        launcher = (ROOT / "serve-tailnet.sh").read_text(encoding="utf8")
+        self.assertIn("./relayx.py", launcher)
+        self.assertIn("RELAYX_HOST:-${TB_HOST:-127.0.0.1}", launcher)
+        # No active launcher or package command depends on a legacy filename.
+        self.assertNotIn("terminalbot.py", launcher)
+        for command in package["scripts"].values():
+            self.assertNotIn("terminalbot.", command)
+
+    @unittest.skipUnless((Path.home() / ".local/state/terminalbot/standalone/node_modules/playwright").exists(),
+                         "playwright runtime not installed")
+    def test_runtime_adapter_preparation_in_a_temp_directory(self):
+        from relayx_dashboard import _prepare_runtime
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / "runtime"
+            runtime.mkdir()
+            os.symlink(Path.home() / ".local/state/terminalbot/standalone/node_modules",
+                       runtime / "node_modules")
+            adapter_dir = _prepare_runtime(runtime)
+            for name in ("send_chatgpt.js", "chatgpt_composer.mjs", "planner_tabs.mjs",
+                         "extract_chatgpt.js", "chatgpt_dom.js", "chatgpt_tab_state.js"):
+                self.assertTrue((adapter_dir / name).exists(), name)
+            extractor = (adapter_dir / "extract_chatgpt.js").read_text(encoding="utf8")
+            self.assertIn("RELAYX_CHATGPT_URL", extractor)
+            self.assertIn("process.env.RELAYX_CHATGPT_URL || process.env.BOT_CHATGPT_URL", extractor)
+            self.assertIn("observePassiveHttp", extractor)
 
     def test_patch_profile_source_rejects_unrecognized_extractor(self):
-        from terminalbot_dashboard import _patch_profile_source
+        from relayx_dashboard import _patch_profile_source
         with self.assertRaises(RuntimeError):
             _patch_profile_source("no profile markers present")
 
+    def test_direction_identifier_is_preserved_with_relayx_display(self):
+        from relayx_dashboard import ROOT
+        html = (ROOT / "index.html").read_text(encoding="utf8")
+        self.assertIn("terminalbot_to_planner", html)
+        self.assertIn("'RelayX → Planner'", html)
+
     def test_runtime_dom_snapshot_accepts_node_level_assistant_identity(self):
-        from terminalbot_dashboard import _patch_chatgpt_dom_source
+        from relayx_dashboard import _patch_chatgpt_dom_source
         with tarfile.open(ARCHIVE, "r:gz") as archive:
             source = archive.extractfile("relay-beacon-cli/chatgpt_dom.js").read().decode("utf8")
         patched = _patch_chatgpt_dom_source(source)
@@ -301,12 +409,12 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("node.hasAttribute('data-chatgpt-search-message-ids')", patched)
 
     def test_patch_chatgpt_dom_source_rejects_unrecognized_snapshot(self):
-        from terminalbot_dashboard import _patch_chatgpt_dom_source
+        from relayx_dashboard import _patch_chatgpt_dom_source
         with self.assertRaises(RuntimeError):
             _patch_chatgpt_dom_source("no assistant identity filter present")
 
     def test_planner_reopen_command_reaches_reopen_branch(self):
-        from terminalbot_dashboard import ROOT
+        from relayx_dashboard import ROOT
         source = (ROOT / "send_chatgpt.js").read_text()
         self.assertIn("operation === 'verify-reopen') {", source)
         self.assertIn("page.close()", source)
@@ -753,7 +861,7 @@ class DashboardTests(unittest.TestCase):
         # Nothing was re-dispatched to the Worker.
         self.assertEqual(self.adapters.sent_worker, [])
         app.mutate("stop", {"project_id": app.selected_project_id})
-        # Reset was removed: TerminalBot only waits, it has no hold to clear.
+        # Reset was removed: RelayX only waits, it has no hold to clear.
         with self.assertRaisesRegex(ValueError, "Unsupported operation"):
             app.mutate("refresh")
 
@@ -854,7 +962,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(restarted.status()["selected_project_id"], "keep-b")
 
     def test_planner_project_identity_parses_gizmo_and_short_urls(self):
-        from terminalbot_dashboard import _planner_project
+        from relayx_dashboard import _planner_project
         gizmo = _planner_project("https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/6af9c057-ba34-83ec-9420-9d16f81ee302")
         self.assertEqual(gizmo, {"id": "g-p-6ab749f725548191934d1e5c4da00f2a", "slug": "bot",
                                  "conversation_id": "6af9c057-ba34-83ec-9420-9d16f81ee302"})
@@ -1233,7 +1341,7 @@ class DashboardTests(unittest.TestCase):
              "archived_pairs": []}]}))
         # Write the old binding's journal without loading App first
         # (a probe load would merge and persist the file too early).
-        from terminalbot_runner import RelayRunner
+        from relayx_runner import RelayRunner
         journal_path = RelayRunner(self.tmp.name, old_url, "ses_old", FakeAdapters())._pair_journal_path()
         journal_path.parent.mkdir(parents=True, exist_ok=True)
         journal_path.write_text(json.dumps({
@@ -1310,7 +1418,7 @@ class DashboardTests(unittest.TestCase):
         pair = second["pairs"][0]
         # Persist an uncertain journal + cycle ledger, then drop the engine
         # as after a backend restart before this project was ever touched.
-        from terminalbot_runner import RelayRunner, _planner_cycle_key
+        from relayx_runner import RelayRunner, _planner_cycle_key
         journal_path = RelayRunner(self.tmp.name, pair["planner_url"], pair["worker_session"], self.adapters)._pair_journal_path()
         journal_path.parent.mkdir(parents=True, exist_ok=True)
         journal_path.write_text(json.dumps({
@@ -1814,7 +1922,7 @@ class MultiProjectHttpTests(unittest.TestCase):
             base = f"http://127.0.0.1:{server.server_port}"
             csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
             before = {t.ident for t in threading.enumerate()
-                      if t.name == "terminalbot-relay" and t.is_alive()}
+                      if t.name == "relayx-relay" and t.is_alive()}
             results = []
             threads = [threading.Thread(
                 target=lambda: results.append(self.api(base, csrf, "/api/start", {"project_id": selected})))
@@ -1838,7 +1946,7 @@ class MultiProjectHttpTests(unittest.TestCase):
                 self.assertTrue("already running" in (payload.get("error") or "").lower()
                                 or "already in progress" in (payload.get("error") or "").lower(), payload)
             running = [t for t in threading.enumerate()
-                       if t.name == "terminalbot-relay" and t.is_alive()
+                       if t.name == "relayx-relay" and t.is_alive()
                        and t.ident not in before]
             self.assertEqual(len(running), 1)
             state = json.loads(urlopen(base + "/api/status").read())
@@ -1916,7 +2024,7 @@ class MultiProjectHttpTests(unittest.TestCase):
     def test_ui_backend_selection_guard_contract(self):
         import inspect
 
-        from terminalbot_dashboard import App as _App
+        from relayx_dashboard import App as _App
         source = inspect.getsource(_App._save_project) + inspect.getsource(_App.select_project)
         self.assertIn("Selection changed during save", source)
         self.assertIn("_busy_projects", source)

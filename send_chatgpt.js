@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const foreground = process.argv.includes('--foreground');
@@ -21,8 +21,8 @@ try {
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
   if (!expectedId) throw new Error('Planner URL must identify a conversation');
-  const profile = path.resolve(process.env.BOT_CHROME_PROFILE || path.join(os.homedir(), '.terminalbot/chrome-profile'));
-  // TerminalBot uses its own dedicated automation browser on CDP port 9223.
+  const profile = path.resolve(resolveChromeProfile(process.env, os.homedir()));
+  // RelayX uses its own dedicated automation browser on CDP port 9223.
   const cdpPort = 9223;
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`, { noDefaults: true });
   const cdp = await browser.newBrowserCDPSession();
@@ -102,7 +102,7 @@ try {
     out({ ok: true, conversation_id: expectedId, text: draftText });
   } else if (operation === 'clear-draft') {
     // Clear only when the draft's normalized hash matches the caller's
-    // expected hash (attributed TerminalBot-owned stale draft); any
+    // expected hash (attributed RelayX-owned stale draft); any
     // mismatch preserves the draft untouched.
     const composer = await findPlannerComposer(page, expectedId);
     if (!composer || await composer.count() !== 1) {

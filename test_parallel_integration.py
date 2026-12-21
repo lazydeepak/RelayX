@@ -31,8 +31,8 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
-from terminalbot_dashboard import App
-from terminalbot_runner import LiveAdapters, RelayRunner, _master_session_states
+from relayx_dashboard import App
+from relayx_runner import LiveAdapters, RelayRunner, _master_session_states
 from test_dashboard import FakeAdapters
 
 
@@ -549,7 +549,7 @@ class SharedDiagnosticLogTests(unittest.TestCase):
     """MP-02E.6 / MP-02B-DIAG-01: shared debug log under concurrent failure."""
 
     def setUp(self):
-        self.target = Path(tempfile.gettempdir()) / "terminalbot-opencode-debug.log"
+        self.target = Path(tempfile.gettempdir()) / "relayx-opencode-debug.log"
         if self.target.exists():
             self.target.unlink()
 

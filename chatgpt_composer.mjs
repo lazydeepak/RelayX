@@ -480,6 +480,14 @@ export function observePassiveHttp(page, conversationId) {
   return rows;
 }
 
+// Canonical environment wins over the legacy alias; the default keeps the
+// existing authenticated profile path (no migration in this milestone).
+export function resolveChromeProfile(env = {}, home = '') {
+  if (env.RELAYX_CHROME_PROFILE) return env.RELAYX_CHROME_PROFILE;
+  if (env.BOT_CHROME_PROFILE) return env.BOT_CHROME_PROFILE;
+  return `${home}/.terminalbot/chrome-profile`;
+}
+
 /**
  * Submit the (already verified) background composer by exactly ONE method.
  *
