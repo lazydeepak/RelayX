@@ -1,30 +1,40 @@
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from terminalbot_runner import (
+    TRANSPORT_HOLD_TIMEOUT,
     BrowserOperationCancelled,
+    BrowserTerminationUnverified,
     LiveAdapters,
     PlannerNotReady,
     PlannerSubmissionError,
     RelayRunner,
+    _bounded_subprocess_run,
+    _BrowserTransport,
     _retry_after_seconds,
+    _terminate_owned_process_group,
 )
 from test_dashboard import FakeAdapters
 
 
 class _OverlapAdapters(FakeAdapters):
-    """Records how many Planner extractions run at the same time."""
+    """Records how many Planner browser calls run at the same time."""
 
     def __init__(self):
         super().__init__()
         self._active = 0
         self.max_active = 0
+        self._submit_active = 0
+        self.max_submit_active = 0
         self._guard = threading.Lock()
 
     def planner_latest(self, url):
@@ -37,6 +47,17 @@ class _OverlapAdapters(FakeAdapters):
         finally:
             with self._guard:
                 self._active -= 1
+
+    def submit_message(self, url, text, owner=None, background=None, method=None):
+        with self._guard:
+            self._submit_active += 1
+            self.max_submit_active = max(self.max_submit_active, self._submit_active)
+        try:
+            time.sleep(0.05)
+            return super().submit_message(url, text, background=background, method=method)
+        finally:
+            with self._guard:
+                self._submit_active -= 1
 
 
 class RelayRunnerTests(unittest.TestCase):
@@ -3373,9 +3394,9 @@ class RelayRunnerTests(unittest.TestCase):
         seen = {}
         original = adapters.submit_message
 
-        def submit(url, text, background=None):
+        def submit(url, text, background=None, method=None):
             seen["uncertain"] = dict(runner._read_pair_journal().get("uncertain") or {})
-            return original(url, text, background=background)
+            return original(url, text, background=background, method=method)
 
         adapters.submit_message = submit
         operation = runner._new_operation("worker_to_planner", "worker-1", "report")
@@ -3464,21 +3485,25 @@ class RelayRunnerTests(unittest.TestCase):
         adapters = FakeAdapters()
         runner = self.make(adapters)
         adapters.background_submit = True  # toggled after the operation captured its mode
+        adapters.background_method = "dom-click"
         operation = runner._new_operation("terminalbot_to_planner", "kickoff-test", "prompt please")
         operation["submission_mode"] = "foreground"
+        operation["submission_method"] = "enter"
         runner._submit_and_confirm_planner(operation)
         self.assertEqual(adapters.submitted_background, [False])
+        self.assertEqual(adapters.submitted_methods, ["enter"])
         fresh = runner._new_operation("terminalbot_to_planner", "kickoff-two", "prompt again")
         runner._submit_and_confirm_planner(fresh)
         self.assertEqual(adapters.submitted_background[-1], True)
+        self.assertEqual(adapters.submitted_methods[-1], "dom-click")
 
     def test_submission_mode_and_method_are_logged(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
         original = adapters.submit_message
 
-        def submit(url, text, background=None):
-            return {**original(url, text, background=background), "method": "enter"}
+        def submit(url, text, background=None, method=None):
+            return {**original(url, text, background=background, method=method), "method": "enter"}
 
         adapters.submit_message = submit
         operation = runner._new_operation("terminalbot_to_planner", "kickoff-test", "prompt please")
@@ -3515,6 +3540,647 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertNotIn("--background", calls[-1])
         adapter.clear_planner_draft(url, "sha")
         self.assertIn("--background", calls[-1])
+
+    def test_early_send_diagnosis_reports_once_without_resubmission(self):
+        adapters = FakeAdapters()
+        adapters.auto_ack = False
+        adapters.delay_receipt_polls = 1000
+        draft_reads = []
+        transport_ops = []
+        original_acquire = adapters.acquire_transport
+
+        def acquire(owner, valid=None, hold_timeout=None):
+            transport_ops.append(owner.get("operation"))
+            return original_acquire(owner, valid, hold_timeout)
+
+        adapters.acquire_transport = acquire
+        adapters.read_planner_draft = lambda url: (draft_reads.append(url), adapters.planner_draft)[1]
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, receipt_timeout=.05, receipt_poll_interval=.005,
+                             early_diagnosis_seconds=0.0)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        adapters.planner_draft = operation["text"]
+        with self.assertRaisesRegex(RuntimeError, "uncertain"):
+            runner._wait_for_planner_receipt(operation)
+        self.assertEqual(len(draft_reads), 1, "at most one diagnostic probe")
+        self.assertIn("draft", transport_ops, "the draft probe must use the shared browser queue")
+        messages = [row["message"] for row in runner.state["activity"]]
+        self.assertIn("Send not observed — composer intact, no matching receipt.", messages)
+        self.assertEqual(runner.state["send_diagnosis"]["message"],
+                         "Send not observed — composer intact, no matching receipt.")
+        requests = [r for r in runner._read_pair_journal().get("recovery_requests") or []
+                    if r.get("source") == "planner-send-unconfirmed"]
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].get("status"), "open")
+        self.assertEqual(adapters.sent_planner, [], "diagnosis never resubmits")
+
+    def test_delayed_receipt_clears_early_send_diagnosis_without_resubmission(self):
+        adapters = FakeAdapters()
+        adapters.auto_ack = False
+        adapters.delay_receipt_polls = 4
+        draft_reads = []
+        adapters.read_planner_draft = lambda url: (draft_reads.append(url), adapters.planner_draft)[1]
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, receipt_timeout=2, receipt_poll_interval=.01,
+                             early_diagnosis_seconds=0.0)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        adapters.planner_draft = operation["text"]
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_planner(operation)
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertIsNone(runner.state.get("send_diagnosis"))
+        requests = [r for r in runner._read_pair_journal().get("recovery_requests") or []
+                    if r.get("source") == "planner-send-unconfirmed"]
+        self.assertTrue(requests and requests[-1].get("status") == "closed")
+        self.assertEqual(len(draft_reads), 1)
+
+    def test_early_diagnosis_wakes_at_threshold_not_at_receipt_poll_interval(self):
+        adapters = FakeAdapters()
+        adapters.auto_ack = False
+        adapters.delay_receipt_polls = 1000
+        reads = []
+        adapters.read_planner_draft = lambda url: (reads.append(url), adapters.planner_draft)[1]
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, receipt_timeout=5, receipt_poll_interval=5,
+                             early_diagnosis_seconds=0.1)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        adapters.planner_draft = operation["text"]
+        thread = threading.Thread(target=lambda: self.assertRaises(
+            RuntimeError, runner._wait_for_planner_receipt, operation))
+        thread.start()
+        try:
+            self.assertTrue(self.wait_for(lambda: len(reads) == 1, timeout=2),
+                            "diagnosis must wake at its threshold, not after the 5s poll")
+        finally:
+            runner.stop_event.set()
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+
+    def test_transport_metrics_count_executed_coalesced_and_waiting(self):
+        transport = _BrowserTransport()
+        transport.acquire({"project_id": "p1", "operation": "extract"})
+        transport.release()
+        metrics = transport.status()["metrics"]
+        self.assertEqual(metrics["executed"].get("extract"), 1)
+        holder_ready = threading.Event()
+        release = threading.Event()
+
+        def hold():
+            transport.acquire({"project_id": "p2", "operation": "submit", "coalesce_key": "k1"})
+            holder_ready.set()
+            release.wait(5)
+            transport.release()
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        self.assertTrue(holder_ready.wait(5))
+        self.assertFalse(transport.acquire({"project_id": "p2", "operation": "submit", "coalesce_key": "k1"}))
+        release.set()
+        thread.join(5)
+        self.assertEqual(transport.status()["metrics"]["coalesced"], 1)
+
+    def test_hold_timeout_never_releases_while_owner_thread_is_alive(self):
+        transport = _BrowserTransport()
+        holder_ready = threading.Event()
+        release = threading.Event()
+
+        def hold():
+            transport.acquire({"project_id": "p1", "operation": "submit"})
+            holder_ready.set()
+            release.wait(5)
+            transport.release()
+
+        thread = threading.Thread(target=hold)
+        thread.start()
+        self.assertTrue(holder_ready.wait(5))
+        try:
+            retired = transport.enforce_timeouts(now=time.time() + TRANSPORT_HOLD_TIMEOUT + 10)
+            self.assertIsNotNone(retired)
+            self.assertIsNotNone(transport.status()["owner"],
+                                 "a live owner thread keeps ownership past the deadline")
+        finally:
+            release.set()
+            thread.join(5)
+
+    def test_shared_observation_coalesces_inflight_reads(self):
+        adapter = LiveAdapters(self.tmp.name)
+        calls = []
+        started = threading.Event()
+        release = threading.Event()
+
+        def loader():
+            calls.append(1)
+            started.set()
+            release.wait(5)
+            return "observed"
+
+        results = []
+
+        def call():
+            results.append(adapter.shared_observation(("extract", "url"), loader))
+
+        first = threading.Thread(target=call)
+        first.start()
+        self.assertTrue(started.wait(5))
+        second = threading.Thread(target=call)
+        second.start()
+        time.sleep(0.1)
+        release.set()
+        first.join(5)
+        second.join(5)
+        self.assertEqual(len(calls), 1, "identical in-flight observation runs once")
+        self.assertEqual(results, ["observed", "observed"])
+
+    def test_concurrent_kickoff_submissions_serialize(self):
+        adapters = _OverlapAdapters()
+        first = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-a", "ses_a",
+                            adapters, interval=.01, watermark=False)
+        second = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-b", "ses_b",
+                             adapters, interval=.01, watermark=False)
+        threads = []
+        for runner in (first, second):
+            def kick(target=runner):
+                try:
+                    target._send_startup_kickoff()
+                except Exception:  # noqa: BLE001 - receipt ambiguity is not the queue property under test
+                    pass
+            threads.append(threading.Thread(target=kick))
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(adapters.max_submit_active, 1)
+
+    def test_conversation_cooldown_is_shared_across_engines(self):
+        adapters = LiveAdapters(self.tmp.name)
+        one = RelayRunner(self.tmp.name, "https://chatgpt.com/c/shared", "ses_one",
+                          adapters, interval=.01, watermark=False)
+        two = RelayRunner(self.tmp.name, "https://chatgpt.com/c/shared", "ses_two",
+                          adapters, interval=.01, watermark=False)
+        one._note_planner_backoff(evidence="confirmed-429")
+        self.assertTrue(two._planner_cooldown_active())
+        reads = []
+        adapters.planner_latest = lambda url: reads.append(url) or {
+            "id": None, "text": "", "role": "other", "completed": True}
+        two._planner_turn()
+        self.assertEqual(reads, [], "shared conversation cooldown suspends the other slot")
+
+    def test_draft_attribution_receipt_read_uses_queue(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        adapters.planner_draft = "draft text"
+        entry = {"operation_id": "op-1", "direction": "worker_to_planner", "source_id": "w1",
+                 "text": "draft text",
+                 "payload_sha256": hashlib.sha256("draft text".encode("utf8")).hexdigest(),
+                 "planner_url": runner.planner_url, "worker_session": runner.worker_session}
+        journal = runner._read_pair_journal()
+        journal["uncertain"] = dict(entry)
+        runner._write_pair_journal(journal)
+        ops = []
+        original = adapters.acquire_transport
+        adapters.acquire_transport = lambda owner, valid=None, hold_timeout=None: (
+            ops.append(owner.get("operation")), original(owner, valid, hold_timeout))[1]
+        current = runner._new_operation("worker_to_planner", "w2", "new payload")
+        runner._attributed_stale_draft(current)
+        self.assertIn("receipt", ops)
+
+    def test_lifecycle_verify_paths_use_shared_queue(self):
+        source = (Path(__file__).resolve().parent / "terminalbot_runner.py").read_text(encoding="utf8")
+        self.assertIn('with self._browser_op("resume-verify"):', source)
+        self.assertIn('with self._browser_op("resume-baseline"):', source)
+        self.assertGreaterEqual(source.count('with self._browser_op("verify"):'), 2)
+
+    def test_shared_observation_frequency_control_and_metrics(self):
+        adapter = LiveAdapters(self.tmp.name)
+        executed = []
+
+        def loader(tag):
+            def load():
+                executed.append(tag)
+                return tag
+            return load
+
+        # 10 equivalent sequential observations inside one polling interval.
+        results = [adapter.shared_observation(("extract", "url"), loader("poll"), min_interval=5.0)
+                   for _ in range(10)]
+        self.assertEqual(executed, ["poll"])
+        self.assertEqual(results, ["poll"] * 10)
+        metrics = adapter.observation_metrics()
+        self.assertEqual(metrics["executed"].get("extract"), 1)
+        self.assertEqual(metrics["throttled"].get("extract"), 9)
+        # Unrelated conversation is independent.
+        adapter.shared_observation(("extract", "other-url"), loader("other"), min_interval=5.0)
+        self.assertEqual(executed, ["poll", "other"])
+        # Invalidation prevents reuse after submission/navigation/etc.
+        adapter.invalidate_observations("submission")
+        adapter.shared_observation(("extract", "url"), loader("after"), min_interval=5.0)
+        self.assertEqual(executed, ["poll", "other", "after"])
+        # Repeated unhealthy-tab observations are throttled per operation.
+        for _ in range(5):
+            adapter.shared_observation(("tab-state", "url"), loader("tab"), min_interval=10.0)
+        self.assertEqual(executed.count("tab"), 1)
+        # A completed Planner response is never missed: after the interval a
+        # fresh observation executes and returns the new value.
+        adapter.shared_observation(("extract", "url"), loader("stale"), min_interval=0.02)
+        time.sleep(0.03)
+        fresh = adapter.shared_observation(("extract", "url"), loader("fresh"), min_interval=0.02)
+        self.assertEqual(fresh, "fresh")
+        final = adapter.observation_metrics()
+        self.assertEqual(final["throttled"].get("extract"), 10)
+        self.assertGreaterEqual(final["executed"].get("extract"), 4)
+        # Queue metrics and observation metrics stay separate.
+        transport_metrics = adapter.transport_status()["metrics"]
+        self.assertIn("waiting", transport_metrics)
+        self.assertNotIn("throttled", transport_metrics)
+        self.assertNotIn("wait_seconds_total", final)
+
+    def test_shared_observation_discards_inflight_result_after_binding_change(self):
+        adapter = LiveAdapters(self.tmp.name)
+        calls = []
+        started = threading.Event()
+        release = threading.Event()
+        counter = {"old": 0}
+
+        def loader(tag):
+            def load():
+                if tag == "old":
+                    counter["old"] += 1
+                    label = f"old-{counter['old']}"
+                    calls.append(label)
+                    if counter["old"] == 1:
+                        started.set()
+                        release.wait(5)
+                    return label
+                calls.append(tag)
+                return tag
+            return load
+
+        results = []
+        first = threading.Thread(target=lambda: results.append(
+            adapter.shared_observation(("extract", "url"), loader("old"))))
+        first.start()
+        self.assertTrue(started.wait(5))
+        second = threading.Thread(target=lambda: results.append(
+            adapter.shared_observation(("extract", "url"), loader("new"))))
+        second.start()
+        time.sleep(0.1)
+        adapter.invalidate_observations("binding change")
+        release.set()
+        first.join(5)
+        second.join(5)
+        self.assertNotIn("old-1", results, "the stale in-flight result is never delivered")
+        self.assertIn("old-2", results, "the original caller re-observes")
+        self.assertIn("new", results)
+
+    def test_queued_duplicate_observations_execute_once(self):
+        adapter = LiveAdapters(self.tmp.name)
+        calls = []
+        started = threading.Event()
+        release = threading.Event()
+
+        def loader():
+            calls.append(1)
+            started.set()
+            release.wait(5)
+            return "shared"
+
+        results = []
+
+        def call():
+            results.append(adapter.shared_observation(("extract", "url"), loader))
+
+        first = threading.Thread(target=call)
+        first.start()
+        self.assertTrue(started.wait(5))
+        followers = [threading.Thread(target=call) for _ in range(3)]
+        for thread in followers:
+            thread.start()
+        time.sleep(0.1)
+        release.set()
+        first.join(5)
+        for thread in followers:
+            thread.join(5)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(results, ["shared"] * 4)
+
+    def test_bounded_runner_terminates_hung_subprocess(self):
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            _bounded_subprocess_run([sys.executable, "-c", "import time; time.sleep(30)"],
+                                    timeout=0.2, capture_output=True, text=True)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIn("SIGTERM", str(caught.exception.stderr))
+
+    def test_bounded_runner_kills_sigterm_resistant_subprocess(self):
+        code = ("import signal, time; "
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                "print('ready', flush=True); time.sleep(30)")
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            _bounded_subprocess_run([sys.executable, "-c", code], timeout=0.3,
+                                    grace=0.2, reap_timeout=5,
+                                    capture_output=True, text=True)
+        self.assertLess(time.monotonic() - started, 10)
+        evidence = str(caught.exception.stderr)
+        self.assertIn("SIGKILL", evidence)
+        self.assertIn("reaped", evidence)
+
+    def test_termination_unverified_retains_ownership(self):
+        class Unkillable:
+            pid = 424242
+
+            def wait(self, timeout=None):
+                raise subprocess.TimeoutExpired(cmd="adapter", timeout=timeout)
+
+        with mock.patch("terminalbot_runner.os.killpg") as killpg:
+            killpg.return_value = None
+            with self.assertRaisesRegex(BrowserTerminationUnverified, "ownership retained"):
+                _terminate_owned_process_group(Unkillable(), grace=0.01, reap_timeout=0.01)
+        self.assertGreaterEqual(killpg.call_count, 1)
+
+    def test_nested_browser_operation_cannot_extend_expired_deadline(self):
+        transport = _BrowserTransport()
+        transport.acquire({"project_id": "p", "operation": "submit"}, hold_timeout=0.05)
+        try:
+            time.sleep(0.06)
+            with self.assertRaises(BrowserOperationCancelled):
+                transport.acquire({"project_id": "p", "operation": "receipt"})
+        finally:
+            transport.release()
+
+    def test_watchdog_retires_dead_owner_and_surfaces_excessive_wait(self):
+        transport = _BrowserTransport()
+        transport._watchdog_interval = 0.01
+        transport._excessive_wait_seconds = 0.01
+
+        def dead_owner():
+            transport.acquire({"project_id": "p", "operation": "extract"}, hold_timeout=0.05)
+            # exits without releasing: simulated crashed holder
+
+        thread = threading.Thread(target=dead_owner)
+        thread.start()
+        thread.join(5)
+        time.sleep(0.5)
+        self.assertIsNone(transport._owner_ident, "watchdog retired the dead owner")
+        metrics = transport.status()["metrics"]
+        self.assertGreaterEqual(metrics["expired"], 1)
+        holder_ready = threading.Event()
+        release = threading.Event()
+
+        def hold():
+            transport.acquire({"project_id": "q", "operation": "submit"})
+            holder_ready.set()
+            release.wait(5)
+            transport.release()
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        self.assertTrue(holder_ready.wait(5))
+        record = transport.acquire({"project_id": "r", "operation": "extract"})
+        self.assertTrue(record)
+        transport.release()
+        release.set()
+        holder.join(5)
+        self.assertGreaterEqual(transport.status()["metrics"]["excessive_wait"], 1)
+
+    def test_nested_operation_receives_only_remaining_budget(self):
+        calls = []
+        adapter = LiveAdapters(self.tmp.name, runner=lambda *a, **k: (
+            calls.append(a), SimpleNamespace(returncode=0, stdout="{}", stderr=""))[1])
+        url = "https://chatgpt.com/c/conv1"
+        adapter.acquire_transport({"planner_url": url, "operation": "submit"}, hold_timeout=0.05)
+        try:
+            budget = adapter._transport.remaining_budget()
+            self.assertIsNotNone(budget)
+            self.assertLessEqual(budget, 0.05)
+            with self.assertRaisesRegex(RuntimeError, "deadline is too close"):
+                adapter.submit_message(url, "hello")
+        finally:
+            adapter.release_transport()
+        self.assertEqual(calls, [], "no subprocess starts near the transaction deadline")
+
+    def test_termination_verifies_the_group_not_only_the_leader(self):
+        leader = ("import subprocess, sys, time\n"
+                  "subprocess.Popen([sys.executable, '-c', "
+                  "'import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'])\n"
+                  "time.sleep(30)\n")
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            _bounded_subprocess_run([sys.executable, "-c", leader], timeout=0.3,
+                                    grace=0.2, reap_timeout=5,
+                                    capture_output=True, text=True)
+        evidence = str(caught.exception.stderr)
+        self.assertIn("group-gone", evidence)
+        self.assertNotIn("UNVERIFIED", evidence)
+
+    def test_termination_fence_blocks_ownership_until_group_gone(self):
+        transport = _BrowserTransport()
+        transport.note_termination_unverified("group stuck", pid=424242)
+        order = []
+
+        def waiter():
+            transport.acquire({"project_id": "b", "operation": "extract"})
+            order.append("acquired")
+            transport.release()
+
+        def killpg(pid, sig):
+            if sig == 0:
+                if state["alive"]:
+                    raise OSError("group still exists")
+                raise ProcessLookupError()
+            return None
+
+        state = {"alive": True}
+        with mock.patch("terminalbot_runner.os.killpg", side_effect=killpg):
+            thread = threading.Thread(target=waiter)
+            thread.start()
+            time.sleep(0.2)
+            self.assertEqual(order, [], "a dead owner cannot bypass the fence")
+            state["alive"] = False
+            thread.join(6)
+        self.assertEqual(order, ["acquired"])
+        self.assertGreaterEqual(transport.status()["metrics"]["termination_recovered"], 1)
+
+    def test_stop_during_active_subprocess_keeps_ownership_until_release(self):
+        adapters = FakeAdapters()
+        first = RelayRunner(self.tmp.name, "https://chatgpt.com/c/a", "ses_a",
+                            adapters, interval=.01, watermark=False)
+        second = RelayRunner(self.tmp.name, "https://chatgpt.com/c/b", "ses_b",
+                             adapters, interval=.01, watermark=False)
+        order = []
+
+        def running_slot():
+            with first._browser_op("extract"):
+                order.append("a-start")
+                time.sleep(0.3)
+                order.append("a-end")
+
+        def queued_slot():
+            with second._browser_op("extract"):
+                order.append("b")
+
+        a = threading.Thread(target=running_slot)
+        a.start()
+        time.sleep(0.05)
+        b = threading.Thread(target=queued_slot)
+        b.start()
+        time.sleep(0.05)
+        first.stop_event.set()
+        first.manual_stop_requested = True
+        a.join(5)
+        b.join(5)
+        self.assertEqual(order, ["a-start", "a-end", "b"],
+                         "ownership is retained while the subprocess may still execute")
+
+    def test_second_invalidation_during_reobservation_is_rejected(self):
+        adapter = LiveAdapters(self.tmp.name)
+        old_started, old_release = threading.Event(), threading.Event()
+        retry_started, retry_release = threading.Event(), threading.Event()
+        calls = []
+
+        def loader(tag):
+            def load():
+                calls.append(tag)
+                if tag == "old":
+                    old_started.set()
+                    old_release.wait(5)
+                if tag == "retry":
+                    retry_started.set()
+                    retry_release.wait(5)
+                return tag
+            return load
+
+        outcomes = []
+
+        def follower():
+            try:
+                adapter.shared_observation(("extract", "url"), loader("retry"))
+                outcomes.append("returned")
+            except Exception as exc:  # noqa: BLE001 - recorded for assertion
+                outcomes.append(type(exc).__name__)
+
+        leader = threading.Thread(target=lambda: adapter.shared_observation(
+            ("extract", "url"), loader("old")))
+        leader.start()
+        self.assertTrue(old_started.wait(5))
+        thread = threading.Thread(target=follower)
+        thread.start()
+        time.sleep(0.05)
+        adapter.invalidate_observations("first")
+        old_release.set()
+        self.assertTrue(retry_started.wait(5))
+        adapter.invalidate_observations("second")
+        retry_release.set()
+        leader.join(5)
+        thread.join(5)
+        self.assertIn("retry", calls)
+        self.assertEqual(outcomes, ["BrowserOperationCancelled"],
+                         "a second invalidation must reject, never deliver")
+
+    def test_browser_failure_backoff_is_bounded_and_resets(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        healthy = {"on": False}
+
+        def planner_latest(url):
+            if not healthy["on"] and url.endswith("/planner"):
+                raise subprocess.TimeoutExpired(cmd="adapter", timeout=75, stderr="generic hang")
+            return {"id": "planner-recovered", "text": "hello",
+                    "role": "assistant", "completed": True}
+
+        adapters.planner_latest = planner_latest
+        runner._planner_turn()
+        self.assertEqual(runner.state.get("browser_failure_backoff"), 15.0)
+        runner.state["planner_wait_deadline"] = time.time() - 1
+        runner._planner_turn()
+        self.assertEqual(runner.state.get("browser_failure_backoff"), 30.0)
+        runner.state["planner_wait_deadline"] = time.time() - 1
+        runner._planner_turn()
+        self.assertEqual(runner.state.get("browser_failure_backoff"), 60.0)
+        # Documented gap: the backoff is engine-local. Another slot on the same
+        # conversation can observe immediately; only the 429 cooldown is
+        # conversation-scoped and shared.
+        other = RelayRunner(self.tmp.name, "https://chatgpt.com/c/other", "ses_other",
+                            adapters, interval=.01, watermark=False)
+        other.state["last_planner_id"] = "planner-recovered"
+        other._planner_turn()
+        self.assertIsNone(other.state.get("browser_failure_backoff"))
+        healthy["on"] = True
+        runner.state["last_planner_id"] = "planner-recovered"
+        runner.state["planner_wait_deadline"] = time.time() - 1
+        runner._planner_turn()
+        self.assertIsNone(runner.state.get("browser_failure_backoff"))
+
+    def test_hung_extraction_releases_queue_to_other_slot(self):
+        adapters = FakeAdapters()
+        slot_a = RelayRunner(self.tmp.name, "https://chatgpt.com/c/a", "ses_a",
+                             adapters, interval=.01, watermark=False)
+        slot_b = RelayRunner(self.tmp.name, "https://chatgpt.com/c/b", "ses_b",
+                             adapters, interval=.01, watermark=False)
+        timings = {}
+
+        def hung_extraction():
+            started = time.monotonic()
+            try:
+                with slot_a._browser_op("extract"):
+                    _bounded_subprocess_run(
+                        [sys.executable, "-c", "import time; time.sleep(30)"],
+                        timeout=0.2, capture_output=True, text=True)
+            except subprocess.TimeoutExpired:
+                pass
+            timings["a_released"] = time.monotonic() - started
+
+        def queued_extraction():
+            started = time.monotonic()
+            with slot_b._browser_op("extract"):
+                timings["b_acquired"] = time.monotonic() - started
+
+        a = threading.Thread(target=hung_extraction)
+        a.start()
+        time.sleep(0.05)
+        b = threading.Thread(target=queued_extraction)
+        b.start()
+        a.join(10)
+        b.join(10)
+        self.assertLess(timings.get("b_acquired", 99), 5.0,
+                        "slot B progresses after slot A's bounded termination")
+        self.assertGreaterEqual(timings.get("b_acquired", 0), 0.1)
+
+    def test_hung_submission_releases_queue_to_other_slot(self):
+        adapters = FakeAdapters()
+        slot_a = RelayRunner(self.tmp.name, "https://chatgpt.com/c/a", "ses_a",
+                             adapters, interval=.01, watermark=False)
+        slot_b = RelayRunner(self.tmp.name, "https://chatgpt.com/c/b", "ses_b",
+                             adapters, interval=.01, watermark=False)
+        timings = {}
+
+        def hung_submission():
+            started = time.monotonic()
+            try:
+                with slot_a._browser_op("submit"):
+                    _bounded_subprocess_run(
+                        [sys.executable, "-c", "import time; time.sleep(30)"],
+                        timeout=0.2, capture_output=True, text=True)
+            except subprocess.TimeoutExpired:
+                pass
+            timings["a_released"] = time.monotonic() - started
+
+        def queued_extraction():
+            started = time.monotonic()
+            with slot_b._browser_op("extract"):
+                timings["b_acquired"] = time.monotonic() - started
+
+        a = threading.Thread(target=hung_submission)
+        a.start()
+        time.sleep(0.05)
+        b = threading.Thread(target=queued_extraction)
+        b.start()
+        a.join(10)
+        b.join(10)
+        self.assertLess(timings.get("b_acquired", 99), 5.0)
+        self.assertGreaterEqual(timings.get("b_acquired", 0), 0.1)
 
     def test_queue_operations_keep_pending_delivery_evidence(self):
         adapters = FakeAdapters()

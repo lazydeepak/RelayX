@@ -481,6 +481,26 @@ export function observePassiveHttp(page, conversationId) {
 }
 
 /**
+ * Submit the (already verified) background composer by exactly ONE method.
+ *
+ * Methods are independent and never combined: `enter` presses Enter on the
+ * focused composer; `dom-click` invokes the Send element's own click handler.
+ * No fallback in either direction - the caller treats an ambiguous outcome as
+ * an uncertain delivery and reconciles by receipt only.
+ */
+export async function submitInBackground({ page, send, method = 'enter' }) {
+  if (method === 'dom-click') {
+    await send.evaluate((el) => el.click());
+    return { method: 'dom-click' };
+  }
+  if (method === 'enter') {
+    await page.keyboard.press('Enter');
+    return { method: 'enter' };
+  }
+  throw new Error(`Unsupported background submission method: ${method}`);
+}
+
+/**
  * Create a Planner tab without stealing operator focus when possible.
  *
  * Foreground (explicit operator Open Planner) uses a normal new tab and lets

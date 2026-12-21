@@ -1032,7 +1032,8 @@ console.log("focus restored after rebuild");
 
     def test_background_submission_toggle_view_and_failed_save(self):
         source = HTML.read_text(encoding="utf8")
-        funcs = extract_functions(source, ["backgroundSubmissionView", "toggleBackgroundSubmission"])
+        funcs = extract_functions(source, ["backgroundSubmissionView", "toggleBackgroundSubmission",
+                                           "backgroundMethodView"])
         script = r"""
 import assert from "node:assert/strict";
 """ + "\n".join(funcs.values()) + r"""
@@ -1057,6 +1058,10 @@ result = await toggleBackgroundSubmission(toggle, async (path, payload) => {
 assert.deepEqual(posts[1], ['/api/settings', { background_submission: false }]);
 assert.deepEqual(result, { ok: false, attempted: false });
 assert.equal(toggle.value, 'true', 'a failed save must not flip the toggle');
+assert.deepEqual(backgroundMethodView({ background_method: 'dom-click' }),
+  { method: 'dom-click', label: 'Send button click (experimental)', effective: 'Effective method: send button click' });
+assert.deepEqual(backgroundMethodView({}),
+  { method: 'enter', label: 'Enter', effective: 'Effective method: Enter' });
 console.log('background toggle behavior passed');
 """
         self.assertIn("background toggle behavior passed", run_node(script))

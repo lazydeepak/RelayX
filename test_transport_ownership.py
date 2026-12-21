@@ -231,7 +231,7 @@ class EngineTransportIntegrationTests(unittest.TestCase):
         finished_a = []
         original = FakeAdapters.submit_message
 
-        def gated_submit(self, url, text, background=None):
+        def gated_submit(self, url, text, background=None, method=None):
             calls.append((url, text, time.monotonic()))
             if len(calls) == 1:
                 entered.set()
@@ -282,7 +282,7 @@ class EngineTransportIntegrationTests(unittest.TestCase):
         adapters.auto_ack = False
         attempts = []
 
-        def flaky_submit(self, url, text, background=None):
+        def flaky_submit(self, url, text, background=None, method=None):
             attempts.append((url, text))
             raise PlannerSubmissionError("synthetic ambiguous submit", True)
 
@@ -320,7 +320,7 @@ class EngineTransportIntegrationTests(unittest.TestCase):
         adapters.auto_ack = False
         attempts = []
 
-        def timeout_submit(self, url, text, background=None):
+        def timeout_submit(self, url, text, background=None, method=None):
             attempts.append((url, text))
             raise subprocess.TimeoutExpired(["node", "send_chatgpt.js"], 600)
 

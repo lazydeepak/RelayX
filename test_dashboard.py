@@ -42,6 +42,10 @@ class FakeAdapters:
         self.opened_planner_calls = []
         self.opened_planner_foreground = []
         self.submitted_background = []
+        self.submitted_methods = []
+        self.planner_draft = None
+        self.conversation_title = "Fake Conversation Title"
+        self.title_reads = []
         # Shared-browser transport coordination (Concern 1): mirrors the
         # LiveAdapters ownership contract so multi-engine tests exercise
         # the same acquire/release discipline as production.
@@ -111,6 +115,9 @@ class FakeAdapters:
                 "closed": ["old-tab-1", "old-tab-2"], "opened": url,
                 "ready": self.planner_reset_ready, "kept": []}
 
+    def read_planner_draft(self, url):
+        return self.planner_draft
+
     def planner_latest(self, url):
         value = dict(self.planner)
         if value.get("role") == "assistant" and "writing_blocks" not in value:
@@ -158,8 +165,9 @@ class FakeAdapters:
                     "provenance": "test.early_accept"}
         return {"confirmed": True, "destination_message_id": receipt_id}
 
-    def submit_message(self, url, text, owner=None, background=None):
+    def submit_message(self, url, text, owner=None, background=None, method=None):
         self.submitted_background.append(background)
+        self.submitted_methods.append(method)
         # Same ownership discipline as LiveAdapters: the engine normally
         # holds the transport across the submit, and this nested acquisition
         # is a no-op for the owning thread; standalone calls serialize here.
@@ -638,6 +646,41 @@ class DashboardTests(unittest.TestCase):
                     engine.stop()
                 except Exception:
                     pass
+
+    def test_background_method_setting_persists_and_applies(self):
+        app = self.app()
+        self.assertEqual(app.background_method, "enter")
+        self.assertEqual(app.adapters.background_method, "enter")
+        app.save({"background_method": "dom-click"})
+        self.assertEqual(app.adapters.background_method, "dom-click")
+        self.assertEqual(app.status()["background_method"], "dom-click")
+        app.save({"background_method": "enter"})
+        self.assertEqual(app.adapters.background_method, "enter")
+        with self.assertRaisesRegex(ValueError, "background_method"):
+            app.save({"background_method": "bogus"})
+        app.save({"background_method": "dom-click"})
+        reloaded = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        try:
+            self.assertEqual(reloaded.background_method, "dom-click")
+            self.assertEqual(reloaded.adapters.background_method, "dom-click")
+        finally:
+            for engine in list(reloaded.engines.values()):
+                try:
+                    engine.stop()
+                except Exception:
+                    pass
+
+    def test_operator_title_and_candidate_verify_use_shared_queue(self):
+        app = self.app()
+        ops = []
+        original = self.adapters.acquire_transport
+        self.adapters.acquire_transport = lambda owner, valid=None, hold_timeout=None: (
+            ops.append(owner.get("operation")), original(owner, valid, hold_timeout))[1]
+        app._read_conversation_title("https://chatgpt.com/c/title-only")
+        self.assertIn("title", ops)
+        ops.clear()
+        app.verify({"planner_url": "https://chatgpt.com/c/form", "worker_session": "ses_form"})
+        self.assertIn("verify", ops)
 
     def test_auto_resume_restarts_automation_with_opt_in_and_clean_boundary(self):
         app = self.app()

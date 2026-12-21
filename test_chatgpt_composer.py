@@ -329,21 +329,23 @@ assert.deepEqual(keys,[]);
 console.log('payload mismatch withheld');'''
         self.assertIn("payload mismatch withheld", self.run_node(script))
 
-    def test_background_submit_is_single_enter_attempt_without_activation(self):
+    def test_background_submit_uses_one_independent_method_without_activation(self):
         source = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
         self.assertIn("const background = process.argv.includes('--background');", source)
+        self.assertIn("--background-method", source)
         start = source.index("if (background) {")
         end = source.index("// From this point on a click may have reached", start)
         branch = source[start:end]
-        self.assertEqual(branch.count("keyboard.press('Enter')"), 1)
+        self.assertEqual(branch.count("submitInBackground({ page, send, method: backgroundMethod })"), 1)
         self.assertNotIn("clickPlannerSendButton", branch)
         self.assertNotIn("bringToFront", branch)
+        self.assertNotIn("page.keyboard.press('Enter')", branch)
         self.assertNotIn("el.click()", branch)
-        self.assertIn("document.activeElement === el", branch)
-        # Attempt evidence is set before Enter and a thrown press is still
-        # reported as attempted by the outer handler.
+        # Method validation happens before the attempt boundary.
+        self.assertLess(branch.index("Unsupported background submission method"),
+                        branch.index("submissionAttempted = true"))
         self.assertLess(branch.index("submissionAttempted = true"),
-                        branch.index("keyboard.press('Enter')"))
+                        branch.index("submitInBackground("))
         source_tail = source[source.index("} catch (error) {"):]
         self.assertIn("submitted: submissionAttempted", source_tail)
         self.assertIn("submission_attempted: submissionAttempted", source_tail)
@@ -351,6 +353,23 @@ console.log('payload mismatch withheld');'''
         # skipped for background (foreground stays the default).
         self.assertLess(start, source.index("await clickPlannerSendButton("))
         self.assertIn("if (!background) {", source)
+
+    def test_background_submit_methods_are_independent(self):
+        script = r'''import assert from 'node:assert/strict';
+import {submitInBackground} from './chatgpt_composer.mjs';
+const calls=[];
+const page={keyboard:{press:async (key)=>calls.push(['press',key])}};
+const send={evaluate:async (fn)=>calls.push(['click',String(fn).includes('el.click()')])};
+assert.deepEqual(await submitInBackground({page,send,method:'enter'}),{method:'enter'});
+assert.deepEqual(calls,[['press','Enter']]);
+calls.length=0;
+assert.deepEqual(await submitInBackground({page,send,method:'dom-click'}),{method:'dom-click'});
+assert.deepEqual(calls,[['click',true]]);
+calls.length=0;
+await assert.rejects(submitInBackground({page,send,method:'both'}),/Unsupported/);
+assert.deepEqual(calls,[]);
+console.log('background methods independent');'''
+        self.assertIn("background methods independent", self.run_node(script))
 
     def test_full_payload_comparison_ignores_dom_whitespace_layout_only(self):
         script = r'''import assert from 'node:assert/strict';

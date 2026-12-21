@@ -263,14 +263,17 @@ class ProjectEnginesTests(unittest.TestCase):
         self.assertTrue(app.adapters.entered.wait(timeout=30), "no save reached the title lookup")
         second = threading.Thread(target=create, args=("EngineB", "ses_race_b", "second"))
         second.start()
-        second.join(timeout=60)
-        self.assertFalse(second.is_alive())
-        self.assertEqual(outcomes.get("second"), "ok")
+        # Operator browser calls share one queue: the second title lookup
+        # waits for the first instead of running concurrently.
+        time.sleep(0.2)
+        self.assertTrue(second.is_alive())
         app.adapters.gate.set()
+        second.join(timeout=60)
         first.join(timeout=60)
+        self.assertFalse(second.is_alive())
         self.assertFalse(first.is_alive())
-        self.assertEqual(outcomes.get("first"), "duplicate")
-        self.assertEqual(sorted(outcomes.values()), ["duplicate", "ok"])
+        self.assertEqual(outcomes.get("first"), "ok")
+        self.assertEqual(outcomes.get("second"), "duplicate")
         urls = [(p.get("pairs") or [{}])[0].get("planner_url") for p in app.projects]
         self.assertEqual(urls.count("https://chatgpt.com/c/race"), 1)
 
@@ -485,15 +488,29 @@ class ProjectLifecycleTests(unittest.TestCase):
             self.assertTrue(app.adapters.entered.is_set(), "admission did not reach the provider")
             app.select_project(other)
             self.assertEqual(app.selected_project_id, other)
-            saved = app.save_project({"id": other, "name": "EngineB",
-                                      "planner_url": "https://chatgpt.com/c/engine-b2",
-                                      "worker_session": "ses_engine_b2"})
-            self.assertTrue(saved["ok"])
+            saved = {}
+
+            def save_second():
+                try:
+                    saved["result"] = app.save_project({"id": other, "name": "EngineB",
+                                                        "planner_url": "https://chatgpt.com/c/engine-b2",
+                                                        "worker_session": "ses_engine_b2"})
+                except Exception as exc:  # noqa: BLE001 - recorded for assertion
+                    saved["error"] = exc
+
+            savior = threading.Thread(target=save_second)
+            savior.start()
+            time.sleep(0.2)
+            self.assertTrue(savior.is_alive(),
+                            "operator browser work waits for the shared queue")
         finally:
             app.adapters.gate.set()
             thread.join(timeout=60)
+            savior.join(timeout=60)
             self.assertFalse(thread.is_alive())
+            self.assertFalse(savior.is_alive())
         self.assertFalse(errors, errors)
+        self.assertTrue(saved.get("result", {}).get("ok"), saved)
         try:
             self.assertTrue(app._engine_for(selected).running)
         finally:

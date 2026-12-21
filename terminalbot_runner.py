@@ -134,6 +134,114 @@ def _binding_id(planner_url, worker_session):
 #: two bounded receipt windows + refresh) with wide margin.
 TRANSPORT_HOLD_TIMEOUT = 1800.0
 
+#: Per-operation hold ceilings. A short read must never inherit the long
+#: submission transaction's ceiling, and the submission transaction must
+#: cover the entire baseline -> send -> immediate receipt span.
+BROWSER_HOLD_TIMEOUTS = {
+    "extract": 120.0, "readiness": 120.0, "receipt": 120.0, "draft": 60.0,
+    "clear-draft": 60.0, "tab-state": 90.0, "tab-open": 120.0, "open": 120.0,
+    "title": 60.0, "verify": 120.0, "start-verify": 120.0, "start-baseline": 120.0,
+    "resume-verify": 120.0, "resume-baseline": 120.0, "start-tabs": 240.0,
+    "refresh": 180.0, "reopen": 180.0, "submit": 240.0,
+}
+
+#: Hard termination budget for one owned adapter subprocess group.
+BROWSER_TERMINATION_GRACE = 5.0
+BROWSER_REAP_TIMEOUT = 10.0
+#: A queue wait beyond this is surfaced as excessive.
+BROWSER_EXCESSIVE_WAIT = 60.0
+
+
+class BrowserTerminationUnverified(RuntimeError):
+    """The owned adapter process group could not be proven gone."""
+
+    def __init__(self, message, pid=None):
+        self.pid = pid
+        super().__init__(message)
+
+
+def _terminate_owned_process_group(process, grace=BROWSER_TERMINATION_GRACE,
+                                   reap_timeout=BROWSER_REAP_TIMEOUT):
+    """Terminate ONLY the process group this adapter subprocess owns.
+
+    SIGTERM, grace, SIGKILL, then bounded reaping. Raises
+    BrowserTerminationUnverified when the group cannot be proven gone; the
+    caller must then retain browser ownership. Never touches Chrome itself.
+    """
+    pid = process.pid
+    note = []
+    try:
+        os.killpg(pid, signal.SIGTERM)
+        note.append("SIGTERM")
+    except ProcessLookupError:
+        note.append("group-already-gone")
+    try:
+        process.wait(timeout=grace)
+        note.append("leader-exited")
+    except subprocess.TimeoutExpired:
+        note.append(f"leader-alive-after-{int(grace)}s")
+        try:
+            os.killpg(pid, signal.SIGKILL)
+            note.append("SIGKILL")
+        except ProcessLookupError:
+            note.append("group-gone-before-SIGKILL")
+        try:
+            process.wait(timeout=reap_timeout)
+            note.append("leader-reaped")
+        except subprocess.TimeoutExpired:
+            note.append("REAP-UNVERIFIED")
+            raise BrowserTerminationUnverified(
+                "Owned adapter process group could not be terminated and reaped; "
+                "browser ownership retained: " + " ".join(note), pid=pid) from None
+    # The leader can be gone while its group still holds children. Verify the
+    # GROUP, not just the leader, and force it if needed.
+    deadline = time.time() + reap_timeout
+    while True:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            note.append("group-gone")
+            return " ".join(note)
+        except OSError:
+            pass
+        if time.time() >= deadline:
+            note.append("GROUP-UNVERIFIED")
+            raise BrowserTerminationUnverified(
+                "Owned adapter process group still exists after SIGKILL; "
+                "browser ownership retained: " + " ".join(note), pid=pid)
+        try:
+            os.killpg(pid, signal.SIGKILL)
+            note.append("group-SIGKILL")
+        except ProcessLookupError:
+            note.append("group-gone")
+            return " ".join(note)
+        time.sleep(0.05)
+
+
+def _bounded_subprocess_run(command, timeout=None, grace=BROWSER_TERMINATION_GRACE,
+                            reap_timeout=BROWSER_REAP_TIMEOUT, **kwargs):
+    """subprocess.run-compatible default runner for adapter CLI processes.
+
+    Owns the child's session/process group and, on timeout, terminates that
+    group only (never Chrome or unrelated processes) with verified reaping.
+    """
+    if kwargs.pop("capture_output", False):
+        kwargs.setdefault("stdout", subprocess.PIPE)
+        kwargs.setdefault("stderr", subprocess.PIPE)
+    process = subprocess.Popen(command, start_new_session=True, **kwargs)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        note = _terminate_owned_process_group(process, grace=grace, reap_timeout=reap_timeout)
+        try:
+            stdout, stderr = process.communicate(timeout=BROWSER_REAP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            stdout, stderr = "", ""
+        raise subprocess.TimeoutExpired(
+            command, timeout, output=stdout,
+            stderr=f"{stderr or ''} [{note}]") from None
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
 
 class _BrowserTransport:
     """Exclusive ownership of the shared Planner browser transport.
@@ -162,6 +270,18 @@ class _BrowserTransport:
         self._last_outcome = None
         self._boot_id = uuid.uuid4().hex
         self._snapshot_seq = 0
+        # Traffic-control metrics (in-memory, additive): how often identical
+        # requests were coalesced or cancelled, and how long grants waited.
+        self._metrics = {"executed": {}, "coalesced": 0, "cancelled": 0,
+                         "waited": 0, "wait_seconds_total": 0.0,
+                         "expired": 0, "excessive_wait": 0, "termination_unverified": 0,
+                         "termination_recovered": 0}
+        self._termination_unverified = None
+        self._termination_fence = None
+        self._watchdog = None
+        self._watchdog_interval = 5.0
+        self._excessive_wait_seconds = BROWSER_EXCESSIVE_WAIT
+        self._expired_attempt = None
 
     @staticmethod
     def _dedup_key(entry):
@@ -189,8 +309,16 @@ class _BrowserTransport:
         attempt record without minting a new one.
         """
         ident = threading.get_ident()
+        self._ensure_watchdog()
         with self._cond:
             if self._owner_ident == ident:
+                owner = self._owner or {}
+                deadline = owner.get("deadline_at")
+                if deadline is not None and time.time() > deadline:
+                    # Deadlines propagate into nested operations of the same
+                    # thread: a nested call may not extend an expired hold.
+                    raise BrowserOperationCancelled(
+                        "Browser operation deadline expired during nested call")
                 self._depth += 1
                 return dict(self._owner)
             stored = dict(owner)
@@ -209,6 +337,7 @@ class _BrowserTransport:
             if any(self._dedup_key(e) == self._dedup_key(stored) for e in live):
                 # Identical live transport already queued or owned: coalesce
                 # instead of launching a duplicate.
+                self._metrics["coalesced"] += 1
                 return False
             self._waiters.append(entry)
         try:
@@ -223,9 +352,11 @@ class _BrowserTransport:
                             current = False
                         if not current:
                             self._withdraw(entry)
+                            self._metrics["cancelled"] += 1
                             return False
                     if (self._owner_ident is None and self._waiters
-                            and self._waiters[0] is entry):
+                            and self._waiters[0] is entry
+                            and not self._fence_blocks()):
                         self._waiters.pop(0)
                         self._owner_ident = ident
                         timeout = entry.get("hold_timeout") or TRANSPORT_HOLD_TIMEOUT
@@ -242,6 +373,15 @@ class _BrowserTransport:
                         self._owner_thread = threading.current_thread()
                         self._depth = 1
                         entry["granted"] = True
+                        operation = str(self._owner.get("operation") or "unknown")
+                        executed = self._metrics["executed"]
+                        executed[operation] = int(executed.get(operation) or 0) + 1
+                        waited = max(0.0, self._owner["started_at"] - entry["enqueued_at"])
+                        self._metrics["wait_seconds_total"] += waited
+                        if waited >= 1.0:
+                            self._metrics["waited"] += 1
+                        if waited >= self._excessive_wait_seconds:
+                            self._metrics["excessive_wait"] += 1
                         return dict(self._owner)
                     self._cond.wait(timeout=1.0)
         finally:
@@ -286,10 +426,66 @@ class _BrowserTransport:
         self._cond.notify_all()
         return retired
 
+    def remaining_budget(self):
+        """Seconds left on the calling thread's hold, or None when not owner."""
+        with self._cond:
+            if self._owner_ident != threading.get_ident() or self._owner is None:
+                return None
+            deadline = self._owner.get("deadline_at")
+            return None if deadline is None else max(0.0, deadline - time.time())
+
+    def _fence_blocks(self):
+        """True while an unverified termination fence is in place (cond held).
+
+        A dead owner can never bypass it: the group is re-probed, and the
+        fence clears only when the owned process group is provably gone.
+        """
+        fence = self._termination_fence
+        if not fence:
+            return False
+        pid = fence.get("pid")
+        if pid:
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                self._termination_fence = None
+                self._metrics["termination_recovered"] += 1
+                return False
+            except OSError:
+                pass
+        return True
+
     def enforce_timeouts(self, now=None):
         """Retire/mark an expired owner, if any (public hook + tests)."""
         with self._cond:
             return self._enforce_expired(time.time() if now is None else now)
+
+    def _ensure_watchdog(self):
+        """Start the independent expiry watchdog once per transport."""
+        with self._cond:
+            if self._watchdog is not None:
+                return
+            self._watchdog = threading.Thread(
+                target=self._watchdog_loop, name="browser-transport-watchdog", daemon=True)
+            self._watchdog.start()
+
+    def _watchdog_loop(self):
+        """Independent enforcement: never rely on a new caller to expire work."""
+        while True:
+            time.sleep(self._watchdog_interval)
+            with self._cond:
+                retired = self._enforce_expired(time.time())
+                if retired is not None and retired.get("attempt_id") != self._expired_attempt:
+                    self._expired_attempt = retired.get("attempt_id")
+                    self._metrics["expired"] += 1
+
+    def note_termination_unverified(self, detail, pid=None):
+        """Surface a process group that could not be proven gone and fence it."""
+        with self._cond:
+            self._metrics["termination_unverified"] += 1
+            self._termination_unverified = str(detail)[:500]
+            self._termination_fence = {"pid": pid, "detail": str(detail)[:500],
+                                       "since": time.time()}
 
     def release(self):
         """Release one ownership level; only the owning thread may release."""
@@ -411,20 +607,66 @@ class _BrowserTransport:
                 "pending": pending,
                 "last_outcome": (dict(self._last_outcome)
                                  if self._last_outcome is not None else None),
+                "metrics": {
+                    "queue_depth": len(pending),
+                    "owner_age_seconds": (round(now - owner["started_at"], 3)
+                                          if owner and owner.get("started_at") else None),
+                    "oldest_wait_seconds": (round(now - pending[0]["enqueued_at"], 3)
+                                            if pending else None),
+                    "executed": dict(self._metrics["executed"]),
+                    "coalesced": self._metrics["coalesced"],
+                    "waiting": self._metrics["waited"],
+                    "cancelled": self._metrics["cancelled"],
+                    "wait_seconds_total": round(self._metrics["wait_seconds_total"], 3),
+                    "expired": self._metrics["expired"],
+                    "excessive_wait": self._metrics["excessive_wait"],
+                    "termination_unverified": self._metrics["termination_unverified"],
+                    "termination_recovered": self._metrics["termination_recovered"],
+                    "termination_fence": (dict(self._termination_fence)
+                                          if self._termination_fence else None),
+                    "termination_unverified_detail": self._termination_unverified,
+                },
                 "error": None,
             }
 
+
+
+@contextlib.contextmanager
+def browser_operation(adapters, operation, identity=None, valid=None, hold_timeout=None):
+    """Hold the shared browser transport for exactly one operation.
+
+    Used by both the relay engines and the dashboard's operator actions so
+    every Planner browser call, wherever it originates, goes through the same
+    FIFO queue. The hold covers only the operation; callers release between
+    polling intervals and receipt waits.
+    """
+    acquire = getattr(adapters, "acquire_transport", None)
+    if not callable(acquire):
+        yield None
+        return
+    owner = {"operation": operation, **(identity or {})}
+    record = acquire(owner, valid, hold_timeout)
+    if record is False:
+        raise BrowserOperationCancelled(
+            f"Browser {operation} operation was cancelled before execution")
+    try:
+        yield record
+    finally:
+        adapters.release_transport()
 
 
 class LiveAdapters:
     """Real destinations. No call is made until the operator starts the relay."""
     WORKER_EXPORT_CACHE_SECONDS = 3.0
 
-    def __init__(self, adapter_dir, opencode_bin="opencode", runner=subprocess.run,
-                 worker_delivery="http_prompt", background_submit=False):
+    def __init__(self, adapter_dir, opencode_bin="opencode", runner=None,
+                 worker_delivery="http_prompt", background_submit=False,
+                 background_method="enter"):
         self.adapter_dir = Path(adapter_dir)
         self.opencode_bin = opencode_bin
-        self.runner = runner
+        # Default runner owns each CLI's process group so a hung adapter can
+        # be terminated and reaped without touching Chrome or other processes.
+        self.runner = runner if runner is not None else _bounded_subprocess_run
         if worker_delivery not in ("http_prompt", "cli"):
             raise ValueError("worker_delivery must be 'http_prompt' or 'cli'")
         # HTTP prompt submission is the default; the legacy blocking CLI is
@@ -435,6 +677,9 @@ class LiveAdapters:
         # existing foreground implementation active until the background path
         # is live-verified and accepted.
         self.background_submit = bool(background_submit)
+        # Submission method used only in background mode. Independent methods,
+        # never combined; 'enter' stays the default until DOM click is verified.
+        self.background_method = str(background_method or "enter")
         self._worker_cache = {}
         self._call_lock = threading.Lock()
         self._call_cache = {}
@@ -459,6 +704,128 @@ class LiveAdapters:
         # Passive HTTP evidence gathered during the last Planner navigation
         # (refresh/reopen): browser-observed statuses + Retry-After.
         self._last_planner_snapshot_http = []
+        # Traffic control shared by every engine on this profile: in-flight
+        # read-only observation sharing and a conversation-scoped circuit
+        # breaker (several slots may share one Planner conversation).
+        self._observation_lock = threading.Lock()
+        self._observation_inflight = {}
+        self._observation_cache = {}
+        self._observation_epoch = 0
+        self._observation_metrics = {"executed": {}, "coalesced": {}, "throttled": {}}
+        self._conversation_cooldown_lock = threading.Lock()
+        self._conversation_cooldown = {}
+
+    def _observe_metric_locked(self, kind, key):
+        operation = str((key or ("unknown",))[0])
+        bucket = self._observation_metrics[kind]
+        bucket[operation] = int(bucket.get(operation) or 0) + 1
+
+    def observation_metrics(self):
+        """Per-operation shared-observation counters (separate from queue wait)."""
+        with self._observation_lock:
+            return {"executed": dict(self._observation_metrics["executed"]),
+                    "coalesced": dict(self._observation_metrics["coalesced"]),
+                    "throttled": dict(self._observation_metrics["throttled"]),
+                    "cached_entries": len(self._observation_cache),
+                    "epoch": self._observation_epoch}
+
+    def invalidate_observations(self, reason=None):
+        """Drop reusable observations after an event that makes them stale.
+
+        Called on submission, navigation/refresh/reopen/open, draft mutation,
+        binding change and lifecycle generation change. In-flight work keeps
+        its identity; only reuse is invalidated.
+        """
+        with self._observation_lock:
+            self._observation_cache.clear()
+            self._observation_epoch += 1
+
+    def shared_observation(self, key, loader, min_interval=0.0):
+        """Single-flight plus frequency-controlled read-only observation.
+
+        Concurrent identical observations wait for the leader and receive its
+        result (coalesced). Sequential equivalent observations within
+        ``min_interval`` reuse the last result (throttled) instead of driving
+        the browser again. The interval is operation-specific and derived from
+        the intended polling cadence by the caller; 0 disables reuse (only
+        in-flight sharing). Every invalidation event bumps the epoch, so a
+        cached or in-flight result can never cross a submission, navigation,
+        draft mutation, binding change or lifecycle generation: both the
+        original caller and followers re-observe once and then fail rather
+        than deliver a doubly-invalidated result.
+        """
+        for _attempt in range(2):
+            epoch = self._observation_epoch
+            full_key = (key, epoch)
+            with self._observation_lock:
+                cached = self._observation_cache.get(full_key)
+                if cached is not None and min_interval > 0 and time.monotonic() - cached[1] <= min_interval:
+                    self._observe_metric_locked("throttled", key)
+                    return cached[0]
+                entry = self._observation_inflight.get(full_key)
+                if entry is not None:
+                    self._observe_metric_locked("coalesced", key)
+                    leader = False
+                else:
+                    entry = {"event": threading.Event(), "result": None, "error": None}
+                    self._observation_inflight[full_key] = entry
+                    leader = True
+            if leader:
+                try:
+                    entry["result"] = loader()
+                except Exception as exc:
+                    entry["error"] = exc
+                finally:
+                    with self._observation_lock:
+                        self._observation_inflight.pop(full_key, None)
+                        # Cache only while this observation still belongs to
+                        # the current generation.
+                        if entry["error"] is None and self._observation_epoch == epoch:
+                            self._observation_cache[full_key] = (entry["result"], time.monotonic())
+                            cutoff = time.monotonic() - 300.0
+                            for stale in [k for k, v in self._observation_cache.items() if v[1] < cutoff]:
+                                self._observation_cache.pop(stale, None)
+                        self._observe_metric_locked("executed", key)
+                    entry["event"].set()
+                if entry["error"] is not None:
+                    raise entry["error"]
+                if self._observation_epoch != epoch:
+                    continue  # invalidated while executing: never deliver
+                return entry["result"]
+            entry["event"].wait()
+            if self._observation_epoch != epoch:
+                continue  # invalidated while waiting: never deliver
+            if entry["error"] is not None:
+                raise entry["error"]
+            return entry["result"]
+        raise BrowserOperationCancelled(
+            "Planner observation was invalidated before it could be delivered")
+
+    def note_conversation_cooldown(self, url, seconds, evidence="inferred"):
+        """Record a cooldown for this conversation (shared across slots)."""
+        key = self._conversation_key(url)
+        with self._conversation_cooldown_lock:
+            entry = self._conversation_cooldown.get(key) or {}
+            self._conversation_cooldown[key] = {
+                "until": time.time() + float(seconds), "seconds": float(seconds),
+                "evidence": evidence, "attempt": int(entry.get("attempt") or 0) + 1}
+
+    def conversation_cooldown(self, url):
+        """Active shared cooldown for this conversation, if any."""
+        key = self._conversation_key(url)
+        with self._conversation_cooldown_lock:
+            entry = self._conversation_cooldown.get(key)
+        if not entry:
+            return None
+        remaining = entry["until"] - time.time()
+        if remaining <= 0:
+            return None
+        return {**entry, "remaining_seconds": remaining}
+
+    def clear_conversation_cooldown(self, url):
+        key = self._conversation_key(url)
+        with self._conversation_cooldown_lock:
+            self._conversation_cooldown.pop(key, None)
 
     @staticmethod
     def _conversation_key(url):
@@ -481,6 +848,16 @@ class LiveAdapters:
                 self._load_limit_until[self._conversation_key(url)] = (
                     time.time() + (retry_after if retry_after else 60.0))
         return rows
+
+    def _remaining_budget(self):
+        """Seconds left in the current browser hold, or None when unbounded."""
+        budget = getattr(self._transport, "remaining_budget", None)
+        if not callable(budget):
+            return None
+        try:
+            return budget()
+        except Exception:
+            return None
 
     def _load_limit_remaining(self, url):
         key = self._conversation_key(url)
@@ -1128,6 +1505,7 @@ class LiveAdapters:
             self.note_transport_outcome("uncertain", "refresh_failed", record)
             raise
         self.note_transport_outcome("completed", "refresh_verified", record)
+        self.invalidate_observations("refresh")
         try:
             return result
         finally:
@@ -1170,6 +1548,7 @@ class LiveAdapters:
             if payload.get("conversation_id") != expected_id:
                 raise RuntimeError("Opened Planner tab belongs to a different conversation")
             self._note_passive_http(url, payload.get("passive_http"))
+            self.invalidate_observations("open")
             self.note_transport_outcome("completed", "tab_open_verified", record)
             return payload
         except Exception:
@@ -1195,6 +1574,7 @@ class LiveAdapters:
         if result.returncode or payload.get("ok") is not True:
             raise RuntimeError(payload.get("reason") or "Planner tab reset failed")
         self._note_passive_http(url, payload.get("passive_http"))
+        self.invalidate_observations("start tab reset")
         return payload
 
     def reopen_planner(self, url, owner=None):
@@ -1222,6 +1602,7 @@ class LiveAdapters:
             self.note_transport_outcome("uncertain", "reopen_failed", record)
             raise
         self.note_transport_outcome("completed", "reopen_verified", record)
+        self.invalidate_observations("reopen")
         try:
             return result
         finally:
@@ -1273,6 +1654,8 @@ class LiveAdapters:
         if payload.get("conversation_id") not in (None, expected_id):
             raise RuntimeError("Planner draft clear belongs to a different conversation")
         if "cleared" in payload:
+            if payload.get("cleared") is True:
+                self.invalidate_observations("draft mutation")
             return payload.get("cleared") is True
         raise RuntimeError(payload.get("reason") or "Planner draft clear failed")
 
@@ -1357,7 +1740,7 @@ class LiveAdapters:
                 "expected_payload_bytes": len(expected_text.encode("utf-8")),
                 "observed_text_bytes": len(matches[0].get("text", "").encode("utf-8"))}
 
-    def submit_message(self, url, text, owner=None, background=None):
+    def submit_message(self, url, text, owner=None, background=None, method=None):
         """Attempt one Planner submission after a final busy/composer guard.
 
         Takes shared transport ownership for this call (nested-safe: the
@@ -1366,9 +1749,9 @@ class LiveAdapters:
         evidence reported by the adapter is preserved in the raised error
         so a failed or ambiguous click stays diagnosable.
 
-        ``background`` overrides the adapter's current background_submit
-        setting for THIS call, so an operation in flight keeps the mode it
-        captured even if the operator toggles the setting meanwhile.
+        ``background`` and ``method`` override the adapter's current
+        settings for THIS call, so an operation in flight keeps the mode and
+        method it captured even if the operator toggles them meanwhile.
         """
         remaining = self._load_limit_remaining(url)
         if remaining:
@@ -1388,8 +1771,17 @@ class LiveAdapters:
             command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text]
             if (self.background_submit if background is None else bool(background)):
                 command.append("--background")
+                command.extend(["--background-method",
+                                str(method or self.background_method or "enter")])
+            self.invalidate_observations("submission")
+            budget = self._remaining_budget()
+            if budget is not None and budget < 10.0:
+                raise RuntimeError(
+                    "Browser transaction deadline is too close to start a Planner submission")
+            submit_timeout = min(180.0, budget) if budget is not None else 180.0
             result = self.runner(command,
-                                 capture_output=True, text=True, timeout=600, env=os.environ.copy())
+                                 capture_output=True, text=True, timeout=submit_timeout,
+                                 env=os.environ.copy())
         except subprocess.TimeoutExpired as exc:
             raise PlannerSubmissionError("Planner submit process timed out; send outcome is uncertain", True) from exc
         finally:
@@ -1432,7 +1824,8 @@ class RelayRunner:
                  worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
                  idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
-                 project_id=None, master_token_hook=None, pair_id=None, slot=None):
+                 project_id=None, master_token_hook=None, pair_id=None, slot=None,
+                 early_diagnosis_seconds=30.0):
         self.runtime = Path(runtime)
         # Per-pair lock file when the dashboard runs parallel slot
         # engines; defaults to the legacy global lock so standalone use
@@ -1468,6 +1861,9 @@ class RelayRunner:
         # One-shot Planner tab lifecycle for this run: Start resets tabs,
         # then the engine opens the saved URL at most once more.
         self._planner_tab_opened = False
+        # Consecutive browser-operation failures drive a bounded retry
+        # backoff (15/30/60s) instead of immediate re-enqueue.
+        self._browser_failure_step = 0
         self._cycle_ledger_error = None
         self._last_status = None
         self.master_stop_authorized = False
@@ -1480,6 +1876,8 @@ class RelayRunner:
         self.manual_stop_requested = False
         self.worker_wait_timeout = worker_wait_timeout
         self.planner_stall_timeout = float(planner_stall_timeout)
+        # Earliest bounded send-observation diagnostic (one per operation).
+        self.early_diagnosis_seconds = float(early_diagnosis_seconds)
         self.prompt_scan_window = float(prompt_scan_window)
         self.idle_ramp_after = float(idle_ramp_after)
         self.idle_max_interval = float(idle_max_interval)
@@ -1937,9 +2335,13 @@ class RelayRunner:
         """
         if (self.state.get("pending") is not None or self.state.get("unresolved") is not None):
             return self.interval
-        if self.state.get("planner_backoff"):
-            remaining = max(0.0, (self.state.get("planner_wait_deadline") or 0) - time.time())
-            return min(60.0, max(30.0, remaining)) if remaining > 0 else self.interval
+        cooldown = self._planner_cooldown_remaining()
+        if cooldown > 0:
+            return min(60.0, max(30.0, cooldown))
+        if (self.state.get("browser_failure_backoff")
+                and (self.state.get("planner_wait_deadline") or 0) > time.time()):
+            remaining = (self.state.get("planner_wait_deadline") or 0) - time.time()
+            return min(60.0, max(5.0, remaining))
         if self.state.get("planner_tab_unresolved"):
             remaining = max(0.0, (self.state.get("planner_tab_next_check") or 0) - time.time())
             return min(30.0, max(5.0, remaining)) if remaining > 0 else self.interval
@@ -1972,7 +2374,8 @@ class RelayRunner:
         return self.idle_max_interval
 
     def verify(self):
-        return self.adapters.verify(self.planner_url, self.worker_session)
+        with self._browser_op("verify"):
+            return self.adapters.verify(self.planner_url, self.worker_session)
 
     def start(self, kickoff=False, heal=False, shared_planner=False):
         with self.lock:
@@ -2051,6 +2454,10 @@ class RelayRunner:
                             self._event("preflight", action)
                 # Admission is always a new, disposable communication session. Observe
                 # both destinations before admission and never consume preexisting messages.
+                # A new run invalidates any reusable Planner observation.
+                invalidate = getattr(self.adapters, "invalidate_observations", None)
+                if callable(invalidate):
+                    invalidate("start")
                 # Fast streaming probe first: the extracts below stability-poll, so a
                 # Planner turn still generating at Start can finish during them and
                 # then look like a merely preexisting reply (baselined + kickoff)
@@ -2374,6 +2781,9 @@ class RelayRunner:
                 return {"ok": False, "status": "another_runner_owns_runtime"}
             original_state = dict(self.state)
             try:
+                invalidate = getattr(self.adapters, "invalidate_observations", None)
+                if callable(invalidate):
+                    invalidate("resume")
                 with self._browser_op("resume-verify"):
                     identity = self.adapters.verify(self.planner_url, self.worker_session)
                 if (identity.get("worker_session") != self.worker_session
@@ -2462,8 +2872,10 @@ class RelayRunner:
                 return {"ok": False, "status": "not_emergency_stopped"}
             if self.running or self._unsafe_operation():
                 return {"ok": False, "status": "reconciliation_required"}
-            self.adapters.verify(self.planner_url, self.worker_session)
-            self.adapters.planner_latest(self.planner_url)
+            with self._browser_op("resume-verify"):
+                self.adapters.verify(self.planner_url, self.worker_session)
+            with self._browser_op("resume-baseline"):
+                self.adapters.planner_latest(self.planner_url)
             self.adapters.worker_state(self.worker_session)
             journal["emergency_stopped"] = False
             self._write_pair_journal(journal)
@@ -2516,7 +2928,8 @@ class RelayRunner:
                         result = self._delegate_to_master(str(exc), source="issue-escalation")
                         if self._master_decision(result) == "RESOLVED" and not operation:
                             try:
-                                self.adapters.verify(self.planner_url, self.worker_session)
+                                with self._browser_op("verify"):
+                                    self.adapters.verify(self.planner_url, self.worker_session)
                             except Exception as verify_error:
                                 self._event("master", f"Master response did not restore verified connections: {verify_error}", "error")
                             else:
@@ -2586,6 +2999,8 @@ class RelayRunner:
     # A longer provider window (Retry-After or the adapter's observed
     # load-limit guard) always wins over the next schedule step.
     PLANNER_COOLDOWN_STEPS = (60.0, 120.0, 300.0, 600.0)
+    #: Browser-failure retry backoff (does not hold queue ownership).
+    BROWSER_FAILURE_BACKOFF = (15.0, 30.0, 60.0)
 
     def _next_planner_backoff(self, advance=True, retry_after=None):
         current = float(self.state.get("planner_backoff_seconds") or 0.0)
@@ -2614,10 +3029,26 @@ class RelayRunner:
             text, re.I))
 
     def _planner_cooldown_remaining(self):
-        """Seconds left in this conversation's 429 cooldown (0 when inactive)."""
-        if not self.state.get("planner_backoff"):
-            return 0.0
-        return max(0.0, (self.state.get("planner_wait_deadline") or 0) - time.time())
+        """Seconds left in this conversation's cooldown (0 when inactive).
+
+        Conversation-scoped: the in-memory engine state is combined with the
+        shared circuit breaker on the adapters, because several slots may be
+        bound to the same Planner conversation.
+        """
+        remaining = 0.0
+        if self.state.get("planner_backoff"):
+            remaining = max(0.0, (self.state.get("planner_wait_deadline") or 0) - time.time())
+        breaker = getattr(self.adapters, "conversation_cooldown", None)
+        if callable(breaker):
+            try:
+                shared = breaker(self.planner_url) or {}
+            except Exception:
+                shared = {}
+            remaining = max(remaining, float(shared.get("remaining_seconds") or 0.0))
+        return remaining
+
+    def _planner_cooldown_active(self):
+        return bool(self.state.get("planner_backoff")) or self._planner_cooldown_remaining() > 0
 
     def _planner_cooldown_snapshot(self):
         """Operator-facing cooldown reason, remaining time, and attempt count."""
@@ -2658,6 +3089,12 @@ class RelayRunner:
         label = {"confirmed-429": "Planner HTTP 429 confirmed",
                  "load-limit": "Planner load limit reported",
                  "inferred": "Planner rate limit inferred"}.get(evidence, "Planner conversation")
+        breaker = getattr(self.adapters, "note_conversation_cooldown", None)
+        if callable(breaker):
+            try:
+                breaker(self.planner_url, backoff, evidence)
+            except Exception:
+                pass
         message = (f"{label}; cooling down {int(backoff)}s "
                    "(no refresh, reopen, retry, or Planner prompt)")
         if detail:
@@ -2667,12 +3104,18 @@ class RelayRunner:
 
     def _hold_planner_backoff(self):
         """Recovery entered while backed off: re-park instead of acting."""
+        remaining = self._planner_cooldown_remaining()
         deadline = self.state.get("planner_wait_deadline") or 0
-        if time.time() >= deadline:
+        if remaining <= 0:
             self._note_planner_backoff(advance=True)
             return
         with self.lock:
             self.state["phase"] = "waiting_for_planner"
+            if not self.state.get("planner_backoff") or time.time() >= deadline:
+                # Shared-only or expired local state: mirror the remaining
+                # window so the park is bounded.
+                self.state["planner_backoff"] = True
+                self.state["planner_wait_deadline"] = time.time() + remaining
             self._save()
 
     def _controlled_planner_reload(self):
@@ -2721,7 +3164,7 @@ class RelayRunner:
         observed another 429 and re-armed the cooldown), "recovered" (the one
         controlled reload ran, or no cooldown is active), or "stopped".
         """
-        if not self.state.get("planner_backoff"):
+        if not self._planner_cooldown_active():
             return "recovered"
         remaining = self._planner_cooldown_remaining()
         if remaining > 0:
@@ -2732,6 +3175,30 @@ class RelayRunner:
             return "limited" if self._controlled_planner_reload() else "recovered"
         except BrowserOperationCancelled:
             return "stopped"
+
+    def _browser_failure_delay(self):
+        step = min(self._browser_failure_step, len(self.BROWSER_FAILURE_BACKOFF) - 1)
+        return self.BROWSER_FAILURE_BACKOFF[step]
+
+    def _note_browser_failure(self, detail=None):
+        """Bounded retry backoff after a browser failure (no queue ownership)."""
+        delay = self._browser_failure_delay()
+        self._browser_failure_step = min(self._browser_failure_step + 1,
+                                         len(self.BROWSER_FAILURE_BACKOFF))
+        with self.lock:
+            self.state["browser_failure_backoff"] = delay
+            self.state["planner_wait_deadline"] = time.time() + delay
+            self.state["phase"] = "waiting_for_planner"
+            self._save()
+        message = (f"Planner browser operation failed; retry backoff {int(delay)}s "
+                   "(no refresh, resubmit, or queue ownership during the wait)")
+        if detail:
+            message += f" | {str(detail).strip()[-200:]}"
+        self._event("wait", message, "warning")
+
+    def _reset_browser_failure(self):
+        self._browser_failure_step = 0
+        self.state["browser_failure_backoff"] = None
 
     def _queued_report_recovery_due(self, operation):
         """True when local Planner recovery may retry a queued Worker report.
@@ -2744,7 +3211,7 @@ class RelayRunner:
             return False
         if operation.get("submission_attempted"):
             return False
-        if self.state.get("planner_tab_unresolved") or self.state.get("planner_backoff"):
+        if self.state.get("planner_tab_unresolved") or self._planner_cooldown_active():
             return False
         deadline = self.state.get("planner_wait_deadline")
         return deadline is None or time.time() >= deadline
@@ -2753,7 +3220,7 @@ class RelayRunner:
         # Load-limit cooldown: do not run a full extraction every wake. The
         # deadline stays authoritative; at expiry exactly one controlled
         # reload (through the shared queue) plus one health verification run.
-        if self.state.get("planner_backoff"):
+        if self._planner_cooldown_active():
             remaining = self._planner_cooldown_remaining()
             if remaining > 0:
                 self._wait_for_planner("waiting_for_planner")
@@ -2765,6 +3232,11 @@ class RelayRunner:
                     return
             except BrowserOperationCancelled:
                 return
+        if (self.state.get("browser_failure_backoff")
+                and (self.state.get("planner_wait_deadline") or 0) > time.time()):
+            # Bounded retry backoff after a failed browser operation.
+            self._wait_for_planner("waiting_for_planner")
+            return
         # Parked tab: one lightweight, bounded probe per window instead of a
         # full extraction every tick. A usable tab falls through to normal
         # extraction in the same tick.
@@ -2777,8 +3249,8 @@ class RelayRunner:
             except BrowserOperationCancelled:
                 return
         try:
-            with self._browser_op("extract"):
-                msg = self.adapters.planner_latest(self.planner_url)
+            msg = self._shared_read("extract", lambda: self.adapters.planner_latest(self.planner_url),
+                                    min_interval=self.interval)
         except subprocess.TimeoutExpired as exc:
             detail = exc.stderr or exc.output or ""
             if isinstance(detail, bytes):
@@ -2792,7 +3264,8 @@ class RelayRunner:
                     detail=f"extraction timed out after {exc.timeout}s | {detail}",
                     evidence="inferred")
                 return
-            raise
+            self._note_browser_failure(detail)
+            return
         except BrowserOperationCancelled:
             return
         self._raise_on_max_length(msg)
@@ -2815,7 +3288,7 @@ class RelayRunner:
                         else "ChatGPT rate limit"),
                 evidence=evidence)
             return
-        if self.state.get("planner_backoff"):
+        if self.state.get("planner_backoff") or self._planner_cooldown_active():
             # Verified recovery: reset the conversation cooldown.
             with self.lock:
                 self.state["planner_backoff"] = False
@@ -2823,7 +3296,14 @@ class RelayRunner:
                 self.state["planner_backoff_attempt"] = 0
                 self.state["planner_backoff_recovery_done"] = False
                 self._save()
+            breaker = getattr(self.adapters, "clear_conversation_cooldown", None)
+            if callable(breaker):
+                try:
+                    breaker(self.planner_url)
+                except Exception:
+                    pass
             self._event("recovery", "Planner conversation recovered; cooldown reset")
+        self._reset_browser_failure()
         if msg and msg.get("role") == "assistant" and not msg.get("completed"):
             self._wait_for_planner("waiting_for_planner_completion")
             return
@@ -3018,8 +3498,7 @@ class RelayRunner:
         state_fn = getattr(self.adapters, "planner_tab_state", None)
         if not callable(state_fn):
             return None
-        with self._browser_op("tab-state"):
-            return state_fn(self.planner_url)
+        return self._shared_read("tab-state", lambda: state_fn(self.planner_url), min_interval=10.0)
 
     def _ensure_planner_tab(self):
         """Open the saved Planner URL at most once when no usable tab exists."""
@@ -3214,8 +3693,10 @@ class RelayRunner:
                     self._event("recovery", f"Worker session still unavailable; affected pair remains fenced: {exc}", "warning")
                 return
         if self.worker_connection_stage:
-            self.adapters.verify(self.planner_url, self.worker_session)
-            self.adapters.planner_latest(self.planner_url)
+            with self._browser_op("resume-verify"):
+                self.adapters.verify(self.planner_url, self.worker_session)
+            with self._browser_op("resume-baseline"):
+                self.adapters.planner_latest(self.planner_url)
             self._event("recovery", "Original Worker and Planner identities verified after connection recovery")
             self._close_recovery_source("worker-unavailable")
         self.worker_connection_stage = 0
@@ -3317,8 +3798,7 @@ class RelayRunner:
         read = getattr(self.adapters, "read_planner_draft", None)
         if not callable(read):
             return None, None
-        with self._browser_op("draft"):
-            draft = read(self.planner_url)
+        draft = self._shared_read("draft", lambda: read(self.planner_url), min_interval=2.0)
         if not isinstance(draft, str) or not self._normalize_planner_text(draft):
             return None, None
         draft_sha = hashlib.sha256(self._normalize_planner_text(draft).encode("utf8")).hexdigest()
@@ -3357,7 +3837,8 @@ class RelayRunner:
             return draft_sha, None
         if matched_uncertain:
             try:
-                messages = self.adapters.verify_delivery(self.planner_url, require_complete=False)
+                with self._browser_op("receipt"):
+                    messages = self.adapters.verify_delivery(self.planner_url, require_complete=False)
             except Exception:
                 return draft_sha, None
             if any(self._planner_text_matches(str(m.get("text") or ""), draft)
@@ -3419,18 +3900,38 @@ class RelayRunner:
             "observed_at": time.time(),
         }
 
+    def _shared_read(self, operation, loader, extra=None, min_interval=0.0):
+        """Run one read-only browser observation under traffic control.
+
+        ``min_interval`` is operation-specific and derived from the intended
+        polling cadence: sequential equivalent observations inside it reuse the
+        last result instead of driving the browser again. Zero means only
+        in-flight work is shared, which is what delivery-adjacent reads
+        (receipts, admission) must use so stale evidence is never reused.
+        """
+        share = getattr(self.adapters, "shared_observation", None)
+        if not callable(share):
+            with self._browser_op(operation):
+                return loader()
+        key = (operation, self.planner_url, extra)
+        return share(key, lambda: self._observe_once(operation, loader), min_interval)
+
+    def _observe_once(self, operation, loader):
+        with self._browser_op(operation):
+            return loader()
+
     def _planner_readiness(self, expected_text=None):
         check = getattr(self.adapters, "planner_readiness", None)
         if check:
-            with self._browser_op("readiness"):
-                readiness = check(self.planner_url, expected_text)
+            readiness = self._shared_read(
+                "readiness", lambda: check(self.planner_url, expected_text),
+                extra=expected_text)
             self._raise_on_max_length(readiness)
             self._record_planner_observation(readiness)
             return readiness
         # Compatibility path for injected/test adapters. Production adapters
         # inspect generation and the exact conversation composer in the DOM.
-        with self._browser_op("extract"):
-            msg = self.adapters.planner_latest(self.planner_url)
+        msg = self._shared_read("extract", lambda: self.adapters.planner_latest(self.planner_url))
         self._raise_on_max_length(msg)
         if not msg:
             readiness = {"ready": True, "busy": False}
@@ -3581,13 +4082,68 @@ class RelayRunner:
         return False
 
     def _planner_receipt(self, operation):
-        with self._browser_op("receipt", operation_id=operation.get("operation_id")):
-            messages = self.adapters.verify_delivery(self.planner_url, require_complete=False)
+        return self._receipt_from_messages(operation, self._planner_thread_messages(operation))
+
+    def _planner_thread_messages(self, operation):
+        return self._shared_read(
+            "receipt",
+            lambda: self.adapters.verify_delivery(self.planner_url, require_complete=False),
+            extra=operation.get("operation_id"))
+
+    def _receipt_from_messages(self, operation, messages):
         baseline_ids = operation.get("destination_baseline_ids")
         if not isinstance(baseline_ids, list):
             raise RuntimeError("Planner receipt baseline is missing for this session")
         return self.adapters.match_planner_receipt(messages, operation["text"],
             self._planner_conversation_id(), baseline_ids)
+
+    def _diagnose_send_observation(self, operation, messages):
+        """One lightweight probe: report a send that appears not to have landed.
+
+        Reuses the receipt observation already fetched this poll and reads the
+        composer once. Never resends, refreshes, or advances state; the receipt
+        deadline and the pending operation are untouched. Raw composer text is
+        never logged or persisted.
+        """
+        read = getattr(self.adapters, "read_planner_draft", None)
+        if not callable(read):
+            return
+        try:
+            with self._browser_op("draft"):
+                draft = read(self.planner_url)
+        except BrowserOperationCancelled:
+            raise
+        except Exception:
+            return
+        if not isinstance(draft, str) or not self._planner_text_matches(draft, operation.get("text") or ""):
+            return
+        baseline = set(operation.get("destination_baseline_ids") or [])
+        for row in messages or []:
+            if not isinstance(row, dict):
+                continue
+            if row.get("id") and row.get("id") in baseline:
+                continue
+            if self._planner_text_matches(str(row.get("text") or ""), operation.get("text") or ""):
+                return
+        message = "Send not observed — composer intact, no matching receipt."
+        with self.lock:
+            self.state["send_diagnosis"] = {"message": message, "time": time.time(),
+                                            "operation_id": operation.get("operation_id")}
+            self._event("wait", message, "warning")
+            self._record_recovery_request(
+                "Planner send not observed: the exact payload is still in the composer and no matching post-baseline user message exists. Inspect the Planner tab; the relay keeps verifying the receipt and has not resent anything.",
+                source="planner-send-unconfirmed",
+                dedup_key=f"planner-send-unconfirmed:{operation.get('operation_id')}")
+            self._save()
+
+    def _clear_send_diagnosis(self):
+        if not self.state.get("send_diagnosis"):
+            return
+        self.state["send_diagnosis"] = None
+        self._close_recovery_source(
+            "planner-send-unconfirmed", decision="SELF_HEALED",
+            note="Planner receipt confirmed; send observed")
+        self._event("recovery", "Planner receipt confirmed; early send diagnosis cleared")
 
     def _planner_conversation_id(self):
         return urlparse(self.planner_url).path.rstrip("/").split("/")[-1]
@@ -3647,40 +4203,34 @@ class RelayRunner:
         return valid
 
     @contextlib.contextmanager
-    def _browser_op(self, operation, operation_id=None, valid=None, stage=None):
-        """Queue one Planner browser operation on the shared profile.
-
-        Every Planner-bound adapter call (tab discovery, readiness,
-        extraction, draft inspection, submission, receipt, refresh, open,
-        close, Start cleanup) runs under this single FIFO queue, so slots
-        sharing one Chrome profile/CDP endpoint never drive the browser
-        concurrently. The hold covers only the operation itself and is
-        released between polling intervals and receipt waits.
-
-        Lock-order audit: callers may hold this engine's own RLock (Start
-        admission does), so the order is engine lock -> transport. The
-        transport condition is held only transiently for bookkeeping and
-        never across a subprocess; an owner thread of another engine never
-        takes this engine's lock, and nested same-thread acquires are
-        reentrant, so no cycle exists. Never call acquire/release while
-        holding the transport's condition lock (that is internal only).
-        """
-        acquire = getattr(self.adapters, "acquire_transport", None)
-        if not callable(acquire):
-            yield None
-            return
+    def _browser_op(self, operation, operation_id=None, valid=None, stage=None, hold_timeout=None):
         identity = self._transport_identity(operation, operation_id)
-        record = acquire(identity, valid if valid is not None else self._browser_valid(),
-                         TRANSPORT_HOLD_TIMEOUT)
-        if record is False:
-            raise BrowserOperationCancelled(
-                f"Browser {operation} operation was cancelled before execution")
-        try:
+        timeout = (hold_timeout if hold_timeout is not None
+                   else BROWSER_HOLD_TIMEOUTS.get(operation, TRANSPORT_HOLD_TIMEOUT))
+        transport = getattr(self.adapters, "_transport", None)
+        remaining = getattr(transport, "remaining_budget", None)
+        if callable(remaining):
+            budget = remaining()
+            if budget is not None:
+                if budget <= 0:
+                    raise BrowserOperationCancelled(
+                        "Browser operation deadline expired before nested call")
+                # Nested operations inherit only the outer hold's remaining
+                # budget; a 240s transaction cannot host another full 180s one.
+                timeout = min(timeout, budget)
+        with browser_operation(self.adapters, operation, identity,
+                               valid if valid is not None else self._browser_valid(),
+                               timeout) as record:
             if stage:
                 self._note_transport_stage(stage)
-            yield record
-        finally:
-            self.adapters.release_transport()
+            try:
+                yield record
+            except BrowserTerminationUnverified as exc:
+                transport = getattr(self.adapters, "_transport", None)
+                note = getattr(transport, "note_termination_unverified", None)
+                if callable(note):
+                    note(str(exc), pid=getattr(exc, "pid", None))
+                raise
 
     def _worker_receipt(self, operation):
         messages = self.adapters.worker_destination_messages(self.worker_session)
@@ -3739,6 +4289,9 @@ class RelayRunner:
             # in-flight operation submits.
             operation["submission_mode"] = (
                 "background" if getattr(self.adapters, "background_submit", False) else "foreground")
+        if not operation.get("submission_method"):
+            operation["submission_method"] = str(
+                getattr(self.adapters, "background_method", "enter") or "enter")
         last_wait_phase = None
         probe_snapshot = None
         last_change = time.monotonic()
@@ -3746,9 +4299,10 @@ class RelayRunner:
         busy_heartbeat_at = 0.0
         cleared_draft_sigs = set()
         confirmed = False
+        readiness_failures = 0
         try:
             while not self.stop_event.is_set():
-                if self.state.get("planner_backoff"):
+                if self._planner_cooldown_active():
                     step = self._cooldown_step()
                     if step in ("waiting", "limited"):
                         continue
@@ -3813,6 +4367,7 @@ class RelayRunner:
                         if receipt is not None:
                             self.confirm_delivery(operation, receipt)
                             confirmed = True
+                            self._clear_send_diagnosis()
                             self._note_transport_outcome("confirmed", "receipt_verified", transport_record)
                             return
                         operation["stage"] = "submitting"
@@ -3827,7 +4382,8 @@ class RelayRunner:
                         try:
                             submitted = self.adapters.submit_message(
                                 self.planner_url, operation["text"],
-                                background=(operation.get("submission_mode") == "background"))
+                                background=(operation.get("submission_mode") == "background"),
+                                method=operation.get("submission_method"))
                         except PlannerNotReady as exc:
                             self._note_deferred(operation, str(exc))
                             self._note_transport_outcome("deferred", "planner_not_ready", transport_record)
@@ -3896,6 +4452,14 @@ class RelayRunner:
                 else:
                     busy_since = None
                     probe_interval = self.planner_ready_poll_interval
+                    if readiness.get("ready"):
+                        readiness_failures = 0
+                    else:
+                        # Readiness backoff 5 -> 15 -> 30s: repeated failed
+                        # probes must not re-enqueue at the fast cadence.
+                        readiness_failures += 1
+                        probe_interval = max(probe_interval, (5.0, 15.0, 30.0)[
+                            min(readiness_failures, 3) - 1])
                     if "different unsent draft" in (readiness.get("reason") or ""):
                         if self._try_clear_attributed_stale_draft(operation, cleared_draft_sigs):
                             probe_snapshot = None
@@ -3954,8 +4518,10 @@ class RelayRunner:
     def _wait_for_planner_receipt(self, operation):
         deadline = time.monotonic() + self.receipt_timeout
         refreshed = False
+        early_checked = False
+        started = time.monotonic()
         while True:
-            if self.state.get("planner_backoff"):
+            if self._planner_cooldown_active():
                 # Suspend receipt verification during cooldown: no browser
                 # operation, no refresh, no duplicate submission, and the
                 # receipt deadline is paused rather than failed early. At
@@ -3969,10 +4535,18 @@ class RelayRunner:
                     continue
                 # recovered: resume receipt verification below
             try:
-                receipt = self._planner_receipt(operation)
+                messages = self._planner_thread_messages(operation)
+                receipt = self._receipt_from_messages(operation, messages)
             except BrowserOperationCancelled:
                 raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
-            if receipt: return receipt
+            if receipt:
+                self._clear_send_diagnosis()
+                return receipt
+            if not early_checked and time.monotonic() - started >= self.early_diagnosis_seconds:
+                # One bounded diagnostic only: no resend, refresh or state
+                # advancement, and the receipt deadline is preserved.
+                early_checked = True
+                self._diagnose_send_observation(operation, messages)
             if time.monotonic() >= deadline:
                 if refreshed:
                     raise RuntimeError("Planner submission outcome is uncertain; unique receipt not observed after two verification windows and a page refresh")
@@ -3989,7 +4563,16 @@ class RelayRunner:
                 refreshed = True
                 deadline = time.monotonic() + self.receipt_timeout
                 continue
-            if self.stop_event.wait(min(self.receipt_poll_interval, max(0, deadline - time.monotonic()))):
+            wait = min(self.receipt_poll_interval, max(0, deadline - time.monotonic()))
+            if not early_checked:
+                # Wake at the diagnostic threshold even when the normal receipt
+                # poll interval is longer. The poll that follows is the next
+                # regular receipt poll brought forward, not an extra request
+                # count over the window.
+                early_remaining = self.early_diagnosis_seconds - (time.monotonic() - started)
+                if early_remaining > 0:
+                    wait = min(wait, max(0.05, early_remaining))
+            if self.stop_event.wait(wait):
                 raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
 
     def _wait_for_worker_idle_before_submit(self, operation):
@@ -4218,7 +4801,7 @@ Based on priorities and queue, prompt please."""
         """Recover Planner locally before escalating to the Recovery Agent."""
         if self.stop_event.is_set():
             return
-        if self.state.get("planner_backoff"):
+        if self._planner_cooldown_active():
             # Conversation-scoped backoff (429 / repeated extraction
             # timeouts): no refresh, reopen, retry, or Planner prompt here.
             # Other conversations are separate engines and keep running.
@@ -4266,7 +4849,7 @@ Based on priorities and queue, prompt please."""
                 # conversation cooldown and stop acting on it.
                 self._note_planner_backoff(detail="ChatGPT temporary load limit")
                 return
-            if self.state.get("planner_backoff"):
+            if self.state.get("planner_backoff") or self._planner_cooldown_active():
                 # Verified recovery: reset the conversation cooldown.
                 with self.lock:
                     self.state["planner_backoff"] = False
@@ -4274,6 +4857,12 @@ Based on priorities and queue, prompt please."""
                     self.state["planner_backoff_attempt"] = 0
                     self.state["planner_backoff_recovery_done"] = False
                     self._save()
+                breaker = getattr(self.adapters, "clear_conversation_cooldown", None)
+                if callable(breaker):
+                    try:
+                        breaker(self.planner_url)
+                    except Exception:
+                        pass
                 self._event("recovery", "Planner conversation recovered; cooldown reset")
             readiness = self._planner_readiness()
             latest_blocks = latest.get("writing_blocks") if latest else None
@@ -5063,4 +5652,5 @@ Based on priorities and queue, prompt please."""
                                              if self.worker_wait_started_at else 0),
                     "worker_wait_timeout": self.worker_wait_timeout,
                     "planner_cooldown": self._planner_cooldown_snapshot(),
+                    "send_diagnosis": self.state.get("send_diagnosis"),
                     "planner_observation": getattr(self, "last_planner_observation", None)}

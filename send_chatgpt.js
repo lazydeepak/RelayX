@@ -3,11 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const foreground = process.argv.includes('--foreground');
 const background = process.argv.includes('--background');
+const backgroundMethodIndex = process.argv.indexOf('--background-method');
+const backgroundMethod = backgroundMethodIndex >= 0 ? process.argv[backgroundMethodIndex + 1] : 'enter';
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
 let browser;
 let submissionAttempted = false;
@@ -176,19 +178,23 @@ try {
           reason: verified.reason };
       }
       if (background) {
-        // Background policy: exactly ONE submission attempt, Enter on the
-        // verified focused composer. No second method is ever attempted,
-        // even with apparent absence evidence; a missing receipt enters the
-        // existing verification/reconciliation (uncertain-delivery) path.
+        // Background policy: exactly ONE submission attempt by the selected
+        // method. No second method is ever attempted, even with apparent
+        // absence evidence; a missing receipt enters the existing
+        // verification/reconciliation (uncertain-delivery) path.
+        if (!['enter', 'dom-click'].includes(backgroundMethod)) {
+          return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
+            reason: `Unsupported background submission method: ${backgroundMethod}` };
+        }
         const focused = await composer.evaluate((el) => document.activeElement === el).catch(() => false);
-        if (!focused) {
+        if (backgroundMethod === 'enter' && !focused) {
           return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
             reason: 'Planner composer is not focused; no send attempted' };
         }
         submissionAttempted = true;
-        await page.keyboard.press('Enter');
+        const outcome = await submitInBackground({ page, send, method: backgroundMethod });
         return { ok: true, submitted: true, submission_attempted: true,
-          filled_verified: true, method: 'enter', conversation_id: expectedId };
+          filled_verified: true, method: outcome.method, conversation_id: expectedId };
       }
       // From this point on a click may have reached the page even if Playwright
       // reports an error, so the caller must treat the outcome as uncertain.

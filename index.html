@@ -233,6 +233,10 @@
           </div>
           <div class="sub">Send Planner prompts without bringing Chrome to the foreground.</div>
           <div class="sub" id="background_submission_status" role="status" aria-live="polite">Effective mode: foreground</div>
+          <div class="form">
+            <label class="span-full">Submission method<select id="background_method" aria-describedby="background_method_status"><option value="enter">Enter</option><option value="dom-click">Send button click (experimental)</option></select></label>
+          </div>
+          <div class="sub" id="background_method_status" role="status" aria-live="polite">Effective method: Enter</div>
         </section>
 
         <section class="subpanel" aria-labelledby="compliance-title">
@@ -1526,6 +1530,13 @@ async function toggleBackgroundSubmission(toggle, postFn) {
   if (!result) return { ok: false, attempted: !current };
   return { ok: true, enabled: !!result.background_submission };
 }
+// Submission method is independent of the mode toggle; Enter stays default.
+function backgroundMethodView(data) {
+  const method = data && data.background_method === 'dom-click' ? 'dom-click' : 'enter';
+  return { method,
+    label: method === 'dom-click' ? 'Send button click (experimental)' : 'Enter',
+    effective: `Effective method: ${method === 'dom-click' ? 'send button click' : 'Enter'}` };
+}
 
 function recoveryAge(seconds) {
   const value = Math.max(0, Number(seconds) || 0);
@@ -1625,6 +1636,13 @@ function render(data) {
     if (backgroundState) backgroundState.textContent = view.state;
     const backgroundStatus = $('background_submission_status');
     if (backgroundStatus) backgroundStatus.textContent = view.effective;
+    const backgroundMethodSelect = $('background_method');
+    if (backgroundMethodSelect) {
+      const methodView = backgroundMethodView(data);
+      backgroundMethodSelect.value = methodView.method;
+      const methodStatus = $('background_method_status');
+      if (methodStatus) methodStatus.textContent = methodView.effective;
+    }
   }
   const issues = data.master_issues || [];
   $('master_issues').textContent = issues.length
@@ -3355,6 +3373,7 @@ function liveStateDetail(project, eng) {
     ['Delivery', delivery],
     ['Waiting reason', liveStateWaitingReason(eng)],
     ['Retry', liveStateRetryText(eng, project.id)],
+    ...(eng.send_diagnosis && eng.send_diagnosis.message ? [['Send diagnosis', eng.send_diagnosis.message]] : []),
     ...(plannerCooldownText(eng.planner_cooldown) ? [['Planner cooldown', plannerCooldownText(eng.planner_cooldown)]] : []),
     ['Last transition', last && last.message ? `${last.time || ''} · ${String(last.message).slice(0, 140)}` : '—'],
     ['Backend state identifier', eng.phase || '—', true],
@@ -4709,6 +4728,10 @@ $('save_master').onclick = () => post('/api/settings', { master_worker_session: 
 const backgroundSubmissionToggle = $('background_submission_toggle');
 if (backgroundSubmissionToggle) backgroundSubmissionToggle.onclick = () => {
   void toggleBackgroundSubmission(backgroundSubmissionToggle, post);
+};
+const backgroundMethodSelect = $('background_method');
+if (backgroundMethodSelect) backgroundMethodSelect.onchange = () => {
+  void post('/api/settings', { background_method: backgroundMethodSelect.value });
 };
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });

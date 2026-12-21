@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
 
-from terminalbot_runner import LiveAdapters, RelayRunner, _binding_id, _planner_cycle_key
+from terminalbot_runner import LiveAdapters, RelayRunner, _binding_id, _planner_cycle_key, browser_operation
 
 ROOT = Path(__file__).resolve().parent
 ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
@@ -878,7 +878,7 @@ class App:
         self.csrf = secrets.token_urlsafe(32)
         self.last_error = None
         self.master_worker_session = "ses_e34da61ecffe4PcKzQQtuYp64P"
-        self._proc_runner = runner or subprocess.run
+        self._proc_runner = runner
         self.adapter_dir = _prepare_runtime(self.runtime) if adapters is None else self.runtime / "adapters"
         self.adapters = adapters or LiveAdapters(self.adapter_dir, runner=self._proc_runner)
         self.projects = []
@@ -888,6 +888,9 @@ class App:
         # Global Planner interaction mode: background submission never brings
         # Chrome forward. Off by default for existing installations.
         self.background_submission = False
+        # Background submission method: 'enter' (default) or 'dom-click'
+        # (experimental, only meaningful when background submission is on).
+        self.background_method = "enter"
         settings_existed = self.settings_path.exists()
         try:
             saved = json.loads(self.settings_path.read_text(encoding="utf8"))
@@ -898,6 +901,8 @@ class App:
                 retention = saved.get("history_retention_days")
                 self.history_retention_days = int(retention) if retention not in (None, "") else None
                 self.background_submission = bool(saved.get("background_submission"))
+                method = str(saved.get("background_method") or "enter")
+                self.background_method = method if method in ("enter", "dom-click") else "enter"
                 if isinstance(saved.get("projects"), list) and saved.get("projects"):
                     projects = [_coerce_project(entry) for entry in saved["projects"]]
                     selected = saved.get("selected_project_id")
@@ -948,6 +953,7 @@ class App:
                 self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days)
         self.adapters.background_submit = self.background_submission
+        self.adapters.background_method = self.background_method
         self.relay = self._make_relay()
         self._restore_pending_runs()
         self._maybe_auto_resume()
@@ -1135,7 +1141,7 @@ class App:
             raise ValueError("Selected project has no configured current pair")
         return pair
 
-    def _write_projects(self, projects, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None, background_submission=None):
+    def _write_projects(self, projects, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None, background_submission=None, background_method=None):
         selected = next(p for p in projects if p["id"] == selected_id)
         pair = _active_pair_for_project(selected)
         if master_worker_session is None:
@@ -1146,12 +1152,15 @@ class App:
             history_retention_days = getattr(self, "history_retention_days", None)
         if background_submission is None:
             background_submission = getattr(self, "background_submission", False)
+        if background_method is None:
+            background_method = getattr(self, "background_method", "enter")
         payload = {"schema": 6, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
                    "model_allowlist": model_allowlist,
                    "history_retention_days": history_retention_days,
-                   "background_submission": bool(background_submission)}
+                   "background_submission": bool(background_submission),
+                   "background_method": background_method}
         fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as stream:
@@ -1477,6 +1486,7 @@ class App:
                                      "turn_elapsed_seconds": None},
                         "recovery_requests": [],
                         "planner_cooldown": None,
+                        "send_diagnosis": None,
                         "error": error,
                         **self._binding_fields(project_id, pair=pair),
                         **self._engine_detail_fields(None),
@@ -1505,6 +1515,7 @@ class App:
                     },
                     "recovery_requests": [dict(r) for r in open_recovery],
                     "planner_cooldown": reported.get("planner_cooldown"),
+                    "send_diagnosis": reported.get("send_diagnosis"),
                     "error": error,
                     **self._binding_fields(project_id, engine, pair=pair),
                     **self._engine_detail_fields(engine, reported)}
@@ -1624,9 +1635,14 @@ class App:
                                    for pair in (p.get("pairs") or [])
                                    if _pair_is_configured(pair) and pair.get("id")},
                 "transport": self._transport_snapshot(),
+                # Shared-observation counters are separate from queue wait.
+                "observation_metrics": (self.adapters.observation_metrics()
+                                         if callable(getattr(self.adapters, "observation_metrics", None))
+                                         else None),
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
                 "history_retention_days": self.history_retention_days,
                 "background_submission": bool(getattr(self, "background_submission", False)),
+                "background_method": getattr(self, "background_method", "enter"),
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
     def save(self, data):
@@ -1636,7 +1652,8 @@ class App:
                        and "model_allowlist" not in data and "history_retention_days" not in data
                        and "auto_resume" not in data and "background_submission" not in data)
         global_only = (("model_allowlist" in data or "history_retention_days" in data
-                        or "auto_resume" in data or "background_submission" in data)
+                        or "auto_resume" in data or "background_submission" in data
+                        or "background_method" in data)
                        and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
             if "master_worker_session" in data:
@@ -1648,6 +1665,15 @@ class App:
                 self.background_submission = bool(data.get("background_submission"))
                 if self.adapters is not None:
                     self.adapters.background_submit = self.background_submission
+            if "background_method" in data:
+                value = str(data.get("background_method") or "enter")
+                if value not in ("enter", "dom-click"):
+                    raise ValueError("background_method must be 'enter' or 'dom-click'")
+                # Applies at the next operation boundary: each operation
+                # captures its method once when it starts.
+                self.background_method = value
+                if self.adapters is not None:
+                    self.adapters.background_method = value
             if "model_allowlist" in data:
                 value = data.get("model_allowlist")
                 if isinstance(value, str):
@@ -1672,15 +1698,17 @@ class App:
             if global_only:
                 self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days,
-                                     self.background_submission)
+                                     self.background_submission, self.background_method)
                 self.last_error = None
                 message = ("Auto-resume for the next restart is now " +
                            ("ON" if bool(data.get("auto_resume")) else "OFF")) if "auto_resume" in data else (
                            "Background submission is now " +
-                           ("ON" if self.background_submission else "OFF")) if "background_submission" in data else "Settings saved"
+                           ("ON" if self.background_submission else "OFF")) if "background_submission" in data else (
+                           f"Background submission method is now {self.background_method}") if "background_method" in data else "Settings saved"
                 return {"model_allowlist": self.model_allowlist,
                         "history_retention_days": self.history_retention_days,
                         "background_submission": self.background_submission,
+                        "background_method": self.background_method,
                         "auto_resume": self._selected_project().get("auto_resume", False),
                         "message": message}
             # Connection replace: allowed stopped (plain update + rebuild) or
@@ -1928,7 +1956,8 @@ class App:
         if not callable(lookup):
             return None
         try:
-            return _usable_conversation_title(lookup(url))
+            with browser_operation(self.adapters, "title", {"planner_url": url}):
+                return _usable_conversation_title(lookup(url))
         except Exception:
             return None
 
@@ -1957,6 +1986,9 @@ class App:
             if was_configured:
                 _archive_pair_binding(project, "connection replaced", pair=pair)
             pair.update(settings)
+            invalidate = getattr(self.adapters, "invalidate_observations", None)
+            if callable(invalidate):
+                invalidate("binding change")
             pair["title"] = (self._read_conversation_title(settings["planner_url"])
                              if title is self._MISSING else title)
             pair["conversation_title"] = pair["title"]
@@ -2433,7 +2465,12 @@ class App:
             if explicit and not matches_stored:
                 # Candidate pair (unsaved draft edits): identity-check only.
                 # No stored mutation, so no stopped-automation gate applies.
-                result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
+                # Operator-triggered browser work still uses the shared queue.
+                with browser_operation(self.adapters, "verify", {
+                        "project_id": target_id,
+                        "planner_url": settings["planner_url"],
+                        "worker_session": settings["worker_session"]}):
+                    result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
                 if result.get("ok") is not True:
                     raise RuntimeError(result.get("error") or "Connection verification failed")
                 return {"ok": True,
