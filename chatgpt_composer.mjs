@@ -113,9 +113,14 @@ async function composerIsFocused(composer) {
  * In-page focus needs no frames; verify it landed, then fall back to
  * bringToFront + a bounded click, then a forced click. Throwing before any
  * typing keeps the caller's submission_attempted=false retry semantics. */
-export async function focusComposer(composer, page) {
+export async function focusComposer(composer, page, { allowActivate = true } = {}) {
   await composer.evaluate((el) => el.focus()).catch(() => {});
   if (await composerIsFocused(composer)) return;
+  if (!allowActivate) {
+    // Background policy: never steal operator focus. In-page focus is the
+    // only permitted route; fail before any typing.
+    throw new Error('Planner composer could not be focused in-page; no text entered');
+  }
   await page.bringToFront().catch(() => {});
   await composer.click({ timeout: 5000 }).catch(() => {});
   if (await composerIsFocused(composer)) return;
@@ -206,13 +211,13 @@ export function composerOwnership(current, text) {
  * fill (complete or an interrupted prefix). Returns true when the composer
  * is empty afterwards without touching foreign content; false when foreign
  * content was left intact or the DOM could not be read. */
-export async function clearComposerIfOurs(composer, page, text) {
+export async function clearComposerIfOurs(composer, page, text, { allowActivate = true } = {}) {
   const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
   if (current === null) return false;
   const ownership = composerOwnership(current, text);
   if (ownership === 'empty') return true;
   if (ownership === 'foreign') return false;
-  await focusComposer(composer, page);
+  await focusComposer(composer, page, { allowActivate });
   await page.keyboard.press('ControlOrMeta+a').catch(() => {});
   await page.keyboard.press('Backspace').catch(() => {});
   return true;
@@ -222,10 +227,11 @@ export async function clearComposerIfOurs(composer, page, text) {
  * Guards the fill → click window against concurrent modification (owner
  * typing, render churn). Never sends on mismatch; clears only our own
  * content and leaves foreign drafts untouched. */
-export async function verifyComposerBeforeSend(composer, page, text) {
+export async function verifyComposerBeforeSend(composer, page, text, { allowActivate = true } = {}) {
   const current = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
   if (current !== null && plannerTextMatches(current, text)) return { ok: true };
-  const cleared = current === null ? false : await clearComposerIfOurs(composer, page, text).catch(() => false);
+  const cleared = current === null ? false
+    : await clearComposerIfOurs(composer, page, text, { allowActivate }).catch(() => false);
   return {
     ok: false,
     cleared,
@@ -269,7 +275,7 @@ export function describeSendEvidence({ conversationId, composerText, expectedTex
 
 /** Fill once and invoke a transport callback; throws before any send when
  * the composer cannot be verified to hold the complete payload. */
-export async function fillPlannerComposer({ page, conversationId, text, transport }) {
+export async function fillPlannerComposer({ page, conversationId, text, transport, allowActivate = true }) {
   if (typeof text !== 'string' || !text.length) throw new Error('Planner payload must be non-empty text');
   if (typeof transport !== 'function') throw new Error('Planner submit transport is required');
   const composer = await resolvePlannerComposer(page, conversationId);
@@ -286,7 +292,7 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
   }
   // ProseMirror contenteditable elements are unreliable with Playwright's fill().
   // Focus, clear existing content, then insert text via keyboard.
-  await focusComposer(composer, page);
+  await focusComposer(composer, page, { allowActivate });
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Backspace');
   await page.keyboard.insertText(text);

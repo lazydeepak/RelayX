@@ -279,6 +279,79 @@ console.log('concurrent background tabs isolated');'''
         # Title polling is bounded and non-rAF.
         self.assertIn("polling: 500", send)
 
+    def test_background_focus_never_activates_the_tab(self):
+        script = r'''import assert from 'node:assert/strict';
+import {focusComposer} from './chatgpt_composer.mjs';
+const calls=[];
+const composer={evaluate:async(fn)=>{ if(String(fn).includes('activeElement')) return true; calls.push('in-page-focus'); },click:async()=>calls.push('click')};
+const page={bringToFront:async()=>calls.push('bringToFront')};
+await focusComposer(composer,page,{allowActivate:false});
+assert.deepEqual(calls,['in-page-focus']);
+console.log('background focus passed');'''
+        self.assertIn("background focus passed", self.run_node(script))
+
+    def test_incorrect_focus_fails_before_typing_without_activation(self):
+        script = r'''import assert from 'node:assert/strict';
+import {focusComposer} from './chatgpt_composer.mjs';
+const calls=[];
+const composer={evaluate:async()=>false,click:async()=>calls.push('click')};
+const page={bringToFront:async()=>calls.push('bringToFront')};
+await assert.rejects(focusComposer(composer,page,{allowActivate:false}),/focused in-page/);
+assert.deepEqual(calls,[]);
+console.log('incorrect focus guarded');'''
+        self.assertIn("incorrect focus guarded", self.run_node(script))
+
+    def test_foreign_draft_is_preserved_without_activation_or_typing(self):
+        script = r'''import assert from 'node:assert/strict';
+import {clearComposerIfOurs, composerOwnership} from './chatgpt_composer.mjs';
+assert.equal(composerOwnership('operator draft','our payload'),'foreign');
+const keys=[];
+const composer={evaluate:async()=>'operator draft'};
+const page={keyboard:{press:async()=>keys.push('press')},bringToFront:async()=>keys.push('front')};
+assert.equal(await clearComposerIfOurs(composer,page,'our payload',{allowActivate:false}),false);
+assert.deepEqual(keys,[]);
+console.log('foreign draft preserved');'''
+        self.assertIn("foreign draft preserved", self.run_node(script))
+
+    def test_payload_mismatch_withholds_send_without_activation(self):
+        script = r'''import assert from 'node:assert/strict';
+import {verifyComposerBeforeSend} from './chatgpt_composer.mjs';
+const keys=[];
+const composer={evaluate:async(fn)=>{const s=String(fn);
+  if(s.includes('activeElement')) return false;
+  if(s.includes('focus')) return undefined;
+  return 'our payl';}};
+const page={keyboard:{press:async()=>keys.push('press')},bringToFront:async()=>keys.push('front')};
+const verdict=await verifyComposerBeforeSend(composer,page,'our payload',{allowActivate:false});
+assert.equal(verdict.ok,false);
+assert.equal(verdict.cleared,false);
+assert.deepEqual(keys,[]);
+console.log('payload mismatch withheld');'''
+        self.assertIn("payload mismatch withheld", self.run_node(script))
+
+    def test_background_submit_is_single_enter_attempt_without_activation(self):
+        source = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
+        self.assertIn("const background = process.argv.includes('--background');", source)
+        start = source.index("if (background) {")
+        end = source.index("// From this point on a click may have reached", start)
+        branch = source[start:end]
+        self.assertEqual(branch.count("keyboard.press('Enter')"), 1)
+        self.assertNotIn("clickPlannerSendButton", branch)
+        self.assertNotIn("bringToFront", branch)
+        self.assertNotIn("el.click()", branch)
+        self.assertIn("document.activeElement === el", branch)
+        # Attempt evidence is set before Enter and a thrown press is still
+        # reported as attempted by the outer handler.
+        self.assertLess(branch.index("submissionAttempted = true"),
+                        branch.index("keyboard.press('Enter')"))
+        source_tail = source[source.index("} catch (error) {"):]
+        self.assertIn("submitted: submissionAttempted", source_tail)
+        self.assertIn("submission_attempted: submissionAttempted", source_tail)
+        # Background branch precedes the click path, and activation is only
+        # skipped for background (foreground stays the default).
+        self.assertLess(start, source.index("await clickPlannerSendButton("))
+        self.assertIn("if (!background) {", source)
+
     def test_full_payload_comparison_ignores_dom_whitespace_layout_only(self):
         script = r'''import assert from 'node:assert/strict';
 import {normalizePlannerText,plannerTextMatches} from './chatgpt_composer.mjs';
@@ -678,16 +751,16 @@ console.log('script click safeguard passed');"""
         # no page reload, full-text re-verify before click, evidence on
         # click failure.
         source = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
-        focus_section = source.index("Focus the target tab before doing anything else")
-        bring = source.index("await page.bringToFront()", focus_section)
-        assert bring > focus_section
+        focus_section = source.index("// Foreground path (default until background submission is live-verified)")
         submit_section = source[focus_section:source.index("const readiness = await plannerReadiness", focus_section)]
         assert "await page.reload(" not in submit_section, "normal submit must not reload the Planner page"
-        assert "verifyComposerBeforeSend(composer, page, text)" in source
+        assert "if (!background) {" in submit_section
+        assert "await page.bringToFront()" in submit_section, "foreground stays the default path"
+        assert "verifyComposerBeforeSend(composer, page, text" in source
         assert "describeSendEvidence({" in source
         assert "submissionAttempted = true" in source
         click = source.index("await clickPlannerSendButton(send, composer, page, text, {")
-        verify = source.index("verifyComposerBeforeSend(composer, page, text)")
+        verify = source.index("verifyComposerBeforeSend(composer, page, text")
         assert verify < click, "re-verification must precede the click"
         assert "selectPlannerTab(pageCandidates, url)" in source
         assert "selectionError.evidence = { tab_selection: selection.probed" in source

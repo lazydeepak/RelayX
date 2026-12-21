@@ -11,6 +11,7 @@ from terminalbot_runner import (
     BrowserOperationCancelled,
     LiveAdapters,
     PlannerNotReady,
+    PlannerSubmissionError,
     RelayRunner,
     _retry_after_seconds,
 )
@@ -3341,6 +3342,123 @@ class RelayRunnerTests(unittest.TestCase):
         holder.join(10)
         opener.join(10)
         self.assertEqual(order, ["hold-start", "hold-end", "open"])
+
+    def test_background_submit_flag_is_opt_in(self):
+        calls = []
+
+        def fake_process(command, **kwargs):
+            calls.append(list(command))
+            if "submit" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps(
+                    {"ok": True, "submitted": True, "submission_attempted": True,
+                     "filled_verified": True, "conversation_id": "conv1"}), stderr="")
+            return SimpleNamespace(returncode=0, stdout=json.dumps(
+                {"ok": True, "cleared": True, "conversation_id": "conv1"}), stderr="")
+
+        url = "https://chatgpt.com/c/conv1"
+        foreground = LiveAdapters(self.tmp.name, runner=fake_process)
+        foreground.submit_message(url, "hello")
+        self.assertNotIn("--background", calls[-1])
+        foreground.clear_planner_draft(url, "sha")
+        self.assertNotIn("--background", calls[-1])
+        background = LiveAdapters(self.tmp.name, runner=fake_process, background_submit=True)
+        background.submit_message(url, "hello")
+        self.assertIn("--background", calls[-1])
+        background.clear_planner_draft(url, "sha")
+        self.assertIn("--background", calls[-1])
+
+    def test_submission_attempt_is_durable_before_node_boundary(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        seen = {}
+        original = adapters.submit_message
+
+        def submit(url, text):
+            seen["uncertain"] = dict(runner._read_pair_journal().get("uncertain") or {})
+            return original(url, text)
+
+        adapters.submit_message = submit
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_planner(operation)
+        self.assertEqual(seen["uncertain"].get("operation_id"), operation["operation_id"])
+        self.assertTrue(seen["uncertain"].get("submission_attempted"),
+                        "attempt evidence must exist on disk before the Node call")
+
+    def test_cli_crash_without_output_keeps_submission_attempted(self):
+        def fake_process(command, **kwargs):
+            return SimpleNamespace(returncode=1, stdout="", stderr="segfault")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        with self.assertRaises(PlannerSubmissionError) as caught:
+            adapter.submit_message("https://chatgpt.com/c/conv1", "hello")
+        self.assertTrue(caught.exception.submission_attempted,
+                        "a crash without a payload must stay conservative")
+
+    def test_restart_does_not_restore_an_attempted_delivery(self):
+        adapters = FakeAdapters()
+        first = self.make(adapters)
+        operation = first._new_operation("worker_to_planner", "worker-1", "report")
+        operation["submission_attempted"] = True
+        first._begin_operation(operation)
+        second = self.make(adapters)
+        self.assertIsNone(second._restored_pending)
+        self.assertFalse(second.restore_pending_run())
+        self.assertEqual(
+            (second._read_pair_journal().get("uncertain") or {}).get("operation_id"),
+            operation["operation_id"])
+
+    def test_enter_without_bubble_fences_without_resend(self):
+        adapters = FakeAdapters()
+        adapters.auto_ack = False
+        adapters.delay_receipt_polls = 1000
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, receipt_timeout=.05, receipt_poll_interval=.005)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        before_worker = runner.state.get("last_worker_id")
+        with self.assertRaisesRegex(RuntimeError, "uncertain"):
+            runner._submit_and_confirm_planner(operation)
+        self.assertEqual(len(adapters.sent_planner), 1, "exactly one submission attempt")
+        self.assertEqual(runner.state.get("last_worker_id"), before_worker,
+                         "watermark advances only after confirmed delivery")
+        journal = runner._read_pair_journal()
+        self.assertEqual((journal.get("uncertain") or {}).get("operation_id"),
+                         operation["operation_id"])
+
+    def test_stop_after_enter_before_receipt_requires_reconciliation(self):
+        adapters = FakeAdapters()
+        adapters.auto_ack = False
+        adapters.delay_receipt_polls = 1000
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, receipt_timeout=5, receipt_poll_interval=.02)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        operation["submission_attempted"] = True
+        runner._begin_operation(operation)
+        outcome = []
+
+        def wait_receipt():
+            try:
+                runner._wait_for_planner_receipt(operation)
+            except Exception as exc:  # noqa: BLE001 - recorded for assertion
+                outcome.append(str(exc))
+
+        thread = threading.Thread(target=wait_receipt)
+        thread.start()
+        time.sleep(0.1)
+        runner.stop_event.set()
+        runner.manual_stop_requested = True
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(outcome and "Stopped" in outcome[0])
+        journal = runner._read_pair_journal()
+        self.assertEqual((journal.get("uncertain") or {}).get("operation_id"),
+                         operation["operation_id"])
+        runner.state.update({"phase": "paused", "pending": operation})
+        self.assertEqual(runner.resume(), {"ok": False, "status": "reconciliation_required"})
 
     def test_queue_operations_keep_pending_delivery_evidence(self):
         adapters = FakeAdapters()

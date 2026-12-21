@@ -421,7 +421,7 @@ class LiveAdapters:
     WORKER_EXPORT_CACHE_SECONDS = 3.0
 
     def __init__(self, adapter_dir, opencode_bin="opencode", runner=subprocess.run,
-                 worker_delivery="http_prompt"):
+                 worker_delivery="http_prompt", background_submit=False):
         self.adapter_dir = Path(adapter_dir)
         self.opencode_bin = opencode_bin
         self.runner = runner
@@ -430,6 +430,11 @@ class LiveAdapters:
         # HTTP prompt submission is the default; the legacy blocking CLI is
         # available only by explicit selection.
         self.worker_delivery = worker_delivery
+        # Opt-in background Planner interactions (submit + attributable draft
+        # clearing) that never activate the tab. Default False keeps the
+        # existing foreground implementation active until the background path
+        # is live-verified and accepted.
+        self.background_submit = bool(background_submit)
         self._worker_cache = {}
         self._call_lock = threading.Lock()
         self._call_cache = {}
@@ -1254,7 +1259,10 @@ class LiveAdapters:
 
     def clear_planner_draft(self, url, normalized_sha):
         """Clear the composer only if its normalized hash matches expected."""
-        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "clear-draft", url, normalized_sha],
+        command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "clear-draft", url, normalized_sha]
+        if self.background_submit:
+            command.append("--background")
+        result = self.runner(command,
                              capture_output=True, text=True, timeout=30, env=os.environ.copy())
         payload = self._json(result)
         expected_id = urlparse(url).path.rstrip("/").split("/")[-1]
@@ -1370,6 +1378,8 @@ class LiveAdapters:
             raise PlannerNotReady(f"Planner conversation load-limited; submission deferred {int(remaining)}s")
         try:
             command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text]
+            if self.background_submit:
+                command.append("--background")
             result = self.runner(command,
                                  capture_output=True, text=True, timeout=600, env=os.environ.copy())
         except subprocess.TimeoutExpired as exc:
@@ -1382,8 +1392,13 @@ class LiveAdapters:
         if payload.get("not_ready"):
             raise PlannerNotReady(payload.get("reason") or "Planner became busy before send; no send was attempted")
         if result.returncode or payload.get("submitted") is not True:
-            raise PlannerSubmissionError(self._submission_reason(payload),
-                                         payload.get("submission_attempted", payload.get("submitted") is True))
+            attempted = payload.get("submission_attempted")
+            if attempted is None:
+                # No definitive no-send proof (crash, empty or garbled output):
+                # the durable pre-call journal entry already records a possible
+                # attempt. Absence of a payload must never downgrade it.
+                attempted = True
+            raise PlannerSubmissionError(self._submission_reason(payload), bool(attempted))
         return payload
 
     @staticmethod

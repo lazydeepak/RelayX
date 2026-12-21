@@ -7,6 +7,7 @@ import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer,
 
 const [operation, url, text] = process.argv.slice(2);
 const foreground = process.argv.includes('--foreground');
+const background = process.argv.includes('--background');
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
 let browser;
 let submissionAttempted = false;
@@ -111,8 +112,8 @@ try {
       if (actualSha === null || actualSha !== text) {
         out({ ok: false, cleared: false, conversation_id: expectedId, reason: 'Draft hash mismatch; preserved' }, 1);
       } else {
-        await page.bringToFront().catch(() => {});
-        await focusComposer(composer, page).catch(() => {});
+        if (!background) await page.bringToFront().catch(() => {});
+        await focusComposer(composer, page, { allowActivate: !background }).catch(() => {});
         await page.keyboard.press('ControlOrMeta+a').catch(() => {});
         await page.keyboard.press('Backspace').catch(() => {});
         const after = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
@@ -124,15 +125,15 @@ try {
     out({ ok: true, conversation_id: expectedId,
       ...await plannerReadiness(page, expectedId, { allowDraft: Boolean(text), expectedText: text }) });
   } else {
-    // Focus the target tab before doing anything else: refresh, composer
-    // focus checks and send-button visibility all evaluate the front tab, so
-    // an unfocused target would make healthy states look broken. The shared
-    // transport lock (held by the caller) guarantees no other project is
-    // mid-transaction while this runs.
-    try {
-      await page.bringToFront();
-    } catch {
-      throw new Error('Planner tab could not be brought to front; no send attempted');
+    // Foreground path (default until background submission is live-verified):
+    // focus the target tab first. Background mode never activates the tab;
+    // it relies on in-page composer focus with activeElement verification.
+    if (!background) {
+      try {
+        await page.bringToFront();
+      } catch {
+        throw new Error('Planner tab could not be brought to front; no send attempted');
+      }
     }
     if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity changed before submit');
     await page.locator(plannerComposerSelector(expectedId)).first()
@@ -142,7 +143,7 @@ try {
       out({ ok: false, not_ready: true, submitted: false, submission_attempted: false,
         reason: readiness.reason, ...readiness }, 1);
     } else {
-      const receipt = await fillPlannerComposer({ page, conversationId: expectedId, text, transport: async (composer) => {
+      const receipt = await fillPlannerComposer({ page, conversationId: expectedId, text, allowActivate: !background, transport: async (composer) => {
       if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation changed before submit');
       // Form-scoped when the composer form carries its attribute; the
       // 2026-12 DOM dropped it, so fall back to the page-level Send
@@ -154,7 +155,7 @@ try {
       // cause a correct payload to be cleared and repasted.
       const sendReady = await waitForPlannerSendReady(send);
       if (!sendReady.visible || !sendReady.enabled) {
-        await clearComposerIfOurs(composer, page, text).catch(() => {});
+        await clearComposerIfOurs(composer, page, text, { allowActivate: !background }).catch(() => {});
         return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
           reason: sendReady.visible
             ? 'Planner send button still disabled after complete fill; submission deferred'
@@ -162,17 +163,32 @@ try {
       }
       const afterFill = await plannerReadiness(page, expectedId, { allowDraft: true, expectedText: text });
       if (!afterFill.ready) {
-        await clearComposerIfOurs(composer, page, text).catch(() => {});
+        await clearComposerIfOurs(composer, page, text, { allowActivate: !background }).catch(() => {});
         return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
           reason: afterFill.reason || 'Planner became busy before send; no send was attempted' };
       }
       // Re-verify the complete composer content immediately before arming
       // the click: the fill → click window admits concurrent modification
       // (owner typing, render churn). Never send on mismatch.
-      const verified = await verifyComposerBeforeSend(composer, page, text);
+      const verified = await verifyComposerBeforeSend(composer, page, text, { allowActivate: !background });
       if (!verified.ok) {
         return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
           reason: verified.reason };
+      }
+      if (background) {
+        // Background policy: exactly ONE submission attempt, Enter on the
+        // verified focused composer. No second method is ever attempted,
+        // even with apparent absence evidence; a missing receipt enters the
+        // existing verification/reconciliation (uncertain-delivery) path.
+        const focused = await composer.evaluate((el) => document.activeElement === el).catch(() => false);
+        if (!focused) {
+          return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
+            reason: 'Planner composer is not focused; no send attempted' };
+        }
+        submissionAttempted = true;
+        await page.keyboard.press('Enter');
+        return { ok: true, submitted: true, submission_attempted: true,
+          filled_verified: true, method: 'enter', conversation_id: expectedId };
       }
       // From this point on a click may have reached the page even if Playwright
       // reports an error, so the caller must treat the outcome as uncertain.
