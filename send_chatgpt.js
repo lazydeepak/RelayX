@@ -191,6 +191,16 @@ try {
           return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
             reason: 'Planner composer is not focused; no send attempted' };
         }
+        // Final revalidation immediately before the one attempt: identity and
+        // an actionable Send control must still hold after fill/verify.
+        if (conversationIdFromUrl(page.url()) !== expectedId) {
+          return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
+            reason: 'Planner conversation identity changed immediately before submission; no send attempted' };
+        }
+        if (!await send.isEnabled().catch(() => false)) {
+          return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
+            reason: 'Planner send control disabled immediately before submission; no send attempted' };
+        }
         submissionAttempted = true;
         const outcome = await submitInBackground({ page, send, method: backgroundMethod });
         return { ok: true, submitted: true, submission_attempted: true,

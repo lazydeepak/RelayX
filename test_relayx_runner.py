@@ -4213,6 +4213,35 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(seen.get("RELAYX_CHATGPT_URL"), "https://chatgpt.com/c/conv1")
         self.assertEqual(seen.get("BOT_CHATGPT_URL"), "https://chatgpt.com/c/conv1")
 
+    def test_pre_send_revalidation_failure_keeps_operation_unattempted(self):
+        adapters = FakeAdapters()
+        calls, seen = [], {}
+        original = FakeAdapters.submit_message
+
+        def revalidated(url, text, background=None, method=None):
+            calls.append(1)
+            if len(calls) == 1:
+                raise PlannerNotReady(
+                    "Planner send control disabled immediately before submission; no send attempted")
+            seen["sent_before_retry"] = len(adapters.sent_planner)
+            seen["unresolved_before_retry"] = bool(runner.state.get("unresolved"))
+            return original(adapters, url, text, background=background, method=method)
+
+        adapters.submit_message = revalidated
+        runner = self.make(adapters, planner_ready_poll_interval=.001)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_planner(operation)
+        # A definitively unattempted send is retried at readiness, never
+        # classified as delivered and never left as durable uncertainty.
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(seen.get("sent_before_retry"), 0,
+                         "a definitively unattempted send is never classified as delivered")
+        self.assertFalse(seen.get("unresolved_before_retry"))
+        self.assertEqual(len(adapters.sent_planner), 1)
+        self.assertIsNotNone(runner.state.get("last_confirmed_delivery"))
+
     def test_queue_operations_keep_pending_delivery_evidence(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)

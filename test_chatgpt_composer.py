@@ -346,6 +346,12 @@ console.log('payload mismatch withheld');'''
                         branch.index("submissionAttempted = true"))
         self.assertLess(branch.index("submissionAttempted = true"),
                         branch.index("submitInBackground("))
+        # Identity and Send-actionability are revalidated immediately before
+        # the single attempt.
+        self.assertLess(branch.index("conversationIdFromUrl(page.url()) !== expectedId"),
+                        branch.index("submissionAttempted = true"))
+        self.assertLess(branch.index("send.isEnabled()"),
+                        branch.index("submissionAttempted = true"))
         source_tail = source[source.index("} catch (error) {"):]
         self.assertIn("submitted: submissionAttempted", source_tail)
         self.assertIn("submission_attempted: submissionAttempted", source_tail)
