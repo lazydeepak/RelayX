@@ -1257,10 +1257,14 @@ class LiveAdapters:
         text = payload.get("text")
         return text if isinstance(text, str) else None
 
-    def clear_planner_draft(self, url, normalized_sha):
-        """Clear the composer only if its normalized hash matches expected."""
+    def clear_planner_draft(self, url, normalized_sha, background=None):
+        """Clear the composer only if its normalized hash matches expected.
+
+        ``background`` overrides the adapter's current setting for this call
+        so an in-flight operation keeps its captured submission mode.
+        """
         command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "clear-draft", url, normalized_sha]
-        if self.background_submit:
+        if (self.background_submit if background is None else bool(background)):
             command.append("--background")
         result = self.runner(command,
                              capture_output=True, text=True, timeout=30, env=os.environ.copy())
@@ -1353,7 +1357,7 @@ class LiveAdapters:
                 "expected_payload_bytes": len(expected_text.encode("utf-8")),
                 "observed_text_bytes": len(matches[0].get("text", "").encode("utf-8"))}
 
-    def submit_message(self, url, text, owner=None):
+    def submit_message(self, url, text, owner=None, background=None):
         """Attempt one Planner submission after a final busy/composer guard.
 
         Takes shared transport ownership for this call (nested-safe: the
@@ -1361,6 +1365,10 @@ class LiveAdapters:
         verification and re-enters here without deadlock). Send-time
         evidence reported by the adapter is preserved in the raised error
         so a failed or ambiguous click stays diagnosable.
+
+        ``background`` overrides the adapter's current background_submit
+        setting for THIS call, so an operation in flight keeps the mode it
+        captured even if the operator toggles the setting meanwhile.
         """
         remaining = self._load_limit_remaining(url)
         if remaining:
@@ -1378,7 +1386,7 @@ class LiveAdapters:
             raise PlannerNotReady(f"Planner conversation load-limited; submission deferred {int(remaining)}s")
         try:
             command = ["node", str(self.adapter_dir / "send_chatgpt.js"), "submit", url, text]
-            if self.background_submit:
+            if (self.background_submit if background is None else bool(background)):
                 command.append("--background")
             result = self.runner(command,
                                  capture_output=True, text=True, timeout=600, env=os.environ.copy())
@@ -3370,14 +3378,25 @@ class RelayRunner:
         attempted.add(draft_sha)
         if not clearable_sha:
             return False
+        # Respect the operation's captured mode: a settings toggle midway
+        # must not change how an in-flight submission clears its draft.
+        background = (operation.get("submission_mode") == "background"
+                      if operation.get("submission_mode") else None)
         try:
             with self._browser_op("clear-draft"):
-                cleared = clear(self.planner_url, clearable_sha)
+                if background is None:
+                    cleared = clear(self.planner_url, clearable_sha)
+                else:
+                    cleared = clear(self.planner_url, clearable_sha, background=background)
+        except TypeError:
+            cleared = clear(self.planner_url, clearable_sha)
         except Exception:
             return False
         if not cleared:
             return False
-        self._event("wait", "Cleared attributable stale TerminalBot draft (exact payload + binding match; no delivery evidence); resuming submission", "info")
+        mode = ("background" if background else "foreground") if background is not None else (
+            "background" if getattr(self.adapters, "background_submit", False) else "foreground")
+        self._event("wait", f"Cleared attributable stale TerminalBot draft (exact payload + binding match; no delivery evidence; {mode} mode); resuming submission", "info")
         return True
 
     MAX_LENGTH_ERROR = ("Planner conversation reached its maximum length; rotate the "
@@ -3715,6 +3734,11 @@ class RelayRunner:
 
     def _submit_and_confirm_planner(self, operation):
         self._assert_operation_attribution(operation)
+        if not operation.get("submission_mode"):
+            # Captured once: a later settings toggle must not change how an
+            # in-flight operation submits.
+            operation["submission_mode"] = (
+                "background" if getattr(self.adapters, "background_submit", False) else "foreground")
         last_wait_phase = None
         probe_snapshot = None
         last_change = time.monotonic()
@@ -3801,7 +3825,9 @@ class RelayRunner:
                         self._set_operation(operation, "submitting")
                         self._record_attempt(operation)
                         try:
-                            submitted = self.adapters.submit_message(self.planner_url, operation["text"])
+                            submitted = self.adapters.submit_message(
+                                self.planner_url, operation["text"],
+                                background=(operation.get("submission_mode") == "background"))
                         except PlannerNotReady as exc:
                             self._note_deferred(operation, str(exc))
                             self._note_transport_outcome("deferred", "planner_not_ready", transport_record)
@@ -3834,6 +3860,10 @@ class RelayRunner:
                         self._note_transport_stage("verifying")
                         if isinstance(submitted, dict) and submitted.get("filled_verified"):
                             self._event("delivery", "Payload filled; complete normalized composer content verified; verifying delivery receipt", "info")
+                        method = submitted.get("method") if isinstance(submitted, dict) else None
+                        self._event("delivery",
+                                    f"Planner submission method: {method or 'send-click'} "
+                                    f"({operation.get('submission_mode')} mode)", "info")
                     finally:
                         # Release on every exit path — success, uncertain,
                         # timeout, or stop. The receipt wait below runs

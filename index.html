@@ -223,6 +223,18 @@
           <div class="sub">Applies to this browser only.</div>
         </section>
 
+        <section class="subpanel" aria-labelledby="browser-title">
+          <div class="subpanel-title" id="browser-title">Browser</div>
+          <div class="form">
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="background_submission_toggle" role="switch" aria-checked="false" aria-labelledby="background_submission_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
+              <span class="sub" id="background_submission_label">Background submission</span>
+            </div>
+          </div>
+          <div class="sub">Send Planner prompts without bringing Chrome to the foreground.</div>
+          <div class="sub" id="background_submission_status" role="status" aria-live="polite">Effective mode: foreground</div>
+        </section>
+
         <section class="subpanel" aria-labelledby="compliance-title">
           <div class="subpanel-title" id="compliance-title">Compliance</div>
           <div class="form"><label>History retention days<input id="history_retention_days" type="number" min="0" inputmode="numeric" placeholder="Not configured"></label>
@@ -1501,6 +1513,19 @@ function plannerCooldownText(cooldown) {
   const attempt = cooldown.attempt ? `attempt ${cooldown.attempt}` : '';
   return ['Rate limited', reason, remaining, attempt].filter(Boolean).join(' · ');
 }
+// Background submission toggle: pure view mapping and save interaction so
+// rendering, ON/OFF payloads and failed saves are testable without a DOM.
+function backgroundSubmissionView(data) {
+  const on = !!(data && data.background_submission);
+  return { on, state: on ? 'On' : 'Off',
+    effective: `Effective mode: ${on ? 'background' : 'foreground'}` };
+}
+async function toggleBackgroundSubmission(toggle, postFn) {
+  const current = !!(toggle && toggle.getAttribute('aria-checked') === 'true');
+  const result = await postFn('/api/settings', { background_submission: !current });
+  if (!result) return { ok: false, attempted: !current };
+  return { ok: true, enabled: !!result.background_submission };
+}
 
 function recoveryAge(seconds) {
   const value = Math.max(0, Number(seconds) || 0);
@@ -1592,6 +1617,15 @@ function render(data) {
   $('master_status').textContent = data.master_worker_session
     ? `Recovery Agent (existing session): ${data.master_worker_session} · approved stop: ${data.master_approved_stop ? 'yes' : 'no'}`
     : 'Recovery Agent not configured.';
+  const backgroundToggle = $('background_submission_toggle');
+  if (backgroundToggle) {
+    const view = backgroundSubmissionView(data);
+    backgroundToggle.setAttribute('aria-checked', String(view.on));
+    const backgroundState = backgroundToggle.querySelector('.toggle-state');
+    if (backgroundState) backgroundState.textContent = view.state;
+    const backgroundStatus = $('background_submission_status');
+    if (backgroundStatus) backgroundStatus.textContent = view.effective;
+  }
   const issues = data.master_issues || [];
   $('master_issues').textContent = issues.length
     ? issues.map(i => `${new Date(i.time*1000).toLocaleTimeString()} · ${i.issue}`).join(' | ')
@@ -4672,6 +4706,10 @@ for (const [index, tabName] of activityTabOrder.entries()) {
   });
 }
 $('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
+const backgroundSubmissionToggle = $('background_submission_toggle');
+if (backgroundSubmissionToggle) backgroundSubmissionToggle.onclick = () => {
+  void toggleBackgroundSubmission(backgroundSubmissionToggle, post);
+};
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();

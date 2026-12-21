@@ -1030,6 +1030,37 @@ console.log("focus restored after rebuild");
 """
         self.assertIn("focus restored after rebuild", run_node(script))
 
+    def test_background_submission_toggle_view_and_failed_save(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["backgroundSubmissionView", "toggleBackgroundSubmission"])
+        script = r"""
+import assert from "node:assert/strict";
+""" + "\n".join(funcs.values()) + r"""
+assert.deepEqual(backgroundSubmissionView({ background_submission: true }),
+  { on: true, state: 'On', effective: 'Effective mode: background' });
+assert.deepEqual(backgroundSubmissionView({ background_submission: false }),
+  { on: false, state: 'Off', effective: 'Effective mode: foreground' });
+assert.equal(backgroundSubmissionView(null).on, false);
+const toggle = { value: 'false', getAttribute() { return this.value; } };
+const posts = [];
+let result = await toggleBackgroundSubmission(toggle, async (path, payload) => {
+  posts.push([path, payload]);
+  return { background_submission: true };
+});
+assert.deepEqual(posts[0], ['/api/settings', { background_submission: true }]);
+assert.deepEqual(result, { ok: true, enabled: true });
+toggle.value = 'true';
+result = await toggleBackgroundSubmission(toggle, async (path, payload) => {
+  posts.push([path, payload]);
+  return null;  // failed save
+});
+assert.deepEqual(posts[1], ['/api/settings', { background_submission: false }]);
+assert.deepEqual(result, { ok: false, attempted: false });
+assert.equal(toggle.value, 'true', 'a failed save must not flip the toggle');
+console.log('background toggle behavior passed');
+"""
+        self.assertIn("background toggle behavior passed", run_node(script))
+
     def test_relay_notifications_dedupe_and_phase_label(self):
         source = HTML.read_text(encoding="utf8")
         funcs = extract_functions(source, [

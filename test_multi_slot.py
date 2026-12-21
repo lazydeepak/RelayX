@@ -103,6 +103,22 @@ class TestMultiSlot(unittest.TestCase):
                 with self.subTest(dup=dup):
                     with self.assertRaises(ValueError):
                         app.add_slot("proj_test_00000000000001", dup)
+    def test_background_submission_applies_to_every_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, _runtime, _dev_root, adapters = self._make_app(tmp)
+            project = app.projects[0]
+            misc = next(q for q in project["pairs"] if q["slot"] == "misc")
+            misc["planner_url"] = "https://chatgpt.com/c/misc-main"
+            misc["worker_session"] = "ses_misc"
+            app.save({"background_submission": True})
+            self.assertTrue(adapters.background_submit)
+            summaries = app.status()["pair_engines"]
+            self.assertEqual(len(summaries), 2)
+            self.assertEqual({row["submission_mode"] for row in summaries.values()}, {"background"})
+            app.save({"background_submission": False})
+            self.assertEqual({row["submission_mode"] for row in app.status()["pair_engines"].values()},
+                             {"foreground"})
+
     def test_pair_engine_status_exposes_planner_cooldown(self):
         with tempfile.TemporaryDirectory() as tmp:
             app, _runtime, _dev_root, _adapters = self._make_app(tmp)

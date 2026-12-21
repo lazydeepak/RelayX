@@ -885,6 +885,9 @@ class App:
         self.selected_project_id = None
         self.model_allowlist = []
         self.history_retention_days = None
+        # Global Planner interaction mode: background submission never brings
+        # Chrome forward. Off by default for existing installations.
+        self.background_submission = False
         settings_existed = self.settings_path.exists()
         try:
             saved = json.loads(self.settings_path.read_text(encoding="utf8"))
@@ -894,6 +897,7 @@ class App:
                 self.model_allowlist = [str(item).strip() for item in (saved.get("model_allowlist") or []) if str(item).strip()]
                 retention = saved.get("history_retention_days")
                 self.history_retention_days = int(retention) if retention not in (None, "") else None
+                self.background_submission = bool(saved.get("background_submission"))
                 if isinstance(saved.get("projects"), list) and saved.get("projects"):
                     projects = [_coerce_project(entry) for entry in saved["projects"]]
                     selected = saved.get("selected_project_id")
@@ -943,6 +947,7 @@ class App:
             if not settings_existed:
                 self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days)
+        self.adapters.background_submit = self.background_submission
         self.relay = self._make_relay()
         self._restore_pending_runs()
         self._maybe_auto_resume()
@@ -1130,7 +1135,7 @@ class App:
             raise ValueError("Selected project has no configured current pair")
         return pair
 
-    def _write_projects(self, projects, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None):
+    def _write_projects(self, projects, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None, background_submission=None):
         selected = next(p for p in projects if p["id"] == selected_id)
         pair = _active_pair_for_project(selected)
         if master_worker_session is None:
@@ -1139,11 +1144,14 @@ class App:
             model_allowlist = getattr(self, "model_allowlist", [])
         if history_retention_days is None:
             history_retention_days = getattr(self, "history_retention_days", None)
+        if background_submission is None:
+            background_submission = getattr(self, "background_submission", False)
         payload = {"schema": 6, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
                    "model_allowlist": model_allowlist,
-                   "history_retention_days": history_retention_days}
+                   "history_retention_days": history_retention_days,
+                   "background_submission": bool(background_submission)}
         fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as stream:
@@ -1353,6 +1361,8 @@ class App:
         if engine is None:
             return {"worker_observation": {"state": "unknown", "busy": None,
                                             "latest_completed_id": None},
+                    "submission_mode": ("background" if getattr(self.adapters, "background_submit", False)
+                                        else "foreground"),
                     "pending_detail": None, "expected_speaker": None,
                     "last_planner_id": None, "last_worker_id": None,
                     "last_confirmed_delivery": None,
@@ -1396,6 +1406,8 @@ class App:
             }
         return {
             "planner_wait_seconds_remaining": wait_remaining,
+            "submission_mode": ("background" if getattr(self.adapters, "background_submit", False)
+                                else "foreground"),
             "recent_activity": recent_activity,
             "recovery_history": recovery_all,
             "master_issues": [dict(m) for m in master_issues[-5:] if isinstance(m, dict)],
@@ -1614,6 +1626,7 @@ class App:
                 "transport": self._transport_snapshot(),
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
                 "history_retention_days": self.history_retention_days,
+                "background_submission": bool(getattr(self, "background_submission", False)),
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
     def save(self, data):
@@ -1621,12 +1634,20 @@ class App:
         master_only = ("master_worker_session" in data
                        and "planner_url" not in data and "worker_session" not in data
                        and "model_allowlist" not in data and "history_retention_days" not in data
-                       and "auto_resume" not in data)
-        global_only = (("model_allowlist" in data or "history_retention_days" in data or "auto_resume" in data)
+                       and "auto_resume" not in data and "background_submission" not in data)
+        global_only = (("model_allowlist" in data or "history_retention_days" in data
+                        or "auto_resume" in data or "background_submission" in data)
                        and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
             if "master_worker_session" in data:
                 self.master_worker_session = str(data.get("master_worker_session") or "").strip()
+            if "background_submission" in data:
+                # Runtime-configurable: applied to the shared adapters at once,
+                # so every applicable slot uses it without a restart. An
+                # operation already in flight keeps the mode it captured.
+                self.background_submission = bool(data.get("background_submission"))
+                if self.adapters is not None:
+                    self.adapters.background_submit = self.background_submission
             if "model_allowlist" in data:
                 value = data.get("model_allowlist")
                 if isinstance(value, str):
@@ -1650,12 +1671,16 @@ class App:
                 return {"master_worker_session": self.master_worker_session}
             if global_only:
                 self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
-                                     self.model_allowlist, self.history_retention_days)
+                                     self.model_allowlist, self.history_retention_days,
+                                     self.background_submission)
                 self.last_error = None
                 message = ("Auto-resume for the next restart is now " +
-                           ("ON" if bool(data.get("auto_resume")) else "OFF")) if "auto_resume" in data else "Settings saved"
+                           ("ON" if bool(data.get("auto_resume")) else "OFF")) if "auto_resume" in data else (
+                           "Background submission is now " +
+                           ("ON" if self.background_submission else "OFF")) if "background_submission" in data else "Settings saved"
                 return {"model_allowlist": self.model_allowlist,
                         "history_retention_days": self.history_retention_days,
+                        "background_submission": self.background_submission,
                         "auto_resume": self._selected_project().get("auto_resume", False),
                         "message": message}
             # Connection replace: allowed stopped (plain update + rebuild) or

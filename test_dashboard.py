@@ -41,6 +41,7 @@ class FakeAdapters:
         self.planner_tab_calls = []
         self.opened_planner_calls = []
         self.opened_planner_foreground = []
+        self.submitted_background = []
         # Shared-browser transport coordination (Concern 1): mirrors the
         # LiveAdapters ownership contract so multi-engine tests exercise
         # the same acquire/release discipline as production.
@@ -157,7 +158,8 @@ class FakeAdapters:
                     "provenance": "test.early_accept"}
         return {"confirmed": True, "destination_message_id": receipt_id}
 
-    def submit_message(self, url, text, owner=None):
+    def submit_message(self, url, text, owner=None, background=None):
+        self.submitted_background.append(background)
         # Same ownership discipline as LiveAdapters: the engine normally
         # holds the transport across the submit, and this nested acquisition
         # is a no-op for the owning thread; standalone calls serialize here.
@@ -610,6 +612,32 @@ class DashboardTests(unittest.TestCase):
         result = app.save({"auto_resume": False})
         self.assertFalse(result["auto_resume"])
         self.assertFalse(app.projects[0]["auto_resume"])
+
+    def test_background_submission_setting_persists_and_applies_without_restart(self):
+        app = self.app()
+        self.assertFalse(app.background_submission)
+        self.assertFalse(app.adapters.background_submit)
+        self.assertFalse(app.status()["background_submission"])
+        saved = app.save({"background_submission": True})
+        self.assertTrue(saved["background_submission"])
+        self.assertTrue(app.adapters.background_submit)
+        self.assertTrue(app.status()["background_submission"])
+        pair_id = app.projects[0]["pairs"][0]["id"]
+        self.assertEqual(app.status()["pair_engines"][pair_id]["submission_mode"], "background")
+        app.save({"background_submission": False})
+        self.assertFalse(app.adapters.background_submit)
+        self.assertEqual(app.status()["pair_engines"][pair_id]["submission_mode"], "foreground")
+        app.save({"background_submission": True})
+        reloaded = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        try:
+            self.assertTrue(reloaded.background_submission)
+            self.assertTrue(reloaded.adapters.background_submit)
+        finally:
+            for engine in list(reloaded.engines.values()):
+                try:
+                    engine.stop()
+                except Exception:
+                    pass
 
     def test_auto_resume_restarts_automation_with_opt_in_and_clean_boundary(self):
         app = self.app()

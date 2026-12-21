@@ -3373,9 +3373,9 @@ class RelayRunnerTests(unittest.TestCase):
         seen = {}
         original = adapters.submit_message
 
-        def submit(url, text):
+        def submit(url, text, background=None):
             seen["uncertain"] = dict(runner._read_pair_journal().get("uncertain") or {})
-            return original(url, text)
+            return original(url, text, background=background)
 
         adapters.submit_message = submit
         operation = runner._new_operation("worker_to_planner", "worker-1", "report")
@@ -3459,6 +3459,62 @@ class RelayRunnerTests(unittest.TestCase):
                          operation["operation_id"])
         runner.state.update({"phase": "paused", "pending": operation})
         self.assertEqual(runner.resume(), {"ok": False, "status": "reconciliation_required"})
+
+    def test_in_flight_operation_keeps_its_captured_submission_mode(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        adapters.background_submit = True  # toggled after the operation captured its mode
+        operation = runner._new_operation("terminalbot_to_planner", "kickoff-test", "prompt please")
+        operation["submission_mode"] = "foreground"
+        runner._submit_and_confirm_planner(operation)
+        self.assertEqual(adapters.submitted_background, [False])
+        fresh = runner._new_operation("terminalbot_to_planner", "kickoff-two", "prompt again")
+        runner._submit_and_confirm_planner(fresh)
+        self.assertEqual(adapters.submitted_background[-1], True)
+
+    def test_submission_mode_and_method_are_logged(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        original = adapters.submit_message
+
+        def submit(url, text, background=None):
+            return {**original(url, text, background=background), "method": "enter"}
+
+        adapters.submit_message = submit
+        operation = runner._new_operation("terminalbot_to_planner", "kickoff-test", "prompt please")
+        runner._submit_and_confirm_planner(operation)
+        messages = [row.get("message") or "" for row in runner.state["activity"]]
+        self.assertTrue(any("Planner submission method: enter (foreground mode)" in m
+                            for m in messages), messages)
+
+    def test_draft_clearing_uses_the_operations_captured_mode(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        cleared = []
+        adapters.background_submit = True
+        adapters.clear_planner_draft = lambda url, sha, background=None: cleared.append(background) or True
+        runner._attributed_stale_draft = lambda operation: ("draft-sha", "draft-sha")
+        operation = runner._new_operation("worker_to_planner", "worker-1", "report")
+        operation["submission_mode"] = "foreground"
+        self.assertTrue(runner._try_clear_attributed_stale_draft(operation, set()))
+        operation["submission_mode"] = "background"
+        self.assertTrue(runner._try_clear_attributed_stale_draft(operation, set()))
+        self.assertEqual(cleared, [False, True])
+
+    def test_clear_draft_background_override(self):
+        calls = []
+
+        def fake_process(command, **kwargs):
+            calls.append(list(command))
+            return SimpleNamespace(returncode=0, stdout=json.dumps(
+                {"ok": True, "cleared": True, "conversation_id": "conv1"}), stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process, background_submit=True)
+        url = "https://chatgpt.com/c/conv1"
+        adapter.clear_planner_draft(url, "sha", background=False)
+        self.assertNotIn("--background", calls[-1])
+        adapter.clear_planner_draft(url, "sha")
+        self.assertIn("--background", calls[-1])
 
     def test_queue_operations_keep_pending_delivery_evidence(self):
         adapters = FakeAdapters()
