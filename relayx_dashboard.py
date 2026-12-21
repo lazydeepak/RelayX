@@ -25,7 +25,74 @@ from relayx_runner import LiveAdapters, RelayRunner, _binding_id, _planner_cycle
 ROOT = Path(__file__).resolve().parent
 ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
 CHECKSUM = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz.sha256"
-DEFAULT_RUNTIME = Path.home() / ".local/state/terminalbot/standalone"
+DEFAULT_RUNTIME = Path.home() / ".local/state/relayx/standalone"
+#: Pre-rename runtime location. Kept as a compatibility path, never written
+#: automatically: an existing installation continues using it until the Owner
+#: runs the offline migration tool.
+LEGACY_RUNTIME = Path.home() / ".local/state/terminalbot/standalone"
+#: Migration bookkeeping lives OUTSIDE both runtime directories.
+MIGRATION_STATE_PATH = Path.home() / ".local/state/relayx-migration-state.json"
+MIGRATION_LOCK_PATH = Path.home() / ".local/state/relayx-migration.lock"
+RUNTIME_LOCK_NAME = "automation.lock"
+
+
+def runtime_migration_state():
+    """Read-only view of the offline migration phase record, if any."""
+    try:
+        data = json.loads(MIGRATION_STATE_PATH.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def resolve_runtime_path(explicit=None):
+    """Resolve the runtime directory without ever migrating or initializing.
+
+    - explicit ``--runtime`` is honored as configured;
+    - an incomplete migration refuses startup (no silent fresh runtime);
+    - fresh installations use the canonical RelayX path;
+    - an existing legacy installation keeps using its current runtime;
+    - both paths present without a verified symlink is ambiguous and refused.
+    """
+    if explicit not in (None, ""):
+        path = Path(explicit).expanduser().resolve()
+        # An explicit path does not bypass an in-progress migration state for
+        # the managed runtime paths; ownership locks still apply regardless.
+        state = runtime_migration_state()
+        if state and state.get("phase") not in ("verified", "rolled_back"):
+            canonical = DEFAULT_RUNTIME.expanduser().resolve()
+            try:
+                legacy = LEGACY_RUNTIME.expanduser().resolve()
+            except OSError:
+                legacy = LEGACY_RUNTIME.expanduser()
+            if path in (canonical, legacy):
+                raise RuntimeError(
+                    "RelayX runtime migration is incomplete (%s); refusing to start on "
+                    "%s. Run relayx_migrate.py --report." % (state.get("phase") or "unknown", path))
+        return path
+    state = runtime_migration_state()
+    if state and state.get("phase") not in ("verified", "rolled_back"):
+        raise RuntimeError(
+            "RelayX runtime migration is incomplete (%s); refusing to start a new "
+            "runtime. Run relayx_migrate.py --report." % (state.get("phase") or "unknown"))
+    canonical = DEFAULT_RUNTIME.expanduser()
+    legacy = LEGACY_RUNTIME.expanduser()
+    canonical_exists = canonical.is_dir()
+    legacy_exists = legacy.is_dir() or legacy.is_symlink()
+    if canonical_exists and legacy_exists:
+        try:
+            if legacy.resolve() == canonical.resolve():
+                return canonical.resolve()
+        except OSError:
+            pass
+        raise RuntimeError(
+            "Ambiguous RelayX runtime: both %s and %s exist; refusing to choose. "
+            "Run relayx_migrate.py --report." % (legacy, canonical))
+    if canonical_exists:
+        return canonical.resolve()
+    if legacy_exists:
+        return legacy.resolve()
+    return canonical.resolve()
 DEFAULT_PORT = 5555
 DEFAULT_DEV_ROOT = Path.home() / "dev"
 DEFAULTS = {
@@ -846,7 +913,7 @@ def _delivery_texts(pending, unresolved, phase):
 
 class App:
     def __init__(self, runtime=None, runner=None, adapters=None, dev_root=None):
-        self.runtime = Path(runtime or DEFAULT_RUNTIME).expanduser().resolve()
+        self.runtime = resolve_runtime_path(runtime)
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.settings_path = self.runtime / "settings.json"
         self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
