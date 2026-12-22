@@ -74,24 +74,6 @@ def _markdown_content_stream(value):
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _markdown_code_segments(value):
-    """Code bodies from fenced and inline code (indentation preserved)."""
-    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
-    segments = re.findall(r"```[^\n]*\n(.*?)```", text, re.S)
-    segments += re.findall(r"`([^`\n]+)`", text)
-    return segments
-
-
-def _code_segments_preserved(expected, observed):
-    """Every expected code segment must appear verbatim (indentation exact)."""
-    observed = str(observed or "")
-    for segment in _markdown_code_segments(expected):
-        body = segment.strip("\n")
-        if body and body not in observed:
-            return False
-    return True
-
-
 def _retry_after_seconds(value):
     """Parse an HTTP Retry-After value (delta-seconds or HTTP-date)."""
     if value in (None, ""):
@@ -1879,47 +1861,48 @@ class LiveAdapters:
 
     @staticmethod
     def match_planner_receipt(messages, expected_text, conversation_id, baseline_ids):
-        """Confirm a Planner user-message receipt by COMPLETE content.
+        """Confirm a Planner user-message receipt by Relay watermark identity.
 
-        Correlation is post-baseline identity plus conversation identity; a
-        watermark alone never confirms delivery. Comparison is full-content
-        (exact normalized text, then a Markdown-aware content stream), never
-        substring, percentage or sampled anchors, so a truncated, reordered or
-        altered bubble cannot confirm. Anything unproven returns None and the
-        operation stays awaiting confirmation under the existing rules.
+        Delivery correlation requires: an explicit bound conversation, a
+        post-baseline message with a stable id AND verified user-role evidence,
+        exactly one candidate, and the exact Relay watermark at the START of
+        that message with a valid boundary after its closing bracket. Complete
+        rendered-content equality is deliberately not required (rendering
+        changes); payload integrity is verified against the composer BEFORE
+        submission. Baseline ids plus the per-operation unique watermark
+        establish the safe boundary even with transcript virtualization: an
+        unmounted message can only share the watermark if it belongs to the
+        same operation, for which confirming delivery is correct, while a
+        different operation cannot collide at 96-bit entropy.
         """
+        if not conversation_id:
+            raise RuntimeError("A bound Planner conversation identity is required")
         if not isinstance(baseline_ids, list):
             raise RuntimeError("A Planner receipt baseline is required")
         baseline = set(baseline_ids)
-        # ChatGPT renders [text](url) as [text]\([url](url)); unescape first,
-        # then collapse that exact artifact back to [text](url).
-        rendered_link = re.compile(r"\[([^\]]+)\]\(\[([^\]]+)\]\(([^)]+)\)\)")
-        fenced_code_open = re.compile(r"```[^`\n]*\n")
+        expected = str(expected_text or "").strip()
+        watermark = expected.splitlines()[0].strip() if expected else ""
+        has_watermark = watermark.startswith("[Relay ")
 
-        def normalize(value):
-            value = value.replace("\r\n", "\n").replace("\r", "\n")
-            value = fenced_code_open.sub("\n", value).replace("```", "").replace("`", "").strip()
-            value = (value.replace("\\[", "[").replace("\\]", "]")
-                      .replace("\\(", "(").replace("\\)", ")")
-                      .replace("\\*", "*").replace("\\_", "_").replace("\\#", "#"))
-            value = rendered_link.sub(
-                lambda match: "[%s](%s)" % (match.group(1), match.group(2))
-                if match.group(2) == match.group(3) else match.group(0),
-                value,
-            )
-            return value
+        def boundary_ok(value):
+            text = str(value or "").lstrip()
+            if not text.startswith(watermark):
+                return False
+            following = text[len(watermark):len(watermark) + 1]
+            return following in ("", " ", "\n", "\t", "\r")
 
-        expected = normalize(expected_text)
-        expected_stream = _markdown_content_stream(expected_text)
-        candidates = [row for row in messages if row.get("id") and row["id"] not in baseline]
-        matches = []
-        for row in candidates:
-            observed = normalize(row.get("text", ""))
-            if observed == expected:
-                matches.append((row, "exact_normalized_text"))
-            elif (expected_stream and _markdown_content_stream(observed) == expected_stream
-                  and _code_segments_preserved(expected_text, row.get("text", ""))):
-                matches.append((row, "complete_content_stream"))
+        candidates = [row for row in messages
+                      if row.get("id") and row["id"] not in baseline
+                      and row.get("role") == "user"
+                      and row.get("conversation_id") in (None, conversation_id)]
+        if not has_watermark:
+            # Legacy/standalone operations without a watermark keep the
+            # historical exact-text rule.
+            matches = [(row, "exact_normalized_text") for row in candidates
+                       if str(row.get("text") or "").strip() == expected]
+        else:
+            matches = [(row, "relay_watermark_identity") for row in candidates
+                       if boundary_ok(row.get("text"))]
         if len(matches) > 1:
             raise RuntimeError("Planner contains multiple post-baseline matching messages; delivery is ambiguous")
         if not matches:
@@ -1929,9 +1912,12 @@ class LiveAdapters:
                 "destination_message_id": row["id"],
                 "provenance": "chatgpt_dom.user_message_bubble",
                 "match_method": match_method,
-                "content_match": True,
+                "content_diagnostic": {
+                    "starts_with_watermark": boundary_ok(row.get("text")),
+                    "observed_length": len(str(row.get("text") or "")),
+                    "expected_length": len(expected)},
                 "expected_payload_bytes": len(expected_text.encode("utf-8")),
-                "observed_text_bytes": len(row.get("text", "").encode("utf-8"))}
+                "observed_text_bytes": len(str(row.get("text") or "").encode("utf-8"))}
 
     def submit_message(self, url, text, owner=None, background=None, method=None):
         """Attempt one Planner submission after a final busy/composer guard.
@@ -4624,7 +4610,14 @@ class RelayRunner:
     def _watermark(self):
         if not self.watermark_enabled:
             return ""
-        return f"[Relay {self.relay_id} {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}]"
+        # Unique per logical delivery operation: 96 bits of entropy, so two
+        # operations in the same second (or with identical payloads) never
+        # share a watermark. Existing operations keep their persisted
+        # watermark and are never regenerated. self.relay_id stays the
+        # engine identity for diagnostics.
+        delivery_id = uuid.uuid4().hex[:24]
+        return (f"[Relay {delivery_id} "
+                f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}]")
 
     def _new_operation(self, direction, source_id, text):
         prefix = self._watermark()

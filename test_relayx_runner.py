@@ -2474,16 +2474,19 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn(["session", "export"], calls)
 
     def test_production_receipt_matcher_excludes_history_and_accepts_markdown_rendering(self):
+        watermark = "[Relay 0123456789ab 2026-12-22T00:00:00Z]"
+        expected = watermark + "\nSame `payload`"
         messages = [
-            {"id": "history", "text": "Same `payload`"},
-            {"id": "new", "text": "Same payload"},
+            {"id": "history", "role": "user", "text": watermark + "\nSame `payload`"},
+            {"id": "new", "role": "user", "text": watermark + "\nSame payload"},
         ]
-        receipt = LiveAdapters.match_planner_receipt(messages, "Same `payload`", "planner", ["history"])
+        receipt = LiveAdapters.match_planner_receipt(messages, expected, "planner", ["history"])
         self.assertEqual(receipt["destination_message_id"], "new")
-        self.assertIsNone(LiveAdapters.match_planner_receipt(messages[:1], "Same `payload`", "planner", ["history"]))
+        self.assertIsNone(LiveAdapters.match_planner_receipt(messages[:1], expected, "planner", ["history"]))
         with self.assertRaisesRegex(RuntimeError, "multiple post-baseline"):
-            LiveAdapters.match_planner_receipt(messages[1:] + [{"id": "newer", "text": "Same payload"}],
-                                               "Same `payload`", "planner", [])
+            LiveAdapters.match_planner_receipt(
+                messages[1:] + [{"id": "newer", "role": "user", "text": watermark + "\nSame payload"}],
+                expected, "planner", [])
 
     def test_production_receipt_matcher_rejects_one_new_message_with_material_text_difference(self):
         expected = "## Verification\n\n" + ("A long complete Planner report with detailed findings. " * 18)
@@ -2493,15 +2496,15 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIsNone(receipt)
 
     def test_production_receipt_matcher_accepts_rendered_link_and_table_layout(self):
-        expected = ("**Report**\n\n- **Run:** [42168685902](https://example.test/run)\n\n"
+        watermark = "[Relay 0123456789ab 2026-12-22T00:00:00Z]"
+        expected = (f"{watermark}\n**Report**\n\n- **Run:** [42168685902](https://example.test/run)\n\n"
                     "| Assertion | Result |\n|---|---|\n" + "| Browser custody | **NOT VERIFIED** |\n" * 18)
-        rendered = ("**Report**\n- **Run:** [42168685902]\\([https://example.test/run](https://example.test/run))\n"
+        rendered = (f"{watermark}\n**Report**\n- **Run:** [42168685902]\\([https://example.test/run](https://example.test/run))\n"
                     "| Assertion | Result ||---|---|" + "| Browser custody | **NOT VERIFIED** |" * 18)
         receipt = LiveAdapters.match_planner_receipt(
-            [{"id": "rendered-link", "text": rendered}], expected, "planner", [])
+            [{"id": "rendered-link", "role": "user", "text": rendered}], expected, "planner", [])
         self.assertEqual(receipt["destination_message_id"], "rendered-link")
-        self.assertEqual(receipt["match_method"], "complete_content_stream")
-        self.assertTrue(receipt["content_match"])
+        self.assertEqual(receipt["match_method"], "relay_watermark_identity")
 
     def test_production_receipt_matcher_rejects_one_new_materially_different_message(self):
         expected = "A long complete Planner report with detailed findings. " * 18
@@ -2511,13 +2514,15 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIsNone(receipt)
 
     def test_production_receipt_matcher_accepts_rendered_fenced_code_language(self):
-        expected = "## Source\n\n```swift\nlet value = 1\n```\n\n" + ("Verified source line.\n" * 40)
-        rendered = "## Source\n\nlet value = 1\n\n" + ("Verified source line.\n" * 40)
+        watermark = "[Relay 0123456789ab 2026-12-22T00:00:00Z]"
+        expected = (f"{watermark}\n## Source\n\n```swift\nlet value = 1\n```\n\n"
+                    + ("Verified source line.\n" * 40))
+        rendered = (f"{watermark}\n## Source\n\nlet value = 1\n\n"
+                    + ("Verified source line.\n" * 40))
         receipt = LiveAdapters.match_planner_receipt(
-            [{"id": "rendered-code", "text": rendered}], expected, "planner", [])
+            [{"id": "rendered-code", "role": "user", "text": rendered}], expected, "planner", [])
         self.assertEqual(receipt["destination_message_id"], "rendered-code")
-        self.assertEqual(receipt["match_method"], "complete_content_stream")
-        self.assertTrue(receipt["content_match"])
+        self.assertEqual(receipt["match_method"], "relay_watermark_identity")
 
     def test_confirm_receipt_state_is_discarded_on_new_session(self):
         adapters = FakeAdapters()
@@ -2527,7 +2532,7 @@ class RelayRunnerTests(unittest.TestCase):
                           "destination_baseline_ids": ["old"]})
         runner._begin_operation(operation)
         runner._set_operation(operation, "submitting")
-        adapters.planner_messages.append({"id": "receipt-once", "text": "one response"})
+        adapters.planner_messages.append({"id": "receipt-once", "role": "user", "text": "one response"})
         save = runner._save
         def interrupted_save(): raise OSError("simulated crash before atomic state commit")
         runner._save = interrupted_save
@@ -3130,7 +3135,7 @@ class RelayRunnerTests(unittest.TestCase):
             time.sleep(0.15)
             self.assertEqual(polls, [], "no receipt poll during cooldown")
             runner.state["planner_backoff"] = False
-            adapters.planner_messages.append({"id": "planner-user-1", "text": "report"})
+            adapters.planner_messages.append({"id": "planner-user-1", "text": "report", "role": "user"})
             thread.join(10)
         finally:
             runner.state["planner_backoff"] = False
@@ -3243,7 +3248,7 @@ class RelayRunnerTests(unittest.TestCase):
         try:
             time.sleep(0.3)
             self.assertEqual(reloads, [runner.planner_url], "one controlled reload at expiry")
-            adapters.planner_messages.append({"id": "planner-user-1", "text": "report"})
+            adapters.planner_messages.append({"id": "planner-user-1", "text": "report", "role": "user"})
             thread.join(10)
         finally:
             runner.state["planner_backoff"] = False

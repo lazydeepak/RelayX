@@ -179,7 +179,7 @@ class FakeAdapters:
         try:
             self.sent_planner.append((url, text))
             self.n += 1
-            receipt = {"id": f"planner-user-{self.n}", "text": text}
+            receipt = {"id": f"planner-user-{self.n}", "text": text, "role": "user"}
             self.pending_planner_receipt = receipt
             if not self.delay_receipt_polls:
                 self.planner_messages.append(receipt)

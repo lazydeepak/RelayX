@@ -334,6 +334,7 @@ async function readUserMessages(page) {
         || node.querySelector('[data-dil-message-id],[data-message-id],[data-user-message-id]')?.getAttribute('data-dil-message-id')
         || node.querySelector('[data-dil-message-id],[data-message-id],[data-user-message-id]')?.getAttribute('data-message-id')
         || node.querySelector('[data-dil-message-id],[data-message-id],[data-user-message-id]')?.getAttribute('data-user-message-id') || null,
+      role: 'user',
       text: (textNode.innerText || textNode.textContent || '').replace(/\u00a0/g, ' ').trim(),
     };
   }));
