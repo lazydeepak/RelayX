@@ -3607,7 +3607,9 @@ class RelayRunnerTests(unittest.TestCase):
         runner._begin_operation(operation)
         runner._submit_and_confirm_planner(operation)
         self.assertEqual(len(adapters.sent_planner), 1)
-        self.assertIsNone(runner.state.get("send_diagnosis"))
+        diagnosis = runner.state.get("send_diagnosis") or {}
+        self.assertEqual(diagnosis.get("state"), "confirmed")
+        self.assertEqual(diagnosis.get("source"), "delayed")
         requests = [r for r in runner._read_pair_journal().get("recovery_requests") or []
                     if r.get("source") == "planner-send-unconfirmed"]
         self.assertTrue(requests and requests[-1].get("status") == "closed")

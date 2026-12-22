@@ -207,6 +207,85 @@ export function composerOwnership(current, text) {
   return 'foreign';
 }
 
+/** Attach a presentation-only user-bubble observer BEFORE dispatch. */
+export async function beginUserMessageObservation(page, expectedWatermark = '') {
+  return page.evaluate(() => {
+    try {
+      const globals = /** @type {any} */ (window);
+      const expected = String(expectedWatermark || '');
+      const seen = new Map();
+      const baseline = new Set();
+      const idOf = (node) => node.closest('[data-chatgpt-search-message-ids]')
+          ?.getAttribute('data-chatgpt-search-message-ids')?.split(/\s+/)[0]
+        || node.getAttribute('data-dil-message-id') || node.getAttribute('data-message-id')
+        || node.getAttribute('data-user-message-id');
+      const nodes = () => document.querySelectorAll(
+        '[data-user-message-bubble], [data-message-author-role="user"]');
+      const collect = () => {
+        for (const node of nodes()) {
+          const id = idOf(node);
+          if (!id) continue;
+          if (!seen.size && !baseline.size && !globals.__relayxBaselineCaptured) {
+            baseline.add(id);
+            continue;
+          }
+          if (baseline.has(id)) continue;
+          // Always refresh: a partially rendered bubble may become valid.
+          seen.set(id, { id, role: 'user', text: node.textContent || '' });
+        }
+      };
+      collect();
+      globals.__relayxBaselineCaptured = true;
+      const observer = new MutationObserver(collect);
+      observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+      globals.__relayxReceiptObservation = { observer, seen, baseline, collect, expected };
+      return { attached: true, baseline_ids: [...baseline] };
+    } catch (error) {
+      return { attached: false, reason: String((error && error.message) || error) };
+    }
+  });
+}
+
+/** Bounded read of the pre-attached observation; always disconnects. */
+export async function readUserMessageObservation(page, windowMs = 3000) {
+  const started = Date.now();
+  const observation = page.evaluate(async (windowMs) => {
+    const globals = /** @type {any} */ (window);
+    const state = globals.__relayxReceiptObservation;
+    if (!state) return { available: false, reason: 'observer not attached', rows: [] };
+    try {
+      state.collect();
+      const deadline = Date.now() + windowMs;
+      const hasCandidate = () => {
+        const rows = [...state.seen.values()];
+        return state.expected
+          ? rows.some((row) => String(row.text || '').trimStart().startsWith(state.expected))
+          : rows.length > 0;
+      };
+      while (Date.now() < deadline && !hasCandidate()) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      state.collect();
+      return { available: true, rows: [...state.seen.values()] };
+    } finally {
+      try { state.observer.disconnect(); } catch { /* already gone */ }
+      delete globals.__relayxReceiptObservation;
+    }
+  }, windowMs);
+  observation.catch(() => {});
+  let timer;
+  const nodeDeadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ available: false, reason: 'node deadline exceeded', rows: [] }),
+      windowMs + 2000);
+  });
+  try {
+    const result = await Promise.race([observation, nodeDeadline]);
+    return { ...result, elapsed_ms: Date.now() - started };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Empty the composer through the editor's own selection model.
  *
  * Keyboard shortcuts are not delivered to hidden tabs, so background callers

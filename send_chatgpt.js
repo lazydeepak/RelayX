@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange, beginUserMessageObservation, readUserMessageObservation } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const foreground = process.argv.includes('--foreground');
@@ -213,10 +213,21 @@ try {
           return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
             reason: 'Planner send control disabled immediately before submission; no send attempted' };
         }
+        // Observer attached BEFORE the single dispatch, on this same page
+        // and CLI invocation. Best-effort: an attach failure never blocks
+        // the authorized submission, and it is reported as observer_error.
+        const expectedWatermark = String(text || '').split('\n')[0].trim();
+        const attachment = await beginUserMessageObservation(page, expectedWatermark).catch(
+          (error) => ({ attached: false, reason: String((error && error.message) || error) }));
         submissionAttempted = true;
         const outcome = await submitInBackground({ page, send, method: backgroundMethod });
+        const immediate = attachment && attachment.attached
+          ? await readUserMessageObservation(page, 3000)
+          : { available: false, reason: (attachment && attachment.reason) || 'observer not attached', rows: [] };
         return { ok: true, submitted: true, submission_attempted: true,
-          filled_verified: true, method: outcome.method, conversation_id: expectedId };
+          filled_verified: true, method: outcome.method, conversation_id: expectedId,
+          immediate_observation: { ...immediate,
+            baseline_ids: (attachment && attachment.baseline_ids) || [] } };
       }
       // From this point on a click may have reached the page even if Playwright
       // reports an error, so the caller must treat the outcome as uncertain.

@@ -2371,6 +2371,7 @@ class RelayRunner:
                       "turn_count": state.get("turn_count"),
                       "cycle_leg": state.get("cycle_leg")},
             "awaiting_planner_response": bool(state.get("awaiting_planner_response")),
+            "receipt_ambiguous": state.get("receipt_ambiguous"),
             "paused_at": state.get("paused_at"),
             "paused_seconds": state.get("paused_seconds"),
             "pause_requested_at": state.get("pause_requested_at"),
@@ -3725,6 +3726,7 @@ class RelayRunner:
                 "turn_count": cycle.get("turn_count") or 0,
                 "cycle_leg": cycle.get("cycle_leg"),
                 "awaiting_planner_response": bool(record.get("awaiting_planner_response")),
+                "receipt_ambiguous": record.get("receipt_ambiguous"),
             })
         elif intent == "stopped":
             self.state["phase"] = "stopped"
@@ -3806,6 +3808,7 @@ class RelayRunner:
             self.state["turn_count"] = cycle.get("turn_count") or 0
             self.state["cycle_leg"] = cycle.get("cycle_leg")
             self.state["awaiting_planner_response"] = bool(record.get("awaiting_planner_response"))
+            self.state["receipt_ambiguous"] = record.get("receipt_ambiguous")
             awaiting = record.get("awaiting_worker_ref") or {}
             live_awaiting = journal.get("awaiting_worker") or {}
             if (awaiting.get("source_id")
@@ -4757,6 +4760,125 @@ class RelayRunner:
     def _planner_receipt(self, operation):
         return self._receipt_from_messages(operation, self._planner_thread_messages(operation))
 
+    SEND_DIAGNOSTIC_STATES = ("confirmed", "message_not_observed", "observed_but_rejected",
+                              "tab_unavailable", "incomplete_transcript", "ambiguous", "observer_error")
+
+    def _set_send_diagnosis(self, diagnosis):
+        """Record structured observation diagnostics (never raw contents)."""
+        sanitized = {key: diagnosis.get(key) for key in (
+            "state", "source", "submission_method", "elapsed_ms", "candidates",
+            "candidate_ids", "reason", "message_id", "match_method") if diagnosis.get(key) is not None}
+        sanitized["time"] = time.time()
+        with self.lock:
+            self.state["send_diagnosis"] = sanitized
+            self._save()
+        self._event("delivery", f"Receipt observation ({sanitized.get('source')}): "
+                    f"{sanitized.get('state')}", "warning" if sanitized.get("state") not in ("confirmed", None) else "info")
+
+    def _process_immediate_observation(self, operation, immediate):
+        """Authoritative confirmation of same-invocation evidence.
+
+        JavaScript observation alone never advances state: the Python matcher
+        decides, and confirm_delivery commits durably.
+        """
+        rows = [row for row in (immediate.get("rows") or []) if isinstance(row, dict)]
+        baseline = operation.get("destination_baseline_ids")
+        diagnosis = {"source": "immediate",
+                     "submission_method": operation.get("submission_method"),
+                     "elapsed_ms": immediate.get("elapsed_ms"),
+                     "candidates": len(rows),
+                     "candidate_ids": [row.get("id") for row in rows][:10]}
+        if not immediate.get("available"):
+            diagnosis.update({"state": "observer_error",
+                              "reason": str(immediate.get("reason") or "observation unavailable")[:200]})
+            self._set_send_diagnosis(diagnosis)
+            return None
+        if any(not row.get("id") for row in rows):
+            diagnosis.update({"state": "incomplete_transcript"})
+            self._set_send_diagnosis(diagnosis)
+            return None
+        try:
+            receipt = self.adapters.match_planner_receipt(
+                rows, operation["text"], self._planner_conversation_id(),
+                baseline if isinstance(baseline, list) else [])
+        except RuntimeError as exc:
+            message = str(exc)
+            ambiguous = "ambiguous" in message
+            diagnosis.update({"state": "ambiguous" if ambiguous
+                              else "observed_but_rejected", "reason": message[:200]})
+            if ambiguous:
+                with self.lock:
+                    self.state["receipt_ambiguous"] = {
+                        "operation_id": operation["operation_id"],
+                        "candidate_ids": diagnosis.get("candidate_ids") or [],
+                        "time": time.time()}
+                    self._save()
+            self._set_send_diagnosis(diagnosis)
+            return None
+        if receipt is None:
+            diagnosis.update({"state": "message_not_observed"})
+            self._set_send_diagnosis(diagnosis)
+            return None
+        diagnosis.update({"state": "confirmed",
+                          "message_id": receipt.get("destination_message_id"),
+                          "match_method": receipt.get("match_method")})
+        self._set_send_diagnosis(diagnosis)
+        return receipt
+
+    def reconcile_uncertain(self, operation_id):
+        """Reconcile ONE fenced operation by verified receipt (internal only).
+
+        Validates the exact operation id against the journal fence, inspects the
+        bound conversation read-only through the shared browser queue, requires
+        the unique watermark receipt, and commits through the durable
+        confirmation transaction. Never starts a run, resets tabs, refreshes,
+        resends or dispatches the Worker. Leaves the pair paused.
+        """
+        operation_id = str(operation_id or "")
+        journal = self._read_pair_journal()
+        confirmed_ids = {((row.get("operation") or {}).get("operation_id"))
+                         for row in journal.get("confirmed_deliveries") or []}
+        if operation_id and operation_id in confirmed_ids:
+            return {"ok": True, "already": True}
+        operation = journal.get("uncertain") or {}
+        if not operation_id or operation.get("operation_id") != operation_id:
+            return {"ok": False, "reason": "operation id does not match the current fence"}
+        if self.running or self._shutting_down or self.state.get("pending"):
+            return {"ok": False, "reason": "pair is actively executing; fence unchanged"}
+        binding = (self.planner_url, self.worker_session)
+        revision = self._journal_revision()
+        try:
+            messages = self._planner_thread_messages(operation)
+        except Exception as exc:  # noqa: BLE001 - fence unchanged
+            return {"ok": False, "reason": f"Planner read failed: {str(exc)[:160]}"}
+        current = self._read_pair_journal()
+        if ((current.get("uncertain") or {}).get("operation_id") != operation_id
+                or (self.planner_url, self.worker_session) != binding
+                or self._journal_revision() != revision):
+            return {"ok": False, "reason": "binding or operation changed during inspection; fence unchanged"}
+        try:
+            receipt = self.adapters.match_planner_receipt(
+                messages, operation.get("text") or "", self._planner_conversation_id(),
+                operation.get("destination_baseline_ids") or [])
+        except RuntimeError as exc:
+            return {"ok": False, "reason": str(exc)}
+        if not receipt:
+            return {"ok": False, "reason": "no unique watermark receipt observed; fence unchanged"}
+        # Persist paused intent FIRST: a crash before confirmation can never
+        # authorize automatic continuation or Worker dispatch.
+        self._record_operator_intent("paused")
+        self.state["receipt_ambiguous"] = None
+        self.state["pending"] = operation
+        self.confirm_delivery(operation, receipt)
+        with self.lock:
+            self.state["phase"] = "paused"
+            self.state["paused_at"] = time.time()
+            self._save()
+        self._persist_resume()
+        return {"ok": True, "message_id": receipt.get("destination_message_id"),
+                "match_method": receipt.get("match_method"), "phase": "paused",
+                "draft_preserved": True}
+
     def _planner_thread_messages(self, operation):
         return self._shared_read(
             "receipt",
@@ -4809,10 +4931,13 @@ class RelayRunner:
                 dedup_key=f"planner-send-unconfirmed:{operation.get('operation_id')}")
             self._save()
 
-    def _clear_send_diagnosis(self):
-        if not self.state.get("send_diagnosis"):
+    def _clear_send_diagnosis(self, source="delayed"):
+        current = self.state.get("send_diagnosis")
+        if not current or current.get("state") == "confirmed":
             return
-        self.state["send_diagnosis"] = None
+        # Keep the final observation source; no raw content is stored.
+        self.state["send_diagnosis"] = {"state": "confirmed", "source": source,
+                                        "time": time.time()}
         self._close_recovery_source(
             "planner-send-unconfirmed", decision="SELF_HEALED",
             note="Planner receipt confirmed; send observed")
@@ -5089,6 +5214,15 @@ class RelayRunner:
                         self._note_transport_stage("verifying")
                         if isinstance(submitted, dict) and submitted.get("filled_verified"):
                             self._event("delivery", "Payload filled; complete normalized composer content verified; verifying delivery receipt", "info")
+                        immediate = (submitted.get("immediate_observation")
+                                     if isinstance(submitted, dict) else None)
+                        if isinstance(immediate, dict):
+                            immediate_receipt = self._process_immediate_observation(operation, immediate)
+                            if immediate_receipt is not None:
+                                self.confirm_delivery(operation, immediate_receipt)
+                                confirmed = True
+                                self._note_transport_outcome("confirmed", "immediate_receipt", transport_record)
+                                return
                         method = submitted.get("method") if isinstance(submitted, dict) else None
                         self._event("delivery",
                                     f"Planner submission method: {method or 'send-click'} "
@@ -5352,6 +5486,10 @@ class RelayRunner:
         """
         if not receipt or receipt.get("confirmed") is not True or not receipt.get("destination_message_id"):
             raise RuntimeError("A stable destination receipt is required to commit delivery")
+        ambiguous = self.state.get("receipt_ambiguous")
+        if isinstance(ambiguous, dict) and ambiguous.get("operation_id") == operation.get("operation_id"):
+            # Established ambiguity is never erased by a later partial read.
+            raise RuntimeError("Receipt evidence was ambiguous earlier; explicit reconciliation is required")
         with self.lock:
             if self.state.get("last_confirmed_operation_id") == operation["operation_id"]:
                 return
