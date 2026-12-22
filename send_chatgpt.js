@@ -3,13 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const foreground = process.argv.includes('--foreground');
 const background = process.argv.includes('--background');
 const backgroundMethodIndex = process.argv.indexOf('--background-method');
-const backgroundMethod = backgroundMethodIndex >= 0 ? process.argv[backgroundMethodIndex + 1] : 'enter';
+const backgroundMethod = backgroundMethodIndex >= 0 ? process.argv[backgroundMethodIndex + 1] : 'dom-click';
 const out = (value, code = 0) => { console.log(JSON.stringify(value)); process.exitCode = code; };
 let browser;
 let submissionAttempted = false;
@@ -113,9 +113,21 @@ try {
         : createHash('sha256').update(normalizePlannerText(current), 'utf8').digest('hex');
       if (actualSha === null || actualSha !== text) {
         out({ ok: false, cleared: false, conversation_id: expectedId, reason: 'Draft hash mismatch; preserved' }, 1);
+      } else if (background) {
+        // Keyboard shortcuts are not delivered to hidden tabs: use the
+        // editor-compatible Range deletion, then verify the composer stays
+        // empty and the Send control reflects that state.
+        const outcome = await clearComposerByRange(composer, { expectedSha: text, conversationId: expectedId });
+        await page.waitForTimeout(200);
+        const after = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+        const cleared = Boolean(outcome && outcome.empty && after !== null && !normalizePlannerText(after));
+        const send = await findPlannerSendButton(page, expectedId).catch(() => null);
+        const sendEnabled = send ? await send.isEnabled().catch(() => null) : null;
+        out({ ok: cleared, cleared, conversation_id: expectedId, send_enabled: sendEnabled,
+          ...(cleared ? {} : { reason: (outcome && outcome.reason) || 'Range deletion did not empty the composer' }) });
       } else {
-        if (!background) await page.bringToFront().catch(() => {});
-        await focusComposer(composer, page, { allowActivate: !background }).catch(() => {});
+        await page.bringToFront().catch(() => {});
+        await focusComposer(composer, page).catch(() => {});
         await page.keyboard.press('ControlOrMeta+a').catch(() => {});
         await page.keyboard.press('Backspace').catch(() => {});
         const after = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);

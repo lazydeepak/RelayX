@@ -1059,8 +1059,10 @@ assert.deepEqual(posts[1], ['/api/settings', { background_submission: false }]);
 assert.deepEqual(result, { ok: false, attempted: false });
 assert.equal(toggle.value, 'true', 'a failed save must not flip the toggle');
 assert.deepEqual(backgroundMethodView({ background_method: 'dom-click' }),
-  { method: 'dom-click', label: 'Send button click (experimental)', effective: 'Effective method: send button click' });
+  { method: 'dom-click', label: 'Send button click (recommended)', effective: 'Effective method: send button click' });
 assert.deepEqual(backgroundMethodView({}),
+  { method: 'dom-click', label: 'Send button click (recommended)', effective: 'Effective method: send button click' });
+assert.deepEqual(backgroundMethodView({ background_method: 'enter' }),
   { method: 'enter', label: 'Enter', effective: 'Effective method: Enter' });
 console.log('background toggle behavior passed');
 """

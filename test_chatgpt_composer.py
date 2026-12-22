@@ -333,7 +333,7 @@ console.log('payload mismatch withheld');'''
         source = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
         self.assertIn("const background = process.argv.includes('--background');", source)
         self.assertIn("--background-method", source)
-        start = source.index("if (background) {")
+        start = source.index("if (background) {", source.index("const receipt = await fillPlannerComposer"))
         end = source.index("// From this point on a click may have reached", start)
         branch = source[start:end]
         self.assertEqual(branch.count("submitInBackground({ page, send, method: backgroundMethod })"), 1)
@@ -802,6 +802,73 @@ console.log('script click safeguard passed');"""
         assert "failure.evidence = described.evidence" in source
         assert "error.evidence" in source
         print("submit wiring pinned")
+
+    def test_background_clear_uses_range_without_keyboard_or_activation(self):
+        script = r'''import assert from 'node:assert/strict';
+import {clearComposerIfOurs} from './chatgpt_composer.mjs';
+const calls=[];
+let cleared=false;
+const composer={evaluate:async (fn)=>{const s=String(fn);
+  if(s.includes('execCommand')){cleared=true;return {supported:true,executed:true,empty:true};}
+  return cleared ? '' : 'our payload';}};
+const page={waitForTimeout:async()=>{},keyboard:{press:async()=>calls.push('key')},bringToFront:async()=>calls.push('front')};
+assert.equal(await clearComposerIfOurs(composer,page,'our payload',{allowActivate:false}),true);
+assert.deepEqual(calls,[]);
+let state={cleared:false};
+const failing={evaluate:async (fn)=>{const s=String(fn);
+  if(s.includes('execCommand'))return {supported:true,executed:false,empty:false};
+  return 'our payload';}};
+assert.equal(await clearComposerIfOurs(failing,page,'our payload',{allowActivate:false}),false);
+assert.deepEqual(calls,[],'no keyboard fallback in background');
+console.log('background range clear passed');'''
+        self.assertIn("background range clear passed", self.run_node(script))
+    def test_background_range_guards_are_executable_and_scoped(self):
+        script = r'''import assert from 'node:assert/strict';
+import {clearComposerByRange} from './chatgpt_composer.mjs';
+let captured = null;
+const composer = { evaluate: async (fn, guard) => { captured = { fn, guard }; return null; } };
+await clearComposerByRange(composer, { expectedText: 'original', conversationId: 'conv-1' });
+assert.ok(captured, 'evaluate must be invoked');
+const deletes = [];
+const range = { selected: null, selectNodeContents(node) { this.selected = node; } };
+globalThis.location = { href: 'https://chatgpt.com/c/conv-1' };
+globalThis.window = { getSelection: () => ({ removed: 0, added: 0,
+  removeAllRanges() { this.removed += 1; }, addRange() { this.added += 1; } }) };
+globalThis.document = { createRange: () => range, execCommand: (cmd) => { deletes.push(cmd); return true; } };
+// 1. A draft modified between attribution and deletion is preserved.
+const modified = { innerText: 'original changed', textContent: 'original changed' };
+let result = await captured.fn(modified, captured.guard);
+assert.match(result.reason, /changed before deletion/);
+assert.deepEqual(deletes, []);
+// 2. Conversation identity is revalidated at mutation time.
+globalThis.location = { href: 'https://chatgpt.com/c/other' };
+const unchanged = { innerText: 'original', textContent: 'original' };
+result = await captured.fn(unchanged, captured.guard);
+assert.match(result.reason, /conversation identity changed/);
+assert.deepEqual(deletes, []);
+// 3. Selection is scoped to the intended composer element.
+globalThis.location = { href: 'https://chatgpt.com/c/conv-1' };
+result = await captured.fn(unchanged, captured.guard);
+assert.equal(range.selected, unchanged);
+assert.deepEqual(deletes, ['delete']);
+console.log('range guards executable and scoped');'''
+        self.assertIn("range guards executable and scoped", self.run_node(script))
+
+    def test_background_clear_failure_prevents_refill_and_send(self):
+        script = r'''import assert from 'node:assert/strict';
+import {fillPlannerComposer} from './chatgpt_composer.mjs';
+let sent = 0;
+const composer = { count: async () => 1, waitFor: async () => {}, isEditable: async () => true,
+  evaluate: async (fn) => { const s = String(fn);
+    if (s.includes('execCommand')) return { supported: true, executed: false, empty: false };
+    return 'our partial'; } };
+const page = { locator: () => composer, waitForTimeout: async () => {},
+  keyboard: { press: async () => {}, insertText: async () => {} } };
+await assert.rejects(fillPlannerComposer({ page, conversationId: 'c-test', text: 'our partial plus more',
+  allowActivate: false, transport: async () => { sent += 1; } }), /could not be cleared in background/);
+assert.equal(sent, 0, 'no submission after a failed background clear');
+console.log('failed clear blocks refill');'''
+        self.assertIn("failed clear blocks refill", self.run_node(script))
 
 
 if __name__ == "__main__": unittest.main()

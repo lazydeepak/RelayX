@@ -966,7 +966,7 @@ class App:
         self.background_submission = False
         # Background submission method: 'enter' (default) or 'dom-click'
         # (experimental, only meaningful when background submission is on).
-        self.background_method = "enter"
+        self.background_method = "dom-click"
         settings_existed = self.settings_path.exists()
         try:
             saved = json.loads(self.settings_path.read_text(encoding="utf8"))
@@ -977,8 +977,8 @@ class App:
                 retention = saved.get("history_retention_days")
                 self.history_retention_days = int(retention) if retention not in (None, "") else None
                 self.background_submission = bool(saved.get("background_submission"))
-                method = str(saved.get("background_method") or "enter")
-                self.background_method = method if method in ("enter", "dom-click") else "enter"
+                method = str(saved.get("background_method") or "dom-click")
+                self.background_method = method if method in ("enter", "dom-click") else "dom-click"
                 if isinstance(saved.get("projects"), list) and saved.get("projects"):
                     projects = [_coerce_project(entry) for entry in saved["projects"]]
                     selected = saved.get("selected_project_id")

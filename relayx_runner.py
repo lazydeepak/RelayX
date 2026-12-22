@@ -45,6 +45,53 @@ class BrowserOperationCancelled(RuntimeError):
     """
 
 
+def _markdown_content_stream(value):
+    """Canonical content stream for comparing raw Markdown with rendered text.
+
+    Deterministic and order-preserving: strips presentation-only Markdown
+    syntax so the COMPLETE expected content can be compared with what ChatGPT
+    rendered. Never used for substring, percentage or sampled-anchor matching.
+    """
+    text = unicodedata.normalize("NFC", str(value or ""))
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
+    text = re.sub(r"```[^\n]*\n", "\n", text).replace("```", "")
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", text)
+    text = re.sub(r"(?m)^\s{0,3}>\s?", "", text)
+    text = re.sub(r"(?m)^\s*(?:[-*+]|[\u2022\u00b7])\s+", "", text)
+    text = re.sub(r"(?m)^\s*\d+[.)]\s+", "", text)
+    # Table separator rows render as nothing in ChatGPT; remove them
+    # symmetrically wherever they appear (line-aligned or inline).
+    text = re.sub(r"(?:\|\s*:?-{3,}:?\s*)+\|?", " ", text)
+    text = text.replace("|", " ")
+    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    text = re.sub(r"__([^_]+)__", r"\1", text)
+    text = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", text)
+    text = re.sub(r"(?<!_)_([^_\n]+)_(?!_)", r"\1", text)
+    text = text.replace("\\", "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _markdown_code_segments(value):
+    """Code bodies from fenced and inline code (indentation preserved)."""
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    segments = re.findall(r"```[^\n]*\n(.*?)```", text, re.S)
+    segments += re.findall(r"`([^`\n]+)`", text)
+    return segments
+
+
+def _code_segments_preserved(expected, observed):
+    """Every expected code segment must appear verbatim (indentation exact)."""
+    observed = str(observed or "")
+    for segment in _markdown_code_segments(expected):
+        body = segment.strip("\n")
+        if body and body not in observed:
+            return False
+    return True
+
+
 def _retry_after_seconds(value):
     """Parse an HTTP Retry-After value (delta-seconds or HTTP-date)."""
     if value in (None, ""):
@@ -743,7 +790,7 @@ class LiveAdapters:
 
     def __init__(self, adapter_dir, opencode_bin="opencode", runner=None,
                  worker_delivery="http_prompt", background_submit=False,
-                 background_method="enter"):
+                 background_method="dom-click"):
         self.adapter_dir = Path(adapter_dir)
         self.opencode_bin = opencode_bin
         # Default runner owns each CLI's process group so a hung adapter can
@@ -1832,64 +1879,59 @@ class LiveAdapters:
 
     @staticmethod
     def match_planner_receipt(messages, expected_text, conversation_id, baseline_ids):
+        """Confirm a Planner user-message receipt by COMPLETE content.
+
+        Correlation is post-baseline identity plus conversation identity; a
+        watermark alone never confirms delivery. Comparison is full-content
+        (exact normalized text, then a Markdown-aware content stream), never
+        substring, percentage or sampled anchors, so a truncated, reordered or
+        altered bubble cannot confirm. Anything unproven returns None and the
+        operation stays awaiting confirmation under the existing rules.
+        """
         if not isinstance(baseline_ids, list):
             raise RuntimeError("A Planner receipt baseline is required")
         baseline = set(baseline_ids)
-        rendered_link = re.compile(r"\[([^\]]+)\]\\\(\[([^\]]+)\]\(([^)]+)\)\)")
+        # ChatGPT renders [text](url) as [text]\([url](url)); unescape first,
+        # then collapse that exact artifact back to [text](url).
+        rendered_link = re.compile(r"\[([^\]]+)\]\(\[([^\]]+)\]\(([^)]+)\)\)")
         fenced_code_open = re.compile(r"```[^`\n]*\n")
+
         def normalize(value):
             value = value.replace("\r\n", "\n").replace("\r", "\n")
-            # Rendered ChatGPT user bubbles omit Markdown code fences and the
-            # optional language marker attached to an opening fence.
             value = fenced_code_open.sub("\n", value).replace("```", "").replace("`", "").strip()
+            value = (value.replace("\\[", "[").replace("\\]", "]")
+                      .replace("\\(", "(").replace("\\)", ")")
+                      .replace("\\*", "*").replace("\\_", "_").replace("\\#", "#"))
             value = rendered_link.sub(
                 lambda match: "[%s](%s)" % (match.group(1), match.group(2))
                 if match.group(2) == match.group(3) else match.group(0),
                 value,
             )
-            value = (value.replace("\\[", "[").replace("\\]", "]")
-                      .replace("\\(", "(").replace("\\)", ")")
-                      .replace("\\*", "*").replace("\\_", "_").replace("\\#", "#"))
             return value
-        candidates = [row for row in messages if row.get("id") and row["id"] not in baseline]
+
         expected = normalize(expected_text)
-        matches = [row for row in candidates if normalize(row.get("text", "")) == expected]
-        match_method = "exact_normalized_text"
-        if not matches:
-            expected_without_layout = re.sub(r"\s+", "", expected)
-            matches = [
-                row for row in candidates
-                if len(expected_without_layout) >= 512
-                and re.sub(r"\s+", "", normalize(row.get("text", ""))) == expected_without_layout
-            ]
-            match_method = "unique_rendered_full_text"
-        # ChatGPT's DOM rendering can introduce transformations that defeat
-        # both exact and whitespace-stripped comparison.  Fall back to a
-        # watermark-substring check: the first non-empty line of the payload
-        # (a unique relay watermark) must appear verbatim in the rendered
-        # message, and the message must be substantial (at least half the
-        # expected length).
-        if not matches:
-            watermark = expected_text.strip().splitlines()[0] if expected_text.strip() else ""
-            if len(watermark) >= 20:
-                matches = [
-                    row for row in candidates
-                    if watermark in (row.get("text") or "")
-                    and len(row.get("text") or "") >= len(expected_text) // 2
-                ]
-                match_method = "watermark_substring"
+        expected_stream = _markdown_content_stream(expected_text)
+        candidates = [row for row in messages if row.get("id") and row["id"] not in baseline]
+        matches = []
+        for row in candidates:
+            observed = normalize(row.get("text", ""))
+            if observed == expected:
+                matches.append((row, "exact_normalized_text"))
+            elif (expected_stream and _markdown_content_stream(observed) == expected_stream
+                  and _code_segments_preserved(expected_text, row.get("text", ""))):
+                matches.append((row, "complete_content_stream"))
         if len(matches) > 1:
             raise RuntimeError("Planner contains multiple post-baseline matching messages; delivery is ambiguous")
         if not matches:
             return None
-        observed = normalize(matches[0].get("text", ""))
+        row, match_method = matches[0]
         return {"confirmed": True, "conversation_id": conversation_id,
-                "destination_message_id": matches[0]["id"],
+                "destination_message_id": row["id"],
                 "provenance": "chatgpt_dom.user_message_bubble",
                 "match_method": match_method,
-                "content_match": expected == observed,
+                "content_match": True,
                 "expected_payload_bytes": len(expected_text.encode("utf-8")),
-                "observed_text_bytes": len(matches[0].get("text", "").encode("utf-8"))}
+                "observed_text_bytes": len(row.get("text", "").encode("utf-8"))}
 
     def submit_message(self, url, text, owner=None, background=None, method=None):
         """Attempt one Planner submission after a final busy/composer guard.

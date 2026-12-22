@@ -757,20 +757,19 @@ class DashboardTests(unittest.TestCase):
 
     def test_background_method_setting_persists_and_applies(self):
         app = self.app()
-        self.assertEqual(app.background_method, "enter")
-        self.assertEqual(app.adapters.background_method, "enter")
-        app.save({"background_method": "dom-click"})
+        # DOM click is the recommended background method for fresh installs.
+        self.assertEqual(app.background_method, "dom-click")
         self.assertEqual(app.adapters.background_method, "dom-click")
-        self.assertEqual(app.status()["background_method"], "dom-click")
+        # A persisted legacy Enter choice is preserved, never overwritten.
         app.save({"background_method": "enter"})
         self.assertEqual(app.adapters.background_method, "enter")
+        self.assertEqual(app.status()["background_method"], "enter")
         with self.assertRaisesRegex(ValueError, "background_method"):
             app.save({"background_method": "bogus"})
-        app.save({"background_method": "dom-click"})
         reloaded = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
         try:
-            self.assertEqual(reloaded.background_method, "dom-click")
-            self.assertEqual(reloaded.adapters.background_method, "dom-click")
+            self.assertEqual(reloaded.background_method, "enter")
+            self.assertEqual(reloaded.adapters.background_method, "enter")
         finally:
             for engine in list(reloaded.engines.values()):
                 try:

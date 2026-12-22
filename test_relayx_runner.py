@@ -2500,8 +2500,8 @@ class RelayRunnerTests(unittest.TestCase):
         receipt = LiveAdapters.match_planner_receipt(
             [{"id": "rendered-link", "text": rendered}], expected, "planner", [])
         self.assertEqual(receipt["destination_message_id"], "rendered-link")
-        self.assertEqual(receipt["match_method"], "unique_rendered_full_text")
-        self.assertFalse(receipt["content_match"])
+        self.assertEqual(receipt["match_method"], "complete_content_stream")
+        self.assertTrue(receipt["content_match"])
 
     def test_production_receipt_matcher_rejects_one_new_materially_different_message(self):
         expected = "A long complete Planner report with detailed findings. " * 18
@@ -2516,7 +2516,8 @@ class RelayRunnerTests(unittest.TestCase):
         receipt = LiveAdapters.match_planner_receipt(
             [{"id": "rendered-code", "text": rendered}], expected, "planner", [])
         self.assertEqual(receipt["destination_message_id"], "rendered-code")
-        self.assertEqual(receipt["match_method"], "unique_rendered_full_text")
+        self.assertEqual(receipt["match_method"], "complete_content_stream")
+        self.assertTrue(receipt["content_match"])
 
     def test_confirm_receipt_state_is_discarded_on_new_session(self):
         adapters = FakeAdapters()

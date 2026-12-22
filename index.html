@@ -234,7 +234,7 @@
           <div class="sub">Send Planner prompts without bringing Chrome to the foreground.</div>
           <div class="sub" id="background_submission_status" role="status" aria-live="polite">Effective mode: foreground</div>
           <div class="form">
-            <label class="span-full">Submission method<select id="background_method" aria-describedby="background_method_status"><option value="enter">Enter</option><option value="dom-click">Send button click (experimental)</option></select></label>
+            <label class="span-full">Submission method<select id="background_method" aria-describedby="background_method_status"><option value="enter">Enter</option><option value="dom-click">Send button click (recommended)</option></select></label>
           </div>
           <div class="sub" id="background_method_status" role="status" aria-live="polite">Effective method: Enter</div>
         </section>
@@ -1550,9 +1550,9 @@ async function toggleBackgroundSubmission(toggle, postFn) {
 }
 // Submission method is independent of the mode toggle; Enter stays default.
 function backgroundMethodView(data) {
-  const method = data && data.background_method === 'dom-click' ? 'dom-click' : 'enter';
+  const method = data && data.background_method === 'enter' ? 'enter' : 'dom-click';
   return { method,
-    label: method === 'dom-click' ? 'Send button click (experimental)' : 'Enter',
+    label: method === 'dom-click' ? 'Send button click (recommended)' : 'Enter',
     effective: `Effective method: ${method === 'dom-click' ? 'send button click' : 'Enter'}` };
 }
 

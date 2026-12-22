@@ -207,6 +207,56 @@ export function composerOwnership(current, text) {
   return 'foreign';
 }
 
+/** Empty the composer through the editor's own selection model.
+ *
+ * Keyboard shortcuts are not delivered to hidden tabs, so background callers
+ * use a DOM Range plus execCommand('delete'), which the editor handles as a
+ * trusted input. Guards are revalidated inside the same synchronous page task:
+ * the conversation identity and the exact draft hash must still match, so a
+ * draft modified between attribution and deletion is preserved. The Range is
+ * always scoped to the composer element. Never replaces innerHTML/textContent. */
+export async function clearComposerByRange(composer, { expectedSha = null, expectedText = null, conversationId = null } = {}) {
+  return composer.evaluate(async (el, guard) => {
+    try {
+      const normalize = (value) => String(value || '').normalize('NFC').replace(/\u00a0/g, ' ')
+        .replace(/\r\n?/g, '\n').replace(/\s+/g, ' ').trim();
+      const conversationFromUrl = (href) => {
+        const parts = String(href || '').split(/[?#]/)[0].split('/').filter(Boolean);
+        const index = parts.lastIndexOf('c');
+        return index >= 0 ? parts[index + 1] : null;
+      };
+      if (guard.conversationId && conversationFromUrl(location.href) !== guard.conversationId) {
+        return { supported: true, empty: false, reason: 'conversation identity changed before deletion' };
+      }
+      const current = el.innerText || el.textContent || '';
+      if (guard.expectedText != null) {
+        if (normalize(current) !== normalize(guard.expectedText)) {
+          return { supported: true, empty: false, reason: 'draft changed before deletion; preserved' };
+        }
+      } else if (guard.expectedSha) {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalize(current)));
+        const sha = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+        if (sha !== guard.expectedSha) {
+          return { supported: true, empty: false, reason: 'draft changed before deletion; preserved' };
+        }
+      }
+      const selection = window.getSelection();
+      if (!selection || typeof document.createRange !== 'function') {
+        return { supported: false, empty: false, reason: 'selection API unavailable' };
+      }
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const executed = document.execCommand('delete');
+      const text = el.innerText || el.textContent || '';
+      return { supported: true, executed, textLength: text.length, empty: !text.trim() };
+    } catch (error) {
+      return { supported: false, empty: false, reason: String((error && error.message) || error) };
+    }
+  }, { expectedSha, expectedText, conversationId });
+}
+
 /** Clear the composer only when its content is attributable to our own
  * fill (complete or an interrupted prefix). Returns true when the composer
  * is empty afterwards without touching foreign content; false when foreign
@@ -217,6 +267,15 @@ export async function clearComposerIfOurs(composer, page, text, { allowActivate 
   const ownership = composerOwnership(current, text);
   if (ownership === 'empty') return true;
   if (ownership === 'foreign') return false;
+  if (!allowActivate) {
+    // Background policy: editor-compatible Range deletion, never keyboard
+    // shortcuts, and no activation. Fail safely if it does not empty.
+    const outcome = await clearComposerByRange(composer, { expectedText: current }).catch(() => null);
+    if (!outcome || !outcome.empty) return false;
+    await page.waitForTimeout(150);
+    const after = await composer.evaluate((el) => el.innerText || el.textContent || '').catch(() => null);
+    return after !== null && !String(after).trim();
+  }
   await focusComposer(composer, page, { allowActivate });
   await page.keyboard.press('ControlOrMeta+a').catch(() => {});
   await page.keyboard.press('Backspace').catch(() => {});
@@ -288,6 +347,13 @@ export async function fillPlannerComposer({ page, conversationId, text, transpor
     if (ownership === 'full') return transport(composer);
     if (ownership === 'foreign') {
       throw new Error('Planner composer contains a foreign draft; preserved, no send attempted');
+    }
+    if (!allowActivate) {
+      // Our own interrupted fill: clear it with Range deletion before refilling.
+      const outcome = await clearComposerByRange(composer, { expectedText: existing }).catch(() => null);
+      if (!outcome || !outcome.empty) {
+        throw new Error('Owned partial draft could not be cleared in background; no send attempted');
+      }
     }
   }
   // ProseMirror contenteditable elements are unreliable with Playwright's fill().
