@@ -4789,8 +4789,16 @@ class RelayRunner:
                      "candidates": len(rows),
                      "candidate_ids": [row.get("id") for row in rows][:10]}
         if not immediate.get("available"):
-            diagnosis.update({"state": "observer_error",
-                              "reason": str(immediate.get("reason") or "observation unavailable")[:200]})
+            reason = str(immediate.get("reason") or "observation unavailable")[:200]
+            if immediate.get("tab_unavailable"):
+                state = "tab_unavailable"
+            elif "node deadline" in reason:
+                # Bounded window expired (possibly throttled): no evidence,
+                # not proof of non-delivery; delayed verification continues.
+                state = "message_not_observed"
+            else:
+                state = "observer_error"
+            diagnosis.update({"state": state, "reason": reason})
             self._set_send_diagnosis(diagnosis)
             return None
         if any(not row.get("id") for row in rows):

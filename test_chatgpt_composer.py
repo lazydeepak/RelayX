@@ -870,5 +870,67 @@ assert.equal(sent, 0, 'no submission after a failed background clear');
 console.log('failed clear blocks refill');'''
         self.assertIn("failed clear blocks refill", self.run_node(script))
 
+    def test_user_message_observer_targets_watermark_and_cleans_up(self):
+        script = r'''import assert from 'node:assert/strict';
+import {beginUserMessageObservation, readUserMessageObservation} from './chatgpt_composer.mjs';
+const bubbles = [];
+const observers = [];
+globalThis.window = {};
+globalThis.document = {body: {}, querySelectorAll: () => bubbles};
+globalThis.MutationObserver = class {
+  constructor(callback) { this.callback = callback; observers.push(this); }
+  observe() {}
+  disconnect() { this.disconnected = true; }
+};
+const node = (id, initial) => {
+  let text = initial;
+  return {
+    closest: () => null,
+    getAttribute: (name) => (name === 'data-message-id' ? id : null),
+    get textContent() { return text; },
+    set text(value) { text = value; },
+  };
+};
+const page = {evaluate: async (fn, arg) => fn(arg)};
+const old = node('old-1', 'previous');
+bubbles.push(old);
+const attached = await beginUserMessageObservation(page, '[Relay wm-1]');
+assert.equal(attached.attached, true);
+assert.deepEqual(attached.baseline_ids, ['old-1']);
+assert.equal(window.__relayxReceiptObservation.expected, '[Relay wm-1]');
+const fresh = node('new-1', '');
+const unrelated = node('new-2', 'not ours');
+bubbles.push(fresh, unrelated);
+observers.at(-1).callback();
+fresh.text = '[Relay wm-1]\nbody';
+observers.at(-1).callback();
+observers.at(-1).callback();
+const read = await readUserMessageObservation(page, 50);
+assert.equal(read.available, true);
+assert.deepEqual(read.rows.map((row) => row.id).sort(), ['new-1', 'new-2']);
+assert.equal(read.rows.find((row) => row.id === 'new-1').text, '[Relay wm-1]\nbody');
+assert.equal(window.__relayxReceiptObservation, undefined);
+assert.equal(observers.at(-1).disconnected, true);
+// A second attach captures a fresh baseline instead of reusing the first.
+const second = await beginUserMessageObservation(page, '[Relay wm-2]');
+assert.deepEqual(second.baseline_ids.sort(), ['new-1', 'new-2', 'old-1']);
+await readUserMessageObservation(page, 5);
+// An unrelated bubble alone never ends the window early.
+const lonely = await beginUserMessageObservation(page, '[Relay wm-3]');
+assert.equal(lonely.attached, true);
+bubbles.push(node('new-3', 'not ours either'));
+observers.at(-1).callback();
+const started = Date.now();
+const waited = await readUserMessageObservation(page, 120);
+assert.ok(Date.now() - started >= 120, 'observation ended before the bounded window');
+assert.deepEqual(waited.rows.map((row) => row.id), ['new-3']);
+// A dead page is an unavailable tab, not a swallowed rejection.
+const failing = {evaluate: async () => { throw new Error('Target page has been closed'); }};
+const failed = await readUserMessageObservation(failing, 5);
+assert.equal(failed.available, false);
+assert.equal(failed.tab_unavailable, true);
+console.log('observer harness passed');'''
+        self.assertIn("observer harness passed", self.run_node(script))
+
 
 if __name__ == "__main__": unittest.main()

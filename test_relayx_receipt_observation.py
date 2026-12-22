@@ -267,6 +267,18 @@ class ImmediateObservationConsumptionTests(unittest.TestCase):
             operation, {"available": True, "rows": [{"id": None, "role": "user", "text": "x"}]})
         self.assertEqual(runner.state["send_diagnosis"]["state"], "incomplete_transcript")
 
+    def test_immediate_unavailable_tab_and_deadline_are_distinct(self):
+        runner = self.runner()
+        operation = self.operation(runner)
+        runner._process_immediate_observation(
+            operation, {"available": False, "tab_unavailable": True,
+                        "reason": "Target page, context or browser has been closed"})
+        self.assertEqual(runner.state["send_diagnosis"]["state"], "tab_unavailable")
+        runner._process_immediate_observation(
+            operation, {"available": False, "reason": "node deadline exceeded"})
+        self.assertEqual(runner.state["send_diagnosis"]["state"], "message_not_observed")
+        self.assertIn("node deadline", runner.state["send_diagnosis"]["reason"])
+
     def test_reconcile_uncertain_confirms_once_and_pauses(self):
         runner = self.runner()
         operation = runner._new_operation("worker_to_planner", "worker-1", "report")
