@@ -2756,8 +2756,11 @@ class RelayRunner:
         quiet = time.time() - getattr(self, "_last_activity", time.time())
         if quiet < self.idle_ramp_after:
             return self.interval
+        # Healthy idle ramps 30 -> 60 -> 120 instead of hammering the Planner.
         if quiet < 300.0:
             return min(30.0, self.idle_max_interval)
+        if quiet < 600.0:
+            return min(60.0, self.idle_max_interval)
         return self.idle_max_interval
 
     def verify(self):
@@ -5418,6 +5421,14 @@ Based on priorities and queue, prompt please."""
         self._event("wait", "Worker session is busy; fresh-start kickoff deferred until the current turn finishes", "info")
         return True
 
+    def _park_idle(self, reason):
+        """Wait indefinitely for the Planner; no deadline-driven reloads."""
+        with self.lock:
+            self.state["phase"] = "waiting_for_planner"
+            self.state["planner_wait_deadline"] = None
+            self._save()
+        self._event("wait", reason, "info")
+
     def _trigger_planner_recovery(self, reason="recovery"):
         """Recover Planner locally before escalating to the Recovery Agent."""
         if self.stop_event.is_set():
@@ -5428,6 +5439,7 @@ Based on priorities and queue, prompt please."""
             # Other conversations are separate engines and keep running.
             self._hold_planner_backoff()
             return
+
         queued_operation = self.state.get("pending")
         if (queued_operation and (queued_operation.get("direction") != "worker_to_planner"
                                   or queued_operation.get("submission_attempted"))):
@@ -5494,7 +5506,9 @@ Based on priorities and queue, prompt please."""
                     and self._payload_fingerprint(latest_prompts[0])[0] in self.dispatched_planner_payloads):
                 with self.lock:
                     self.state["phase"] = "waiting_for_planner"
-                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    # No response is outstanding for a suppressed duplicate:
+                    # keep no deadline so idle polling can ramp down.
+                    self.state["planner_wait_deadline"] = None
                     self._event("duplicate", "Duplicate Planner prompt suppressed; awaiting a new Planner response", "warning")
                     self._save()
                 return
@@ -5535,11 +5549,15 @@ Based on priorities and queue, prompt please."""
                 if queued_operation:
                     self._submit_and_confirm_planner(queued_operation)
                     return
+                pending = self.state.get("pending") or {}
+                if (latest and latest.get("id") == self.state.get("last_planner_id")
+                        and pending.get("direction") not in ("worker_to_planner", "terminalbot_to_planner")):
+                    # The conversation is healthy and idle: no recovery prompt.
+                    self._park_idle("Planner is idle; no recovery prompt sent")
+                    return
                 request_key = (self.state.get("last_planner_id"), self.state.get("last_confirmed_operation_id"))
                 if request_key in self.planner_recovery_requests:
-                    self.state["phase"] = "planner_recovery_wait"
-                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
-                    self._event("recovery", "Planner recovery request already sent for this turn; awaiting new evidence", "warning")
+                    self._park_idle("Planner recovery already requested for this turn; awaiting new evidence")
                     return
                 prompt = "Prompt, please. You can resend the prompt if the report is not received by you."
                 operation = self._new_operation("terminalbot_to_planner",
@@ -5559,7 +5577,10 @@ Based on priorities and queue, prompt please."""
             if self.planner_recovery_attempts < 3 or not self.master_worker_session:
                 with self.lock:
                     self.state["phase"] = "planner_recovery_wait"
-                    self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    pending = self.state.get("pending") or {}
+                    outstanding = pending.get("direction") in ("worker_to_planner", "terminalbot_to_planner")
+                    self.state["planner_wait_deadline"] = (
+                        time.time() + self.planner_wait_timeout if outstanding else None)
                     self._event("recovery", f"Local Planner recovery failed; retrying locally: {exc}", "warning")
                     if not self.master_worker_session and self.planner_recovery_attempts >= 3:
                         self._record_recovery_request(

@@ -340,23 +340,17 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertNotEqual(runner.status()["status"], "starting")
         runner.stop()
 
-    def test_planner_timeout_requests_next_job_instead_of_waiting_forever(self):
+    def test_planner_timeout_parks_idle_instead_of_prompting(self):
+        # Owner decision: a healthy idle conversation gets no recovery prompt;
+        # genuine recovery remains for unhealthy tabs or outstanding work.
         adapters = FakeAdapters(); adapters.auto_ack = False
-        master_calls = []
-
-        def master_runner(*args, **kwargs):
-            master_calls.append(args[0])
-            return SimpleNamespace(returncode=0, stdout="RESOLVED", stderr="")
-
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
-                             adapters, interval=.01, master_worker_session="ses_master",
-                             master_runner=master_runner)
+                             adapters, interval=.01, master_worker_session="ses_master")
         runner.state["last_planner_id"] = adapters.planner["id"]
         runner.state["phase"] = "planner_timeout"
         runner._trigger_planner_recovery()
-        self.assertEqual(len(adapters.sent_planner), 1)
-        self.assertIn("You can resend the prompt if the report is not received", adapters.sent_planner[0][1])
-        self.assertEqual(master_calls, [])
+        self.assertEqual(adapters.sent_planner, [])
+        self.assertIsNone(runner.state["planner_wait_deadline"])
 
     def test_worker_busy_timeout_asks_master_to_inspect_without_discarding_work(self):
         adapters = FakeAdapters(); adapters.worker_busy = True
@@ -909,6 +903,8 @@ class RelayRunnerTests(unittest.TestCase):
         runner._last_activity = time.time() - 200
         self.assertEqual(runner._idle_interval(), 30.0)
         runner._last_activity = time.time() - 400
+        self.assertEqual(runner._idle_interval(), 60.0)
+        runner._last_activity = time.time() - 700
         self.assertEqual(runner._idle_interval(), 120.0)
         # Anything live forces the fast cadence.
         runner.state["pending"] = {"operation_id": "x"}
@@ -4312,6 +4308,45 @@ class RelayRunnerTests(unittest.TestCase):
         adapters.planner_tab_usable = False
         runner._ensure_planner_tab()
         self.assertEqual(runner._read_pair_journal()["uncertain"], before)
+
+    # -- idle recovery correction ---------------------------------------
+
+    def test_idle_interval_ramps_thirty_sixty_and_120(self):
+        runner = self.make(FakeAdapters())
+        now = time.time()
+        runner._last_activity = now - 130
+        self.assertEqual(runner._idle_interval(), 30.0)
+        runner._last_activity = now - 310
+        self.assertEqual(runner._idle_interval(), 60.0)
+        runner._last_activity = now - 700
+        self.assertEqual(runner._idle_interval(), 120.0)
+
+    def test_duplicate_suppression_does_not_restart_response_deadline(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        adapters.planner = {"id": "planner-dup", "text": "job", "role": "assistant",
+                            "completed": True, "writing_blocks": ["job"]}
+        runner.state.update({"last_planner_id": "planner-dup",
+                             "planner_wait_deadline": time.time() + 300})
+        runner.dispatched_planner_payloads.add(runner._payload_fingerprint("job")[0])
+        runner._trigger_planner_recovery()
+        self.assertIsNone(runner.state["planner_wait_deadline"],
+                          "a suppressed duplicate leaves no outstanding response")
+        self.assertEqual(runner.state["phase"], "waiting_for_planner")
+
+    def test_idle_timeout_recovers_once_then_parks_without_prompt(self):
+        adapters = FakeAdapters()
+        refreshes = []
+        adapters.refresh_planner = lambda url, owner=None: refreshes.append(url)
+        adapters.planner = {"id": "planner-idle", "text": "done turn", "role": "assistant",
+                            "completed": True, "writing_blocks": []}
+        runner = self.make(adapters)
+        runner.state.update({"last_planner_id": "planner-idle", "phase": "planner_timeout"})
+        runner._trigger_planner_recovery()
+        self.assertEqual(len(refreshes), 1, "one bounded refresh for the boundary")
+        self.assertIsNone(runner.state["planner_wait_deadline"],
+                          "idle park removes the deadline (no reload loop)")
+        self.assertEqual(adapters.sent_planner, [], "no unnecessary recovery prompt")
 
 
 if __name__ == "__main__": unittest.main()
