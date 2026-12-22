@@ -2370,6 +2370,7 @@ class RelayRunner:
                       "total_cycle_count": state.get("total_cycle_count"),
                       "turn_count": state.get("turn_count"),
                       "cycle_leg": state.get("cycle_leg")},
+            "awaiting_planner_response": bool(state.get("awaiting_planner_response")),
             "paused_at": state.get("paused_at"),
             "paused_seconds": state.get("paused_seconds"),
             "pause_requested_at": state.get("pause_requested_at"),
@@ -2499,6 +2500,10 @@ class RelayRunner:
             "turn_started_at": now,
             "pending": None,
             "unresolved": None,
+            # A confirmed Planner-bound submission still awaits a response:
+            # timeout protection must survive the receipt clearing pending.
+            "awaiting_planner_response": direction in ("worker_to_planner",
+                                                       "terminalbot_to_planner"),
         }
         if direction in ("planner_to_worker", "worker_to_planner"):
             updates["turn_count"] = int(self.state.get("turn_count") or 0) + 1
@@ -3719,6 +3724,7 @@ class RelayRunner:
                 "total_cycle_count": cycle.get("total_cycle_count") or 0,
                 "turn_count": cycle.get("turn_count") or 0,
                 "cycle_leg": cycle.get("cycle_leg"),
+                "awaiting_planner_response": bool(record.get("awaiting_planner_response")),
             })
         elif intent == "stopped":
             self.state["phase"] = "stopped"
@@ -3799,6 +3805,7 @@ class RelayRunner:
             self.state["cycle_count"] = cycle.get("cycle_count") or 0
             self.state["turn_count"] = cycle.get("turn_count") or 0
             self.state["cycle_leg"] = cycle.get("cycle_leg")
+            self.state["awaiting_planner_response"] = bool(record.get("awaiting_planner_response"))
             awaiting = record.get("awaiting_worker_ref") or {}
             live_awaiting = journal.get("awaiting_worker") or {}
             if (awaiting.get("source_id")
@@ -3971,6 +3978,8 @@ class RelayRunner:
             self._wait_for_planner("waiting_for_planner")
             return
         self._clear_planner_tab_unresolved()
+        if msg.get("id") and msg["id"] != self.state.get("last_planner_id"):
+            self.state["awaiting_planner_response"] = False
         observation_sha256, observation_length = self._planner_observation_identity(msg["text"])
         # A restart can restore the one-request recovery flags before it has
         # established an in-memory Planner watermark. The journal source ID is
@@ -5551,7 +5560,8 @@ Based on priorities and queue, prompt please."""
                     return
                 pending = self.state.get("pending") or {}
                 if (latest and latest.get("id") == self.state.get("last_planner_id")
-                        and pending.get("direction") not in ("worker_to_planner", "terminalbot_to_planner")):
+                        and pending.get("direction") not in ("worker_to_planner", "terminalbot_to_planner")
+                        and not self.state.get("awaiting_planner_response")):
                     # The conversation is healthy and idle: no recovery prompt.
                     self._park_idle("Planner is idle; no recovery prompt sent")
                     return
@@ -5578,7 +5588,8 @@ Based on priorities and queue, prompt please."""
                 with self.lock:
                     self.state["phase"] = "planner_recovery_wait"
                     pending = self.state.get("pending") or {}
-                    outstanding = pending.get("direction") in ("worker_to_planner", "terminalbot_to_planner")
+                    outstanding = (pending.get("direction") in ("worker_to_planner", "terminalbot_to_planner")
+                                   or bool(self.state.get("awaiting_planner_response")))
                     self.state["planner_wait_deadline"] = (
                         time.time() + self.planner_wait_timeout if outstanding else None)
                     self._event("recovery", f"Local Planner recovery failed; retrying locally: {exc}", "warning")

@@ -639,6 +639,25 @@ class ResumeContinuityReproductionTests(unittest.TestCase):
                     if r.get("source") == "resume-unavailable"]
         self.assertEqual(len(requests), 1)
 
+    def test_awaiting_planner_response_survives_restart_and_clears_on_new_message(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        operation = self.pending_operation(runner, "terminalbot_to_planner", "kickoff-1",
+                                           bind_source_to_planner_watermark=True)
+        runner.confirm_delivery(operation, self.receipt())
+        self.assertTrue(runner.state.get("awaiting_planner_response"))
+        runner._persist_resume()
+        restarted = self.make(adapters)
+        self.assertTrue((restarted._restored_resume or {}).get("awaiting_planner_response"))
+        restarted.state["last_planner_id"] = "older"
+        adapters.planner = {"id": "newer", "text": "reply", "role": "assistant",
+                            "completed": True, "writing_blocks": [],
+                            "all_turns": [{"id": "older", "text": "old"},
+                                          {"id": "newer", "text": "reply"}]}
+        restarted._planner_turn()
+        self.assertFalse(restarted.state.get("awaiting_planner_response"),
+                         "a completed response clears the outstanding expectation")
+
 
 if __name__ == "__main__":
     unittest.main()
