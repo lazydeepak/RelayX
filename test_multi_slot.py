@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from relayx_dashboard import App, DEFAULTS, _fixed_pair_slots
+from relayx_dashboard import DEFAULTS, App, _fixed_pair_slots
 from test_dashboard import FakeAdapters
 
 
