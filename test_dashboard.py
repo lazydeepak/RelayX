@@ -407,6 +407,9 @@ class DashboardTests(unittest.TestCase):
         patched = _patch_chatgpt_dom_source(source)
         self.assertIn("node.hasAttribute('data-chatgpt-selection-message-id')", patched)
         self.assertIn("node.hasAttribute('data-chatgpt-search-message-ids')", patched)
+        # Nested user wrappers are one message, never two transcript turns.
+        self.assertIn("const userMatches = Array.from(document.querySelectorAll(", patched)
+        self.assertIn("node.contains(other)", patched)
 
     def test_patch_chatgpt_dom_source_rejects_unrecognized_snapshot(self):
         from relayx_dashboard import _patch_chatgpt_dom_source

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange, beginUserMessageObservation, readUserMessageObservation } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange, beginUserMessageObservation, readUserMessageObservation, PLANNER_DOM, collectPlannerUserFacts, userMessageRows } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const foreground = process.argv.includes('--foreground');
@@ -227,7 +227,7 @@ try {
         return { ok: true, submitted: true, submission_attempted: true,
           filled_verified: true, method: outcome.method, conversation_id: expectedId,
           immediate_observation: { ...immediate,
-            baseline_ids: (attachment && attachment.baseline_ids) || [] } };
+            baseline_size: (attachment && attachment.baseline_size) || 0 } };
       }
       // From this point on a click may have reached the page even if Playwright
       // reports an error, so the caller must treat the outcome as uncertain.
@@ -336,17 +336,7 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
 }
 
 async function readUserMessages(page) {
-  return page.locator('[data-user-message-bubble], [data-message-author-role="user"]').evaluateAll((nodes) => nodes.map((node) => {
-    const textNode = node.cloneNode(true);
-    textNode.querySelectorAll('button,[role="toolbar"],svg,[hidden],[aria-hidden="true"]').forEach((item) => item.remove());
-    return {
-      id: node.closest('[data-chatgpt-search-message-ids]')?.getAttribute('data-chatgpt-search-message-ids')?.split(/\s+/)[0]
-        || node.getAttribute('data-dil-message-id') || node.getAttribute('data-message-id') || node.getAttribute('data-user-message-id')
-        || node.querySelector('[data-dil-message-id],[data-message-id],[data-user-message-id]')?.getAttribute('data-dil-message-id')
-        || node.querySelector('[data-dil-message-id],[data-message-id],[data-user-message-id]')?.getAttribute('data-message-id')
-        || node.querySelector('[data-dil-message-id],[data-message-id],[data-user-message-id]')?.getAttribute('data-user-message-id') || null,
-      role: 'user',
-      text: (textNode.innerText || textNode.textContent || '').replace(/\u00a0/g, ' ').trim(),
-    };
-  }));
+  // Same collector and identity priority as the immediate observer: one
+  // message is one row even when legacy and current DOM wrappers nest.
+  return userMessageRows(await page.evaluate(collectPlannerUserFacts, PLANNER_DOM));
 }

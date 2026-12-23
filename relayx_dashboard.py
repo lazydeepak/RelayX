@@ -816,13 +816,18 @@ def _patch_cdp_defaults_source(text):
 
 
 def _patch_chatgpt_dom_source(text):
-    """Accept assistant identity carried on the turn node itself.
+    """Accept node-level assistant identity and never double-count user turns.
 
     Current ChatGPT can render the newest assistant turn without a descendant
     identity element, putting ``data-chatgpt-search-message-ids`` on the turn
     container instead. grabSnapshot's identity() already reads that attribute,
     but its candidate filter only searched descendants and therefore dropped
     the newest reply, leaving the relay on an older watermark.
+
+    The same drift can leave a legacy user wrapper and its current bubble both
+    matching the user selectors. They are ONE message: only the innermost
+    element is counted, so transcript ordering and latest-user detection do
+    not see a phantom duplicate.
     """
     anchor = ("Boolean(node.querySelector('[data-chatgpt-selection-message-id], "
               "[data-chatgpt-search-message-ids]'))")
@@ -832,7 +837,17 @@ def _patch_chatgpt_dom_source(text):
                    " || node.hasAttribute('data-chatgpt-search-message-ids'))")
     if anchor not in text:
         raise RuntimeError("pinned ChatGPT DOM snapshot has an unsupported assistant identity format")
-    return text.replace(anchor, replacement, 1)
+    text = text.replace(anchor, replacement, 1)
+    user_anchor = ("  const users = Array.from(document.querySelectorAll("
+                   "'[data-user-message-bubble], [data-message-author-role=\"user\"]'));")
+    user_patch = ("  const userMatches = Array.from(document.querySelectorAll("
+                  "'[data-user-message-bubble], [data-message-author-role=\"user\"]'));\n"
+                  "  // Nested wrappers are ONE message: keep the innermost element.\n"
+                  "  const users = userMatches.filter((node) => !userMatches.some("
+                  "(other) => other !== node && node.contains(other)));")
+    if user_anchor not in text:
+        raise RuntimeError("pinned ChatGPT DOM snapshot has an unsupported user-message format")
+    return text.replace(user_anchor, user_patch, 1)
 
 
 def _prepare_runtime(runtime):

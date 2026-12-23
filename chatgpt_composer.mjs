@@ -25,9 +25,177 @@ export function plannerTextMatches(left, right) {
   return expected.replace(/\s/g, '') === observed.replace(/\s/g, '');
 }
 
+/**
+ * Single source of truth for Planner transcript detection.
+ *
+ * ChatGPT ships two message structures and has drifted between them:
+ *   legacy  : [data-message-author-role="user|assistant"]
+ *   current : turn container [data-chatgpt-search-message-ids="<id>"] >
+ *             [data-conversation-role="user|assistant"] >
+ *             [data-user-message-bubble] (user side)
+ *
+ * Search UNIT keys (data-chatgpt-search-unit-key /
+ * data-content-search-unit-key) are layout keys and are deliberately NOT
+ * treated as message identity: they are not a permanent message id.
+ */
+export const PLANNER_DOM = Object.freeze({
+  userSelectors: Object.freeze([
+    '[data-user-message-bubble]', '[data-message-author-role="user"]']),
+  assistantSelectors: Object.freeze([
+    '[data-conversation-role="assistant"]', '[data-message-author-role="assistant"]']),
+  composerSelectors: Object.freeze([
+    '#prompt-textarea', 'form [contenteditable="true"][role="textbox"]',
+    '[contenteditable="true"][role="textbox"]', 'textarea[tabindex="0"]']),
+  // Ordered most-specific first. Message-id attributes only; unit keys are
+  // intentionally absent.
+  nodeIdAttributes: Object.freeze([
+    'data-dil-message-id', 'data-message-id', 'data-user-message-id',
+    'data-chatgpt-selection-message-id']),
+  descendantIdAttributes: Object.freeze([
+    'data-dil-message-id', 'data-message-id', 'data-user-message-id',
+    'data-chatgpt-selection-message-id']),
+  containerIdAttributes: Object.freeze([
+    'data-chatgpt-search-message-ids', 'data-chatgpt-selection-message-id']),
+  stripSelectors: Object.freeze([
+    'button', '[role="toolbar"]', 'svg', '[hidden]', '[aria-hidden="true"]']),
+  loginSelectors: Object.freeze([
+    'a[href*="auth/login"]', 'button[data-testid*="login"]', 'input[type="email"]']),
+  rateLimitPattern: 'temporary limit|rate limit|too many requests',
+});
+
+/**
+ * In-page collector for Planner user bubbles (self-contained: Playwright
+ * serializes it). Nested matches are one message, not two. Identity facts are
+ * returned raw; resolveUserMessageId applies the shared priority in Node so
+ * the immediate and delayed receipt paths cannot diverge.
+ */
+export function collectPlannerUserFacts(config) {
+  let matches = [];
+  try {
+    // One combined query keeps document order (transcript order).
+    matches = [...document.querySelectorAll(config.userSelectors.join(', '))];
+  } catch {
+    for (const selector of config.userSelectors) {
+      try { matches.push(...document.querySelectorAll(selector)); } catch { /* invalid selector */ }
+    }
+  }
+  const unique = [...new Set(matches)];
+  // Keep the innermost match: a legacy wrapper and its current bubble are one
+  // message, never two.
+  const nodes = unique.filter((node) => !unique.some(
+    (other) => other !== node && node.contains(other)));
+  const attr = (element, name) => {
+    try { return element.getAttribute(name) || null; } catch { return null; }
+  };
+  return nodes.map((node) => {
+    const clone = node.cloneNode(true);
+    for (const selector of config.stripSelectors) {
+      try { clone.querySelectorAll(selector).forEach((item) => item.remove()); } catch { /* ignore */ }
+    }
+    const nodeIds = {};
+    for (const name of config.nodeIdAttributes) nodeIds[name] = attr(node, name);
+    const descendantIds = [];
+    for (const name of config.descendantIdAttributes) {
+      const found = node.querySelector(`[${name}]`);
+      if (found) descendantIds.push({ attribute: name, value: attr(found, name) });
+    }
+    const containerIds = [];
+    for (const name of config.containerIdAttributes) {
+      let holder;
+      try { holder = node.closest(`[${name}]`); } catch { holder = null; }
+      if (holder) containerIds.push({ attribute: name, value: attr(holder, name) });
+    }
+    return {
+      text: (clone.innerText || clone.textContent || '').replace(/\u00a0/g, ' ').trim(),
+      visibility: document.visibilityState,
+      nodeIds, descendantIds, containerIds,
+    };
+  });
+}
+
+/**
+ * Resolve one collected fact to a message id.
+ *
+ * Every candidate id is gathered first. One distinct id is identity; several
+ * conflicting ids (node vs descendant vs container, or a container holding a
+ * list) are ambiguous and resolve to NO identity. Never pick by position.
+ */
+export function resolveUserMessageId(facts) {
+  const candidates = [];
+  const nodeIds = (facts && facts.nodeIds) || {};
+  for (const attribute of PLANNER_DOM.nodeIdAttributes) {
+    if (nodeIds[attribute]) candidates.push({ id: nodeIds[attribute], source: `node:${attribute}` });
+  }
+  for (const row of (facts && facts.descendantIds) || []) {
+    if (row.value) candidates.push({ id: row.value, source: `descendant:${row.attribute}` });
+  }
+  for (const row of (facts && facts.containerIds) || []) {
+    for (const id of String(row.value || '').split(/\s+/).filter(Boolean)) {
+      candidates.push({ id, source: `container:${row.attribute}` });
+    }
+  }
+  const distinct = [...new Set(candidates.map((row) => row.id))];
+  if (distinct.length === 1) return { id: distinct[0], source: candidates[0].source };
+  if (distinct.length > 1) {
+    return { id: null, source: null, ambiguous: true, candidate_ids: distinct.slice(0, 5) };
+  }
+  return { id: null, source: null };
+}
+
+/**
+ * Shared row construction for both receipt paths: resolve identity, merge
+ * duplicate elements of one message, keep rows without identity explicit.
+ */
+export function userMessageRows(facts) {
+  const rows = [];
+  const byId = new Map();
+  for (const fact of facts || []) {
+    const identity = resolveUserMessageId(fact);
+    const text = String((fact && fact.text) || '');
+    if (!identity.id) {
+      rows.push({ id: null, role: 'user', text, identity_source: null,
+        ...(identity.ambiguous
+          ? { identity_ambiguous: true, candidate_ids: identity.candidate_ids } : {}) });
+      continue;
+    }
+    const existing = byId.get(identity.id);
+    if (!existing) {
+      const row = { id: identity.id, role: 'user', text,
+        identity_source: identity.source, duplicate_elements: 0 };
+      byId.set(identity.id, row);
+      rows.push(row);
+    } else {
+      existing.duplicate_elements += 1;
+      if (text.length > (existing.text || '').length) existing.text = text;
+    }
+  }
+  return rows;
+}
+
+/**
+ * Classify tab facts without equating "legacy selectors found nothing" with
+ * "unhealthy". Unknown structures are reported as unknown, never as proof of
+ * a broken page.
+ */
+export function classifyPlannerTab(facts) {
+  const value = facts || {};
+  const ready = value.readyState === 'complete';
+  const messages = Number(value.messages || 0);
+  const hasSurface = Boolean(value.composer || messages > 0);
+  let blocking = 'none';
+  if (value.login) blocking = 'login';
+  else if (value.rateLimited) blocking = 'rate_limited';
+  else if (value.errorBanner) blocking = 'error';
+  const hydration = hasSurface ? 'hydrated' : (value.appShell ? 'unhydrated' : 'unknown');
+  return {
+    healthy: ready && blocking === 'none' && hydration === 'hydrated',
+    ready, hydration, blocking,
+  };
+}
+
 /** Expand presentation-only truncation in Planner user-message bubbles. */
 export async function expandCollapsedPlannerUserMessages(page) {
-  const bubbles = page.locator('[data-user-message-bubble], [data-message-author-role="user"]');
+  const bubbles = page.locator(PLANNER_DOM.userSelectors.join(', '));
   let expanded = 0;
   const count = await bubbles.count();
   for (let index = 0; index < count; index += 1) {
@@ -209,41 +377,44 @@ export function composerOwnership(current, text) {
 
 /** Attach a presentation-only user-bubble observer BEFORE dispatch. */
 export async function beginUserMessageObservation(page, expectedWatermark = '') {
-  return page.evaluate((expectedWatermark) => {
+  return page.evaluate(({ config, expectedWatermark }) => {
     try {
       const globals = /** @type {any} */ (window);
       const expected = String(expectedWatermark || '');
-      const seen = new Map();
       const baseline = new Set();
+      const seen = new Map();
       let baselineReady = false;
-      const idOf = (node) => node.closest('[data-chatgpt-search-message-ids]')
-          ?.getAttribute('data-chatgpt-search-message-ids')?.split(/\s+/)[0]
-        || node.getAttribute('data-dil-message-id') || node.getAttribute('data-message-id')
-        || node.getAttribute('data-user-message-id');
-      const nodes = () => document.querySelectorAll(
-        '[data-user-message-bubble], [data-message-author-role="user"]');
+      const matches = () => {
+        let rows = [];
+        try {
+          rows = [...document.querySelectorAll(config.userSelectors.join(', '))];
+        } catch {
+          for (const selector of config.userSelectors) {
+            try { rows.push(...document.querySelectorAll(selector)); } catch { /* invalid */ }
+          }
+        }
+        const unique = [...new Set(rows)];
+        return unique.filter((node) => !unique.some(
+          (other) => other !== node && node.contains(other)));
+      };
       const collect = () => {
-        for (const node of nodes()) {
-          const id = idOf(node);
-          if (!id) continue;
-          // The baseline is captured once per attach, never reused from an
-          // earlier send: pre-submission identities stay authoritative.
-          if (!baselineReady) { baseline.add(id); continue; }
-          if (baseline.has(id)) continue;
-          // Always refresh: a partially rendered bubble may become valid.
-          seen.set(id, { id, role: 'user', text: node.textContent || '' });
+        for (const node of matches()) {
+          if (!baselineReady) { baseline.add(node); continue; }
+          if (baseline.has(node)) continue;
+          // Refresh every mutation: a partially rendered bubble may become valid.
+          seen.set(node, node.textContent || '');
         }
         baselineReady = true;
       };
       collect();
       const observer = new MutationObserver(collect);
       observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-      globals.__relayxReceiptObservation = { observer, seen, baseline, collect, expected };
-      return { attached: true, baseline_ids: [...baseline] };
+      globals.__relayxReceiptObservation = { observer, seen, baseline, collect, expected, config };
+      return { attached: true, baseline_size: baseline.size };
     } catch (error) {
       return { attached: false, reason: String((error && error.message) || error) };
     }
-  }, expectedWatermark);
+  }, { config: PLANNER_DOM, expectedWatermark });
 }
 
 /** Bounded read of the pre-attached observation; always disconnects. */
@@ -256,17 +427,29 @@ export async function readUserMessageObservation(page, windowMs = 3000) {
     try {
       state.collect();
       const deadline = Date.now() + windowMs;
-      const hasCandidate = () => {
-        const rows = [...state.seen.values()];
-        return state.expected
-          ? rows.some((row) => String(row.text || '').trimStart().startsWith(state.expected))
-          : rows.length > 0;
-      };
+      const hasCandidate = () => [...state.seen.values()].some(
+        (text) => String(text || '').trimStart().startsWith(state.expected));
       while (Date.now() < deadline && !hasCandidate()) {
         await new Promise((resolve) => setTimeout(resolve, 150));
       }
       state.collect();
-      return { available: true, rows: [...state.seen.values()] };
+      // Raw identity facts only: Node applies the shared identity priority.
+      return {
+        available: true,
+        rows: [...state.seen.entries()].map(([node, text]) => ({
+          text,
+          nodeIds: Object.fromEntries(state.config.nodeIdAttributes.map(
+            (name) => [name, node.getAttribute(name) || null])),
+          descendantIds: state.config.descendantIdAttributes.map(
+            (name) => ({ attribute: name,
+              value: node.querySelector(`[${name}]`)?.getAttribute(name) || null }))
+            .filter((row) => row.value),
+          containerIds: state.config.containerIdAttributes.map(
+            (name) => ({ attribute: name,
+              value: node.closest(`[${name}]`)?.getAttribute(name) || null }))
+            .filter((row) => row.value),
+        })),
+      };
     } finally {
       try { state.observer.disconnect(); } catch { /* already gone */ }
       delete globals.__relayxReceiptObservation;
@@ -284,7 +467,7 @@ export async function readUserMessageObservation(page, windowMs = 3000) {
   });
   try {
     const result = await Promise.race([observation, nodeDeadline]);
-    return { ...result, elapsed_ms: Date.now() - started };
+    return { ...result, rows: userMessageRows(result.rows), elapsed_ms: Date.now() - started };
   } finally {
     clearTimeout(timer);
   }
@@ -493,23 +676,47 @@ export function normalizePlannerTabUrl(value) {
  * @param {any} page Playwright page
  */
 export async function probePlannerTab(page) {
-  return await page.evaluate(() => {
-    const banners = Array.from(document.querySelectorAll(
-      '[role="alert"], [data-testid*="error"], .text-token-text-error'))
-      .map((el) => (el.textContent || '').trim()).filter(Boolean);
-    const errorBanner = banners.some((text) => /couldn.t open this chat|something went wrong/i.test(text));
-    const composer = Boolean(document.querySelector(
-      '#prompt-textarea, form [contenteditable="true"][role="textbox"], [contenteditable="true"][role="textbox"], textarea[tabindex="0"]'));
-    const messages = document.querySelectorAll(
-      '[data-message-author-role], [data-testid^="conversation-turn"]').length;
+  const facts = await page.evaluate((config) => {
+    const count = (selectors) => {
+      const seen = new Set();
+      for (const selector of selectors) {
+        try { document.querySelectorAll(selector).forEach((node) => seen.add(node)); } catch { /* invalid */ }
+      }
+      return seen.size;
+    };
+    const banners = [];
+    try {
+      for (const element of document.querySelectorAll(
+        '[role="alert"], [data-testid*="error"], .text-token-text-error')) {
+        const text = (element.textContent || '').trim();
+        if (text) banners.push(text);
+      }
+    } catch { /* page mid-navigation */ }
     return {
       visibilityState: document.visibilityState,
       readyState: document.readyState,
-      errorBanner,
-      composer,
-      messages,
+      errorBanner: banners.some((text) => /couldn.t open this chat|something went wrong/i.test(text)),
+      composer: Boolean(document.querySelector(config.composerSelectors.join(', '))),
+      userMessages: count(config.userSelectors),
+      assistantMessages: count(config.assistantSelectors),
+      // Kept separately for the before/after audit: current markers are the
+      // ones that exist in the observed DOM; legacy ones are often zero now.
+      currentMessages: document.querySelectorAll('[data-conversation-role]').length,
+      legacyMessages: document.querySelectorAll(
+        '[data-message-author-role], [data-testid^="conversation-turn"]').length,
+      login: config.loginSelectors.some((selector) => {
+        try { return Boolean(document.querySelector(selector)); } catch { return false; }
+      }),
+      // Banners only: conversation text may legitimately mention rate limits.
+      rateLimited: banners.some(
+        (text) => new RegExp(config.rateLimitPattern, 'i').test(text)),
+      appShell: Boolean(document.querySelector('main, #__next, [role="main"]')),
     };
-  });
+  }, PLANNER_DOM);
+  const messages = Math.max(
+    Number(facts.currentMessages || 0), Number(facts.legacyMessages || 0),
+    Number(facts.userMessages || 0) + Number(facts.assistantMessages || 0));
+  return { ...facts, messages, ...classifyPlannerTab({ ...facts, messages }) };
 }
 
 /**
@@ -535,15 +742,13 @@ export async function selectPlannerTab(candidates, targetUrl) {
     if (targetConversationId && plannerConversationId(url) !== targetConversationId) continue;
     let facts;
     try { facts = await probePlannerTab(page); } catch { facts = null; }
-    const healthy = Boolean(facts
-      && facts.readyState === 'complete'
-      && !facts.errorBanner
-      && (facts.composer || facts.messages > 0));
     rows.push({
       page, url,
       exact: Boolean(exactUrl) && normalizePlannerTabUrl(url) === exactUrl,
       visible: Boolean(facts && facts.visibilityState === 'visible'),
-      healthy,
+      healthy: Boolean(facts && facts.healthy),
+      hydration: facts ? facts.hydration : 'unknown',
+      blocking: facts ? facts.blocking : 'unknown',
       errorBanner: facts ? facts.errorBanner : null,
       composer: facts ? facts.composer : null,
       messages: facts ? facts.messages : null,
@@ -552,11 +757,17 @@ export async function selectPlannerTab(candidates, targetUrl) {
   const probed = rows.map(({ page: _page, ...rest }) => rest);
   const healthyRows = rows.filter((row) => row.healthy);
   if (!healthyRows.length) {
-    return { page: null, ambiguous: false,
-      reason: rows.length
-        ? 'No healthy Planner tab for this conversation (unhydrated, error banner, or missing composer)'
-        : 'No Planner tab for this conversation',
-      probed };
+    // Distinguish genuinely broken pages from unrecognized DOM structures:
+    // legacy selectors returning zero is never, on its own, "unhealthy".
+    const reasons = [...new Set(rows.map(
+      (row) => (row.blocking !== 'none' ? row.blocking : row.hydration)))].sort();
+    let reason = 'No Planner tab for this conversation';
+    if (rows.length) {
+      reason = reasons.length === 1 && reasons[0] === 'unknown'
+        ? 'Planner tab DOM structure not recognized (not necessarily unhealthy)'
+        : `No healthy Planner tab for this conversation (${reasons.join(', ')})`;
+    }
+    return { page: null, ambiguous: false, reason, probed };
   }
   const exactRows = healthyRows.filter((row) => row.exact);
   const pool = exactRows.length ? exactRows : healthyRows;

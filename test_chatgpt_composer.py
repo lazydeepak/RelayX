@@ -1,4 +1,5 @@
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -870,51 +871,314 @@ assert.equal(sent, 0, 'no submission after a failed background clear');
 console.log('failed clear blocks refill');'''
         self.assertIn("failed clear blocks refill", self.run_node(script))
 
+    def test_planner_dom_detection_supports_legacy_and_current_structures(self):
+        script = r'''import assert from 'node:assert/strict';
+import {PLANNER_DOM, classifyPlannerTab, collectPlannerUserFacts, selectPlannerTab, userMessageRows} from './chatgpt_composer.mjs';
+class Fixture {
+  constructor(tag, attrs = {}, children = [], text = '') {
+    this.tag = tag; this.attrs = attrs; this.children = children; this.text = text;
+    for (const child of children) child.parent = this;
+  }
+  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this); }
+  contains(other) { for (let node = other; node; node = node.parent) if (node === this) return true; return false; }
+  get textContent() { return this.text + this.children.map((child) => child.textContent).join(''); }
+  get innerText() { return this.textContent; }
+  cloneNode() { return new Fixture(this.tag, {...this.attrs}, this.children.map((child) => child.cloneNode()), this.text); }
+  *walk() { yield this; for (const child of this.children) yield* child.walk(); }
+  matches(selector) { return selector.split(',').map((part) => part.trim()).some((part) => simple(this, part)); }
+  querySelectorAll(selector) { return [...this.walk()].slice(1).filter((node) => node.matches(selector)); }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  closest(selector) { for (let node = this; node; node = node.parent) if (node.matches(selector)) return node; return null; }
+}
+const simple = (node, selector) => {
+  let rest = selector.trim();
+  const tag = rest.match(/^([a-z]+)/);
+  if (tag) { if (node.tag !== tag[1]) return false; rest = rest.slice(tag[1].length); }
+  const idMatch = rest.match(/#([A-Za-z0-9_-]+)/);
+  if (idMatch) {
+    if (node.getAttribute('id') !== idMatch[1]) return false;
+    rest = rest.replace(idMatch[0], '');
+  }
+  const classPattern = /\.([A-Za-z0-9_-]+)/g;
+  let classMatch;
+  while ((classMatch = classPattern.exec(rest))) {
+    if (!String(node.getAttribute('class') || '').split(/\s+/).includes(classMatch[1])) return false;
+  }
+  rest = rest.replace(classPattern, '');
+  const pattern = /\[([a-zA-Z0-9-]+)(?:(\*|\^|\$)?="([^"]*)")?\]/g;
+  let match;
+  while ((match = pattern.exec(rest))) {
+    const value = node.getAttribute(match[1]);
+    if (value === null) return false;
+    if (match[3] !== undefined) {
+      const op = match[2] || '=';
+      const expected = match[3];
+      if (op === '*' ? !value.includes(expected) : op === '^' ? !value.startsWith(expected)
+        : op === '$' ? !value.endsWith(expected) : value !== expected) return false;
+    }
+  }
+  return rest.replace(pattern, '').trim() === '';
+};
+const container = (id, children) => new Fixture('div', {'data-chatgpt-search-message-ids': id}, children);
+const bubble = (text, children = []) => new Fixture('div', {'data-user-message-bubble': 'true'}, children, text);
+const root = new Fixture('div', {}, [
+  container('user-1', [new Fixture('div', {'data-conversation-role': 'user'}, [
+    bubble('first user text', [new Fixture('button', {}, [], 'Copy')])])]),
+  new Fixture('div', {'data-message-author-role': 'user'}, [], 'legacy user text'),
+  // Nested wrapper + current bubble must be ONE message.
+  new Fixture('div', {'data-message-author-role': 'user'}, [
+    container('user-3', [bubble('nested user text')])]),
+  // Duplicate elements of one message merge; unit key is never identity.
+  container('user-4', [bubble('short'), bubble('the longer text')]),
+  new Fixture('div', {'data-conversation-role': 'assistant'}, [], 'assistant text'),
+  new Fixture('div', {'data-chatgpt-search-unit-key': 'unit-9'}, [], 'unit key only'),
+]);
+globalThis.document = {body: root, visibilityState: 'hidden',
+  querySelectorAll: (selector) => [...root.walk()].filter((node) => node.matches(selector)),
+  querySelector: (selector) => [...root.walk()].find((node) => node.matches(selector)) || null};
+const facts = collectPlannerUserFacts(PLANNER_DOM);
+assert.equal(facts.length, 5, 'nested wrappers must not count twice');
+const rows = userMessageRows(facts);
+assert.deepEqual(rows.map((row) => row.id), ['user-1', null, 'user-3', 'user-4']);
+assert.equal(rows[0].identity_source, 'container:data-chatgpt-search-message-ids');
+assert.equal(rows[0].text, 'first user text');
+assert.equal(rows[1].identity_source, null, 'unit key must never become identity');
+assert.equal(rows[3].duplicate_elements, 1);
+assert.equal(rows[3].text, 'the longer text');
+// A delivered watermark in the current DOM is a complete receipt row.
+const delivered = userMessageRows([...facts, {text: '[Relay wm-1]\nbody',
+  nodeIds: {}, descendantIds: [], containerIds: [{attribute: 'data-chatgpt-search-message-ids', value: 'user-9'}]}]);
+assert.equal(delivered.find((row) => row.id === 'user-9').text, '[Relay wm-1]\nbody');
+// Classification: hidden/foreground are equal; unknown is not 'unhealthy'.
+const base = {readyState: 'complete', visibilityState: 'hidden', errorBanner: false,
+  composer: true, messages: 0, appShell: true, login: false, rateLimited: false};
+assert.equal(classifyPlannerTab(base).healthy, true);
+assert.equal(classifyPlannerTab({...base, visibilityState: 'visible'}).healthy, true);
+assert.equal(classifyPlannerTab({...base, composer: false, appShell: false}).hydration, 'unknown');
+assert.equal(classifyPlannerTab({...base, composer: false, appShell: true}).hydration, 'unhydrated');
+assert.equal(classifyPlannerTab({...base, login: true}).blocking, 'login');
+assert.equal(classifyPlannerTab({...base, errorBanner: true}).blocking, 'error');
+assert.equal(classifyPlannerTab({...base, rateLimited: true}).blocking, 'rate_limited');
+assert.equal(classifyPlannerTab({...base, readyState: 'loading'}).healthy, false);
+// Recognized turns with a temporarily missing composer: hydrated, not broken.
+const turnOnly = {...base, composer: false, messages: 4};
+assert.equal(classifyPlannerTab(turnOnly).hydration, 'hydrated');
+assert.equal(classifyPlannerTab(turnOnly).healthy, true);
+// Positive hydration never overrides auth, error or rate-limit evidence.
+assert.equal(classifyPlannerTab({...base, messages: 4, login: true}).healthy, false);
+assert.equal(classifyPlannerTab({...base, messages: 4, errorBanner: true}).healthy, false);
+assert.equal(classifyPlannerTab({...base, messages: 4, rateLimited: true}).healthy, false);
+// Unknown structure is distinct from unhealthy and triggers no recovery.
+assert.equal(classifyPlannerTab({...base, composer: false, appShell: false}).healthy, false);
+// Selection uses current-mode evidence even when legacy counts are zero.
+const id = '6b27b110-4eec-83ec-9863-d943f3891217';
+const saved = `https://chatgpt.com/g/g-p-1-project/c/${id}`;
+const make = (factsForPage) => ({url: () => saved, evaluate: async () => factsForPage});
+let result = await selectPlannerTab([make({...base, composer: false, messages: 0,
+  currentMessages: 3, legacyMessages: 0})], saved);
+assert.ok(result.page, result.reason);
+result = await selectPlannerTab([make({...base, messages: 2})], saved);
+assert.ok(result.page, result.reason);
+result = await selectPlannerTab([make({...base, composer: false, messages: 0, appShell: false})], saved);
+assert.equal(result.page, null);
+assert.match(result.reason, /not recognized/);
+assert.doesNotMatch(result.reason, /No healthy/);
+result = await selectPlannerTab([make({...base, login: true})], saved);
+assert.equal(result.page, null);
+assert.match(result.reason, /login/);
+console.log('planner dom detection passed');'''
+        self.assertIn("planner dom detection passed", self.run_node(script))
+
+    def test_generated_runtime_adapter_snapshot_uses_current_dom(self):
+        from relayx_dashboard import _prepare_runtime
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            # The DOM snapshot is pure JS; skip the network dependency install.
+            (runtime / "node_modules" / "playwright").mkdir(parents=True)
+            _prepare_runtime(runtime)
+            script = r'''import assert from 'node:assert/strict';
+import {conversationIdFromUrl, exactConversationMatch, grabSnapshot} from './adapters/chatgpt_dom.js';
+assert.equal(conversationIdFromUrl('https://chatgpt.com/c/abc-1'), 'abc-1');
+assert.equal(exactConversationMatch('https://chatgpt.com/c/abc-1', 'abc-1'), true);
+const roleNode = {getAttribute: (name) => name === 'data-conversation-role' ? 'assistant' : null};
+const container = {getAttribute: (name) => name === 'data-chatgpt-search-message-ids' ? 'user-1' : null};
+const makeNode = ({attrs = {}, text = '', closest = null, contains = () => false}) => ({
+  getAttribute: (name) => attrs[name] ?? null,
+  hasAttribute: (name) => name in attrs,
+  querySelector: (selector) => selector.includes('data-conversation-role') ? roleNode : null,
+  closest: (selector) => selector.includes('data-chatgpt-search-message-ids') ? closest : null,
+  contains,
+  cloneNode: () => ({style: {}, querySelectorAll: () => [], innerText: text, textContent: text, remove() {}}),
+  compareDocumentPosition: () => 4,
+  parentElement: null,
+});
+const assistant1 = makeNode({attrs: {'data-chatgpt-search-message-ids': 'asst-1'}, text: 'assistant one'});
+const assistant2 = makeNode({attrs: {'data-chatgpt-search-message-ids': 'asst-2'}, text: 'assistant two'});
+const userInner = makeNode({text: 'first user text', closest: container});
+const userOuter = makeNode({text: 'first user text', closest: container,
+  contains: (other) => other === userInner});
+globalThis.Node = {DOCUMENT_POSITION_FOLLOWING: 4};
+globalThis.document = {
+  body: {appendChild() {}},
+  querySelectorAll: (selector) => {
+    if (selector === '[data-content-search-unit-key*="assistant"]') return [assistant1, assistant2];
+    if (selector.includes('data-user-message-bubble')) return [userOuter, userInner];
+    return [];
+  },
+};
+const snapshot = grabSnapshot();
+assert.equal(snapshot.selector_used, 'data-content-search-unit-key:data-conversation-role');
+assert.deepEqual(snapshot.all_turns.map((turn) => turn.id), ['asst-1', 'asst-2']);
+assert.equal(snapshot.user_node_count, 1, 'nested user wrapper counted once');
+assert.deepEqual(snapshot.user_turns.map((turn) => turn.id), ['user-1']);
+assert.equal(snapshot.user_turns[0].text, 'first user text');
+assert.equal(snapshot.latest_user_identifier, 'user-1');
+assert.equal(snapshot.latest_message_is_assistant, true);
+assert.equal(snapshot.streaming, false);
+console.log('generated adapter dom passed');'''
+            result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                    cwd=runtime, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+            self.assertIn("generated adapter dom passed", result.stdout)
+
+    def test_message_identity_conflicts_stay_unconfirmed(self):
+        script = r'''import assert from 'node:assert/strict';
+import {resolveUserMessageId, userMessageRows} from './chatgpt_composer.mjs';
+const fact = (text, nodeIds = {}, descendantIds = [], containerIds = []) =>
+  ({text, nodeIds, descendantIds, containerIds});
+// A container holding several ids never yields positional identity.
+let identity = resolveUserMessageId(fact('x', {}, [],
+  [{attribute: 'data-chatgpt-search-message-ids', value: 'id-1 id-2'}]));
+assert.equal(identity.id, null);
+assert.equal(identity.ambiguous, true);
+assert.deepEqual(identity.candidate_ids, ['id-1', 'id-2']);
+// Conflicting node / descendant / container ids are ambiguous, not priority-picked.
+identity = resolveUserMessageId(fact('x', {'data-message-id': 'node-1'},
+  [{attribute: 'data-dil-message-id', value: 'desc-1'}],
+  [{attribute: 'data-chatgpt-search-message-ids', value: 'cont-1'}]));
+assert.equal(identity.id, null);
+assert.equal(identity.ambiguous, true);
+// Agreeing sources are one identity.
+identity = resolveUserMessageId(fact('x', {'data-message-id': 'same-1'},
+  [{attribute: 'data-dil-message-id', value: 'same-1'}],
+  [{attribute: 'data-chatgpt-search-message-ids', value: 'same-1'}]));
+assert.equal(identity.id, 'same-1');
+// Nested wrappers exposing the same id merge into one row.
+let rows = userMessageRows([
+  fact('a', {}, [], [{attribute: 'data-chatgpt-search-message-ids', value: 'dup-1'}]),
+  fact('longer text', {}, [], [{attribute: 'data-chatgpt-search-message-ids', value: 'dup-1'}])]);
+assert.equal(rows.length, 1);
+assert.equal(rows[0].duplicate_elements, 1);
+assert.equal(rows[0].text, 'longer text');
+// Two different messages with identical text keep distinct identities.
+rows = userMessageRows([
+  fact('same text', {}, [], [{attribute: 'data-chatgpt-search-message-ids', value: 'm-1'}]),
+  fact('same text', {}, [], [{attribute: 'data-chatgpt-search-message-ids', value: 'm-2'}])]);
+assert.deepEqual(rows.map((row) => row.id), ['m-1', 'm-2']);
+// Missing identity stays explicit; nothing is manufactured from text.
+rows = userMessageRows([fact('orphan text')]);
+assert.equal(rows[0].id, null);
+assert.equal(rows[0].identity_source, null);
+// Ambiguous identity is surfaced, never confirmed.
+rows = userMessageRows([fact('x', {}, [],
+  [{attribute: 'data-chatgpt-search-message-ids', value: 'a b'}])]);
+assert.equal(rows[0].id, null);
+assert.equal(rows[0].identity_ambiguous, true);
+// Remounting in another DOM position does not change identity.
+const before = userMessageRows([
+  fact('one', {}, [], [{attribute: 'data-chatgpt-search-message-ids', value: 'first'}]),
+  fact('two', {}, [], [{attribute: 'data-chatgpt-search-message-ids', value: 'second'}])]);
+const after = userMessageRows([
+  fact('two', {}, [], [{attribute: 'data-chatgpt-search-message-ids', value: 'second'}]),
+  fact('one', {}, [], [{attribute: 'data-chatgpt-search-message-ids', value: 'first'}])]);
+assert.deepEqual(before.map((row) => [row.id, row.text]).sort(),
+  after.map((row) => [row.id, row.text]).sort());
+console.log('message identity safety passed');'''
+        self.assertIn("message identity safety passed", self.run_node(script))
+
+    def test_submission_requires_editable_composer_even_when_page_is_hydrated(self):
+        script = r'''import assert from 'node:assert/strict';
+import {resolvePlannerComposer} from './chatgpt_composer.mjs';
+const makeComposer = (count, editable) => ({
+  count: async () => count,
+  nth: () => ({isVisible: async () => false}),
+  waitFor: async () => {},
+  isVisible: async () => true,
+  isEditable: async () => editable,
+});
+// Hydrated page, but zero or ambiguous composer: no submission.
+for (const count of [0, 2]) {
+  const page = {locator: () => makeComposer(count, true)};
+  await assert.rejects(resolvePlannerComposer(page, 'c-test'), /Expected one composer/);
+}
+// Exactly one composer that is not editable: no submission.
+const notEditable = {locator: () => makeComposer(1, false)};
+await assert.rejects(resolvePlannerComposer(notEditable, 'c-test'), /not editable/);
+// Healthy empty conversation with one editable composer remains usable.
+const usable = {locator: () => makeComposer(1, true), waitForTimeout: async () => {}};
+await resolvePlannerComposer(usable, 'c-test');
+console.log('composer send readiness passed');'''
+        self.assertIn("composer send readiness passed", self.run_node(script))
+
     def test_user_message_observer_targets_watermark_and_cleans_up(self):
         script = r'''import assert from 'node:assert/strict';
 import {beginUserMessageObservation, readUserMessageObservation} from './chatgpt_composer.mjs';
 const bubbles = [];
 const observers = [];
 globalThis.window = {};
-globalThis.document = {body: {}, querySelectorAll: () => bubbles};
+globalThis.document = {body: {}, visibilityState: 'hidden',
+  querySelectorAll: (selector) => selector.includes('data-user-message-bubble') ? bubbles : []};
 globalThis.MutationObserver = class {
   constructor(callback) { this.callback = callback; observers.push(this); }
   observe() {}
   disconnect() { this.disconnected = true; }
 };
-const node = (id, initial) => {
-  let text = initial;
-  return {
-    closest: () => null,
-    getAttribute: (name) => (name === 'data-message-id' ? id : null),
-    get textContent() { return text; },
-    set text(value) { text = value; },
+const node = (containerId, initial) => {
+  const instance = {
+    _text: initial,
+    closest: (selector) => selector === '[data-chatgpt-search-message-ids]'
+      ? {getAttribute: (name) => name === 'data-chatgpt-search-message-ids' ? containerId : null}
+      : null,
+    getAttribute: () => null,
+    querySelector: () => null,
+    contains: (other) => other === instance,
+    get textContent() { return instance._text; },
   };
+  return instance;
 };
 const page = {evaluate: async (fn, arg) => fn(arg)};
-const old = node('old-1', 'previous');
-bubbles.push(old);
+bubbles.push(node('old-1', 'previous'));
 const attached = await beginUserMessageObservation(page, '[Relay wm-1]');
 assert.equal(attached.attached, true);
-assert.deepEqual(attached.baseline_ids, ['old-1']);
+assert.equal(attached.baseline_size, 1);
 assert.equal(window.__relayxReceiptObservation.expected, '[Relay wm-1]');
 const fresh = node('new-1', '');
 const unrelated = node('new-2', 'not ours');
 bubbles.push(fresh, unrelated);
 observers.at(-1).callback();
-fresh.text = '[Relay wm-1]\nbody';
+fresh._text = '[Relay wm-1]\nbody';
 observers.at(-1).callback();
 observers.at(-1).callback();
 const read = await readUserMessageObservation(page, 50);
 assert.equal(read.available, true);
 assert.deepEqual(read.rows.map((row) => row.id).sort(), ['new-1', 'new-2']);
-assert.equal(read.rows.find((row) => row.id === 'new-1').text, '[Relay wm-1]\nbody');
+const matched = read.rows.find((row) => row.id === 'new-1');
+assert.equal(matched.text, '[Relay wm-1]\nbody');
+assert.equal(matched.identity_source, 'container:data-chatgpt-search-message-ids');
+assert.equal(matched.duplicate_elements, 0);
 assert.equal(window.__relayxReceiptObservation, undefined);
 assert.equal(observers.at(-1).disconnected, true);
 // A second attach captures a fresh baseline instead of reusing the first.
 const second = await beginUserMessageObservation(page, '[Relay wm-2]');
-assert.deepEqual(second.baseline_ids.sort(), ['new-1', 'new-2', 'old-1']);
-await readUserMessageObservation(page, 5);
+assert.equal(second.baseline_size, 3);
+// Duplicate elements of ONE message merge into one row, keeping full text.
+bubbles.push(node('dup-1', 'short'), node('dup-1', 'the longer text'));
+observers.at(-1).callback();
+const merged = await readUserMessageObservation(page, 5);
+assert.equal(merged.rows.filter((row) => row.id === 'dup-1').length, 1);
+assert.equal(merged.rows.find((row) => row.id === 'dup-1').duplicate_elements, 1);
+assert.equal(merged.rows.find((row) => row.id === 'dup-1').text, 'the longer text');
 // An unrelated bubble alone never ends the window early.
 const lonely = await beginUserMessageObservation(page, '[Relay wm-3]');
 assert.equal(lonely.attached, true);

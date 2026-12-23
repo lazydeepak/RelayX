@@ -37,8 +37,9 @@ async function waitForOpenedTab(page, expectedId, timeoutMs = 60000) {
     let facts = null;
     try { facts = await probePlannerTab(page); } catch { facts = null; }
     const identityOk = conversationIdFromUrl(page.url()) === expectedId;
-    const ready = Boolean(identityOk && facts && facts.readyState === 'complete'
-      && !facts.errorBanner && (facts.composer || facts.messages > 0));
+    // probePlannerTab classifies current and legacy DOMs; legacy selectors
+    // returning zero is never on its own a reason to call the tab broken.
+    const ready = Boolean(identityOk && facts && facts.healthy);
     if (ready || Date.now() >= deadline) return { ready, identityOk };
     await page.waitForTimeout(1000);
   }
