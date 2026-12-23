@@ -436,13 +436,6 @@ def _journal_unresolved_detail(runtime, planner_url, worker_session,
         return None
 
 
-def _pair_journal_activity(runtime, planner_url, worker_session,
-                           planner_kind=None, planner_session=None):
-    """Last confirmed activity for a binding's journal, or 0."""
-    return _pair_journal_summary(runtime, planner_url, worker_session,
-                                 planner_kind, planner_session)["last_confirmed_at"]
-
-
 def _dedupe_slot_bindings(project):
     """Retire within-project duplicate configured bindings on load.
 

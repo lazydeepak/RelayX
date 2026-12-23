@@ -1220,22 +1220,19 @@ class LiveAdapters:
             raise RuntimeError("Both OpenCode session IDs are required")
         if planner_session == worker_session:
             raise RuntimeError("Planner and Worker must be different OpenCode sessions")
-        planner = self._worker_session_info(planner_session)
-        worker = self._worker_session_info(worker_session)
-        if planner.get("id") != planner_session or worker.get("id") != worker_session:
-            raise RuntimeError("OpenCode returned a different session identity")
-
-        def directory(info):
-            return (info.get("location") or {}).get("directory")
-
+        result = self.verify_endpoints(
+            {"kind": "opencode", "session": planner_session},
+            {"kind": "opencode", "session": worker_session})
+        planner, worker = result["planner"], result["worker"]
         return {"ok": True,
-                "planner_session": planner.get("id"), "worker_session": worker.get("id"),
-                "planner_title": str(planner.get("title") or "").strip() or None,
-                "worker_title": str(worker.get("title") or "").strip() or None,
-                "planner_project_id": planner.get("projectID"),
-                "worker_project_id": worker.get("projectID"),
-                "planner_directory": directory(planner),
-                "worker_directory": directory(worker)}
+                "planner_session": planner.get("session"),
+                "worker_session": worker.get("session"),
+                "planner_title": planner.get("title"),
+                "worker_title": worker.get("title"),
+                "planner_project_id": planner.get("project_id"),
+                "worker_project_id": worker.get("project_id"),
+                "planner_directory": planner.get("directory"),
+                "worker_directory": worker.get("directory")}
 
     def planner_latest(self, url):
         return self._extract(url)
@@ -3713,7 +3710,8 @@ class RelayRunner:
                               evidence="inferred", seat="planner", url=None):
         """Cooldown THIS conversation only; never refresh, reopen, retry, or prompt.
 
-        Conversation-scoped by construction (one engine = one Planner URL).
+        Endpoint-scoped by construction: each seat has its own backoff record
+        and the shared breaker is keyed by that endpoint's conversation.
         Other slots keep their cadence and the shared browser queue is left
         unchanged; a cooled-down conversation holds no queue ownership while
         it waits. At expiry exactly one controlled reload plus health
