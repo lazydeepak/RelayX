@@ -115,17 +115,18 @@ def _planner_cycle_key(url):
 RESUME_SCHEMA = 1
 
 
-def _resume_binding(planner_url, worker_session, pair_id=None, project_id=None):
+def _resume_binding(planner_url, worker_session, pair_id=None, project_id=None,
+                    planner_identity=None, worker_identity=None):
     """Exact continuity binding for one pair.
 
-    Identity is the project, the pair, the canonical Planner conversation
-    (gizmo and short ``/c/`` forms are equivalent) and the exact Worker
-    session. The fingerprint changes on any rotation.
+    Identity is the project, the pair, the Planner endpoint identity
+    (conversation or OpenCode session) and the exact Worker session. The
+    fingerprint changes on any rotation.
     """
-    planner_key = _planner_cycle_key(planner_url)
+    planner_key = planner_identity or _planner_cycle_key(planner_url)
     fingerprint = hashlib.sha256("\0".join([
         str(project_id or ""), str(pair_id or ""),
-        planner_key, str(worker_session or ""),
+        planner_key, str(worker_identity or worker_session or ""),
     ]).encode("utf8")).hexdigest()
     return {"project_id": project_id, "pair_id": pair_id,
             "planner_url": planner_url, "planner_key": planner_key,
@@ -178,6 +179,21 @@ def _binding_id(planner_url, worker_session):
     """Stable binding identity for one Planner/Worker pair."""
     return hashlib.sha256(
         f"{planner_url or ''}\0{worker_session or ''}".encode()).hexdigest()
+
+
+def pair_binding_key(planner_kind, planner_value, worker_kind="opencode", worker_value=""):
+    """Stable journal identity for one pair.
+
+    Both endpoint Agent kinds and canonical identities participate, so two
+    ChatGPT Worker conversations never share a journal and reversing the roles
+    never collides. The exact legacy ChatGPT -> OpenCode key is preserved, and
+    OpenCode -> OpenCode keeps its existing ``opencode:<id>`` form.
+    """
+    planner_kind = str(planner_kind or "chatgpt")
+    worker_kind = str(worker_kind or "opencode")
+    if planner_kind == "chatgpt" and worker_kind == "opencode":
+        return f"{planner_value or ''}\0{worker_value or ''}"
+    return f"{planner_kind}:{planner_value or ''}\0{worker_kind}:{worker_value or ''}"
 
 
 #: Maximum seconds one transport ownership may be held before it is
@@ -1156,6 +1172,71 @@ class LiveAdapters:
         return {"ok": True, "planner_conversation_id": planner_id,
                 "worker_session": payload["id"]}
 
+    def verify_endpoint(self, endpoint):
+        """Verify ONE endpoint through its Agent adapter (no dispatch)."""
+        endpoint = endpoint or {}
+        kind = str(endpoint.get("kind") or "").strip().lower()
+        if kind == "opencode":
+            session = str(endpoint.get("session") or "").strip()
+            if not session:
+                raise RuntimeError("OpenCode session ID is required")
+            info = self._worker_session_info(session)
+            return {"ok": True, "kind": "opencode", "session": info.get("id"),
+                    "title": str(info.get("title") or "").strip() or None,
+                    "project_id": info.get("projectID"),
+                    "directory": (info.get("location") or {}).get("directory")}
+        if kind == "chatgpt":
+            url = str(endpoint.get("url") or "").strip()
+            if not url:
+                raise RuntimeError("ChatGPT conversation URL is required")
+            planner = self._extract(url)
+            diagnostics = planner.get("diagnostics", {})
+            if (not diagnostics.get("rendered")
+                    or diagnostics.get("tab_state", {}).get("authBlocked") is not False):
+                raise RuntimeError("ChatGPT conversation is not authenticated and rendered")
+            return {"ok": True, "kind": "chatgpt",
+                    "conversation_id": planner["conversation_id"], "title": None}
+        raise RuntimeError("Endpoint Agent must be ChatGPT or OpenCode")
+
+    def verify_endpoints(self, planner, worker):
+        """Independent verification for both endpoints; never dispatches."""
+        results = {"planner": self.verify_endpoint(planner),
+                   "worker": self.verify_endpoint(worker)}
+        identities = {(row["kind"], row.get("session") or row.get("conversation_id"))
+                      for row in results.values()}
+        if len(identities) != 2:
+            raise RuntimeError("Planner and Worker endpoints must be different")
+        return {"ok": True, **results,
+                "planner_session": results["planner"].get("session"),
+                "worker_session": results["worker"].get("session"),
+                "planner_conversation_id": results["planner"].get("conversation_id"),
+                "worker_conversation_id": results["worker"].get("conversation_id"),
+                "planner_title": results["planner"].get("title"),
+                "worker_title": results["worker"].get("title")}
+
+    def verify_sessions(self, planner_session, worker_session):
+        """Exact identity for two independent OpenCode sessions."""
+        if not planner_session or not worker_session:
+            raise RuntimeError("Both OpenCode session IDs are required")
+        if planner_session == worker_session:
+            raise RuntimeError("Planner and Worker must be different OpenCode sessions")
+        planner = self._worker_session_info(planner_session)
+        worker = self._worker_session_info(worker_session)
+        if planner.get("id") != planner_session or worker.get("id") != worker_session:
+            raise RuntimeError("OpenCode returned a different session identity")
+
+        def directory(info):
+            return (info.get("location") or {}).get("directory")
+
+        return {"ok": True,
+                "planner_session": planner.get("id"), "worker_session": worker.get("id"),
+                "planner_title": str(planner.get("title") or "").strip() or None,
+                "worker_title": str(worker.get("title") or "").strip() or None,
+                "planner_project_id": planner.get("projectID"),
+                "worker_project_id": worker.get("projectID"),
+                "planner_directory": directory(planner),
+                "worker_directory": directory(worker)}
+
     def planner_latest(self, url):
         return self._extract(url)
 
@@ -2004,13 +2085,25 @@ class RelayRunner:
                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
                  idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
                  project_id=None, master_token_hook=None, pair_id=None, slot=None,
-                 early_diagnosis_seconds=30.0):
+                 early_diagnosis_seconds=30.0, planner_kind=None, planner_session=None,
+                 worker_kind=None, worker_url=None, allow_opencode_dispatch=False):
         self.runtime = Path(runtime)
         # Per-pair lock file when the dashboard runs parallel slot
         # engines; defaults to the legacy global lock so standalone use
         # (and all existing tests) behave exactly as before.
         self._lock_path = Path(lock_path) if lock_path is not None else self.runtime / "automation.lock"
         self.planner_url, self.worker_session = planner_url, worker_session
+        # Any Agent, Any Role: each endpoint carries its own agent kind and
+        # identity. Legacy pairs normalize to ChatGPT + OpenCode; an OpenCode
+        # session in the Planner seat needs no browser at all.
+        self.planner_kind = str(planner_kind or
+                                ("opencode" if planner_session else "chatgpt")).strip().lower()
+        self.planner_session = str(planner_session or "").strip() or None
+        self.worker_kind = str(worker_kind or "opencode").strip().lower()
+        self.worker_url = str(worker_url or "").strip() or None
+        # Automatic dispatch for an OpenCode <-> OpenCode pair stays gated
+        # until the behavioral rules milestone; lifecycle still runs.
+        self.allow_opencode_dispatch = bool(allow_opencode_dispatch)
         # Dashboard-assigned project identity for transport attribution;
         # standalone runners leave it None (owner records stay partial).
         self.project_id = project_id
@@ -2142,17 +2235,69 @@ class RelayRunner:
         self._boundary_guard = False
         self._apply_restored_resume()
 
+    def _planner_is_opencode(self):
+        return self.planner_kind == "opencode"
+
+    def _planner_identity_value(self):
+        return self.planner_session if self._planner_is_opencode() else self.planner_url
+
+    def _requires_browser(self):
+        """Any ChatGPT endpoint needs the shared browser queue, whatever its role."""
+        return self.planner_kind == "chatgpt" or self.worker_kind == "chatgpt"
+
+    def _opencode_dispatch_gated(self):
+        # Only the established ChatGPT Planner + OpenCode Worker pairing
+        # dispatches automatically; every newly introduced combination stays
+        # gated until behavioral rules and a pilot are accepted.
+        legacy = self.planner_kind == "chatgpt" and self.worker_kind == "opencode"
+        return not legacy and not self.allow_opencode_dispatch
+
+    def _worker_resume_identity(self):
+        # Legacy and OpenCode Worker records keep their historical fingerprint;
+        # a ChatGPT Worker conversation must invalidate resume on rotation.
+        if self.worker_kind == "chatgpt":
+            return f"chatgpt:{self.worker_url or ''}"
+        return None
+
+    def _endpoint_identity(self, seat):
+        if seat == "planner":
+            return self.planner_kind, self._planner_identity_value()
+        return self.worker_kind, (self.worker_session if self.worker_kind == "opencode"
+                                  else self.worker_url)
+
+    def _binding_key(self):
+        planner_kind, planner_value = self._endpoint_identity("planner")
+        worker_kind, worker_value = self._endpoint_identity("worker")
+        return pair_binding_key(planner_kind, planner_value, worker_kind, worker_value)
+
+    def _planner_cycle_identity(self):
+        # Session ids are case-sensitive: never route them through the URL
+        # normalizer (which lowercases its fallback).
+        if self._planner_is_opencode():
+            return f"session:{self.planner_session or ''}"
+        return _planner_cycle_key(self.planner_url)
+
+    def _journal_planner_cycle_identity(self, data):
+        if self._planner_is_opencode():
+            return f"session:{(data or {}).get('planner_session') or ''}"
+        return _planner_cycle_key((data or {}).get("planner_url"))
+
     def _pair_journal_path(self):
-        identity = hashlib.sha256(f"{self.planner_url}\0{self.worker_session}".encode()).hexdigest()
+        identity = hashlib.sha256(self._binding_key().encode()).hexdigest()
         return self.runtime / f"pair-{identity}.json"
 
     def _read_pair_journal(self):
         path = self._pair_journal_path()
         if not path.exists():
             return {"planner_url": self.planner_url, "worker_session": self.worker_session,
+                    "planner_session": self.planner_session or "",
+                    "planner_kind": self.planner_kind,
                     "dispatched_raw_hashes": [], "uncertain": None}
         data = json.loads(path.read_text(encoding="utf8"))
         if (data.get("planner_url"), data.get("worker_session")) != (self.planner_url, self.worker_session):
+            raise RuntimeError("Pair journal binding mismatch; operator reconciliation required")
+        recorded_session = data.get("planner_session")
+        if recorded_session is not None and recorded_session != (self.planner_session or ""):
             raise RuntimeError("Pair journal binding mismatch; operator reconciliation required")
         return data
 
@@ -2177,7 +2322,7 @@ class RelayRunner:
     # delivery confirmation.
 
     def _cycle_ledger_path(self):
-        identity = hashlib.sha256(_planner_cycle_key(self.planner_url).encode()).hexdigest()
+        identity = hashlib.sha256(self._planner_cycle_identity().encode()).hexdigest()
         return self.runtime / f"planner-cycles-{identity}.json"
 
     def _seed_cycle_totals(self):
@@ -2189,7 +2334,7 @@ class RelayRunner:
         the same Planner -> Worker -> Planner leg rule over each matching
         journal's confirmed deliveries, independently per journal.
         """
-        key = _planner_cycle_key(self.planner_url)
+        key = self._planner_cycle_identity()
         total = 0
         counted = []
         seen = set()
@@ -2198,7 +2343,7 @@ class RelayRunner:
                 data = json.loads(path.read_text(encoding="utf8"))
             except (OSError, ValueError):
                 continue
-            if not isinstance(data, dict) or _planner_cycle_key(data.get("planner_url")) != key:
+            if not isinstance(data, dict) or self._journal_planner_cycle_identity(data) != key:
                 continue
             leg = False
             for confirmation in data.get("confirmed_deliveries") or []:
@@ -2224,7 +2369,7 @@ class RelayRunner:
         if not path.exists():
             return self._seed_cycle_totals()
         data = json.loads(path.read_text(encoding="utf8"))
-        key = _planner_cycle_key(self.planner_url)
+        key = self._planner_cycle_identity()
         if not isinstance(data, dict) or data.get("key") != key:
             raise RuntimeError("Planner cycle ledger binding mismatch; operator reconciliation required")
         total = data.get("total_cycle_count")
@@ -2347,7 +2492,9 @@ class RelayRunner:
             "schema": RESUME_SCHEMA,
             "binding": _resume_binding(self.planner_url, self.worker_session,
                                        getattr(self, "pair_id", None),
-                                       getattr(self, "project_id", None)),
+                                       getattr(self, "project_id", None),
+                                       self._planner_cycle_identity(),
+                                       self._worker_resume_identity()),
             "intent": ((journal or {}).get("operator_intent") or {}).get("value"),
             "resumable_phase": (state.get("resumable_phase")
                                 or (phase if phase not in (None, "paused") else None)),
@@ -2395,7 +2542,9 @@ class RelayRunner:
             return "resume evidence binding is missing"
         expected = _resume_binding(self.planner_url, self.worker_session,
                                    getattr(self, "pair_id", None),
-                                   getattr(self, "project_id", None))
+                                   getattr(self, "project_id", None),
+                                   self._planner_cycle_identity(),
+                                   self._worker_resume_identity())
         for field in ("project_id", "pair_id", "planner_key", "worker_session", "fingerprint"):
             if binding.get(field) != expected.get(field):
                 return f"resume evidence binding mismatch ({field})"
@@ -2666,9 +2815,15 @@ class RelayRunner:
                         and not operation.get("legacy") and not operation.get("inflight")):
                     try:
                         if operation.get("direction") == "planner_to_worker":
-                            receipt = self._worker_receipt(operation)
+                            if self.worker_kind == "chatgpt":
+                                receipt = self._planner_receipt(operation, self.worker_url)
+                            else:
+                                receipt = self._worker_receipt(operation)
                         elif operation.get("direction") in ("worker_to_planner", "terminalbot_to_planner"):
-                            receipt = self._planner_receipt(operation)
+                            if self._planner_is_opencode():
+                                receipt = self._worker_receipt(operation, session=self.planner_session)
+                            else:
+                                receipt = self._planner_receipt(operation, self.planner_url)
                     except Exception as exc:
                         self._event("error", f"Read-only receipt check on the prior unconfirmed delivery failed: {exc}", "error")
                 if receipt:
@@ -2834,7 +2989,7 @@ class RelayRunner:
         with self.lock:
             self._starting = True
             try:
-                if heal:
+                if heal and not self._planner_is_opencode():
                     # Pre-flight: heal what is safely openable (dedicated
                     # browser, Planner tab, OpenCode app) so admission works from a
                     # cold machine. Check-only for anything identity-bound.
@@ -2879,9 +3034,12 @@ class RelayRunner:
                 if tab_ready is False:
                     kickoff = False
                 with self._browser_op("start-verify"):
-                    self.adapters.verify(self.planner_url, self.worker_session)
+                    if self._planner_is_opencode():
+                        self.adapters.verify_sessions(self.planner_session, self.worker_session)
+                    else:
+                        self.adapters.verify(self.planner_url, self.worker_session)
                 with self._browser_op("start-baseline"):
-                    planner = self.adapters.planner_latest(self.planner_url)
+                    planner = self._read_planner_message()
                 worker_state = self.adapters.worker_state(self.worker_session)
                 worker_busy = bool(worker_state.get("busy"))
                 planner_active = bool(planner and planner.get("role") == "assistant"
@@ -3238,12 +3396,20 @@ class RelayRunner:
                 if callable(invalidate):
                     invalidate("resume")
                 with self._browser_op("resume-verify"):
-                    identity = self.adapters.verify(self.planner_url, self.worker_session)
-                if (identity.get("worker_session") != self.worker_session
+                    if self._planner_is_opencode():
+                        identity = self.adapters.verify_sessions(
+                            self.planner_session, self.worker_session)
+                    else:
+                        identity = self.adapters.verify(self.planner_url, self.worker_session)
+                if self._planner_is_opencode():
+                    if (identity.get("planner_session") != self.planner_session
+                            or identity.get("worker_session") != self.worker_session):
+                        raise RuntimeError("Resume destination identity did not match the configured pair")
+                elif (identity.get("worker_session") != self.worker_session
                         or not identity.get("planner_conversation_id")):
                     raise RuntimeError("Resume destination identity did not match the configured pair")
                 with self._browser_op("resume-baseline"):
-                    planner = self.adapters.planner_latest(self.planner_url)
+                    planner = self._read_planner_message()
                 if (planner and planner.get("conversation_id")
                         and planner["conversation_id"] != identity["planner_conversation_id"]):
                     raise RuntimeError("Resume capture observed a different Planner conversation")
@@ -3466,8 +3632,8 @@ class RelayRunner:
     #: Browser-failure retry backoff (does not hold queue ownership).
     BROWSER_FAILURE_BACKOFF = (15.0, 30.0, 60.0)
 
-    def _next_planner_backoff(self, advance=True, retry_after=None):
-        current = float(self.state.get("planner_backoff_seconds") or 0.0)
+    def _next_planner_backoff(self, advance=True, retry_after=None, seat="planner"):
+        current = float(self._backoff_get("planner_backoff_seconds", seat) or 0.0)
         if not advance and current > 0:
             return current
         step = next((value for value in self.PLANNER_COOLDOWN_STEPS if value > current),
@@ -3492,42 +3658,59 @@ class RelayRunner:
             r"too\s+many\s+requests|rate[ -]limit(?:ed|ing)?|temporary\s+limit",
             text, re.I))
 
-    def _planner_cooldown_remaining(self):
-        """Seconds left in this conversation's cooldown (0 when inactive).
+    def _backoff_view(self, seat="planner"):
+        """Per-endpoint backoff record.
 
-        Conversation-scoped: the in-memory engine state is combined with the
-        shared circuit breaker on the adapters, because several slots may be
-        bound to the same Planner conversation.
+        The Planner keeps the historical flat keys for compatibility; every
+        other endpoint gets an independent nested record, so one
+        conversation's cooldown can never mark another unavailable.
+        """
+        if seat == "planner":
+            return self.state
+        return self.state.setdefault("endpoint_backoff", {}).setdefault(seat, {})
+
+    def _backoff_get(self, key, seat="planner", default=None):
+        return self._backoff_view(seat).get(key, default)
+
+    def _backoff_set(self, key, value, seat="planner"):
+        self._backoff_view(seat)[key] = value
+
+    def _planner_cooldown_remaining(self, seat="planner", url=None):
+        """Seconds left in this endpoint's cooldown (0 when inactive).
+
+        Conversation-scoped: the endpoint's own backoff record is combined
+        with the shared circuit breaker keyed by its canonical conversation.
         """
         remaining = 0.0
-        if self.state.get("planner_backoff"):
-            remaining = max(0.0, (self.state.get("planner_wait_deadline") or 0) - time.time())
+        if self._backoff_get("planner_backoff", seat):
+            remaining = max(0.0, (self._backoff_get("planner_wait_deadline", seat) or 0) - time.time())
         breaker = getattr(self.adapters, "conversation_cooldown", None)
         if callable(breaker):
             try:
-                shared = breaker(self.planner_url) or {}
+                shared = breaker(url or self.planner_url) or {}
             except Exception:
                 shared = {}
             remaining = max(remaining, float(shared.get("remaining_seconds") or 0.0))
         return remaining
 
-    def _planner_cooldown_active(self):
-        return bool(self.state.get("planner_backoff")) or self._planner_cooldown_remaining() > 0
+    def _planner_cooldown_active(self, seat="planner", url=None):
+        return (bool(self._backoff_get("planner_backoff", seat))
+                or self._planner_cooldown_remaining(seat, url) > 0)
 
-    def _planner_cooldown_snapshot(self):
+    def _planner_cooldown_snapshot(self, seat="planner", url=None):
         """Operator-facing cooldown reason, remaining time, and attempt count."""
-        active = bool(self.state.get("planner_backoff"))
+        active = bool(self._backoff_get("planner_backoff", seat))
         return {
             "active": active,
-            "reason": self.state.get("planner_backoff_evidence") if active else None,
-            "remaining_seconds": int(self._planner_cooldown_remaining()) if active else None,
-            "step_seconds": self.state.get("planner_backoff_seconds") if active else None,
-            "attempt": int(self.state.get("planner_backoff_attempt") or 0) if active else 0,
-            "recovery_attempted": bool(self.state.get("planner_backoff_recovery_done")) if active else False,
+            "reason": self._backoff_get("planner_backoff_evidence", seat) if active else None,
+            "remaining_seconds": int(self._planner_cooldown_remaining(seat, url)) if active else None,
+            "step_seconds": self._backoff_get("planner_backoff_seconds", seat) if active else None,
+            "attempt": int(self._backoff_get("planner_backoff_attempt", seat) or 0) if active else 0,
+            "recovery_attempted": bool(self._backoff_get("planner_backoff_recovery_done", seat)) if active else False,
         }
 
     def _note_planner_backoff(self, detail=None, advance=True, retry_after=None,
-                              evidence="inferred"):
+                              evidence="inferred", seat="planner", url=None):
         """Cooldown THIS conversation only; never refresh, reopen, retry, or prompt.
 
         Conversation-scoped by construction (one engine = one Planner URL).
@@ -3541,14 +3724,16 @@ class RelayRunner:
         banner), or ``inferred`` (stderr/rate-limit text only).
         """
         with self.lock:
-            backoff = self._next_planner_backoff(advance=advance, retry_after=retry_after)
-            self.state["planner_backoff"] = True
-            self.state["planner_backoff_seconds"] = backoff
-            self.state["planner_backoff_evidence"] = evidence
-            self.state["planner_backoff_attempt"] = int(self.state.get("planner_backoff_attempt") or 0) + 1
-            self.state["planner_backoff_recovery_done"] = False
-            self.state["phase"] = "waiting_for_planner"
-            self.state["planner_wait_deadline"] = time.time() + backoff
+            backoff = self._next_planner_backoff(advance=advance, retry_after=retry_after, seat=seat)
+            self._backoff_set("planner_backoff", True, seat)
+            self._backoff_set("planner_backoff_seconds", backoff, seat)
+            self._backoff_set("planner_backoff_evidence", evidence, seat)
+            self._backoff_set("planner_backoff_attempt",
+                              int(self._backoff_get("planner_backoff_attempt", seat) or 0) + 1, seat)
+            self._backoff_set("planner_backoff_recovery_done", False, seat)
+            if seat == "planner":
+                self.state["phase"] = "waiting_for_planner"
+            self._backoff_set("planner_wait_deadline", time.time() + backoff, seat)
             self._save()
         label = {"confirmed-429": "Planner HTTP 429 confirmed",
                  "load-limit": "Planner load limit reported",
@@ -3556,7 +3741,7 @@ class RelayRunner:
         breaker = getattr(self.adapters, "note_conversation_cooldown", None)
         if callable(breaker):
             try:
-                breaker(self.planner_url, backoff, evidence)
+                breaker(url or self.planner_url, backoff, evidence)
             except Exception:
                 pass
         message = (f"{label}; cooling down {int(backoff)}s "
@@ -3566,23 +3751,24 @@ class RelayRunner:
         self._event("wait", message, "warning")
         return backoff
 
-    def _hold_planner_backoff(self):
+    def _hold_planner_backoff(self, seat="planner", url=None):
         """Recovery entered while backed off: re-park instead of acting."""
-        remaining = self._planner_cooldown_remaining()
-        deadline = self.state.get("planner_wait_deadline") or 0
+        remaining = self._planner_cooldown_remaining(seat, url)
+        deadline = self._backoff_get("planner_wait_deadline", seat) or 0
         if remaining <= 0:
-            self._note_planner_backoff(advance=True)
+            self._note_planner_backoff(advance=True, seat=seat, url=url)
             return
         with self.lock:
-            self.state["phase"] = "waiting_for_planner"
-            if not self.state.get("planner_backoff") or time.time() >= deadline:
+            if seat == "planner":
+                self.state["phase"] = "waiting_for_planner"
+            if not self._backoff_get("planner_backoff", seat) or time.time() >= deadline:
                 # Shared-only or expired local state: mirror the remaining
                 # window so the park is bounded.
-                self.state["planner_backoff"] = True
-                self.state["planner_wait_deadline"] = time.time() + remaining
+                self._backoff_set("planner_backoff", True, seat)
+                self._backoff_set("planner_wait_deadline", time.time() + remaining, seat)
             self._save()
 
-    def _controlled_planner_reload(self):
+    def _controlled_planner_reload(self, seat="planner", url=None):
         """Exactly one queued reload at cooldown expiry, then health check.
 
         Extraction alone against an unchanged broken page proves nothing, so
@@ -3595,15 +3781,15 @@ class RelayRunner:
 
         Returns True when the reload re-armed the cooldown.
         """
-        if self.state.get("planner_backoff_recovery_done"):
+        if self._backoff_get("planner_backoff_recovery_done", seat):
             return False
-        self.state["planner_backoff_recovery_done"] = True
+        self._backoff_set("planner_backoff_recovery_done", True, seat)
         refresh = getattr(self.adapters, "refresh_planner", None)
         if not callable(refresh):
             return False
         try:
             with self._browser_op("refresh"):
-                refresh(self.planner_url)
+                refresh(url or self.planner_url)
         except BrowserOperationCancelled:
             raise
         except Exception as exc:
@@ -3616,27 +3802,28 @@ class RelayRunner:
                 (row.get("retry_after") for row in observed_429 if row.get("retry_after")), None))
             self._event("reload", "Controlled Planner reload observed HTTP 429", "warning")
             self._note_planner_backoff(detail="controlled reload observed HTTP 429",
-                                       evidence="confirmed-429", retry_after=retry_after)
+                                       evidence="confirmed-429", retry_after=retry_after,
+                                       seat=seat, url=url)
             return True
         self._event("reload", "Controlled Planner reload at cooldown expiry")
         return False
 
-    def _cooldown_step(self):
+    def _cooldown_step(self, seat="planner", url=None):
         """One stop-responsive cooldown step for a thread that is waiting.
 
         Returns "waiting" (still cooling), "limited" (the controlled reload
         observed another 429 and re-armed the cooldown), "recovered" (the one
         controlled reload ran, or no cooldown is active), or "stopped".
         """
-        if not self._planner_cooldown_active():
+        if not self._planner_cooldown_active(seat, url):
             return "recovered"
-        remaining = self._planner_cooldown_remaining()
+        remaining = self._planner_cooldown_remaining(seat, url)
         if remaining > 0:
             if self.stop_event.wait(min(remaining, 5.0)):
                 return "stopped"
             return "waiting"
         try:
-            return "limited" if self._controlled_planner_reload() else "recovered"
+            return "limited" if self._controlled_planner_reload(seat, url) else "recovered"
         except BrowserOperationCancelled:
             return "stopped"
 
@@ -3867,6 +4054,20 @@ class RelayRunner:
         self._park_resume("no durable resume evidence for this pair")
         return True
 
+    def _read_planner_message(self):
+        """Read the Planner seat through its bound agent (browser or session)."""
+        if self._planner_is_opencode():
+            state = self.adapters.worker_state(self.planner_session) or {}
+            latest = state.get("latest_completed")
+            if latest:
+                return dict(latest)
+            if state.get("busy"):
+                return {"role": "assistant", "completed": False}
+            return None
+        return self._shared_read(
+            "extract", lambda: self.adapters.planner_latest(self.planner_url),
+            min_interval=self.interval)
+
     def _planner_turn(self):
         # Load-limit cooldown: do not run a full extraction every wake. The
         # deadline stays authoritative; at expiry exactly one controlled
@@ -3904,8 +4105,7 @@ class RelayRunner:
             except BrowserOperationCancelled:
                 return
         try:
-            msg = self._shared_read("extract", lambda: self.adapters.planner_latest(self.planner_url),
-                                    min_interval=self.interval)
+            msg = self._read_planner_message()
         except subprocess.TimeoutExpired as exc:
             detail = exc.stderr or exc.output or ""
             if isinstance(detail, bytes):
@@ -3924,7 +4124,8 @@ class RelayRunner:
         except BrowserOperationCancelled:
             return
         self._raise_on_max_length(msg)
-        if self._boundary_guard and not self.resume_unavailable_reason:
+        if (self._boundary_guard and not self.resume_unavailable_reason
+                and not self._planner_is_opencode()):
             ordering = self._planner_ordering(msg)
             if ordering == "older":
                 self._wait_for_planner("waiting_for_planner")
@@ -4013,6 +4214,9 @@ class RelayRunner:
         if msg["id"] == self.state.get("last_planner_id"):
             self._wait_for_planner("waiting_for_planner")
             return
+        if self._opencode_dispatch_gated():
+            self._park_opencode_dispatch(msg)
+            return
         prompts = self._planner_prompt_blocks(msg)
         if not prompts:
             # The completion signal and rendered writing-block widget can race.
@@ -4033,7 +4237,7 @@ class RelayRunner:
                     return
                 self._prompt_scan_id = None
                 self._prompt_scan_deadline = None
-            elif self.prompt_scan_window > 0:
+            elif self.prompt_scan_window > 0 and not self._planner_is_opencode():
                 self._prompt_scan_id = msg["id"]
                 self._prompt_scan_deadline = now + self.prompt_scan_window
                 self._note_activity()
@@ -4131,6 +4335,8 @@ class RelayRunner:
         the other slot's tab. In that case only ensure one usable tab exists.
         """
         self._planner_tab_opened = False
+        if self._planner_is_opencode():
+            return None
         if shared:
             self._ensure_planner_tab()
             return True
@@ -4263,8 +4469,12 @@ class RelayRunner:
             note="Planner produced a usable message; tab extraction recovered")
         self._event("recovery", "Planner tab/extraction recovered; resuming normal relay")
 
-    @staticmethod
-    def _planner_prompt_blocks(msg):
+    def _planner_prompt_blocks(self, msg):
+        if self._planner_is_opencode():
+            # No ChatGPT writing-block widget: the completed session message is
+            # the payload, delivered whole like a Worker report.
+            text = str(msg.get("text") or "").strip()
+            return [text] if text else []
         blocks = msg.get("writing_blocks")
         prompts = [block.strip() for block in blocks
                    if isinstance(block, str) and block.strip()] if isinstance(blocks, list) else []
@@ -4294,6 +4504,22 @@ class RelayRunner:
                 body_end = end_match.start()
         body = text[body_start:body_end].strip()
         return [body] if body else []
+
+    def _park_opencode_dispatch(self, msg=None):
+        """Observe without dispatching while the new pairing is gated."""
+        message_id = (msg or {}).get("id")
+        if message_id and self.state.get("opencode_gated_message_id") == message_id:
+            self._wait_for_planner("waiting_for_planner")
+            return
+        with self.lock:
+            if message_id:
+                self.state["opencode_gated_message_id"] = message_id
+            self.state["phase"] = "waiting_for_planner"
+            self.state["planner_wait_deadline"] = None
+            self._save()
+        self._event("wait",
+                    "Automatic dispatch is gated for OpenCode <-> OpenCode pairs; "
+                    "nothing was sent", "info")
 
     def _wait_for_planner(self, phase):
         if self.state.get("prompt_recovery_exhausted"):
@@ -4330,16 +4556,57 @@ class RelayRunner:
         if changed:
             self._save()
 
+    def _verify_bound_endpoints(self):
+        """Verify both bound endpoints through their own Agents (no dispatch)."""
+        verify_endpoints = getattr(self.adapters, "verify_endpoints", None)
+        if callable(verify_endpoints) and (not self._planner_is_opencode()
+                                          or self.worker_kind != "opencode"):
+            planner = ({"kind": "opencode", "session": self.planner_session}
+                       if self._planner_is_opencode()
+                       else {"kind": "chatgpt", "url": self.planner_url})
+            worker = ({"kind": "opencode", "session": self.worker_session}
+                      if self.worker_kind == "opencode"
+                      else {"kind": "chatgpt", "url": self.worker_url})
+            return verify_endpoints(planner, worker)
+        if self._planner_is_opencode():
+            return self.adapters.verify_sessions(self.planner_session, self.worker_session)
+        return self.adapters.verify(self.planner_url, self.worker_session)
+
+    def _worker_snapshot(self):
+        """Worker state through its bound Agent (OpenCode HTTP or ChatGPT DOM)."""
+        if self.worker_kind == "chatgpt":
+            return self._chatgpt_worker_snapshot()
+        return self.adapters.worker_state(self.worker_session)
+
+    def _chatgpt_worker_snapshot(self):
+        """Same shape as the OpenCode snapshot, read from the Worker conversation."""
+        url = self.worker_url
+        if self._planner_cooldown_active("worker", url):
+            return {"busy": True, "latest": None, "latest_completed": None,
+                    "progress_marker": None}
+        readiness = self._planner_readiness(url=url)
+        latest = self._shared_read(
+            "extract", lambda: self.adapters.planner_latest(url),
+            min_interval=self.interval)
+        generating = bool(latest and latest.get("role") == "assistant"
+                          and not latest.get("completed"))
+        busy = bool(readiness.get("busy") or generating)
+        completed = (dict(latest, completed=True)
+                     if latest and latest.get("role") == "assistant"
+                     and latest.get("completed") else None)
+        return {"busy": busy, "latest": latest, "latest_completed": completed,
+                "progress_marker": (latest or {}).get("id")}
+
     def _worker_turn(self):
         if self.worker_connection_retry_at and time.time() < self.worker_connection_retry_at:
             return
         try:
-            worker_state = self.adapters.worker_state(self.worker_session)
+            worker_state = self._worker_snapshot()
         except Exception as exc:
             if self.worker_connection_stage == 0:
                 self._event("recovery", f"Worker connection failed; retrying once: {exc}", "warning")
                 try:
-                    worker_state = self.adapters.worker_state(self.worker_session)
+                    worker_state = self._worker_snapshot()
                 except Exception as exc2:
                     self.worker_connection_stage = 1
                     self.worker_connection_retry_at = time.time() + 600
@@ -4363,9 +4630,9 @@ class RelayRunner:
                 return
         if self.worker_connection_stage:
             with self._browser_op("resume-verify"):
-                self.adapters.verify(self.planner_url, self.worker_session)
+                self._verify_bound_endpoints()
             with self._browser_op("resume-baseline"):
-                self.adapters.planner_latest(self.planner_url)
+                self._read_planner_message()
             self._event("recovery", "Original Worker and Planner identities verified after connection recovery")
             self._close_recovery_source("worker-unavailable")
         self.worker_connection_stage = 0
@@ -4578,6 +4845,8 @@ class RelayRunner:
         in-flight work is shared, which is what delivery-adjacent reads
         (receipts, admission) must use so stale evidence is never reused.
         """
+        if not self._requires_browser():
+            return loader()
         share = getattr(self.adapters, "shared_observation", None)
         if not callable(share):
             with self._browser_op(operation):
@@ -4589,18 +4858,26 @@ class RelayRunner:
         with self._browser_op(operation):
             return loader()
 
-    def _planner_readiness(self, expected_text=None):
+    def _planner_readiness(self, expected_text=None, url=None):
+        target = url or self.planner_url
+        if self._planner_is_opencode() and url in (None, self.planner_url):
+            state = self.adapters.worker_state(self.planner_session) or {}
+            busy = bool(state.get("busy"))
+            readiness = {"ready": not busy, "busy": busy,
+                         "reason": "Planner session is busy" if busy else None}
+            self._record_planner_observation(readiness)
+            return readiness
         check = getattr(self.adapters, "planner_readiness", None)
         if check:
             readiness = self._shared_read(
-                "readiness", lambda: check(self.planner_url, expected_text),
+                "readiness", lambda: check(target, expected_text),
                 extra=expected_text)
             self._raise_on_max_length(readiness)
             self._record_planner_observation(readiness)
             return readiness
         # Compatibility path for injected/test adapters. Production adapters
         # inspect generation and the exact conversation composer in the DOM.
-        msg = self._shared_read("extract", lambda: self.adapters.planner_latest(self.planner_url))
+        msg = self._shared_read("extract", lambda: self.adapters.planner_latest(target))
         self._raise_on_max_length(msg)
         if not msg:
             readiness = {"ready": True, "busy": False}
@@ -4757,8 +5034,9 @@ class RelayRunner:
             return normalize("".join(legacy)) == expected
         return False
 
-    def _planner_receipt(self, operation):
-        return self._receipt_from_messages(operation, self._planner_thread_messages(operation))
+    def _planner_receipt(self, operation, url=None):
+        return self._receipt_from_messages(
+            operation, self._planner_thread_messages(operation, url), url)
 
     SEND_DIAGNOSTIC_STATES = ("confirmed", "message_not_observed", "observed_but_rejected",
                               "tab_unavailable", "incomplete_transcript", "ambiguous", "observer_error")
@@ -4775,7 +5053,7 @@ class RelayRunner:
         self._event("delivery", f"Receipt observation ({sanitized.get('source')}): "
                     f"{sanitized.get('state')}", "warning" if sanitized.get("state") not in ("confirmed", None) else "info")
 
-    def _process_immediate_observation(self, operation, immediate):
+    def _process_immediate_observation(self, operation, immediate, url=None):
         """Authoritative confirmation of same-invocation evidence.
 
         JavaScript observation alone never advances state: the Python matcher
@@ -4807,7 +5085,7 @@ class RelayRunner:
             return None
         try:
             receipt = self.adapters.match_planner_receipt(
-                rows, operation["text"], self._planner_conversation_id(),
+                rows, operation["text"], self._planner_conversation_id(url),
                 baseline if isinstance(baseline, list) else [])
         except RuntimeError as exc:
             message = str(exc)
@@ -4887,20 +5165,20 @@ class RelayRunner:
                 "match_method": receipt.get("match_method"), "phase": "paused",
                 "draft_preserved": True}
 
-    def _planner_thread_messages(self, operation):
+    def _planner_thread_messages(self, operation, url=None):
         return self._shared_read(
             "receipt",
-            lambda: self.adapters.verify_delivery(self.planner_url, require_complete=False),
+            lambda: self.adapters.verify_delivery(url or self.planner_url, require_complete=False),
             extra=operation.get("operation_id"))
 
-    def _receipt_from_messages(self, operation, messages):
+    def _receipt_from_messages(self, operation, messages, url=None):
         baseline_ids = operation.get("destination_baseline_ids")
         if not isinstance(baseline_ids, list):
             raise RuntimeError("Planner receipt baseline is missing for this session")
         return self.adapters.match_planner_receipt(messages, operation["text"],
-            self._planner_conversation_id(), baseline_ids)
+            self._planner_conversation_id(url), baseline_ids)
 
-    def _diagnose_send_observation(self, operation, messages):
+    def _diagnose_send_observation(self, operation, messages, url=None):
         """One lightweight probe: report a send that appears not to have landed.
 
         Reuses the receipt observation already fetched this poll and reads the
@@ -4913,7 +5191,7 @@ class RelayRunner:
             return
         try:
             with self._browser_op("draft"):
-                draft = read(self.planner_url)
+                draft = read(url or self.planner_url)
         except BrowserOperationCancelled:
             raise
         except Exception:
@@ -4951,8 +5229,8 @@ class RelayRunner:
             note="Planner receipt confirmed; send observed")
         self._event("recovery", "Planner receipt confirmed; early send diagnosis cleared")
 
-    def _planner_conversation_id(self):
-        return urlparse(self.planner_url).path.rstrip("/").split("/")[-1]
+    def _planner_conversation_id(self, url=None):
+        return urlparse(url or self.planner_url).path.rstrip("/").split("/")[-1]
 
     def _transport_identity(self, operation="submit", operation_id=None):
         """Full t2b identity for this engine's browser transports."""
@@ -5010,6 +5288,10 @@ class RelayRunner:
 
     @contextlib.contextmanager
     def _browser_op(self, operation, operation_id=None, valid=None, stage=None, hold_timeout=None):
+        if not self._requires_browser():
+            # No ChatGPT endpoint in this pair: no queue, no transport, no tab.
+            yield {"direct": True}
+            return
         identity = self._transport_identity(operation, operation_id)
         timeout = (hold_timeout if hold_timeout is not None
                    else BROWSER_HOLD_TIMEOUTS.get(operation, TRANSPORT_HOLD_TIMEOUT))
@@ -5038,8 +5320,9 @@ class RelayRunner:
                     note(str(exc), pid=getattr(exc, "pid", None))
                 raise
 
-    def _worker_receipt(self, operation):
-        messages = self.adapters.worker_destination_messages(self.worker_session)
+    def _worker_receipt(self, operation, session=None):
+        session = session or self.worker_session
+        messages = self.adapters.worker_destination_messages(session)
         baseline_ids = operation.get("destination_baseline_ids")
         if not isinstance(baseline_ids, list):
             raise RuntimeError("Worker receipt baseline is missing for this session")
@@ -5050,13 +5333,14 @@ class RelayRunner:
             raise RuntimeError("Multiple post-baseline Worker receipts match; delivery is unresolved")
         if not matches:
             return None
-        return {"confirmed": True, "session_id": self.worker_session,
+        return {"confirmed": True, "session_id": session,
                 "destination_message_id": matches[0]["id"],
                 "provenance": "opencode.session.export.user_message",
                 "payload_sha256": operation["payload_sha256"],
                 "payload_bytes": operation["payload_bytes"]}
 
-    def _accepted_worker_receipt(self, operation, message_id):
+    def _accepted_worker_receipt(self, operation, message_id, session=None):
+        session = session or self.worker_session
         """Verify an adapter-reported accepted user message by identity.
 
         Acceptance is reported by the transport; this proves the exact bound
@@ -5066,7 +5350,7 @@ class RelayRunner:
         baseline = set(operation.get("destination_baseline_ids") or [])
         deadline = time.monotonic() + self.receipt_timeout
         while True:
-            messages = self.adapters.worker_destination_messages(self.worker_session)
+            messages = self.adapters.worker_destination_messages(session)
             matches = [row for row in messages if row.get("id") == message_id]
             if len(matches) > 1:
                 raise RuntimeError("Multiple Worker messages share the accepted identity; delivery is unresolved")
@@ -5078,7 +5362,7 @@ class RelayRunner:
                     raise RuntimeError("Accepted Worker message is not a user message; delivery is unresolved")
                 if not self._same_payload(operation["text"], row.get("text", "")):
                     raise RuntimeError("Accepted Worker message payload does not match the dispatched prompt; delivery is unresolved")
-                return {"confirmed": True, "session_id": self.worker_session,
+                return {"confirmed": True, "session_id": session,
                         "destination_message_id": message_id,
                         "provenance": "opencode.session.user_message",
                         "payload_sha256": operation["payload_sha256"],
@@ -5088,7 +5372,20 @@ class RelayRunner:
             if self.stop_event.wait(min(self.receipt_poll_interval, max(0, deadline - time.monotonic()))):
                 raise RuntimeError("Stopped while Worker acceptance was unconfirmed")
 
-    def _submit_and_confirm_planner(self, operation):
+    def _submit_and_confirm_planner(self, operation, url=None, seat="planner"):
+        target_url = url or self.planner_url
+        if self._opencode_dispatch_gated():
+            self._park_opencode_dispatch()
+            return
+        if seat == "planner" and self._planner_is_opencode():
+            if not isinstance(operation.get("destination_baseline_ids"), list):
+                # Pre-submission baseline of the Planner-seat session, exactly
+                # like the browser path captures the conversation baseline.
+                messages = self.adapters.worker_destination_messages(self.planner_session)
+                operation["destination_baseline_ids"] = [
+                    row.get("id") for row in messages if row.get("id")]
+            return self._submit_and_confirm_worker(
+                operation, session=self.planner_session, seat="planner")
         self._assert_operation_attribution(operation)
         if not operation.get("submission_mode"):
             # Captured once: a later settings toggle must not change how an
@@ -5108,15 +5405,15 @@ class RelayRunner:
         readiness_failures = 0
         try:
             while not self.stop_event.is_set():
-                if self._planner_cooldown_active():
-                    step = self._cooldown_step()
+                if self._planner_cooldown_active(seat, target_url):
+                    step = self._cooldown_step(seat, target_url)
                     if step in ("waiting", "limited"):
                         continue
                     if step == "stopped":
                         return
                     # recovered: continue with normal readiness
                 try:
-                    readiness = self._planner_readiness(operation["text"])
+                    readiness = self._planner_readiness(operation["text"], url=target_url)
                 except BrowserOperationCancelled:
                     return
                 snapshot = (readiness.get("busy"), readiness.get("streaming"),
@@ -5165,11 +5462,11 @@ class RelayRunner:
                     try:
                         # Capture the baseline only after Planner is ready, so manual
                         # Planner activity during the wait cannot look like our receipt.
-                        baseline = self.adapters.verify_delivery(self.planner_url, require_complete=True)
+                        baseline = self.adapters.verify_delivery(target_url, require_complete=True)
                         operation["destination_baseline_ids"] = self._stable_ids(baseline)
                         operation["stage"] = "prepared"
                         self._set_operation(operation, "verifying")
-                        receipt = self._planner_receipt(operation)
+                        receipt = self._planner_receipt(operation, target_url)
                         if receipt is not None:
                             self.confirm_delivery(operation, receipt)
                             confirmed = True
@@ -5187,7 +5484,7 @@ class RelayRunner:
                         self._record_attempt(operation)
                         try:
                             submitted = self.adapters.submit_message(
-                                self.planner_url, operation["text"],
+                                target_url, operation["text"],
                                 background=(operation.get("submission_mode") == "background"),
                                 method=operation.get("submission_method"))
                         except PlannerNotReady as exc:
@@ -5225,7 +5522,8 @@ class RelayRunner:
                         immediate = (submitted.get("immediate_observation")
                                      if isinstance(submitted, dict) else None)
                         if isinstance(immediate, dict):
-                            immediate_receipt = self._process_immediate_observation(operation, immediate)
+                            immediate_receipt = self._process_immediate_observation(
+                                operation, immediate, target_url)
                             if immediate_receipt is not None:
                                 self.confirm_delivery(operation, immediate_receipt)
                                 confirmed = True
@@ -5242,7 +5540,7 @@ class RelayRunner:
                         # the shared browser queue for other slots.
                         self.adapters.release_transport()
                     try:
-                        receipt = self._wait_for_planner_receipt(operation)
+                        receipt = self._wait_for_planner_receipt(operation, target_url, seat)
                     except Exception:
                         self._note_transport_outcome(
                             "uncertain",
@@ -5330,19 +5628,19 @@ class RelayRunner:
                     self.state["planner_wait_deadline"] = None
                     self._save()
 
-    def _wait_for_planner_receipt(self, operation):
+    def _wait_for_planner_receipt(self, operation, url=None, seat="planner"):
         deadline = time.monotonic() + self.receipt_timeout
         refreshed = False
         early_checked = False
         started = time.monotonic()
         while True:
-            if self._planner_cooldown_active():
+            if self._planner_cooldown_active(seat, url):
                 # Suspend receipt verification during cooldown: no browser
                 # operation, no refresh, no duplicate submission, and the
                 # receipt deadline is paused rather than failed early. At
                 # expiry this thread itself runs the one controlled reload.
                 started = time.monotonic()
-                step = self._cooldown_step()
+                step = self._cooldown_step(seat, url)
                 deadline += time.monotonic() - started
                 if step == "stopped":
                     raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
@@ -5350,8 +5648,8 @@ class RelayRunner:
                     continue
                 # recovered: resume receipt verification below
             try:
-                messages = self._planner_thread_messages(operation)
-                receipt = self._receipt_from_messages(operation, messages)
+                messages = self._planner_thread_messages(operation, url)
+                receipt = self._receipt_from_messages(operation, messages, url)
             except BrowserOperationCancelled:
                 raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
             if receipt:
@@ -5361,7 +5659,7 @@ class RelayRunner:
                 # One bounded diagnostic only: no resend, refresh or state
                 # advancement, and the receipt deadline is preserved.
                 early_checked = True
-                self._diagnose_send_observation(operation, messages)
+                self._diagnose_send_observation(operation, messages, url)
             if time.monotonic() >= deadline:
                 if refreshed:
                     raise RuntimeError("Planner submission outcome is uncertain; unique receipt not observed after two verification windows and a page refresh")
@@ -5370,7 +5668,7 @@ class RelayRunner:
                     self._event("reload", "Planner reload via receipt-verification refresh")
                     try:
                         with self._browser_op("refresh"):
-                            refresh(self.planner_url)
+                            refresh(url or self.planner_url)
                     except BrowserOperationCancelled:
                         raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
                     except Exception:
@@ -5390,7 +5688,8 @@ class RelayRunner:
             if self.stop_event.wait(wait):
                 raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
 
-    def _wait_for_worker_idle_before_submit(self, operation):
+    def _wait_for_worker_idle_before_submit(self, operation, session=None):
+        session = session or self.worker_session
         """BE-01: Do not submit a Worker prompt/retry while the Worker
         session is actively busy on another turn."""
         state_fn = getattr(self.adapters, "worker_state", None)
@@ -5404,9 +5703,9 @@ class RelayRunner:
             if self.stop_event.is_set():
                 return False
             try:
-                ws = state_fn(self.worker_session, cache_seconds=0.0) or {}
+                ws = state_fn(session, cache_seconds=0.0) or {}
             except TypeError:
-                ws = state_fn(self.worker_session) or {}
+                ws = state_fn(session) or {}
             if not ws.get("busy"):
                 return True
             if not warned:
@@ -5418,36 +5717,48 @@ class RelayRunner:
             if self.stop_event.wait(min(max(0.05, poll), remaining)):
                 return False
 
-    def _worker_prompt_message_id(self, operation):
+    def _worker_prompt_message_id(self, operation, session=None):
+        session = session or self.worker_session
         """Deterministic client message identity for idempotent HTTP submission.
 
         Scoped by Worker session and operation identity, so a retry of the
         same operation reuses the id (the API returns the original item) and
         the same id can never be replayed into a different session.
         """
-        seed = (f"{self.worker_session}\0{operation.get('operation_id') or ''}"
+        seed = (f"{session}\0{operation.get('operation_id') or ''}"
                 f"\0{operation.get('payload_sha256') or ''}")
         return "msg_" + hashlib.sha256(seed.encode("utf8")).hexdigest()[:24]
 
-    def _submit_and_confirm_worker(self, operation):
+    def _submit_and_confirm_worker(self, operation, session=None, seat="worker"):
+        if seat == "worker" and self._opencode_dispatch_gated():
+            self._park_opencode_dispatch()
+            return
+        if seat == "worker" and self.worker_kind == "chatgpt":
+            # Same browser transaction as the Planner seat, scoped to this
+            # Worker endpoint; direction-specific confirmation stays in
+            # confirm_delivery.
+            return self._submit_and_confirm_planner(
+                operation, url=self.worker_url, seat="worker")
+        session = session or self.worker_session
+        label = "Worker" if seat == "worker" else "Planner"
         self._assert_operation_attribution(operation)
         if self.stop_event.is_set():
             return
-        if not self._wait_for_worker_idle_before_submit(operation):
+        if not self._wait_for_worker_idle_before_submit(operation, session=session):
             return
         # Persist the client message identity before any submission: a crash or
         # timeout must leave the exact idempotency key in the journal.
-        operation["prompt_message_id"] = self._worker_prompt_message_id(operation)
+        operation["prompt_message_id"] = self._worker_prompt_message_id(operation, session=session)
         operation["submission_attempted"] = True
         operation["stage"] = "submitting"
         self._set_operation(operation, "submitting")
         self._record_attempt(operation)
-        acceptance = self.adapters.deliver_worker(self.worker_session, operation["text"],
+        acceptance = self.adapters.deliver_worker(session, operation["text"],
                                                   message_id=operation["prompt_message_id"])
         if isinstance(acceptance, dict) and acceptance.get("accepted"):
             message_id = acceptance.get("destination_message_id")
             if not message_id:
-                raise RuntimeError("Worker accepted the prompt without a message identity; delivery is unresolved")
+                raise RuntimeError(f"{label} accepted the prompt without a message identity; delivery is unresolved")
             operation["acceptance_provenance"] = acceptance.get("provenance") or "worker.accepted"
             # Persist the accepted identity before verifying it: a crash here
             # must leave the exact message ID in evidence, never just an
@@ -5456,27 +5767,28 @@ class RelayRunner:
             operation["accepted_at"] = time.time()
             operation["stage"] = "verifying"
             self._set_operation(operation, "verifying")
-            receipt = self._accepted_worker_receipt(operation, message_id)
+            receipt = self._accepted_worker_receipt(operation, message_id, session=session)
             # From here the Worker may execute independently. Track the
             # acceptance so an idle Worker (no new assistant message yet)
             # uses the bounded Worker wait/recovery path instead of parking.
-            self.state["worker_acceptance"] = {
-                "message_id": message_id,
-                "baseline_id": operation.get("worker_response_baseline_id"),
-                "accepted_at": time.time(),
-            }
+            if seat == "worker":
+                self.state["worker_acceptance"] = {
+                    "message_id": message_id,
+                    "baseline_id": operation.get("worker_response_baseline_id"),
+                    "accepted_at": time.time(),
+                }
             self.confirm_delivery(operation, receipt)
             return
         operation["stage"] = "verifying"
         self._set_operation(operation, "verifying")
         deadline = time.monotonic() + self.receipt_timeout
         while True:
-            receipt = self._worker_receipt(operation)
+            receipt = self._worker_receipt(operation, session=session)
             if receipt:
                 self.confirm_delivery(operation, receipt)
                 return
             if time.monotonic() >= deadline:
-                raise RuntimeError("Worker completed without a unique destination receipt; delivery is unresolved")
+                raise RuntimeError(f"{label} completed without a unique destination receipt; delivery is unresolved")
             if self.stop_event.wait(min(self.receipt_poll_interval, max(0, deadline - time.monotonic()))):
                 raise RuntimeError("Stopped while Worker delivery receipt was unconfirmed")
 
@@ -5544,6 +5856,9 @@ class RelayRunner:
 Based on priorities and queue, prompt please."""
 
     def _send_startup_kickoff(self):
+        if self._opencode_dispatch_gated():
+            self._park_opencode_dispatch()
+            return
         text = self._startup_kickoff_text()
         operation = self._new_operation("terminalbot_to_planner", f"kickoff-{int(time.time())}", text)
         operation["stage"] = "requesting_kickoff"
@@ -5587,6 +5902,15 @@ Based on priorities and queue, prompt please."""
     def _trigger_planner_recovery(self, reason="recovery"):
         """Recover Planner locally before escalating to the Recovery Agent."""
         if self.stop_event.is_set():
+            return
+        if self._planner_is_opencode():
+            if self.state.get("opencode_recovery_reason") != reason:
+                with self.lock:
+                    self.state["opencode_recovery_reason"] = reason
+                    self._save()
+                self._event("recovery",
+                            f"Planner recovery is browser-specific and skipped for the "
+                            f"OpenCode Planner seat (trigger={reason})", "info")
             return
         if self._planner_cooldown_active():
             # Conversation-scoped backoff (429 / repeated extraction

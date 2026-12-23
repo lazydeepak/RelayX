@@ -753,7 +753,8 @@ console.log("specific field errors surfaced");
     def test_verified_planner_title_is_carried_into_save_payload(self):
         source = HTML.read_text(encoding="utf8")
         self.assertIn("payload.conversation_title = edit.planner_title", source)
-        self.assertIn("edit.planner_title_url = url", source)
+        # Verification state is now endpoint-scoped (shared verifier).
+        self.assertIn("edit[`${role}_title_url`] = kind === 'chatgpt' ? url : sessionId", source)
         self.assertIn("verifiedTitle", source)
 
     def test_commit_project_surfaces_errors_visibly(self):

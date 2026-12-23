@@ -21,7 +21,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
 
-from relayx_runner import LiveAdapters, RelayRunner, _binding_id, _planner_cycle_key, browser_operation
+from relayx_runner import (
+    LiveAdapters,
+    RelayRunner,
+    _binding_id,
+    _planner_cycle_key,
+    browser_operation,
+    pair_binding_key,
+)
 
 ROOT = Path(__file__).resolve().parent
 ARCHIVE = ROOT / "controller/releases/47bb3b7/safeguarded-cli.tar.gz"
@@ -102,18 +109,81 @@ DEFAULTS = {
 }
 
 
+def _endpoint_descriptor(entry, role):
+    """Normalize one pair endpoint without rewriting stored settings.
+
+    Legacy ``planner_url`` / ``worker_session`` stay authoritative when no
+    descriptor is stored, so existing bindings, journal identities and resume
+    evidence are untouched. ``planner.kind == 'opencode'`` puts an independent
+    OpenCode session in the Planner seat (Any Agent, Any Role).
+    """
+    entry = entry or {}
+    raw = entry.get(role) if isinstance(entry.get(role), dict) else {}
+    kind = str(raw.get("kind") or "").strip().lower()
+    if role == "planner":
+        if not kind:
+            kind = "opencode" if str(entry.get("planner_session") or "").strip() else "chatgpt"
+        if kind == "opencode":
+            return {"kind": "opencode", "session": str(
+                raw.get("session") or entry.get("planner_session") or "").strip(), "url": None}
+        if kind == "chatgpt":
+            return {"kind": "chatgpt", "session": None,
+                    "url": str(raw.get("url") or entry.get("planner_url") or "").strip()}
+        return {"kind": kind or None, "session": None, "url": None}
+    if not kind:
+        kind = "opencode" if str(entry.get("worker_session") or "").strip() else (
+            "chatgpt" if str(entry.get("worker_url") or "").strip() else "opencode")
+    if kind == "opencode":
+        return {"kind": "opencode", "session": str(
+            raw.get("session") or entry.get("worker_session") or "").strip(), "url": None}
+    return {"kind": kind, "session": None,
+            "url": str(raw.get("url") or entry.get("worker_url") or "").strip() or None}
+
+
+def _valid_session_id(value):
+    return bool(value) and not any(c.isspace() for c in value)
+
+
 def validate_settings(data):
     data = data or {}
-    url = str(data.get("planner_url") or "").strip()
-    session = str(data.get("worker_session") or "").strip()
-    parsed = urlparse(url)
+    planner = _endpoint_descriptor(data, "planner")
+    worker = _endpoint_descriptor(data, "worker")
     errors = {}
-    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or "/c/" not in parsed.path or not parsed.path.split("/c/", 1)[1].strip("/"):
-        errors["planner_url"] = "Planner URL must be an http(s) conversation URL"
-    if not session or any(c.isspace() for c in session):
-        errors["worker_session"] = "Worker session ID is required and may not contain spaces"
-    if errors: raise PairValidationError(errors)
-    return {"planner_url": url, "worker_session": session}
+    if planner["kind"] == "chatgpt":
+        parsed = urlparse(planner["url"] or "")
+        if (parsed.scheme.lower() not in ("http", "https") or not parsed.netloc
+                or "/c/" not in parsed.path
+                or not parsed.path.split("/c/", 1)[1].strip("/")):
+            errors["planner_url"] = "Planner URL must be an http(s) conversation URL"
+    elif planner["kind"] == "opencode":
+        if not _valid_session_id(planner["session"]):
+            errors["planner_session"] = "Planner session ID is required and may not contain spaces"
+    else:
+        errors["planner"] = "Planner Agent must be ChatGPT or OpenCode"
+    if worker["kind"] == "opencode":
+        if not _valid_session_id(worker["session"]):
+            errors["worker_session"] = "Worker session ID is required and may not contain spaces"
+    elif worker["kind"] == "chatgpt":
+        parsed = urlparse(worker["url"] or "")
+        if (parsed.scheme.lower() not in ("http", "https") or not parsed.netloc
+                or "/c/" not in parsed.path
+                or not parsed.path.split("/c/", 1)[1].strip("/")):
+            errors["worker_url"] = "Worker URL must be an http(s) conversation URL"
+    else:
+        errors["worker"] = "Worker Agent must be ChatGPT or OpenCode"
+    if (planner["kind"] == "opencode" and worker["kind"] == "opencode"
+            and planner["session"] == worker["session"]):
+        errors["planner_session"] = "Planner and Worker must be different OpenCode sessions"
+    if (planner["kind"] == "chatgpt" and worker["kind"] == "chatgpt"
+            and normalize_planner_url(planner["url"]) == normalize_planner_url(worker["url"])):
+        errors["worker_url"] = "Planner and Worker must be different ChatGPT conversations"
+    if errors:
+        raise PairValidationError(errors)
+    return {"planner": planner, "worker": worker,
+            "planner_kind": planner["kind"], "planner_url": planner.get("url") or "",
+            "planner_session": planner.get("session") or "",
+            "worker_kind": worker["kind"], "worker_session": worker["session"],
+            "worker_url": worker.get("url") or ""}
 
 
 def normalize_planner_url(value):
@@ -133,8 +203,15 @@ PAIR_SLOT_KEYS = {slot for slot, _name in PAIR_SLOTS}
 
 
 def _pair_is_configured(pair):
-    return bool(isinstance(pair, dict) and pair.get("planner_url")
-                and pair.get("worker_session"))
+    if not isinstance(pair, dict):
+        return False
+    planner = _endpoint_descriptor(pair, "planner")
+    worker = _endpoint_descriptor(pair, "worker")
+    planner_ok = ((planner["kind"] == "chatgpt" and planner["url"])
+                  or (planner["kind"] == "opencode" and planner["session"]))
+    worker_ok = ((worker["kind"] == "chatgpt" and worker["url"])
+                 or (worker["kind"] == "opencode" and worker["session"]))
+    return bool(planner_ok and worker_ok)
 
 
 def _active_pair_for_project(project):
@@ -158,16 +235,23 @@ def _active_pair_for_project(project):
 
 
 def _pair_slot_entry(entry, slot, name):
-    if not isinstance(entry, dict) or not (entry.get("planner_url") or entry.get("worker_session")):
+    if not isinstance(entry, dict) or not (
+            entry.get("planner_url") or entry.get("planner_session")
+            or entry.get("worker_session") or entry.get("worker_url")
+            or entry.get("planner") or entry.get("worker")):
         return {"id": str((entry or {}).get("id") or secrets.token_urlsafe(18)),
                 "slot": slot, "name": name, "title": None, "conversation_title": None,
-                "worker_title": None,
-                "planner_url": None, "worker_session": None}
+                "worker_title": None, "planner_kind": None, "planner_session": None,
+                "planner_url": None, "worker_kind": "opencode", "worker_session": None}
     base = _project_pair_entry(entry)
     return {"id": base["id"], "slot": slot, "name": name,
             "title": base["title"], "conversation_title": base["title"],
             "worker_title": base.get("worker_title"),
+            "planner_kind": base["planner_kind"],
+            "planner_session": base["planner_session"],
             "planner_url": base["planner_url"],
+            "worker_kind": base["worker_kind"],
+            "worker_url": base["worker_url"],
             "worker_session": base["worker_session"]}
 
 
@@ -216,7 +300,11 @@ def _project_pair_entry(entry):
         raise ValueError("Pair entries must be objects")
     settings = validate_settings(entry)
     pair_id = str(entry.get("id") or secrets.token_urlsafe(18))
-    return {"id": pair_id, "planner_url": settings["planner_url"],
+    return {"id": pair_id, "planner_kind": settings["planner_kind"],
+            "planner_url": settings["planner_url"],
+            "planner_session": settings["planner_session"],
+            "worker_kind": settings["worker_kind"],
+            "worker_url": settings["worker_url"],
             "worker_session": settings["worker_session"],
             "title": _usable_conversation_title(entry.get("title")),
             "worker_title": _usable_conversation_title(entry.get("worker_title"))}
@@ -281,7 +369,24 @@ def _archive_pair_binding(project, reason, pair=None):
     return entry
 
 
-def _pair_journal_summary(runtime, planner_url, worker_session):
+def _pair_journal_identity(planner_kind, planner_url, planner_session, worker_session,
+                           worker_kind=None, worker_url=None):
+    planner_value = planner_session if str(planner_kind or "").lower() == "opencode" else planner_url
+    worker_value = (worker_session if str(worker_kind or "opencode").lower() == "opencode"
+                    else worker_url)
+    return hashlib.sha256(pair_binding_key(
+        planner_kind, planner_value, worker_kind, worker_value).encode()).hexdigest()
+
+
+def _pair_cycle_identity(planner_kind, planner_url, planner_session):
+    if str(planner_kind or "").lower() == "opencode":
+        return f"session:{planner_session or ''}"
+    return _planner_cycle_key(planner_url)
+
+
+def _pair_journal_summary(runtime, planner_url, worker_session,
+                          planner_kind=None, planner_session=None,
+                          worker_kind=None, worker_url=None):
     """Lightweight per-binding activity read from its pair journal.
 
     Read-only and total-failure-tolerant: anything unreadable counts as
@@ -290,7 +395,8 @@ def _pair_journal_summary(runtime, planner_url, worker_session):
     """
     summary = {"last_confirmed_at": 0, "journal_entries": 0, "exchanges": 0}
     try:
-        identity = hashlib.sha256(f"{planner_url}\0{worker_session}".encode()).hexdigest()
+        identity = _pair_journal_identity(planner_kind, planner_url, planner_session,
+                                          worker_session, worker_kind, worker_url)
         data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
         confirmed = (data.get("last_confirmed") or {}).get("confirmed_at") or 0
         dispatched = data.get("dispatched_raw_hashes")
@@ -299,7 +405,8 @@ def _pair_journal_summary(runtime, planner_url, worker_session):
     except Exception:
         pass
     try:
-        ledger_identity = hashlib.sha256(_planner_cycle_key(planner_url).encode()).hexdigest()
+        cycle_key = _pair_cycle_identity(planner_kind, planner_url, planner_session)
+        ledger_identity = hashlib.sha256(cycle_key.encode()).hexdigest()
         ledger = json.loads((Path(runtime) / f"planner-cycles-{ledger_identity}.json").read_text(encoding="utf8"))
         total = ledger.get("total_cycle_count")
         summary["exchanges"] = total if isinstance(total, int) and not isinstance(total, bool) and total >= 0 else 0
@@ -308,7 +415,9 @@ def _pair_journal_summary(runtime, planner_url, worker_session):
     return summary
 
 
-def _journal_unresolved_detail(runtime, planner_url, worker_session):
+def _journal_unresolved_detail(runtime, planner_url, worker_session,
+                               planner_kind=None, planner_session=None,
+                               worker_kind=None, worker_url=None):
     """Persisted uncertain operation for a binding, or None.
 
     Lets status surface a held delivery for a project whose engine has
@@ -316,7 +425,8 @@ def _journal_unresolved_detail(runtime, planner_url, worker_session):
     instead of presenting it as cleanly stopped.
     """
     try:
-        identity = hashlib.sha256(f"{planner_url}\0{worker_session}".encode()).hexdigest()
+        identity = _pair_journal_identity(planner_kind, planner_url, planner_session,
+                                          worker_session, worker_kind, worker_url)
         data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
         uncertain = data.get("uncertain") or data.get("unresolved")
         if isinstance(uncertain, dict) and uncertain:
@@ -326,9 +436,11 @@ def _journal_unresolved_detail(runtime, planner_url, worker_session):
         return None
 
 
-def _pair_journal_activity(runtime, planner_url, worker_session):
+def _pair_journal_activity(runtime, planner_url, worker_session,
+                           planner_kind=None, planner_session=None):
     """Last confirmed activity for a binding's journal, or 0."""
-    return _pair_journal_summary(runtime, planner_url, worker_session)["last_confirmed_at"]
+    return _pair_journal_summary(runtime, planner_url, worker_session,
+                                 planner_kind, planner_session)["last_confirmed_at"]
 
 
 def _dedupe_slot_bindings(project):
@@ -429,8 +541,10 @@ def _consolidate_projects(projects, selected_id, runtime):
                     configured.append({"member_index": member_index, "member": member,
                                        "pair": pair})
         def _activity(item):
-            return _pair_journal_summary(runtime, item["pair"].get("planner_url"),
-                                         item["pair"].get("worker_session"))
+            return _pair_journal_summary(
+                runtime, item["pair"].get("planner_url"), item["pair"].get("worker_session"),
+                item["pair"].get("planner_kind"), item["pair"].get("planner_session"),
+                item["pair"].get("worker_kind"), item["pair"].get("worker_url"))
         winner = None
         if configured:
             winner = max(configured, key=lambda item: (
@@ -518,8 +632,14 @@ def _consolidate_projects(projects, selected_id, runtime):
         canonical["active_pair_id"] = active_slot.get("id")
         if winner is not None:
             canonical["detail"] = winner["member"].get("detail") or canonical.get("detail")
-        final_bindings = {(normalize_planner_url(s["planner_url"]), s["worker_session"].strip())
-                          for s in merged_slots if _pair_is_configured(s)}
+        final_bindings = set()
+        for s in merged_slots:
+            if not _pair_is_configured(s):
+                continue
+            planner = _endpoint_descriptor(s, "planner")
+            planner_key = (f"opencode:{planner['session']}" if planner["kind"] == "opencode"
+                           else normalize_planner_url(planner["url"]))
+            final_bindings.add((planner_key, str(s.get("worker_session") or "").strip()))
         merged_history = []
         seen = set()
         def _push_history(row):
@@ -1316,19 +1436,34 @@ class App:
             settings = validate_settings(pair)
             key = pair.get("id") or project_id
             engine = self.engines.get(key)
+            candidate_planner = (settings["planner_session"] if settings["planner_kind"] == "opencode"
+                                 else settings["planner_url"])
+            candidate_worker = (settings["worker_session"] if settings["worker_kind"] == "opencode"
+                                else settings["worker_url"])
             if engine is None and not pair_id and project_id in self.engines:
                 # Adoption fallback: a manually injected legacy
                 # project-keyed engine (tests/tools) with a matching
                 # binding is re-keyed to its pair instead of replaced.
                 legacy = self.engines.get(project_id)
-                if ((getattr(legacy, "planner_url", None), getattr(legacy, "worker_session", None))
-                        == (settings["planner_url"], settings["worker_session"])):
+                legacy_planner = (getattr(legacy, "planner_session", None)
+                                  if getattr(legacy, "planner_kind", "chatgpt") == "opencode"
+                                  else getattr(legacy, "planner_url", None))
+                legacy_worker = (getattr(legacy, "worker_session", None)
+                                 if getattr(legacy, "worker_kind", "opencode") == "opencode"
+                                 else getattr(legacy, "worker_url", None))
+                if ((legacy_planner, legacy_worker) == (candidate_planner, candidate_worker)):
                     engine = legacy
                     self.engines[key] = engine
                     del self.engines[project_id]
+            engine_planner = (getattr(engine, "planner_session", None)
+                              if getattr(engine, "planner_kind", "chatgpt") == "opencode"
+                              else getattr(engine, "planner_url", None)) if engine is not None else None
+            engine_worker = (getattr(engine, "worker_session", None)
+                             if getattr(engine, "worker_kind", "opencode") == "opencode"
+                             else getattr(engine, "worker_url", None)) if engine is not None else None
             if (engine is not None and not rebuild
-                    and (engine.planner_url, engine.worker_session)
-                    == (settings["planner_url"], settings["worker_session"])):
+                    and (engine_planner, engine_worker)
+                    == (candidate_planner, candidate_worker)):
                 engine.project_id = project_id
                 engine.pair_id = key
                 engine.slot = pair.get("slot")
@@ -1344,7 +1479,11 @@ class App:
                                  lock_path=self._pair_lock_path(project_id, key),
                                  project_id=project_id,
                                  master_token_hook=self._register_master_token,
-                                 pair_id=key, slot=pair.get("slot"))
+                                 pair_id=key, slot=pair.get("slot"),
+                                 planner_kind=settings["planner_kind"],
+                                 planner_session=settings["planner_session"],
+                                 worker_kind=settings["worker_kind"],
+                                 worker_url=settings["worker_url"])
             self.engines[key] = engine
             return engine
 
@@ -1565,12 +1704,16 @@ class App:
                         and getattr(legacy, "worker_session", None) == pair.get("worker_session")):
                     engine = legacy
             if engine is None:
-                activity = (_pair_journal_summary(self.runtime, pair.get("planner_url"),
-                                                  pair.get("worker_session"))
+                activity = (_pair_journal_summary(
+                    self.runtime, pair.get("planner_url"), pair.get("worker_session"),
+                    pair.get("planner_kind"), pair.get("planner_session"),
+                    pair.get("worker_kind"), pair.get("worker_url"))
                             if _pair_is_configured(pair) else
                             {"last_confirmed_at": 0, "journal_entries": 0, "exchanges": 0})
                 unresolved_detail = (_journal_unresolved_detail(
-                    self.runtime, pair.get("planner_url"), pair.get("worker_session"))
+                    self.runtime, pair.get("planner_url"), pair.get("worker_session"),
+                    pair.get("planner_kind"), pair.get("planner_session"),
+                    pair.get("worker_kind"), pair.get("worker_url"))
                     if _pair_is_configured(pair) else None)
                 return {"project_id": project_id, "pair_id": pair.get("id"), "status": "stopped",
                         "phase": "unresolved" if unresolved_detail else "stopped",
@@ -1673,7 +1816,9 @@ class App:
             for pair in copied.get("pairs") or []:
                 if _pair_is_configured(pair):
                     pair["activity"] = _pair_journal_summary(
-                        self.runtime, pair.get("planner_url"), pair.get("worker_session"))
+                        self.runtime, pair.get("planner_url"), pair.get("worker_session"),
+                        pair.get("planner_kind"), pair.get("planner_session"),
+                    pair.get("worker_kind"), pair.get("worker_url"))
             annotated.append(copied)
         return annotated
 
@@ -2116,6 +2261,8 @@ class App:
         # already in use (any project, any slot) is blocked. Project
         # names are system-derived, not identifiers.
         errors = {}
+        candidate_planner = settings["planner"]
+        candidate_worker = settings["worker"]
         for project in self.projects:
             for pair in project.get("pairs") or []:
                 if pair.get("id") == exclude_pair_id or not _pair_is_configured(pair):
@@ -2125,10 +2272,21 @@ class App:
                 # (never silently retargeted to the matched slot).
                 where = (f"{pair.get('name') or pair.get('slot') or 'another'} slot "
                          f"of project {project.get('name') or 'another project'}")
-                if normalize_planner_url(pair["planner_url"]) == normalize_planner_url(settings["planner_url"]):
-                    errors["planner_url"] = f"Planner URL is already used by the {where}"
-                if pair["worker_session"].strip() == settings["worker_session"].strip():
-                    errors["worker_session"] = f"Worker session ID is already used by the {where}"
+                for existing in (_endpoint_descriptor(pair, "planner"),
+                                 _endpoint_descriptor(pair, "worker")):
+                    if (existing["kind"] == "opencode"
+                            and candidate_planner["kind"] == "opencode"
+                            and existing["session"] == candidate_planner["session"]):
+                        errors["planner_session"] = f"Planner session ID is already used by the {where}"
+                    if (existing["kind"] == "opencode"
+                            and candidate_worker["kind"] == "opencode"
+                            and existing["session"] == candidate_worker["session"]):
+                        errors["worker_session"] = f"Worker session ID is already used by the {where}"
+                    if (existing["kind"] == "chatgpt"
+                            and candidate_planner["kind"] == "chatgpt"
+                            and normalize_planner_url(existing["url"])
+                            == normalize_planner_url(candidate_planner["url"])):
+                        errors["planner_url"] = f"Planner URL is already used by the {where}"
         if errors: raise PairValidationError(errors)
 
     @staticmethod
@@ -2533,13 +2691,23 @@ class App:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
+    def _verify_endpoint_pair(self, settings):
+        verify_endpoints = getattr(self.adapters, "verify_endpoints", None)
+        if callable(verify_endpoints):
+            return verify_endpoints(settings["planner"], settings["worker"])
+        if settings["planner_kind"] == "opencode":
+            return self.adapters.verify_sessions(
+                settings["planner_session"], settings["worker_session"])
+        return self.adapters.verify(settings["planner_url"], settings["worker_session"])
+
     def verify(self, data=None, project_id=None):
         # Title-only probe for candidate Planner URLs (draft funnel Verify
         # button): loads the conversation title without requiring a Worker
         # session, mutating nothing, and never gated on automation state.
         explicit_url = str((data or {}).get("planner_url") or "").strip()
         explicit_worker = str((data or {}).get("worker_session") or "").strip()
-        if explicit_url and not explicit_worker:
+        explicit_planner_session = str((data or {}).get("planner_session") or "").strip()
+        if explicit_url and not explicit_worker and not explicit_planner_session:
             title = self._read_conversation_title(explicit_url)
             conversation_id = explicit_url.rstrip("/").rsplit("/", 1)[-1] or None
             return {"ok": True, "conversation_title": title,
@@ -2550,7 +2718,8 @@ class App:
         if target is None:
             return {"ok": False, "error": "Unknown project"}
         try:
-            explicit = bool(data and (data.get("planner_url") or data.get("worker_session")))
+            explicit = bool(data and (data.get("planner_url") or data.get("planner_session")
+                                      or data.get("worker_session") or data.get("planner")))
             stored_pair = (self._pair_for(target, pair_id=(data or {}).get("pair_id"),
                                           slot=(data or {}).get("slot"))
                            or self._active_pair(target))
@@ -2559,28 +2728,40 @@ class App:
             # URL) applies only to an explicitly targeted project. A draft
             # candidate has no project_id and must never be compared
             # against — or spliced into — whichever project is selected.
+            stored_endpoints = {
+                "planner": _endpoint_descriptor(stored_pair, "planner"),
+                "worker": _endpoint_descriptor(stored_pair, "worker")}
             matches_stored = bool(explicit_project_id) and _pair_is_configured(stored_pair) and (
-                normalize_planner_url(settings["planner_url"]) == normalize_planner_url(stored_pair.get("planner_url") or "")
-                and settings["worker_session"].strip() == (stored_pair.get("worker_session") or "").strip())
+                stored_endpoints["planner"] == settings["planner"]
+                and stored_endpoints["worker"] == settings["worker"])
             if explicit and not matches_stored:
                 # Candidate pair (unsaved draft edits): identity-check only.
                 # No stored mutation, so no stopped-automation gate applies.
                 # Operator-triggered browser work still uses the shared queue.
-                with browser_operation(self.adapters, "verify", {
-                        "project_id": target_id,
-                        "planner_url": settings["planner_url"],
-                        "worker_session": settings["worker_session"]}):
-                    result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
+                if (settings["planner"]["kind"] == "chatgpt"
+                        or settings["worker"]["kind"] == "chatgpt"):
+                    with browser_operation(self.adapters, "verify", {
+                            "project_id": target_id,
+                            "planner_url": settings["planner_url"],
+                            "planner_session": settings["planner_session"],
+                            "worker_url": settings["worker_url"],
+                            "worker_session": settings["worker_session"]}):
+                        result = self._verify_endpoint_pair(settings)
+                else:
+                    result = self._verify_endpoint_pair(settings)
                 if result.get("ok") is not True:
                     raise RuntimeError(result.get("error") or "Connection verification failed")
                 return {"ok": True,
-                        "conversation_title": self._read_conversation_title(settings["planner_url"]),
+                        "conversation_title": (result.get("planner_title")
+                                               or self._read_conversation_title(settings["planner_url"])
+                                               if settings["planner_kind"] == "chatgpt"
+                                               else result.get("planner_title")),
                         **result}
             engine = self._engine_for_pair(target_id, pair_id=stored_pair.get("id"))
             if engine.status()["status"] != "stopped":
                 raise ValueError("Stop this pair before verifying it")
             with engine._browser_op("verify"):
-                result = self.adapters.verify(settings["planner_url"], settings["worker_session"])
+                result = self._verify_endpoint_pair(settings)
             if result.get("ok") is not True: raise RuntimeError(result.get("error") or "Connection verification failed")
             self.last_error = None
             engine._event("verify", "Planner conversation and Worker session identities verified")
@@ -2590,7 +2771,8 @@ class App:
             # outside App.lock; the file write revalidates under it.
             stored = stored_pair
             staged_detail = self._fetch_replace_detail(stored.get("detail"), stored)
-            staged_title = self._read_conversation_title(stored["planner_url"])
+            staged_title = (self._read_conversation_title(stored["planner_url"])
+                            if stored.get("planner_kind") != "opencode" else None)
             try:
                 with self.lock:
                     current = next((p for p in self.projects if p["id"] == target_id), None)

@@ -1768,16 +1768,27 @@ function formatSlotIdentity(project, pair) {
   const slot = formatSlotName(pair || (project && (project.active_slot || project.pair_name)) || '');
   return `${proj}.${slot}`;
 }
-function pairConfigured(pair) { return !!(pair && pair.planner_url && pair.worker_session); }
+function pairConfigured(pair) {
+  if (!pair) return false;
+  const planner = pair.planner_kind === 'opencode' ? pair.planner_session : pair.planner_url;
+  const worker = pair.worker_kind === 'chatgpt' ? pair.worker_url : pair.worker_session;
+  return !!(planner && worker);
+}
 function getEdit(project, isDraft) {
   const key = isDraft ? '__draft__' : project.id;
   if (!draftEdits[key]) {
     const targetPair = (!isDraft && editingPairId)
       ? ((project.pairs_raw || []).find((pair) => pair.id === editingPairId) || null) : null;
+    const pairKind = targetPair && targetPair.planner_kind === 'opencode' ? 'opencode' : 'chatgpt';
+    const workerKind = targetPair && targetPair.worker_kind === 'chatgpt' ? 'chatgpt' : 'opencode';
     draftEdits[key] = isDraft
-      ? { name: '', planner_url: '', worker_session: '', auto_resume: false }
+      ? { name: '', planner_kind: 'chatgpt', planner_url: '', planner_session: '', worker_kind: 'opencode', worker_url: '', worker_session: '', auto_resume: false }
       : { name: project.name || '',
+          planner_kind: pairKind,
           planner_url: targetPair ? (targetPair.planner_url || '') : (project.planner || ''),
+          planner_session: targetPair ? (targetPair.planner_session || '') : '',
+          worker_kind: workerKind,
+          worker_url: targetPair ? (targetPair.worker_url || '') : '',
           worker_session: targetPair ? (targetPair.worker_session || '') : (project.worker || ''),
           auto_resume: !!project.auto_resume };
   }
@@ -1789,7 +1800,11 @@ function syncEditFromProject(project) {
     const targetPair = editingPairId
       ? ((project.pairs_raw || []).find((pair) => pair.id === editingPairId) || null) : null;
     edit.name = project.name || '';
+    edit.planner_kind = targetPair && targetPair.planner_kind === 'opencode' ? 'opencode' : 'chatgpt';
     edit.planner_url = targetPair ? (targetPair.planner_url || '') : (project.planner || '');
+    edit.planner_session = targetPair ? (targetPair.planner_session || '') : '';
+    edit.worker_kind = targetPair && targetPair.worker_kind === 'chatgpt' ? 'chatgpt' : 'opencode';
+    edit.worker_url = targetPair ? (targetPair.worker_url || '') : '';
     edit.worker_session = targetPair ? (targetPair.worker_session || '') : (project.worker || '');
     edit.auto_resume = !!project.auto_resume;
   }
@@ -1979,13 +1994,21 @@ function duplicateBindingMessage(projectId, values, onlyField) {
       if (!pairConfigured(pair)) continue;
       if (proj.id === projectId && pair.id === targetPairId) continue;
       const where = `${formatSlotName(pair)} slot of ${proj.name || 'project'}`;
-      if ((!onlyField || onlyField === 'planner_url') && values.planner_url
+      if ((!onlyField || onlyField === 'planner_url') && values.planner_kind !== 'opencode' && values.planner_url
           && normalizeUrl(pair.planner_url) === normalizeUrl(values.planner_url)) {
         return `Planner URL is already bound to the ${where}. Use a different conversation, or edit that slot instead.`;
       }
-      if ((!onlyField || onlyField === 'worker_session') && values.worker_session
+      if ((!onlyField || onlyField === 'planner_session') && values.planner_kind === 'opencode' && values.planner_session
+          && (pair.planner_session || '').trim() === values.planner_session) {
+        return `Planner session is already bound to the ${where}. Pick a different session, or edit that slot instead.`;
+      }
+      if ((!onlyField || onlyField === 'worker_session') && (values.worker_kind || 'opencode') === 'opencode' && values.worker_session
           && (pair.worker_session || '').trim() === (values.worker_session || '').trim()) {
         return `Worker session is already bound to the ${where}. Pick a different session, or edit that slot instead.`;
+      }
+      if ((!onlyField || onlyField === 'worker_url') && values.worker_kind === 'chatgpt' && values.worker_url
+          && normalizeUrl(pair.worker_url) === normalizeUrl(values.worker_url)) {
+        return `Worker URL is already bound to the ${where}. Use a different conversation, or edit that slot instead.`;
       }
     }
   }
@@ -1993,11 +2016,13 @@ function duplicateBindingMessage(projectId, values, onlyField) {
 }
 async function commitProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
-  const edit = draftEdits[key] || { name: '', planner_url: '', worker_session: '', auto_resume: false };
+  const edit = draftEdits[key] || { name: '', planner_kind: 'chatgpt', planner_url: '', planner_session: '', worker_session: '', auto_resume: false };
   lastEditedProjectId = isDraft ? null : projectId;
-  const values = { name: (edit.name || '').trim(), planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim(), auto_resume: !!edit.auto_resume };
-  if (!values.name || !values.planner_url || !values.worker_session) {
-    projectNotes[key] = 'Pick a project folder, then fill the Planner URL and Worker session.';
+  const values = { name: (edit.name || '').trim(), planner_kind: edit.planner_kind || 'chatgpt', planner_url: (edit.planner_url || '').trim(), planner_session: (edit.planner_session || '').trim(), worker_kind: edit.worker_kind || 'opencode', worker_url: (edit.worker_url || '').trim(), worker_session: (edit.worker_session || '').trim(), auto_resume: !!edit.auto_resume };
+  const plannerReady = values.planner_kind === 'opencode' ? values.planner_session : values.planner_url;
+  const workerReady = values.worker_kind === 'opencode' ? values.worker_session : values.worker_url;
+  if (!values.name || !plannerReady || !workerReady) {
+    projectNotes[key] = 'Pick a project folder, then fill the Planner endpoint and Worker session.';
     showFunnelError(key, projectNotes[key]);
     renderProjects();
     return;
@@ -2009,8 +2034,14 @@ async function commitProject(projectId, isDraft) {
     renderProjects();
     return;
   }
-  const payload = { ...values };
-  if (edit.planner_title && edit.planner_title_url === values.planner_url) {
+  const payload = { ...values,
+    planner: values.planner_kind === 'opencode'
+      ? { kind: 'opencode', session: values.planner_session }
+      : { kind: 'chatgpt', url: values.planner_url },
+    worker: values.worker_kind === 'opencode'
+      ? { kind: 'opencode', session: values.worker_session }
+      : { kind: 'chatgpt', url: values.worker_url } };
+  if (values.planner_kind !== 'opencode' && edit.planner_title && edit.planner_title_url === values.planner_url) {
     payload.conversation_title = edit.planner_title;
   }
   if (!isDraft) { payload.id = projectId; if (editingPairId) payload.pair_id = editingPairId; }
@@ -2042,7 +2073,19 @@ async function commitProject(projectId, isDraft) {
 async function verifyProject(projectId, isDraft) {
   const key = isDraft ? '__draft__' : projectId;
   const edit = draftEdits[key] || {};
-  const payload = { planner_url: (edit.planner_url || '').trim(), worker_session: (edit.worker_session || '').trim() };
+  const plannerKind = edit.planner_kind || 'chatgpt';
+  const payload = { planner_kind: plannerKind,
+    planner_url: (edit.planner_url || '').trim(),
+    planner_session: (edit.planner_session || '').trim(),
+    planner: plannerKind === 'opencode'
+      ? { kind: 'opencode', session: (edit.planner_session || '').trim() }
+      : { kind: 'chatgpt', url: (edit.planner_url || '').trim() },
+    worker_kind: edit.worker_kind || 'opencode',
+    worker_url: (edit.worker_url || '').trim(),
+    worker_session: (edit.worker_session || '').trim(),
+    worker: (edit.worker_kind || 'opencode') === 'opencode'
+      ? { kind: 'opencode', session: (edit.worker_session || '').trim() }
+      : { kind: 'chatgpt', url: (edit.worker_url || '').trim() } };
   if (!isDraft) { payload.project_id = projectId; if (editingPairId) payload.pair_id = editingPairId; }
   const result = await post('/api/verify', payload, null, true);
   projectNotes[key] = result ? 'Verified — detail refreshed.' : ($('message').textContent || 'Verification failed.');
@@ -2094,7 +2137,9 @@ function markCardDirty(card, isDraft) {
     if (discard) discard.hidden = false;
   }
 }
-function buildSessionList(project, isDraft, card, onChange) {
+function buildSessionList(project, isDraft, card, onChange, field = 'worker_session', options = {}) {
+  const roleLabel = options.roleLabel || 'Worker';
+  const echoSelector = options.echoSelector || '.worker-echo';
   const key = isDraft ? '__draft__' : project.id;
   const wrap = document.createElement('div');
   wrap.className = 'project-sessions';
@@ -2136,20 +2181,20 @@ function buildSessionList(project, isDraft, card, onChange) {
   const list = document.createElement('div');
   list.className = 'session-list';
   list.setAttribute('role', 'listbox');
-  list.setAttribute('aria-label', 'Worker sessions');
+  list.setAttribute('aria-label', `${roleLabel} sessions`);
   wrap.append(list);
   const rows = sessionCache[key];
   function paintSessionRows() {
     const q = (sessionQueries[key] || '').toLowerCase();
     list.replaceChildren();
-    const currentId = isDraft ? '' : ((draftEdits[key] || {}).worker_session || project.worker || '');
+    const currentId = isDraft ? '' : ((draftEdits[key] || {})[field] || (field === 'worker_session' ? project.worker : '') || '');
     if (!rows) {
       const hint = document.createElement('div');
       hint.className = 'sub session-hint';
       const hintText = document.createElement('span');
       // Never tell the operator to press Refresh when a binding is already
       // selected (auto-load covers the drawer; the funnel keeps Refresh).
-      hintText.textContent = sessionLoading[key] ? 'Loading worker sessions…'
+      hintText.textContent = sessionLoading[key] ? `Loading ${roleLabel.toLowerCase()} sessions…`
         : (currentId ? 'Current binding session selected — loading available sessions…' : 'No sessions loaded yet — press Refresh.');
       hint.append(hintText);
       if (!sessionLoading[key]) {
@@ -2180,9 +2225,9 @@ function buildSessionList(project, isDraft, card, onChange) {
     for (const s of filtered.slice(0, 30)) {
       const row = document.createElement('button');
       row.type = 'button';
-      row.className = 'session-row' + (s.session_id === (draftEdits[key] || {}).worker_session ? ' picked' : '');
+      row.className = 'session-row' + (s.session_id === (draftEdits[key] || {})[field] ? ' picked' : '');
       row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(s.session_id === (draftEdits[key] || {}).worker_session));
+      row.setAttribute('aria-selected', String(s.session_id === (draftEdits[key] || {})[field]));
       row.tabIndex = -1;
       const title = document.createElement('span');
       title.className = 'session-title';
@@ -2198,7 +2243,7 @@ function buildSessionList(project, isDraft, card, onChange) {
         row.append(cur);
       }
       row.onclick = () => {
-        draftEdits[key] = { ...(draftEdits[key] || {}), worker_session: s.session_id };
+        draftEdits[key] = { ...(draftEdits[key] || {}), [field]: s.session_id };
         // Picking a session on a folder-less draft suggests that folder.
         if (isDraft && !draftEdits[key].name && s.directory) {
           const base = String(s.directory).split('/').filter(Boolean).pop();
@@ -2236,17 +2281,69 @@ function buildSessionList(project, isDraft, card, onChange) {
   summary.textContent = 'Enter a session ID manually';
   const manualInput = document.createElement('input');
   manualInput.placeholder = 'ses_…';
-  manualInput.setAttribute('aria-label', 'Worker session ID manually');
+  manualInput.setAttribute('aria-label', `${roleLabel} session ID manually`);
   manualInput.value = '';
   manualInput.oninput = () => {
-    draftEdits[key] = { ...(draftEdits[key] || {}), worker_session: manualInput.value.trim() };
+    draftEdits[key] = { ...(draftEdits[key] || {}), [field]: manualInput.value.trim() };
+    if (typeof onChange === 'function') onChange('manual');
     projectEditing = true; dirty = true; markCardDirty(card, isDraft);
-    const echo = card && card.querySelector ? card.querySelector('.worker-echo') : null;
-    if (echo) echo.textContent = manualInput.value.trim() ? `Selected: ${manualInput.value.trim().slice(0, 18)}…` : 'No worker session selected yet.';
+    const echo = card && card.querySelector ? card.querySelector(echoSelector) : null;
+    if (echo) echo.textContent = manualInput.value.trim() ? `Selected: ${manualInput.value.trim().slice(0, 18)}…` : `No ${roleLabel.toLowerCase()} session selected yet.`;
   };
   manual.append(summary, manualInput);
   wrap.append(manual);
   return wrap;
+}
+async function verifyEndpoint(role, edit, project, isDraft, pairId, button, titleEl, errorEl) {
+  const isPlanner = role === 'planner';
+  const kind = edit[`${role}_kind`] || (isPlanner ? 'chatgpt' : 'opencode');
+  const url = ((isPlanner ? edit.planner_url : edit.worker_url) || '').trim();
+  const sessionId = ((isPlanner ? edit.planner_session : edit.worker_session) || '').trim();
+  if (kind === 'opencode' ? !sessionId : !url) {
+    titleEl.textContent = kind === 'opencode' ? `Enter a ${role} session first.` : `Enter a ${role} URL first.`;
+    return;
+  }
+  // A stale async answer must never overwrite a newer selection.
+  const generation = (edit[`${role}_verify_seq`] || 0) + 1;
+  edit[`${role}_verify_seq`] = generation;
+  const previous = button.textContent;
+  button.disabled = true; button.textContent = 'Verifying…';
+  const slot = {};
+  const payload = {
+    [`${role}_kind`]: kind, [`${role}_url`]: url, [`${role}_session`]: sessionId,
+    [role]: kind === 'opencode'
+      ? { kind: 'opencode', session: sessionId }
+      : { kind: 'chatgpt', url },
+    planner_kind: edit.planner_kind || 'chatgpt',
+    planner_url: (edit.planner_url || '').trim(),
+    planner_session: (edit.planner_session || '').trim(),
+    worker_kind: edit.worker_kind || 'opencode',
+    worker_url: (edit.worker_url || '').trim(),
+    worker_session: (edit.worker_session || '').trim(),
+    planner: (edit.planner_kind || 'chatgpt') === 'opencode'
+      ? { kind: 'opencode', session: (edit.planner_session || '').trim() }
+      : { kind: 'chatgpt', url: (edit.planner_url || '').trim() },
+    worker: (edit.worker_kind || 'opencode') === 'opencode'
+      ? { kind: 'opencode', session: (edit.worker_session || '').trim() }
+      : { kind: 'chatgpt', url: (edit.worker_url || '').trim() },
+  };
+  if (!isDraft) { payload.project_id = project.id; if (pairId) payload.pair_id = pairId; }
+  const result = await post('/api/verify', payload, null, true, slot);
+  if (edit[`${role}_verify_seq`] !== generation) return;
+  button.disabled = false; button.textContent = previous;
+  if (result && result.ok) {
+    edit[`${role}_verified`] = true;
+    edit[`${role}_title`] = result[`${role}_title`] || result.conversation_title || result.title || null;
+    edit[`${role}_title_url`] = kind === 'chatgpt' ? url : sessionId;
+    titleEl.textContent = edit[`${role}_title`]
+      ? `“${edit[`${role}_title`]}”` : `Verified ${kind} endpoint`;
+    if (errorEl) errorEl.textContent = '';
+  } else {
+    edit[`${role}_verified`] = false;
+    delete edit[`${role}_title`]; delete edit[`${role}_title_url`];
+    titleEl.textContent = 'Verification failed';
+    if (errorEl) errorEl.textContent = slot.error || lastPostError || 'Verification failed';
+  }
 }
 function buildFunnel(project, isDraft, card) {
   const key = isDraft ? '__draft__' : project.id;
@@ -2382,13 +2479,38 @@ function buildFunnel(project, isDraft, card) {
   s2.className = 'funnel-step';
   const t2 = document.createElement('h3');
   t2.className = 'funnel-title';
-  t2.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '2' }), document.createTextNode('Planner conversation'));
+  t2.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '2' }), document.createTextNode('Planner endpoint (REV)'));
   s2.append(t2);
+  const isOpenCodePlanner = (edit.planner_kind || 'chatgpt') === 'opencode';
+  const agentLabel = document.createElement('label');
+  agentLabel.className = 'project-field';
+  agentLabel.textContent = 'Planner Agent';
+  const agentSelect = document.createElement('select');
+  agentSelect.dataset.field = 'planner_kind';
+  for (const [value, label] of [['chatgpt', 'ChatGPT'], ['opencode', 'OpenCode']]) {
+    const option = document.createElement('option');
+    option.value = value; option.textContent = label; agentSelect.append(option);
+  }
+  agentSelect.value = isOpenCodePlanner ? 'opencode' : 'chatgpt';
+  agentSelect.disabled = !previewSeeded || requestBusy;
+  agentSelect.onchange = () => {
+    edit.planner_kind = agentSelect.value;
+    edit.planner_verified = false;
+    delete edit.planner_title; delete edit.planner_title_url;
+    projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id;
+    markCardDirty(card, isDraft);
+    // Remount the editor so the Agent-dependent controls update immediately.
+    if (isDraft) mountDraftConfig();
+    else if (project && configMounts[project.id]) mountProjectConfig(project.id, true);
+    else renderProjects();
+  };
+  agentLabel.append(agentSelect);
+  s2.append(agentLabel);
   const plannerLabel = document.createElement('label');
   plannerLabel.className = 'project-field';
   const plannerHint = document.createElement('span');
   plannerHint.className = 'project-errors';
-  plannerHint.textContent = 'Planner URL';
+  plannerHint.textContent = isOpenCodePlanner ? 'Planner session (OpenCode)' : 'Planner URL';
   const plannerInput = document.createElement('input');
   plannerInput.dataset.field = 'planner_url';
   plannerInput.autocomplete = 'off'; plannerInput.spellcheck = false; plannerInput.autocapitalize = 'none'; plannerInput.inputMode = 'url';
@@ -2396,9 +2518,11 @@ function buildFunnel(project, isDraft, card) {
   // Live replacement: the selected card's Planner/Worker stay editable
   // while running (Save swaps without stopping). Everything structural —
   // folder, new projects, switching, Verify — stays stopped-only.
-  plannerInput.disabled = !previewSeeded || requestBusy;
+  plannerInput.disabled = !previewSeeded || requestBusy || isOpenCodePlanner;
   plannerInput.oninput = () => {
     edit.planner_url = plannerInput.value;
+    edit.planner_verified = false;
+    delete edit.planner_title; delete edit.planner_title_url;
     plannerErr.textContent = duplicateBindingMessage(
       isDraft ? null : project.id, { planner_url: plannerInput.value }, 'planner_url');
     if (edit.planner_title_url && edit.planner_title_url !== plannerInput.value.trim()) {
@@ -2418,6 +2542,7 @@ function buildFunnel(project, isDraft, card) {
   plannerInput.setAttribute('aria-describedby', plannerErr.id);
   const plannerRow = document.createElement('div');
   plannerRow.className = 'planner-url-row';
+  plannerRow.hidden = isOpenCodePlanner;
   const verifyUrlBtn = document.createElement('button');
   verifyUrlBtn.type = 'button';
   verifyUrlBtn.className = 'btn small-btn';
@@ -2425,7 +2550,13 @@ function buildFunnel(project, isDraft, card) {
   verifyUrlBtn.title = 'Verify this Planner URL and load its conversation title';
   verifyUrlBtn.disabled = !previewSeeded || requestBusy;
   plannerRow.append(plannerInput, verifyUrlBtn);
-  plannerLabel.append(plannerHint, plannerRow, plannerErr);
+  const sessionRow = document.createElement('div');
+  if (isOpenCodePlanner) {
+    sessionRow.append(buildSessionList(project, isDraft, card,
+      () => { edit.planner_verified = false; }, 'planner_session',
+      { echoSelector: '.planner-echo', roleLabel: 'Planner' }));
+  }
+  plannerLabel.append(plannerHint, plannerRow, sessionRow, plannerErr);
   s2.append(plannerLabel);
   const titleRow = document.createElement('div');
   titleRow.className = 'project-row';
@@ -2434,44 +2565,24 @@ function buildFunnel(project, isDraft, card) {
   const plannerChanged = (edit.planner_url || '').trim() !== basePlanner.trim();
   const titleText = document.createElement('span');
   const verifiedTitle = (edit.planner_title && edit.planner_title_url === (edit.planner_url || '').trim()) ? edit.planner_title : null;
-  titleText.textContent = verifiedTitle
-    ? `“${verifiedTitle}”`
-    : (plannerChanged
-      ? 'New URL — conversation title loads on Save.'
-      : (targetPair
-        ? (targetPair.title ? `“${targetPair.title}”` : 'Title loads after Verify.')
-        : ((project && project.pairTitle) ? `“${project.pairTitle}”` : 'Title loads after Verify.')));
+  titleText.textContent = isOpenCodePlanner
+    ? (edit.planner_session ? `Session ${edit.planner_session.slice(0, 18)}…` : 'Enter a REV session first.')
+    : (verifiedTitle
+      ? `“${verifiedTitle}”`
+      : (plannerChanged
+        ? 'New URL — conversation title loads on Save.'
+        : (targetPair
+          ? (targetPair.title ? `“${targetPair.title}”` : 'Title loads after Verify.')
+          : ((project && project.pairTitle) ? `“${project.pairTitle}”` : 'Title loads after Verify.'))));
   const gptBadge = document.createElement('span');
   gptBadge.className = 'chip' + (((detail.chatgpt_project || {}).slug) ? ' live' : '');
   gptBadge.textContent = (detail.chatgpt_project || {}).slug ? `GPT ${detail.chatgpt_project.slug}` : 'GPT unknown';
+  gptBadge.hidden = isOpenCodePlanner;
   titleRow.append(titleText, gptBadge);
   s2.append(titleRow);
   verifyUrlBtn.onclick = async () => {
-    const url = (plannerInput.value || '').trim();
-    if (!url) { titleText.textContent = 'Enter a Planner URL first.'; return; }
-    const slot = {};
-    verifyUrlBtn.disabled = true;
-    const previousLabel = verifyUrlBtn.textContent;
-    verifyUrlBtn.textContent = 'Verifying…';
-    const payload = { planner_url: url, worker_session: (edit.worker_session || '').trim() };
-    if (!isDraft) { payload.project_id = project.id; if (editingPairId) payload.pair_id = editingPairId; }
-    const result = await post('/api/verify', payload, null, true, slot);
-    verifyUrlBtn.disabled = false;
-    verifyUrlBtn.textContent = previousLabel;
-    if (result && result.ok) {
-      const loadedTitle = result.conversation_title || result.title || null;
-      edit.planner_title = loadedTitle;
-      edit.planner_title_url = url;
-      titleText.textContent = loadedTitle ? `“${loadedTitle}”` : 'Verified — title not available';
-      const slugMatch = url.match(/\/g\/([^/]+)\//);
-      if (slugMatch) { gptBadge.textContent = `GPT ${slugMatch[1]}`; gptBadge.className = 'chip live'; }
-      if (plannerErr) plannerErr.textContent = '';
-    } else {
-      delete edit.planner_title;
-      delete edit.planner_title_url;
-      titleText.textContent = 'Verification failed';
-      if (plannerErr) plannerErr.textContent = slot.error || lastPostError || 'Verification failed';
-    }
+    await verifyEndpoint('planner', edit, project, isDraft, editingPairId,
+      verifyUrlBtn, titleText, plannerErr);
   };
   funnel.append(s2);
   // Step 3 — worker sessions scoped by the folder directory (server-side).
@@ -2479,9 +2590,53 @@ function buildFunnel(project, isDraft, card) {
   s3.className = 'funnel-step';
   const t3 = document.createElement('h3');
   t3.className = 'funnel-title';
-  t3.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '3' }), document.createTextNode('Worker session'));
+  t3.append(Object.assign(document.createElement('span'), { className: 'funnel-n', textContent: '3' }), document.createTextNode('Worker endpoint (DEV)'));
   s3.append(t3);
-  s3.append(buildSessionList(project, isDraft, card));
+  const isOpenCodeWorker = (edit.worker_kind || 'opencode') === 'opencode';
+  const workerAgentLabel = document.createElement('label');
+  workerAgentLabel.className = 'project-field';
+  workerAgentLabel.textContent = 'Worker Agent';
+  const workerAgentSelect = document.createElement('select');
+  workerAgentSelect.dataset.field = 'worker_kind';
+  for (const [value, label] of [['opencode', 'OpenCode'], ['chatgpt', 'ChatGPT']]) {
+    const option = document.createElement('option');
+    option.value = value; option.textContent = label; workerAgentSelect.append(option);
+  }
+  workerAgentSelect.value = isOpenCodeWorker ? 'opencode' : 'chatgpt';
+  workerAgentSelect.disabled = !previewSeeded || requestBusy;
+  workerAgentSelect.onchange = () => {
+    edit.worker_kind = workerAgentSelect.value;
+    edit.worker_verified = false;
+    delete edit.worker_title; delete edit.worker_title_url;
+    projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id;
+    markCardDirty(card, isDraft);
+    if (isDraft) mountDraftConfig();
+    else if (project && configMounts[project.id]) mountProjectConfig(project.id, true);
+    else renderProjects();
+  };
+  workerAgentLabel.append(workerAgentSelect);
+  s3.append(workerAgentLabel);
+  if (isOpenCodeWorker) {
+    s3.append(buildSessionList(project, isDraft, card));
+  } else {
+    const workerUrlInput = document.createElement('input');
+    workerUrlInput.dataset.field = 'worker_url';
+    workerUrlInput.autocomplete = 'off'; workerUrlInput.spellcheck = false; workerUrlInput.inputMode = 'url';
+    workerUrlInput.placeholder = 'https://chatgpt.com/…/c/… (DEV conversation)';
+    workerUrlInput.value = edit.worker_url || '';
+    workerUrlInput.disabled = !previewSeeded || requestBusy;
+    workerUrlInput.oninput = () => {
+      edit.worker_url = workerUrlInput.value;
+      edit.worker_verified = false;
+      delete edit.worker_title; delete edit.worker_title_url;
+      projectEditing = true; dirty = true; lastEditedProjectId = isDraft ? null : project.id;
+      markCardDirty(card, isDraft);
+    };
+    const workerUrlRow = document.createElement('div');
+    workerUrlRow.className = 'planner-url-row';
+    workerUrlRow.append(workerUrlInput);
+    s3.append(workerUrlRow);
+  }
   const workerErr = document.createElement('span');
   workerErr.className = 'project-errors';
   workerErr.dataset.error = 'worker_session';
@@ -2493,6 +2648,23 @@ function buildFunnel(project, isDraft, card) {
   workerEcho.className = 'sub worker-echo';
   workerEcho.textContent = edit.worker_session ? `Selected: ${edit.worker_session.slice(0, 18)}…` : 'No worker session selected yet.';
   s3.append(workerErr, workerEcho);
+  const workerVerifyRow = document.createElement('div');
+  workerVerifyRow.className = 'project-row';
+  const workerVerifyBtn = document.createElement('button');
+  workerVerifyBtn.type = 'button'; workerVerifyBtn.className = 'btn small-btn';
+  workerVerifyBtn.textContent = 'Verify';
+  workerVerifyBtn.disabled = !previewSeeded || requestBusy;
+  const workerTitleText = document.createElement('span');
+  workerTitleText.className = 'sub';
+  workerTitleText.textContent = edit.worker_verified
+    ? (edit.worker_title ? `“${edit.worker_title}”` : 'Verified')
+    : 'Not verified yet.';
+  workerVerifyRow.append(workerVerifyBtn, workerTitleText);
+  s3.append(workerVerifyRow);
+  workerVerifyBtn.onclick = async () => {
+    await verifyEndpoint('worker', edit, project, isDraft, editingPairId,
+      workerVerifyBtn, workerTitleText, workerErr);
+  };
   funnel.append(s3);
   // Step 4 — save (archives previous binding only on change) + verify + start.
   const s4 = document.createElement('section');
@@ -2511,8 +2683,29 @@ function buildFunnel(project, isDraft, card) {
   const summaryPlanner = ((edit.planner_url || '').trim() !== basePlanner.trim())
     ? shortPlanner({ pairTitle: '', planner: edit.planner_url || '' })
     : shortPlanner({ pairTitle: targetPair ? (targetPair.title || '') : ((project && project.pairTitle) || ''), planner: edit.planner_url || '' });
-  summary.textContent = `${targetPair ? `${targetSlotLabel} · ` : ''}${edit.name || '(pick a folder)'} · ${summaryPlanner} · Worker “${(wTitle && wTitle.title) || edit.worker_session || '—'}” · /dev/${edit.name || '…'}`;
+  const summaryPlannerText = edit.planner_kind === 'opencode'
+    ? `${edit.planner_title || shortId(edit.planner_session) || '—'}`
+    : summaryPlanner;
+  const summaryWorkerText = edit.worker_kind === 'chatgpt'
+    ? `${edit.worker_title || shortId(edit.worker_url) || '—'}`
+    : `“${(wTitle && wTitle.title) || edit.worker_session || '—'}”`;
+  summary.textContent = `${targetPair ? `${targetSlotLabel} · ` : ''}${edit.name || '(pick a folder)'} · `
+    + `Planner ${edit.planner_kind || 'chatgpt'}: ${summaryPlannerText} · `
+    + `Worker ${edit.worker_kind || 'opencode'}: ${summaryWorkerText} · /dev/${edit.name || '…'}`;
   s4.append(summary);
+  const availability = document.createElement('div');
+  availability.className = 'sub';
+  const configuredNow = Boolean(
+    ((edit.planner_kind || 'chatgpt') === 'opencode' ? (edit.planner_session || '').trim() : (edit.planner_url || '').trim())
+    && ((edit.worker_kind || 'opencode') === 'chatgpt' ? (edit.worker_url || '').trim() : (edit.worker_session || '').trim()));
+  const verifiedNow = Boolean(edit.planner_verified && edit.worker_verified);
+  const automaticText = ((edit.planner_kind || 'chatgpt') === 'chatgpt'
+    && (edit.worker_kind || 'opencode') === 'opencode')
+    ? 'Automatic relay available'
+    : 'Automatic relay pending behavioral-policy approval';
+  availability.textContent = `${configuredNow ? 'Configured' : 'Not configured'} · `
+    + `${verifiedNow ? 'Verified' : 'Not verified'} · ${automaticText}`;
+  s4.append(availability);
   const slotNotice = document.createElement('div');
   slotNotice.className = 'sub draft-slot-notice';
   slotNotice.textContent = isDraft && typeof draftSlotNoticeText === 'function' ? draftSlotNoticeText(edit) : '';
