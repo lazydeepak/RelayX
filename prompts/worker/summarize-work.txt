@@ -1,0 +1,1 @@
+Summarize the work completed so far in this session, including changed files and verification results.

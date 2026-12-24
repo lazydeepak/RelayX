@@ -1207,7 +1207,7 @@ main, .active-overview-list { min-width: 0; }
 .cockpit-counters { display: block; margin-top: 2px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cockpit-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .cockpit-flow-section { position: relative; display: grid; gap: var(--space-2); min-width: 0; }
-.cockpit-flow-menu { position: absolute; z-index: 6; top: 54%; display: grid; gap: 6px; min-width: 180px; max-width: min(240px, 80vw); padding: 8px; border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius-md); background: var(--panel-solid); box-shadow: var(--shadow-soft); }
+.cockpit-flow-menu { position: absolute; z-index: 6; top: 54%; display: grid; gap: 6px; min-width: 180px; max-width: min(240px, 80vw); max-height: min(420px, 70vh); overflow-y: auto; padding: 8px; border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius-md); background: var(--panel-solid); box-shadow: var(--shadow-soft); }
 .cockpit-flow-menu[hidden] { display: none !important; }
 .cockpit-flow-menu.is-pos-0 { left: 6px; }
 .cockpit-flow-menu.is-pos-1 { left: 50%; transform: translateX(-50%); }
@@ -1215,6 +1215,11 @@ main, .active-overview-list { min-width: 0; }
 .cockpit-flow-menu-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 700 var(--text-2xs)/1.3 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
 .cockpit-flow-menu-items { display: grid; gap: 4px; }
 .cockpit-flow-menu-item { min-height: 36px; padding: 7px 10px; border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; font-size: var(--text-xs); text-align: left; cursor: pointer; }
+.cockpit-flow-filter {
+  width: 100%; min-height: 36px; padding: 8px 10px; box-sizing: border-box;
+  border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm);
+  background: var(--panel); color: var(--text); font: inherit; font-size: var(--text-sm);
+}
 .cockpit-flow-menu-item:disabled { opacity: .45; cursor: default; }
 .cockpit-flow-menu-item.is-danger { color: var(--bad); border-color: var(--bad); }
 .tb-node[data-flow-seat] { cursor: pointer; }
@@ -1324,6 +1329,7 @@ main, .active-overview-list { min-width: 0; }
 .tb-node-stage { fill: var(--faint); font: 600 9px var(--font-mono); letter-spacing: .14em; text-anchor: middle; }
 .tb-node-status { fill: var(--muted); font: 600 11px var(--font-sans); text-anchor: middle; }
 .tb-step { fill: var(--faint); font: 600 10px var(--font-mono); text-anchor: middle; }
+.tb-step-timer { fill: var(--accent); font-weight: 700; }
 .tb-flow-edge-base { fill: none; stroke: var(--hairline-strong); stroke-width: 1.5; }
 .tb-flow-edge--active .tb-flow-edge-base { stroke: var(--accent); }
 .tb-flow-edge--held .tb-flow-edge-base { stroke: var(--warn); stroke-dasharray: 5 5; }
@@ -1553,6 +1559,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-titlebar .theme-seg button { flex: 1 1 0; min-height: 40px; }
   .cockpit-actions .btn { min-height: 44px; height: auto; padding-block: 8px; }
   .tb-node-stage, .tb-step, .tb-edge-caption { display: none; }
+  .tb-step-timer { display: block; }
   .tb-node-name { font-size: 17px; }
   /* The pair identity is a mono line that clipped mid-token on phones;
      wrap it instead so the slot and id stay readable. */
@@ -2003,4 +2010,136 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .cockpit-now-receipt { align-self: flex-start; }
   .cockpit-now-fact { grid-template-columns: minmax(0, 1fr); gap: 1px; }
   .cockpit-details-disclosure > summary { min-height: 44px; align-items: center; }
+}
+
+/* ---------- Alignment fixes (564px audit) ---------- */
+/* The <=740px .actions { width: 100% } rule made the titlebar actions a
+   full-width flex item: it squeezed titlebar-left/crumb to 0 and pushed
+   the row past the viewport by Stop all's margin-right. Keep actions
+   content-sized on the one-row phone titlebar. */
+@media (max-width: 760px) {
+  .console-titlebar .actions { width: auto; flex: 0 0 auto; margin-left: auto; }
+  .console-titlebar .actions #stop_all_projects { margin-right: 0; }
+  .titlebar-left { flex: 1 1 auto; min-width: 0; }
+  .titlebar-brand { flex: 0 0 auto; }
+  .statuscluster { flex: 0 0 auto; }
+  /* Ticker lines were flex-shrunk inside the capped scroll box, clipping
+     mid-line; children keep natural height and the box scrolls instead. */
+  .relay-notifications > * { flex: none; }
+  /* Active-slot chips wrap onto a second row instead of scrolling half
+     off-screen on phones. */
+  .coord-mobile-tabs { flex-wrap: wrap; overflow-x: visible; }
+  /* Equal-width segments fill the row instead of leaving dead space right. */
+  .coord-mobile-tab { flex: 1 1 0; min-width: 0; max-width: none; }
+  /* Project cards: long mono/readout text wraps inside the card instead
+     of widening it past the panel at narrow widths. */
+  .active-overview, .active-overview-list, .active-row, .active-row-body,
+  .active-subtab-panel { min-width: 0; max-width: 100%; }
+  .active-row-body > *, .active-subtab-panel > *, .active-overview-head > * { min-width: 0; }
+  .active-row-body, .active-subtab-panel { overflow-wrap: anywhere; }
+  .ovx-endpoint-item { white-space: normal; overflow-wrap: anywhere; }
+}
+
+/* Page panels (Endpoints/Activity/Attention, Projects/Running/Inactive)
+   had no padding, so their headings sat on the panel border; and their
+   implicit grid track sized to max-content, pushing Endpoints cards past
+   the panel's right edge. Match the padded tab panels and pin the track. */
+.panel.page-section, .panel.active-overview { padding: var(--space-4) 18px; }
+.panel.page-section, .panel.active-overview { grid-template-columns: minmax(0, 1fr); }
+.panel.page-section > *, .panel.active-overview > * { min-width: 0; }
+.endpoint-group, .endpoint-row, .endpoint-row > * { min-width: 0; }
+.endpoint-summary { min-width: 0; overflow-wrap: anywhere; }
+#background_method { margin-left: var(--space-2); }
+
+/* ---------- Usability audit fixes ---------- */
+/* Real headings (h2 page titles, h3 subpanel titles) carry no UA margins. */
+h2.summary-title, h3.subpanel-title { margin: 0; }
+/* Endpoint summary is a conversation title; clamp it (full text in Details). */
+.endpoint-summary {
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+/* Ticker lines expand in place on tap/Enter (see updateRelayNotifications). */
+.relay-notification-line { cursor: pointer; }
+@media (max-width: 760px) {
+  .relay-notification-line.is-expanded {
+    display: block; overflow: visible; -webkit-line-clamp: unset; line-clamp: unset;
+  }
+  /* Touch targets: card and slot actions reach 40-44px on phones. */
+  .active-row .btn, .endpoint-actions .btn, .endpoint-row .btn, .attention-item .btn,
+  .attention-item-actions .btn, .tab-panel-heading .btn { min-height: 44px; }
+  #project_search, #project_sort { min-height: 44px; }
+  .endpoint-details > summary { min-height: 44px; display: flex; align-items: center; }
+  .configuration-panel input, .configuration-panel select { min-height: 44px; }
+  #active_overview_list .pair-slot-row .btn.small-btn { min-height: 40px; }
+  .endpoint-copy-btn { min-height: 44px; }
+  .display-mode-seg button { min-height: 40px; }
+  .active-overview-head .btn, .project-display-controls .btn { min-height: 44px; }
+  .theme-seg button { min-height: 44px; }
+  .cockpit-flow-menu-item { min-height: 44px; }
+  .cockpit-flow-menu { max-height: 52vh; padding: 6px; }
+  .cockpit-flow-filter { min-height: 44px; }
+  .cockpit-flow-menu.is-pos-0, .cockpit-flow-menu.is-pos-1, .cockpit-flow-menu.is-pos-2 {
+    left: 12px; right: 12px; max-width: none;
+  }
+  .cockpit-flow-menu.is-pos-1 { transform: none; }
+  .configuration-panel .btn, #background_submission_toggle { min-height: 44px; }
+}
+/* Current Activity actions (unresolved delivery): real buttons, not text. */
+.cockpit-now-actions {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; padding-top: 9px;
+  border-top: var(--border-width) solid var(--hairline);
+}
+.cockpit-now-actions[hidden] { display: none; }
+/* Dead-end pages get actions: help quick-links, history refresh row. */
+.help-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 var(--space-3); }
+.cockpit-history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+@media (max-width: 760px) {
+  .help-actions .btn { min-height: 44px; }
+  .cockpit-history-head .btn { min-height: 40px; }
+  .cockpit-now-actions .btn { min-height: 44px; }
+  .active-overview-head input, .active-overview-head select { min-height: 44px; }
+  .raw-evidence-line { font-size: 12px; }
+}
+
+/* Receipt chip is a menu button, not a passive label. */
+.cockpit-now { position: relative; }
+#cockpit_now_receipt { font-family: inherit; cursor: pointer; min-height: 32px; }
+#cockpit_now_receipt::after { content: " ▾"; font-size: 10px; }
+.cockpit-now-menu {
+  position: absolute; top: 54px; right: 12px; z-index: 40;
+  display: grid; gap: 4px; min-width: 230px; padding: 6px;
+  background: var(--panel-solid); border: var(--border-width) solid var(--hairline-strong);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-soft);
+}
+.cockpit-now-menu[hidden] { display: none !important; }
+.cockpit-now-menu .btn { width: 100%; justify-content: flex-start; }
+/* Preserved-payload viewer: exact text, collapsed until inspected. */
+.cockpit-now-payload {
+  margin-top: 9px; padding-top: 9px;
+  border-top: var(--border-width) solid var(--hairline);
+}
+.attention-payload { border-top: 0; margin-top: 2px; padding-top: 2px; }
+.cockpit-now-payload > summary {
+  cursor: pointer; font-weight: 700; font-size: var(--text-sm); color: var(--muted); padding: 4px 0;
+}
+.payload-view {
+  margin: 8px 0 2px; max-height: 320px; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5;
+  background: var(--panel-soft); border: var(--border-width) solid var(--hairline);
+  border-radius: var(--radius-sm); padding: 10px 12px;
+}
+@media (max-width: 760px) {
+  .cockpit-now-payload > summary { min-height: 40px; }
+  #cockpit_now_receipt { min-height: 44px; }
+  .cockpit-now-menu { left: 12px; right: 12px; top: 60px; }
+  .cockpit-now-menu .btn { min-height: 44px; }
+}
+
+/* Card header ⋯ menu (always reachable, unlike the receipt chip). */
+.cockpit-now-headrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cockpit-card-menu { top: 44px; }
+.payload-copy-btn { margin-top: 8px; }
+@media (max-width: 760px) {
+  .cockpit-now-menu-btn { min-height: 44px; min-width: 44px; }
 }

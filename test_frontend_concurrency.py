@@ -1261,11 +1261,15 @@ console.log("dynamic flow title");
 const timerEl = { hidden: false, textContent: "",
   dataset: { turnBase: "65", turnAt: String(Date.now() - 5000),
              baseLabel: "Turn", phaseText: "Worker · waiting for completion" } };
+const nodeTimerEl = { textContent: "",
+  ownerSVGElement: { dataset: { phaseBase: "30", phaseAt: String(Date.now() - 5000) } } };
+const document = { querySelector: (s) => s === '.tb-step-timer' ? nodeTimerEl : null };
 function $(id) { return id === "cockpit_flow_timer" ? timerEl : null; }
 ''' + "\n".join(tick_funcs.values()) + r'''
 import assert from "node:assert/strict";
 tickFlowTimer();
 assert.equal(timerEl.textContent, "Turn 00:01:10 · Worker · waiting for completion");
+assert.equal(nodeTimerEl.textContent, "00:00:35");
 timerEl.dataset.turnAt = "";
 timerEl.textContent = "static";
 tickFlowTimer();
@@ -1286,7 +1290,7 @@ console.log("flow timer ticks and freezes");
 
     def test_relay_flow_svg_states_and_edges(self):
         source = HTML.read_text(encoding="utf8")
-        funcs = extract_functions(source, ["projectFlowStates", "plannerObservationView", "pendingDirectionTarget", "buildRelayFlowSvg"])
+        funcs = extract_functions(source, ["projectFlowStates", "plannerObservationView", "pendingDirectionTarget", "buildRelayFlowSvg", "formatDurationHMS"])
         script = r"""
 class SvgNode {
   constructor(tag) { this.tagName = tag; this.attrs = {}; this.children = []; this.textContent = ''; }
@@ -1356,6 +1360,27 @@ assert.ok(!staleAll.some((n) => String(n.attrs.class || '').includes('tb-node--a
 const unknownAll = flatten(buildRelayFlowSvg(project, plannerEng(
   { state: 'unknown', busy: null, ready: null, observed_at: null })));
 assert.ok(unknownAll.some((n) => n.textContent === 'Unavailable'));
+// Node names are the endpoint titles, not generic role words.
+const titledAll = flatten(buildRelayFlowSvg({ id: 'p1', name: 'Bot', active_pair_id: 'slot1', pairs_raw: [{
+  id: 'slot1', planner_kind: 'chatgpt', planner_url: 'https://chatgpt.com/c/abcdef123456',
+  worker_kind: 'opencode', worker_session: 'ses_x', title: 'MY CONVERSATION', worker_title: 'DEV 5 SESSION' }] }, eng));
+assert.ok(titledAll.some((n) => n.textContent === 'MY CONVERSATION'));
+assert.ok(titledAll.some((n) => n.textContent === 'DEV 5 SESSION'));
+assert.ok(!titledAll.some((n) => n.textContent === 'Planner verdict'));
+// Active node's step number becomes its phase timer; inactive nodes
+// carry no number at all.
+const timedAll = flatten(buildRelayFlowSvg(project, { ...eng, phase_elapsed_seconds: 75 }));
+assert.ok(timedAll.some((n) => String(n.attrs.class || '').includes('tb-step-timer') && n.textContent === '00:01:15'));
+assert.ok(!timedAll.some((n) => n.textContent === '01' || n.textContent === '03'));
+// Stopped: timer persists the last turn's runtime, not time-since-stop.
+const stoppedAll = flatten(buildRelayFlowSvg(project, { ...eng, status: 'stopped', phase: 'stopped',
+  phase_elapsed_seconds: 999, counters: { turn_elapsed_seconds: 42 } }));
+assert.ok(stoppedAll.some((n) => String(n.attrs.class || '').includes('tb-step-timer') && n.textContent === '00:00:42'));
+// Idle with no known turn runtime: no timer and no step numbers at all.
+const idleAll = flatten(buildRelayFlowSvg(project, { ...eng, status: 'stopped', phase: 'stopped',
+  phase_elapsed_seconds: 999, counters: {} }));
+assert.ok(!idleAll.some((n) => String(n.attrs.class || '').includes('tb-step-timer')));
+assert.ok(!idleAll.some((n) => n.textContent === '01' || n.textContent === '02' || n.textContent === '03'));
 console.log("relay flow svg states ok");
 """
         self.assertIn("relay flow svg states ok", run_node(script))
@@ -1413,7 +1438,7 @@ assert.equal($("cockpit_flow_menu_title").textContent, "DEV");
 assert.equal(trigger.attrs["aria-expanded"], "true");
 const items = $("cockpit_flow_menu_items").children;
 assert.deepEqual(items.map((item) => item.textContent),
-  ["Start fresh", "Pause after current turn", "Stop", "Configure slot"]);
+  ["Start fresh", "Pause after current turn", "Stop", "Configure slot", "Prompts…", "Change model…"]);
 items[2].click();
 assert.equal($("cockpit_stop").clicks, 1);
 assert.equal(menu.hidden, true);
@@ -1433,21 +1458,45 @@ openFlowNodeMenu("planner", 0, trigger);
 assert.equal($("cockpit_flow_menu_title").textContent, "ChatConv");
 const errItems = $("cockpit_flow_menu_items").children;
 assert.deepEqual(errItems.map((item) => item.textContent),
-  ["Refresh Planner", "Open Planner", "Configure slot",
-   "Ask for next Worker prompt", "Continue highest-priority job",
-   "Queue & priorities summary", "Custom message…",
+  ["Refresh Planner", "Open Planner", "Configure slot", "Prompts…", "Custom message…",
    "Close & reopen Planner tab", "Retry · Start fresh",
    "Review on Attention page", "Mark recovery handled"]);
-errItems[7].click();
+errItems[5].click();
 assert.deepEqual(connectionCalls, [["reopen_planner", "p1", "Planner tab closed and reopened", "slot1"]]);
+// Prompts submenu: fallback list first, Back restores the main menu.
+openFlowNodeMenu("planner", 0, trigger);
+const mainItemsNow = $("cockpit_flow_menu_items").children;
+mainItemsNow.find((item) => item.textContent === "Prompts…").click();
+const promptItems = $("cockpit_flow_menu_items").children;
+assert.deepEqual(promptItems.map((item) => item.textContent),
+  ["Ask for next Worker prompt", "Continue highest-priority job", "Queue & priorities summary", "← Back"]);
+promptItems[3].click();
+assert.equal($("cockpit_flow_menu_items").children[0].textContent, "Refresh Planner");
+closeFlowNodeMenu(false);
 // Unresolved delivery: retry is present but disabled, never a resend.
 engOverride = { status: "running", unresolved: { reason: "x" } };
 openFlowNodeMenu("worker", 1, trigger);
 const heldItems = $("cockpit_flow_menu_items").children;
 assert.deepEqual(heldItems.map((item) => item.textContent),
-  ["Start fresh", "Pause after current turn", "Stop", "Configure slot",
+  ["Start fresh", "Pause after current turn", "Stop", "Configure slot", "Prompts…", "Change model…",
    "Retry unavailable · unresolved delivery", "Review on Attention page"]);
-assert.equal(heldItems[4].disabled, true);
+assert.equal(heldItems[6].disabled, true);
+// Change model swaps in the model choices (empty allowlist in this
+// harness) and Back restores the main menu.
+heldItems[5].click();
+const modelItems = $("cockpit_flow_menu_items").children;
+assert.deepEqual(modelItems.map((item) => item.textContent), ["Custom model…", "← Back"]);
+modelItems[1].click();
+assert.deepEqual($("cockpit_flow_menu_items").children.map((item) => item.textContent),
+  ["Start fresh", "Pause after current turn", "Stop", "Configure slot", "Prompts…", "Change model…",
+   "Retry unavailable · unresolved delivery", "Review on Attention page"]);
+// Worker Prompts submenu swaps in the fallback prompt files; Back restores.
+$("cockpit_flow_menu_items").children.find((item) => item.textContent === "Prompts…").click();
+const workerPromptItems = $("cockpit_flow_menu_items").children;
+assert.deepEqual(workerPromptItems.map((item) => item.textContent),
+  ["Continue current task", "Report status", "State next step", "Summarize work", "← Back"]);
+workerPromptItems[4].click();
+assert.equal($("cockpit_flow_menu_items").children[0].textContent, "Start fresh");
 closeFlowNodeMenu(false);
 // Escape path: closeFlowNodeMenu(true) restores focus to the node.
 openFlowNodeMenu("worker", 1, trigger);

@@ -6,6 +6,8 @@
 <meta name="description" content="Loopback-only dashboard for the RelayX Planner ↔ Worker relay.">
 <meta name="theme-color" content="#0a0d11" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f2f4f7" media="(prefers-color-scheme: light)">
+<link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: dark)" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 96,50 50,96 4,50' fill='%236ee3f5'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: light)" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 96,50 50,96 4,50' fill='%23005f76'/%3E%3C/svg%3E">
 <title>RelayX — Planner ↔ Worker relay</title>
 <script>
   (function () {
@@ -101,28 +103,35 @@
         <button type="button" class="btn small-btn ghost" id="cockpit_refresh">Refresh Planner</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_open">Open Planner</button>
         <details class="overflow-menu cockpit-more" id="cockpit_more">
-          <summary class="btn small-btn ghost" aria-label="More slot actions">More actions</summary>
+          <summary class="btn small-btn ghost" aria-label="Verify and binding actions">Verify &amp; binding</summary>
           <div class="overflow-menu-list">
             <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
             <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure slot</button>
+            <button type="button" class="btn small-btn ghost" id="cockpit_copy_url">Copy Planner URL</button>
+            <button type="button" class="btn small-btn ghost" id="cockpit_view_lastmsg">View last message</button>
           </div>
         </details>
       </div>
     </div>
     <section class="cockpit-now" id="cockpit_now" aria-label="Current activity">
-      <div class="cockpit-now-eyebrow">Current activity</div>
+      <div class="cockpit-now-headrow"><div class="cockpit-now-eyebrow">Current activity</div><button type="button" class="btn small-btn ghost cockpit-now-menu-btn" id="cockpit_now_menu_btn" aria-haspopup="menu" aria-expanded="false" aria-label="Card actions">⋯</button></div>
       <div class="cockpit-now-main">
         <div class="cockpit-now-copy">
           <h3 class="cockpit-now-title" id="cockpit_now_title">Coordination</h3>
           <p class="cockpit-now-summary" id="cockpit_now_summary"></p>
         </div>
-        <span class="chip cockpit-now-receipt" id="cockpit_now_receipt" hidden></span>
+        <button type="button" class="chip cockpit-now-receipt" id="cockpit_now_receipt" hidden aria-haspopup="menu" aria-expanded="false"></button>
       </div>
+      <div class="cockpit-now-menu" id="cockpit_now_receipt_menu" role="menu" aria-label="Receipt actions" hidden></div>
       <dl class="cockpit-now-facts">
         <div class="cockpit-now-fact" id="cockpit_now_health_row" hidden><dt>Health</dt><dd id="cockpit_now_health"></dd></div>
         <div class="cockpit-now-fact" id="cockpit_now_action_row" hidden><dt>Action</dt><dd id="cockpit_now_action"></dd></div>
         <div class="cockpit-now-fact"><dt>Next</dt><dd id="cockpit_now_next"></dd></div>
       </dl>
+      <div class="cockpit-now-actions" id="cockpit_now_actions" hidden></div>
+      <div id="cockpit_now_payload" hidden></div>
+      <div id="cockpit_now_lastmsg" hidden></div>
+      <div class="cockpit-now-menu cockpit-card-menu" id="cockpit_now_card_menu" role="menu" aria-label="Card actions" hidden></div>
     </section>
     <section class="cockpit-flow-section" aria-labelledby="cockpit_flow_title">
       <h3 class="cockpit-flow-title" id="cockpit_flow_title">Planner → Worker → Planner</h3>
@@ -133,7 +142,7 @@
       </div>
       <div class="cockpit-flow-timer" id="cockpit_flow_timer" hidden></div>
     </section>
-    <div class="cockpit-section-label" id="cockpit_activity_label">Activity history</div>
+    <div class="cockpit-history-head"><div class="cockpit-section-label" id="cockpit_activity_label">Activity history</div><button type="button" class="btn small-btn ghost" id="cockpit_history_refresh">Refresh</button></div>
     <div class="cockpit-activity" id="cockpit_activity" aria-labelledby="cockpit_activity_label"></div>
     <details class="cockpit-details-disclosure" id="cockpit_details_disclosure">
       <summary><span>Relay Details</span><span class="sub">phase · IDs · endpoint snapshot</span></summary>
@@ -186,15 +195,15 @@
   </section>
 
   <section class="panel page-section" id="page_endpoints" aria-labelledby="page-endpoints-title" hidden>
-    <div class="tab-panel-heading"><span><span class="panel-label">Work</span><br><span class="summary-title" id="page-endpoints-title">Endpoints</span></span><span class="sub">Fixed pair bindings per project — rotate from the project or here</span></div>
+    <div class="tab-panel-heading"><div><span class="panel-label">Work</span><br><h2 class="summary-title" id="page-endpoints-title">Endpoints</h2></div><span class="sub">Fixed pair bindings per project — rotate from the project or here</span></div>
     <div id="endpoints_list"></div>
   </section>
   <section class="panel page-section" id="page_activity" aria-labelledby="page-activity-title" hidden>
-    <div class="tab-panel-heading"><span><span class="panel-label">Evidence</span><br><span class="summary-title" id="page-activity-title">Activity &amp; Evidence</span></span><span class="sub" id="activity_transport_summary">Transport status unknown.</span></div>
+    <div class="tab-panel-heading"><div><span class="panel-label">Evidence</span><br><h2 class="summary-title" id="page-activity-title">Activity &amp; Evidence</h2></div><span class="sub" id="activity_transport_summary">Transport status unknown.</span><button type="button" class="btn small-btn ghost" id="activity_refresh">Refresh now</button></div>
     <div id="activity_page_list"></div>
   </section>
   <section class="panel page-section" id="page_attention" aria-labelledby="page-attention-title" hidden>
-    <div class="tab-panel-heading"><span><span class="panel-label">Operator attention</span><br><span class="summary-title" id="page-attention-title">Action required</span></span><span class="sub" id="attention_page_count"></span></div>
+    <div class="tab-panel-heading"><div><span class="panel-label">Operator attention</span><br><h2 class="summary-title" id="page-attention-title">Action required</h2></div><span class="sub" id="attention_page_count"></span></div>
     <div id="attention_list"></div>
   </section>
 
@@ -213,12 +222,13 @@
         <div class="config-toolbar">
           <span class="sub">Dashboard settings and Recovery Agent controls.</span>
           <span class="summary-state editable" id="configuration_state">Editable while stopped</span>
+          <button type="button" class="btn small-btn" id="configuration_open_overview" hidden>Open Overview to stop or pause</button>
         </div>
         <div class="config-notice" id="configuration_notice" role="status" aria-live="polite">Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
       <div class="config-grid">
 
         <section class="subpanel" aria-labelledby="appearance-title">
-          <div class="subpanel-title" id="appearance-title">Appearance</div>
+          <h3 class="subpanel-title" id="appearance-title">Appearance</h3>
           <div class="form">
             <div class="span-full theme-field">
               <span class="theme-field-label">Color profile</span>
@@ -233,7 +243,7 @@
         </section>
 
         <section class="subpanel" aria-labelledby="browser-title">
-          <div class="subpanel-title" id="browser-title">Browser</div>
+          <h3 class="subpanel-title" id="browser-title">Browser</h3>
           <div class="form">
             <div class="span-full project-row">
               <button type="button" class="toggle" id="background_submission_toggle" role="switch" aria-checked="false" aria-labelledby="background_submission_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
@@ -249,7 +259,7 @@
         </section>
 
         <section class="subpanel" aria-labelledby="compliance-title">
-          <div class="subpanel-title" id="compliance-title">Compliance</div>
+          <h3 class="subpanel-title" id="compliance-title">Compliance</h3>
           <div class="form"><label>History retention days<input id="history_retention_days" type="number" min="0" inputmode="numeric" placeholder="Not configured"></label>
           <label class="span-full">Approved Worker models for Recovery Agent (one per line)<textarea id="model_allowlist" rows="3" spellcheck="false" class="textarea-resizable"></textarea></label></div>
           <div class="form-actions"><button class="btn small-btn" id="save_compliance" type="button">Save compliance</button></div>
@@ -257,7 +267,7 @@
         </section>
 
         <section class="subpanel subpanel-wide" aria-labelledby="recovery-agent-title">
-          <div class="subpanel-title" id="recovery-agent-title">Recovery Agent session</div>
+          <h3 class="subpanel-title" id="recovery-agent-title">Recovery Agent session</h3>
           <div class="form"><label class="span-full">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
           <div class="form-actions"><button class="btn small-btn" id="save_master" type="button">Save Recovery Agent</button><button class="btn small-btn" id="approve_stop" type="button">Stop after verified decision</button></div>
           <div class="sub" id="master_status">Recovery Agent not configured.</div>
@@ -268,8 +278,15 @@
       </div>
       </section>
       <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
+      <h2 class="summary-title" id="help-title">How to use</h2>
+      <div class="help-actions">
+        <button type="button" class="btn small-btn primary" data-page-view="projects" data-nav-view="all">View projects</button>
+        <button type="button" class="btn small-btn" data-page-view="attention">Review Attention</button>
+        <button type="button" class="btn small-btn" id="help_open_configuration" data-page-view="configuration">Open Configuration</button>
+        <button type="button" class="btn small-btn" data-page-view="endpoints">Open Endpoints</button>
+      </div>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent; it never blocks Start. 2b. Each project owns three fixed slots (Dev, Misc, Rev); every configured slot runs independently — several slots of one project (for example Dev and Misc) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; it is never re-sent. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent automatically; it never blocks Start. As an explicit operator override, Deliver pending payload on the unresolved card sends it once (duplicate risk if the original already arrived). 2b. Each project owns three fixed slots (Dev, Misc, Rev); every configured slot runs independently — several slots of one project (for example Dev and Misc) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent automatically). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; RelayX never re-sends it automatically. Deliver pending payload is the operator's explicit override to deliver it once. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -772,6 +789,7 @@ function updateEndpointsPage() {
         const detailRows = [
           ['Planner URL', pair.planner_url || ''],
           ['Worker session', pair.worker_session || ''],
+          ['Worker model', pairEng.worker_model || 'session default'],
           ['Pair ID', pair.id || ''],
           ['OpenCode project ID', ((project.detail || {}).opencode_project_id || project.opencode_project_id || '')],
         ].filter(([, val]) => val);
@@ -788,6 +806,7 @@ function updateEndpointsPage() {
           copyBtn.type = 'button';
           copyBtn.className = 'btn ghost small-btn endpoint-copy-btn';
           copyBtn.textContent = 'Copy';
+          if (typeof copyBtn.setAttribute === 'function') copyBtn.setAttribute('aria-label', `Copy ${label}`);
           copyBtn.onclick = (event) => {
             event.stopPropagation();
             if (typeof copyBindingText === 'function') void copyBindingText(value, copyBtn);
@@ -886,9 +905,23 @@ function updateAttentionPage() {
       const slotLabel = formatSlotName(pair);
       const titlePrefix = formatSlotIdentity(project, pair);
       if (eng.unresolved) {
-        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error',
+        const ud = eng.unresolved_detail || {};
+        const dirText = ud.direction === 'worker_to_planner' ? 'Worker report to Planner'
+          : ud.direction === 'planner_to_worker' ? 'Planner prompt to Worker' : '';
+        const baseDetail = ud.reason || eng.extraction || 'Reconciliation required.';
+        const detailParts = [baseDetail];
+        if (dirText) detailParts.push(dirText);
+        if (ud.stage) detailParts.push(`stage ${ud.stage}`);
+        detailParts.push(ud.operation_id
+          ? 'Payload preserved — Start fresh begins a new session; it is never resent.'
+          : 'Start fresh begins a new session.');
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', unresolved: true,
+          operationId: ud.operation_id || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.operation_id : undefined),
+          payloadText: typeof ud.text === 'string' && ud.text ? ud.text : null,
+          payloadBytes: typeof ud.payload_bytes === 'number' ? ud.payload_bytes : null,
+          payloadSha: typeof ud.payload_sha256 === 'string' ? ud.payload_sha256 : null,
           title: `${titlePrefix} — Delivery unresolved`,
-          detail: (eng.unresolved_detail && eng.unresolved_detail.reason) || eng.extraction || 'Reconciliation required.' });
+          detail: detailParts.join(' · ') });
       }
       const recoveryRequests = (eng.recovery_requests && eng.recovery_requests.length
         ? eng.recovery_requests : (eng.recovery_history || []).filter((req) => req.status === 'open'));
@@ -899,7 +932,7 @@ function updateAttentionPage() {
           detail: `${req.issue || ''} · ${req.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged'}`.trim() });
       }
       if (eng.error) {
-        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error',
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', retryable: true,
           title: `${titlePrefix} — ${eng.error}`, detail: 'Runtime error on this slot.' });
       }
     }
@@ -910,8 +943,24 @@ function updateAttentionPage() {
   }
   if (!items.length) {
     const empty = document.createElement('div');
-    empty.className = 'sub';
-    empty.textContent = 'No operator attention items.';
+    const emptyText = document.createElement('div');
+    emptyText.className = 'sub';
+    emptyText.textContent = 'No operator attention items.';
+    const emptyActions = document.createElement('div');
+    emptyActions.className = 'attention-item-actions';
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'btn ghost small-btn';
+    allBtn.textContent = 'View all projects';
+    allBtn.onclick = () => {
+      pageView = 'projects';
+      navView = 'all';
+      if (typeof persistUi03 === 'function') { persistUi03('tb-ui03-page', pageView); persistUi03('tb-ui03-nav', navView); }
+      if (typeof renderProjectNav === 'function') renderProjectNav();
+      if (typeof renderActiveOverview === 'function') renderActiveOverview();
+    };
+    emptyActions.append(allBtn);
+    empty.append(emptyText, emptyActions);
     wrap.replaceChildren(empty);
     return;
   }
@@ -926,6 +975,149 @@ function updateAttentionPage() {
     detail.textContent = item.detail;
     const actions = document.createElement('div');
     actions.className = 'attention-item-actions';
+    if (item.unresolved) {
+      // An unresolved delivery dead-ended here with only "Open project".
+      // Deliver pending payload is the operator override to send the
+      // preserved payload now (two-step confirm; backend receipt-checks
+      // first); Start fresh discards the attempt (evidence kept, payload
+      // never resent). Both lifecycle calls pin this item's slot.
+      let deliverArmed = false;
+      let deliverTimer = null;
+      const deliverBtn = item.operationId ? document.createElement('button') : null;
+      if (deliverBtn) {
+      deliverBtn.type = 'button';
+      deliverBtn.className = 'btn small-btn danger';
+      deliverBtn.textContent = 'Deliver pending payload';
+      deliverBtn.title = 'Operator override: deliver the preserved unconfirmed payload now. If the original already arrived without a confirmed receipt, this can duplicate the delivery. RelayX first checks read-only for a receipt and will not resend if one is proven.';
+      deliverBtn.onclick = async (event) => {
+        event.stopPropagation();
+        if (!deliverArmed) {
+          deliverArmed = true;
+          deliverBtn.textContent = 'Confirm delivery — may duplicate';
+          if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Confirm delivery of pending payload — may duplicate if the original already arrived');
+          if (typeof setTimeout === 'function') {
+            deliverTimer = setTimeout(() => {
+              deliverArmed = false;
+              deliverBtn.textContent = 'Deliver pending payload';
+              if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Deliver pending payload');
+            }, 5000);
+          }
+          return;
+        }
+        if (deliverTimer && typeof clearTimeout === 'function') clearTimeout(deliverTimer);
+        deliverArmed = false;
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        if (item.operationId) payload.id = item.operationId;
+        const slot = {};
+        const result = await post('/api/deliver_unresolved', payload, null, true, slot);
+        projectNotes[item.projectId] = result
+          ? 'Manual delivery of the pending payload started — watch Current Activity.'
+          : `Deliver pending payload failed: ${slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(deliverBtn);
+      const verifyBtn = document.createElement('button');
+      verifyBtn.type = 'button';
+      verifyBtn.className = 'btn ghost small-btn';
+      verifyBtn.textContent = 'Verify receipt';
+      verifyBtn.title = 'Read-only check of the destination for the pending receipt. Confirms the delivery if found — never resends, dispatches, or starts the pair.';
+      verifyBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        if (item.operationId) payload.id = item.operationId;
+        const slot = {};
+        const result = await post('/api/verify_receipt', payload, null, true, slot);
+        projectNotes[item.projectId] = result && result.ok
+          ? 'Pending receipt verified — delivery confirmed without resending.'
+          : `Receipt not confirmed — fence unchanged: ${(result && (result.reason || result.error)) || slot.error || lastPostError || 'no receipt observed'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(verifyBtn);
+      }
+      if (!deliverBtn) {
+        // Awaiting-worker fence (no payload operation): the break-in is
+        // discarding the awaiting record, evidence retained.
+        let discardArmed = false;
+        let discardTimer = null;
+        const discardBtn = document.createElement('button');
+        discardBtn.type = 'button';
+        discardBtn.className = 'btn small-btn danger';
+        discardBtn.textContent = 'Discard awaiting report';
+        discardBtn.title = 'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.';
+        discardBtn.onclick = async (event) => {
+          event.stopPropagation();
+          if (!discardArmed) {
+            discardArmed = true;
+            discardBtn.textContent = 'Confirm discard awaiting';
+            if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Confirm discard awaiting Worker report');
+            if (typeof setTimeout === 'function') {
+              discardTimer = setTimeout(() => {
+                discardArmed = false;
+                discardBtn.textContent = 'Discard awaiting report';
+                if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Discard awaiting report');
+              }, 5000);
+            }
+            return;
+          }
+          if (discardTimer && typeof clearTimeout === 'function') clearTimeout(discardTimer);
+          discardArmed = false;
+          const payload = { project_id: item.projectId };
+          if (item.pairId) payload.pair_id = item.pairId;
+          const slot = {};
+          const result = await post('/api/clear_awaiting_worker', payload, null, true, slot);
+          projectNotes[item.projectId] = result && result.ok
+            ? 'Awaiting Worker report discarded — pair paused at the Planner boundary.'
+            : `Discard awaiting failed: ${slot.error || lastPostError || 'unknown error'}`;
+          renderActiveOverview();
+          if (typeof updateAttentionPage === 'function') updateAttentionPage();
+        };
+        actions.append(discardBtn);
+      }
+      const startBtn = document.createElement('button');
+      startBtn.type = 'button';
+      startBtn.className = 'btn small-btn primary';
+      startBtn.textContent = 'Start fresh';
+      startBtn.title = 'Start a new session with a fresh Planner kickoff. The unconfirmed payload is kept in the journal as evidence and is never resent.';
+      startBtn.onclick = (event) => {
+        event.stopPropagation();
+        if (typeof startProject === 'function') startProject(item.projectId, item.pairId || null);
+      };
+      actions.append(startBtn);
+      const plannerBtn = document.createElement('button');
+      plannerBtn.type = 'button';
+      plannerBtn.className = 'btn ghost small-btn';
+      plannerBtn.textContent = 'Open Planner';
+      plannerBtn.title = 'Open the Planner conversation to inspect the connection before deciding.';
+      plannerBtn.onclick = (event) => {
+        event.stopPropagation();
+        if (typeof connectionAction === 'function') connectionAction('open_planner', item.projectId, 'Planner tab opened', item.pairId || null);
+      };
+      actions.append(plannerBtn);
+    }
+    if (item.retryable) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn small-btn';
+      retryBtn.textContent = 'Retry now';
+      retryBtn.title = 'Break in and retry the current step immediately: clears automatic waits/backoffs while running, or resumes the paused turn while paused.';
+      retryBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        const slot = {};
+        const result = await post('/api/retry_now', payload, null, true, slot);
+        projectNotes[item.projectId] = result && result.ok
+          ? 'Retry requested — the current step resumes now.'
+          : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(retryBtn);
+    }
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'btn ghost small-btn';
@@ -953,6 +1145,24 @@ function updateAttentionPage() {
       actions.append(handleBtn);
     }
     row.append(title, detail, actions);
+    if (item.unresolved && item.payloadText) {
+      const payloadDetails = document.createElement('details');
+      payloadDetails.className = 'cockpit-now-payload attention-payload';
+      const payloadSummary = document.createElement('summary');
+      payloadSummary.textContent = `Pending payload — exact text to deliver (${item.payloadBytes ?? item.payloadText.length} bytes${item.payloadSha ? ` · sha256 ${String(item.payloadSha).slice(0, 12)}` : ''})`;
+      const payloadPre = document.createElement('pre');
+      payloadPre.className = 'payload-view';
+      payloadPre.textContent = item.payloadText;
+      const copyPayloadBtn = document.createElement('button');
+      copyPayloadBtn.type = 'button';
+      copyPayloadBtn.className = 'btn small-btn ghost payload-copy-btn';
+      copyPayloadBtn.textContent = 'Copy payload';
+      copyPayloadBtn.onclick = () => {
+        if (typeof copyBindingText === 'function') void copyBindingText(item.payloadText, copyPayloadBtn);
+      };
+      payloadDetails.append(payloadSummary, payloadPre, copyPayloadBtn);
+      row.append(payloadDetails);
+    }
     return row;
   }));
 }
@@ -1185,7 +1395,9 @@ function renderProjectNav() {
       crumb.textContent = byId ? displayName(byId, previewProjects) : 'Overview';
     } else if (selectedProject) {
       const viewedPair = (selectedProject.pairs_raw || []).find((pair) => pair.id === cockpitPairId) || null;
-      crumb.textContent = formatSlotIdentity(selectedProject, viewedPair);
+      const identity = formatSlotIdentity(selectedProject, viewedPair);
+      const viewLabel = pageView === 'projects' ? ({ all: 'Projects', running: 'Running', inactive: 'Inactive' }[navView] || null) : null;
+      crumb.textContent = viewLabel ? `${viewLabel} · ${identity}` : identity;
     } else {
       crumb.textContent = { all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview';
     }
@@ -1200,7 +1412,7 @@ function renderProjectNav() {
     const mobileIdentity = selectedProject ? formatSlotIdentity(selectedProject, mobileCurrentPair) : 'Overview';
     mobileCurrent.textContent = pageView !== 'projects'
       ? ({ overview: mobileIdentity, endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview')
-      : (selectedProject && navView === 'all' ? mobileIdentity
+      : (selectedProject && navView === 'all' ? `Projects · ${mobileIdentity}`
         : ({ all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
   }
   const wrap = $('sidebar_projects');
@@ -1731,11 +1943,13 @@ function render(data) {
     updateText('configuration_state', active ? 'Locked while running' : 'Editable while stopped');
     configStateEl.className = `summary-state ${active ? 'locked' : 'editable'}`;
   }
+  const configOverviewBtn = $('configuration_open_overview');
+  if (configOverviewBtn) configOverviewBtn.hidden = !active;
   // projects_state is owned by renderProjects (per-project status).
   // The toolbar badge carries the editable/locked label; the notice only
   // explains consequences so the same phrase never appears twice.
   const configurationNotice = active
-    ? '<strong>Automation is running.</strong> Stop or pause it before changing connections, projects, or compliance settings.'
+    ? '<strong>Automation is running.</strong> Stop or pause it before changing connections, projects, or compliance settings. Appearance and browser settings remain available.'
     : 'Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.';
   const configNoticeEl = $('configuration_notice');
   if (configNoticeEl && configNoticeEl.innerHTML !== configurationNotice) configNoticeEl.innerHTML = configurationNotice;
@@ -3879,6 +4093,28 @@ function buildRelayFlowSvg(project, eng) {
   };
   svg.append(drawEdge(0, 'Planner → Worker', pending && pending.direction === 'planner_to_worker', unresolved));
   svg.append(drawEdge(1, 'Worker → Planner', pending && pending.direction === 'worker_to_planner', unresolved));
+  // The active node's step number becomes its live timer (phase elapsed,
+  // ticked in place by tickFlowTimer so polls don't restart animations);
+  // inactive nodes carry no number. Falls back to the step number when
+  // no elapsed value is available yet.
+  const activeIndex = unresolved ? 0
+    : (pending && pending.direction === 'worker_to_planner' ? 2
+      : (eng && eng.expected_speaker === 'worker' ? 1 : 0));
+  // While live, the timer shows the current phase duration ticking.
+  // Once stopped/paused/fenced it persists the last turn's runtime
+  // (backend freezes turn elapsed at pause/stop) instead of counting
+  // time-since-stop, until the next turn starts.
+  const livePhase = eng && (eng.status === 'running' || eng.status === 'starting');
+  const turnSeconds = eng && eng.counters && eng.counters.turn_elapsed_seconds != null
+    ? Number(eng.counters.turn_elapsed_seconds) : null;
+  // Idle/stopped pairs must not show a growing timer: only the frozen
+  // last-turn runtime counts, and with no turn elapsed known there is
+  // no timer at all (never fall back to time-since-stop phase elapsed).
+  const rawPhaseSeconds = livePhase && eng.phase_elapsed_seconds != null ? Number(eng.phase_elapsed_seconds)
+    : turnSeconds;
+  const timerSeconds = rawPhaseSeconds !== null && Number.isFinite(rawPhaseSeconds) ? Math.max(0, rawPhaseSeconds) : null;
+  const timerText = timerSeconds !== null
+    ? (typeof formatDurationHMS === 'function' ? formatDurationHMS(timerSeconds) : String(timerSeconds)) : null;
   centers.forEach((x, index) => {
     const node = states[index] || { label: '', state: 'Idle' };
     const tone = node.tone || toneFor(node.state, index);
@@ -3889,10 +4125,14 @@ function buildRelayFlowSvg(project, eng) {
     group.setAttribute('tabindex', '0');
     group.setAttribute('aria-haspopup', 'menu');
     group.setAttribute('aria-expanded', 'false');
-    group.setAttribute('aria-label', `${node.label} actions`);
+    group.setAttribute('aria-label', `${index === 1 ? flowEndpointLabel(flowPair, 'worker') : flowEndpointLabel(flowPair, 'planner')} actions`);
     group.setAttribute('data-flow-seat', index === 1 ? 'worker' : 'planner');
     group.setAttribute('data-flow-index', String(index));
-    group.append(el('text', { className: 'tb-step', x: String(x), y: '26' }, `0${index + 1}`));
+    if (index === activeIndex && (timerText || livePhase)) {
+      group.append(el('text',
+        { className: timerText ? 'tb-step tb-step-timer' : 'tb-step', x: String(x), y: '26' },
+        timerText || `0${index + 1}`));
+    }
     // The soft halo is a live/attention signal: an idle node keeps only its
     // hairline track so all-idle flows do not glow identically.
     if (['active', 'good', 'held', 'error'].includes(tone)) {
@@ -3938,11 +4178,17 @@ function buildRelayFlowSvg(project, eng) {
       group.append(el('circle', { className: 'tb-flow-question', cx: String(badgeX), cy: String(badgeY), r: '8' }));
       group.append(el('text', { className: 'tb-flow-question-mark', x: String(badgeX), y: String(badgeY + 4) }, '?'));
     }
-    group.append(el('text', { className: 'tb-node-name', x: String(x), y: '181' }, node.label));
+    const nodeName = index === 1 ? flowEndpointLabel(flowPair, 'worker') : flowEndpointLabel(flowPair, 'planner');
+    group.append(el('text', { className: 'tb-node-name', x: String(x), y: '181' },
+      nodeName.length > 20 ? `${nodeName.slice(0, 19)}…` : nodeName));
     group.append(el('text', { className: 'tb-node-stage', x: String(x), y: '199' }, stageNames[index] || ''));
     group.append(el('text', { className: 'tb-node-status', x: String(x), y: '217' }, node.state));
     svg.append(group);
   });
+  if (svg.dataset && timerText) {
+    svg.dataset.phaseBase = String(timerSeconds);
+    svg.dataset.phaseAt = (eng && (eng.status === 'running' || eng.status === 'starting')) ? String(Date.now()) : '';
+  }
   return svg;
 }
 function flowEndpointLabel(pair, seat) {
@@ -3984,6 +4230,7 @@ function closeFlowNodeMenu(restoreFocus) {
   const menu = $('cockpit_flow_menu');
   if (!menu || menu.hidden) return;
   menu.hidden = true;
+  menu._preserveOnRebuild = false;
   const trigger = menu._flowTrigger || null;
   menu._flowTrigger = null;
   if (trigger && typeof trigger.setAttribute === 'function') trigger.setAttribute('aria-expanded', 'false');
@@ -4045,13 +4292,44 @@ function openFlowNodeMenu(seat, index, trigger) {
         : `Send to Planner failed: ${slot.error || lastPostError || 'unknown error'}`;
       if (typeof renderActiveOverview === 'function') renderActiveOverview();
     };
-    const templateItem = (label, templateId, text) => makeItem(label, null, () => { void sendPlannerText(templateId, text); });
-    items.push(templateItem('Ask for next Worker prompt', 'next_prompt',
-      'Please generate the next Worker prompt.'));
-    items.push(templateItem('Continue highest-priority job', 'continue_priority',
-      'Please continue with the highest-priority queued job that needs no new owner authorization. If none exists, say so explicitly.'));
-    items.push(templateItem('Queue & priorities summary', 'queue_summary',
-      'Please summarize the current job queue, priorities, and any decision still waiting on the owner.'));
+    // Prompt files (prompts/*.txt) served by /api/prompts; the fallback
+    // mirrors the original three so the menu works before first fetch.
+    const PROMPT_FALLBACK = [
+      { id: 'next-worker-prompt', label: 'Ask for next Worker prompt', text: 'Please generate the next Worker prompt.' },
+      { id: 'continue-priority', label: 'Continue highest-priority job', text: 'Please continue with the highest-priority queued job that needs no new owner authorization. If none exists, say so explicitly.' },
+      { id: 'queue-summary', label: 'Queue & priorities summary', text: 'Please summarize the current job queue, priorities, and any decision still waiting on the owner.' },
+    ];
+    const showPromptChoices = () => {
+      menu._preserveOnRebuild = true;
+      const originalTitle = titleEl ? titleEl.textContent : '';
+      if (titleEl) titleEl.textContent = 'Prompts — send to Planner';
+      const renderPrompts = (list) => {
+        const promptItems = list.map((p) => makeItem(p.label, null, () => { void sendPlannerText(p.id, p.text); }));
+        promptItems.push(makeItem('← Back', null, () => {
+          menu._preserveOnRebuild = false;
+          if (titleEl) titleEl.textContent = originalTitle;
+          if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...items);
+          if (items[0] && typeof items[0].focus === 'function') items[0].focus();
+        }));
+        if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...promptItems);
+        if (promptItems[0] && typeof promptItems[0].focus === 'function') promptItems[0].focus();
+      };
+      renderPrompts(PROMPT_FALLBACK);
+      try {
+        const fetched = fetch('/api/prompts', { cache: 'no-store' });
+        if (fetched && typeof fetched.then === 'function') {
+          fetched.then((r) => (r && r.ok ? r.json() : null)).then((data) => {
+            if (!data || !Array.isArray(data.prompts) || !data.prompts.length) return;
+            if (!menu || menu.hidden) return;
+            if (titleEl && !String(titleEl.textContent || '').startsWith('Prompts')) return;
+            renderPrompts(data.prompts.filter((p) => p && typeof p.text === 'string' && p.text.trim())
+              .map((p) => ({ id: p.id || p.label, label: p.label || p.id, text: p.text })));
+          }).catch(() => {});
+        }
+      } catch (e) { /* fallback list already rendered */ }
+    };
+    items.push(makeItem('Prompts…', null, showPromptChoices, false, '',
+      'Operator prompt files (prompts/) — selected prompt is sent to the Planner'));
     items.push(makeItem('Custom message…', null, async () => {
       const text = typeof window !== 'undefined' && typeof window.prompt === 'function'
         ? window.prompt('Custom message to Planner', '') : null;
@@ -4063,6 +4341,157 @@ function openFlowNodeMenu(seat, index, trigger) {
   // attention. Retry never re-sends an unresolved delivery: when one is
   // held the retry item is shown disabled with the reason instead.
   const eng = project && typeof pairEngFor === 'function' ? (pairEngFor(project, pair) || {}) : {};
+  if (seat !== 'planner') {
+    // Operator → Worker direct prompts (prompts/worker/*.txt): queued
+    // for the next Worker boundary while running, submitted directly
+    // (receipt-verified) while stopped. The backend refuses while a
+    // delivery is pending or fenced.
+    const sendWorkerText = async (templateId, text) => {
+      closeFlowNodeMenu(false);
+      if (!selectedProjectId || typeof post !== 'function') return;
+      const payload = { project_id: selectedProjectId, message: text, template_id: templateId };
+      const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
+      if (pinnedPairId) payload.pair_id = pinnedPairId;
+      const slot = {};
+      const result = await post('/api/send_worker_message', payload, null, true, slot);
+      projectNotes[selectedProjectId] = result && result.ok
+        ? (result.queued ? 'Worker message queued.' : 'Worker message submitted.')
+        : `Send to Worker failed: ${slot.error || lastPostError || 'unknown error'}`;
+      if (typeof renderActiveOverview === 'function') renderActiveOverview();
+    };
+    const WORKER_PROMPT_FALLBACK = [
+      { id: 'continue-task', label: 'Continue current task', text: 'Continue with the current task. If you are blocked, report the blocker explicitly instead of guessing.' },
+      { id: 'report-status', label: 'Report status', text: 'Report your current status: what is done, what is in flight, and what is blocked.' },
+      { id: 'next-step', label: 'State next step', text: 'State the single next step you will take, then proceed with it if the current task is complete.' },
+      { id: 'summarize-work', label: 'Summarize work', text: 'Summarize the work completed so far in this session, including changed files and verification results.' },
+    ];
+    const showWorkerPromptChoices = () => {
+      menu._preserveOnRebuild = true;
+      const originalTitle = titleEl ? titleEl.textContent : '';
+      if (titleEl) titleEl.textContent = 'Worker prompts — send to Worker';
+      const renderWorkerPrompts = (list) => {
+        const promptItems = list.map((p) => makeItem(p.label, null, () => { void sendWorkerText(p.id, p.text); }));
+        promptItems.push(makeItem('← Back', null, () => {
+          menu._preserveOnRebuild = false;
+          if (titleEl) titleEl.textContent = originalTitle;
+          if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...items);
+          if (items[0] && typeof items[0].focus === 'function') items[0].focus();
+        }));
+        if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...promptItems);
+        if (promptItems[0] && typeof promptItems[0].focus === 'function') promptItems[0].focus();
+      };
+      renderWorkerPrompts(WORKER_PROMPT_FALLBACK);
+      try {
+        const fetched = fetch('/api/prompts', { cache: 'no-store' });
+        if (fetched && typeof fetched.then === 'function') {
+          fetched.then((r) => (r && r.ok ? r.json() : null)).then((data) => {
+            if (!data || !Array.isArray(data.worker_prompts) || !data.worker_prompts.length) return;
+            if (!menu || menu.hidden) return;
+            if (titleEl && !String(titleEl.textContent || '').startsWith('Worker prompts')) return;
+            renderWorkerPrompts(data.worker_prompts.filter((p) => p && typeof p.text === 'string' && p.text.trim())
+              .map((p) => ({ id: p.id || p.label, label: p.label || p.id, text: p.text })));
+          }).catch(() => {});
+        }
+      } catch (e) { /* fallback list already rendered */ }
+    };
+    items.push(makeItem('Prompts…', null, showWorkerPromptChoices, false, '',
+      'Operator prompt files (prompts/worker/) — selected prompt is sent directly to the Worker'));
+  }
+  if (seat !== 'planner') {
+    // Operator break-in for the Worker seat: change the session model for
+    // subsequent deliveries. Choices come from the approved allowlist
+    // (Configuration text, kept current by status polls); the backend
+    // re-validates against the saved allowlist.
+    const showModelChoices = () => {
+      // Poll-driven flow rebuilds close this menu on signature change;
+      // while picking a model, survive rebuilds until Back/apply/close.
+      menu._preserveOnRebuild = true;
+      const originalTitle = titleEl ? titleEl.textContent : '';
+      const currentModel = eng.worker_model || '';
+      if (titleEl) titleEl.textContent = `Worker model — current: ${currentModel || 'session default'}`;
+      const restoreMain = () => {
+        menu._preserveOnRebuild = false;
+        if (titleEl) titleEl.textContent = originalTitle;
+        if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...items);
+        if (items[0] && typeof items[0].focus === 'function') items[0].focus();
+      };
+      const applyModel = async (model) => {
+        closeFlowNodeMenu(false);
+        if (!selectedProjectId || typeof post !== 'function') return;
+        const payload = { project_id: selectedProjectId, model: model || '' };
+        const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
+        if (pinnedPairId) payload.pair_id = pinnedPairId;
+        const slot = {};
+        const result = await post('/api/change_worker_model', payload, null, true, slot);
+        projectNotes[selectedProjectId] = result && result.ok
+          ? `Worker model changed to ${result.model || 'session default'} (applies to subsequent deliveries).`
+          : `Change model failed: ${slot.error || lastPostError || 'unknown error'}`;
+        if (typeof renderActiveOverview === 'function') renderActiveOverview();
+      };
+      const textarea = typeof $ === 'function' ? $('model_allowlist') : null;
+      const fallbackModels = textarea && typeof textarea.value === 'string'
+        ? textarea.value.split('\n').map((s) => s.trim()).filter((s) => /^[^\s/]+\/[^\s]+$/.test(s)) : [];
+      const filterInput = document.createElement('input');
+      filterInput.type = 'text';
+      filterInput.className = 'cockpit-flow-filter';
+      filterInput.placeholder = 'Filter models…';
+      if (typeof filterInput.setAttribute === 'function') filterInput.setAttribute('aria-label', 'Filter models');
+      let modelEntries = [];
+      const applyModelFilter = () => {
+        const q = String(filterInput.value || '').trim().toLowerCase();
+        for (const entry of modelEntries) entry.btn.hidden = !!q && !entry.model.toLowerCase().includes(q);
+      };
+      filterInput.oninput = applyModelFilter;
+      const renderModelList = (models) => {
+        const modelItems = [];
+        modelEntries = [];
+        for (const m of models) {
+          const item = makeItem(m === currentModel ? `${m} (current)` : m, null,
+            () => { void applyModel(m); }, m === currentModel, '',
+            'Applies to subsequent Worker deliveries');
+          modelEntries.push({ btn: item, model: m });
+          modelItems.push(item);
+        }
+        modelItems.push(makeItem('Custom model…', null, async () => {
+          const m = typeof window !== 'undefined' && typeof window.prompt === 'function'
+            ? window.prompt('Worker model (provider/model)', currentModel || '') : null;
+          if (m && m.trim()) await applyModel(m.trim());
+          else restoreMain();
+        }));
+        if (currentModel) {
+          modelItems.push(makeItem('Use session default', null, () => { void applyModel(''); }, false, '',
+            'Clear the override; the Worker session’s own model applies'));
+        }
+        modelItems.push(makeItem('← Back', null, restoreMain));
+        const children = models.length > 12 ? [filterInput, ...modelItems] : modelItems;
+        if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...children);
+        applyModelFilter();
+        const focusTarget = models.length > 12 ? filterInput : modelItems[0];
+        if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
+      };
+      renderModelList(fallbackModels);
+      // Prefer the live installed-model list when the backend provides it;
+      // the allowlist remains the validation source server-side.
+      try {
+        const qs = new URLSearchParams();
+        if (selectedProjectId) qs.set('project_id', selectedProjectId);
+        const pinnedFlowPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
+        if (pinnedFlowPairId) qs.set('pair_id', pinnedFlowPairId);
+        const fetched = fetch(`/api/worker_models?${qs.toString()}`, { cache: 'no-store' });
+        if (fetched && typeof fetched.then === 'function') {
+          fetched.then((r) => (r && r.ok ? r.json() : null)).then((data) => {
+            if (!data || !Array.isArray(data.models) || !data.models.length) return;
+            const menuNow = typeof $ === 'function' ? $('cockpit_flow_menu') : null;
+            if (!menuNow || menuNow.hidden) return;
+            if (titleEl && !String(titleEl.textContent || '').startsWith('Worker model')) return;
+            renderModelList(data.models.filter((m) => typeof m === 'string' && /^[^\s/]+\/[^\s]+$/.test(m)));
+          }).catch(() => {});
+        }
+      } catch (e) { /* fallback list already rendered */ }
+    };
+    items.push(makeItem('Change model…', null, showModelChoices, false, '',
+      `Current Worker model: ${eng.worker_model || 'session default'} — applies to subsequent deliveries`));
+  }
   const inError = !!(eng.error || eng.unresolved || (eng.recovery_open || 0) > 0 || eng.pending_detail);
   if (seat === 'planner' && eng.duplicate_prompt_sha256) {
     items.push(makeItem('Allow duplicate prompt (override)', null, () => {
@@ -4131,6 +4560,20 @@ function openFlowNodeMenu(seat, index, trigger) {
 function tickFlowTimer() {
   // Advance the flow timer between status polls from the last snapshot
   // base; paused/stopped snapshots carry no turnAt and stay frozen.
+  // The active node's step timer ticks from its own phase base the same way.
+  if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+    const nodeTimer = document.querySelector('.tb-step-timer');
+    const svgEl = nodeTimer ? nodeTimer.ownerSVGElement : null;
+    const ds = svgEl ? svgEl.dataset : null;
+    if (nodeTimer && ds) {
+      const base = Number(ds.phaseBase);
+      if (Number.isFinite(base)) {
+        const at = Number(ds.phaseAt);
+        const elapsed = base + (at ? Math.max(0, Math.floor((Date.now() - at) / 1000)) : 0);
+        nodeTimer.textContent = formatDurationHMS(elapsed);
+      }
+    }
+  }
   const el = $('cockpit_flow_timer');
   if (!el || el.hidden || !el.dataset) return;
   const base = Number(el.dataset.turnBase);
@@ -4295,7 +4738,7 @@ function updateCockpit() {
     stopBtn.title = 'Stop relay transport — ends the run; afterwards use Start fresh (Resume needs a paused turn)';
   }
   updateCockpitDetails(project, eng, pair);
-  updateCockpitNow(eng);
+  updateCockpitNow(eng, pair);
   const configureBtn = $('cockpit_configure');
   if (configureBtn) {
     const configuredPair = pairConfigured(pair);
@@ -4332,7 +4775,8 @@ function updateCockpit() {
     } else if (typeof document.createElementNS === 'function') {
       flowEl.replaceChildren(buildRelayFlowSvg(project, eng));
       flowEl.dataset.flowSignature = flowSig;
-      if (typeof closeFlowNodeMenu === 'function') closeFlowNodeMenu(false);
+      const flowMenuEl = $('cockpit_flow_menu');
+      if (flowMenuEl && !flowMenuEl._preserveOnRebuild && typeof closeFlowNodeMenu === 'function') closeFlowNodeMenu(false);
     } else {
       const nodes = [];
       projectFlowStates(eng).forEach((node, index) => {
@@ -4361,7 +4805,8 @@ function updateCockpit() {
       });
       flowEl.replaceChildren(...nodes);
       flowEl.dataset.flowSignature = flowSig;
-      if (typeof closeFlowNodeMenu === 'function') closeFlowNodeMenu(false);
+      const flowMenuEl2 = $('cockpit_flow_menu');
+      if (flowMenuEl2 && !flowMenuEl2._preserveOnRebuild && typeof closeFlowNodeMenu === 'function') closeFlowNodeMenu(false);
     }
   }
   const flowCaption = $('cockpit_flow_caption');
@@ -4459,6 +4904,7 @@ function updateCockpitDetails(project, eng, pair) {
   const lines = [
     `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Delivery confidence: ${projectConfidence(eng)}`,
     `Relay health: ${eng.error ? 'Error' : projectAttention(eng) ? 'Attention required' : 'Healthy'} · ${eng.unresolved ? 'Unresolved delivery' : 'No unresolved delivery'} · ${eng.recovery_open ? `Recovery: ${eng.recovery_open} action${eng.recovery_open === 1 ? '' : 's'}` : 'No recovery actions'}`,
+    `Worker model: ${eng.worker_model || 'session default'}`,
   ];
   const rows = lines.map((line) => {
     const div = document.createElement('div');
@@ -4472,19 +4918,170 @@ function updateCockpitDetails(project, eng, pair) {
   }
   details.replaceChildren(...rows);
 }
-function updateCockpitNow(eng) {
-  const model = cockpitNowModel(eng);
+function closeReceiptMenu() {
+  // Closes both cockpit-card menus (receipt chip + header ⋯ button).
+  const menu = (typeof document !== 'undefined' && typeof document.querySelector === 'function')
+    ? document.querySelector('#cockpit_now_receipt_menu') : null;
+  if (menu) menu.hidden = true;
+  const cardMenu = (typeof document !== 'undefined' && typeof document.querySelector === 'function')
+    ? document.querySelector('#cockpit_now_card_menu') : null;
+  if (cardMenu) cardMenu.hidden = true;
+  const chip = typeof $ === 'function' ? $('cockpit_now_receipt') : null;
+  if (chip && typeof chip.setAttribute === 'function') chip.setAttribute('aria-expanded', 'false');
+  const cardBtn = typeof $ === 'function' ? $('cockpit_now_menu_btn') : null;
+  if (cardBtn && typeof cardBtn.setAttribute === 'function') cardBtn.setAttribute('aria-expanded', 'false');
+}
+function updateCockpitNow(eng, pair) {
+  const model = cockpitNowModel(eng, pair);
   const title = $('cockpit_now_title');
   if (title) title.textContent = model.title;
   const summary = $('cockpit_now_summary');
   if (summary) summary.textContent = model.summary;
+  // Shared menu builder for the receipt chip and the header ⋯ button:
+  // items delegate to the card's action buttons so arm/confirm semantics
+  // stay in one place. Built lazily on open from the latest model.
+  const buildCockpitMenuItems = () => {
+    const items = [];
+    const cardBtn = (label) => {
+      if (typeof document.querySelectorAll !== 'function') return null;
+      return [...document.querySelectorAll('#cockpit_now_actions .btn')]
+        .find((b) => b.innerText.trim() === label) || null;
+    };
+    const delegate = (label, fallbackId) => {
+      const card = cardBtn(label);
+      if (card && typeof card.click === 'function') { card.click(); return true; }
+      const fb = fallbackId ? $(fallbackId) : null;
+      if (fb && typeof fb.click === 'function') { fb.click(); return true; }
+      return false;
+    };
+    const menuItem = (label, className, title, handler) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = className;
+      btn.textContent = label;
+      if (title) btn.title = title;
+      if (typeof btn.setAttribute === 'function') btn.setAttribute('role', 'menuitem');
+      btn.onclick = handler;
+      items.push(btn);
+      return btn;
+    };
+    const closeThen = (fn) => () => {
+      if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+      fn();
+    };
+    if (model.unconfigured) {
+      menuItem('Configure slot', 'btn small-btn primary', 'Bind a Planner conversation and Worker session for this slot.',
+        closeThen(() => delegate('Configure slot', 'cockpit_configure')));
+      menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation to inspect the connection.',
+        closeThen(() => delegate('Open Planner', 'cockpit_open')));
+    } else if (model.unresolved) {
+      if (model.operationId) {
+        let deliverArmed = false;
+        const deliverItem = menuItem('Deliver pending payload', 'btn small-btn danger',
+          'Operator override: deliver the preserved unconfirmed payload now. May duplicate if the original already arrived.',
+          () => {
+            if (!deliverArmed) {
+              deliverArmed = true;
+              deliverItem.textContent = 'Confirm delivery — may duplicate';
+              return;
+            }
+            if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+            delegate('Deliver pending payload', null);
+            delegate('Deliver pending payload', null);
+          });
+        menuItem('Verify receipt', 'btn small-btn ghost',
+          'Read-only check of the destination for the pending receipt. Confirms if found — never resends.',
+          closeThen(() => delegate('Verify receipt', null)));
+      } else {
+        let discardArmed = false;
+        const discardItem = menuItem('Discard awaiting report', 'btn small-btn danger',
+          'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.',
+          () => {
+            if (!discardArmed) {
+              discardArmed = true;
+              discardItem.textContent = 'Confirm discard awaiting';
+              return;
+            }
+            if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+            delegate('Discard awaiting report', null);
+            delegate('Discard awaiting report', null);
+          });
+      }
+      menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
+        closeThen(() => delegate('Start fresh', 'cockpit_start')));
+      menuItem('Review on Attention', 'btn small-btn ghost', 'Open the Attention page for this slot’s full history.',
+        closeThen(() => delegate('Review on Attention', null)));
+      menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation to inspect the connection.',
+        closeThen(() => delegate('Open Planner', 'cockpit_open')));
+    } else if (model.startable) {
+      menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
+        closeThen(() => delegate('Start fresh', 'cockpit_start')));
+    } else if (model.retryable) {
+      menuItem('Retry now', 'btn small-btn primary', 'Break in and retry the current step immediately.',
+        closeThen(() => delegate('Retry now', null)));
+    } else {
+      menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation.',
+        closeThen(() => delegate('Open Planner', 'cockpit_open')));
+      menuItem('Refresh Planner', 'btn small-btn ghost', 'Reload the Planner tab and re-verify the conversation.',
+        closeThen(() => delegate('Refresh Planner', 'cockpit_refresh')));
+      menuItem('Verify connection', 'btn small-btn ghost', 'Verify Planner conversation and Worker session identities.',
+        closeThen(() => delegate('Verify connection', 'cockpit_verify')));
+    }
+    menuItem('Copy Planner URL', 'btn small-btn ghost', 'Copy the Planner conversation URL for this slot.',
+      closeThen(() => {
+        const url = typeof selectedPlannerUrl === 'function' ? selectedPlannerUrl() : '';
+        if (url && typeof copyBindingText === 'function') void copyBindingText(url, null);
+        if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object'
+            && typeof selectedProjectId !== 'undefined' && selectedProjectId) {
+          projectNotes[selectedProjectId] = url ? 'Planner URL copied.' : 'No Planner URL configured for this slot.';
+        }
+      }));
+    const viewLastItem = menuItem('View last message', 'btn small-btn ghost', 'Show the last confirmed message text in the card.',
+      closeThen(() => { if (typeof openLastMessageViewer === 'function') openLastMessageViewer(); }));
+    viewLastItem.disabled = !model.lastMessage;
+    return items;
+  };
+  const openCockpitMenu = (menuEl, triggerEl) => {
+    if (!menuEl || typeof document.createElement !== 'function') return;
+    if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+    const items = buildCockpitMenuItems();
+    if (typeof menuEl.replaceChildren === 'function') menuEl.replaceChildren(...items);
+    else if (typeof menuEl.append === 'function') { menuEl.children = []; items.forEach((b) => menuEl.append(b)); }
+    menuEl.hidden = false;
+    if (triggerEl && typeof triggerEl.setAttribute === 'function') triggerEl.setAttribute('aria-expanded', 'true');
+    if (items[0] && typeof items[0].focus === 'function') items[0].focus();
+  };
   const receipt = $('cockpit_now_receipt');
   if (receipt) {
     receipt.hidden = !model.receipt;
     if (model.receipt) {
       receipt.textContent = model.receipt.text;
       receipt.className = `chip cockpit-now-receipt tone-${model.receipt.tone}`;
-    }
+      if (typeof receipt.setAttribute === 'function') {
+        receipt.setAttribute('aria-haspopup', 'menu');
+        receipt.setAttribute('aria-expanded', 'false');
+      }
+    } else if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+    // The chip is a menu button, not a passive label: it opens the same
+    // operator actions as the card below, delegating to those buttons so
+    // arm/confirm semantics stay in one place. Built lazily on open from
+    // the latest model closure.
+    receipt.onclick = () => {
+      const menu = $('cockpit_now_receipt_menu');
+      if (!menu) return;
+      if (!menu.hidden) { if (typeof closeReceiptMenu === 'function') closeReceiptMenu(); return; }
+      openCockpitMenu(menu, receipt);
+    };
+  }
+  const cardMenuBtn = $('cockpit_now_menu_btn');
+  if (cardMenuBtn) {
+    if (typeof cardMenuBtn.setAttribute === 'function') cardMenuBtn.setAttribute('aria-haspopup', 'menu');
+    cardMenuBtn.onclick = () => {
+      const menu = $('cockpit_now_card_menu');
+      if (!menu) return;
+      if (!menu.hidden) { if (typeof closeReceiptMenu === 'function') closeReceiptMenu(); return; }
+      openCockpitMenu(menu, cardMenuBtn);
+    };
   }
   const health = $('cockpit_now_health');
   if (health) health.textContent = model.health || '';
@@ -4496,8 +5093,296 @@ function updateCockpitNow(eng) {
   if (actionRow) actionRow.hidden = !model.action;
   const next = $('cockpit_now_next');
   if (next) next.textContent = model.next || '';
+  const actionsEl = $('cockpit_now_actions');
+  if (actionsEl) {
+    // Unresolved deliveries used to dead-end in this card (text only, no
+    // way forward). Surface the operator's real options here: Start fresh
+    // is the path past the fence (journal evidence kept, payload never
+    // resent); the other two are inspection. Buttons delegate to the
+    // quick-action buttons so disabled/busy state stays in one place,
+    // and only rebuild when that state changes so focus survives polls.
+    const startBtn = $('cockpit_start');
+    const openBtn = $('cockpit_open');
+    const startDisabled = !!(startBtn && startBtn.disabled);
+    const openDisabled = !!(openBtn && openBtn.disabled);
+    const configureDisabled = (() => {
+      const cb = $('cockpit_configure');
+      return !!(cb && cb.disabled);
+    })();
+    const actionsKey = model.unconfigured
+      ? `unconfigured|${configureDisabled}|${openDisabled}`
+      : (model.unresolved
+        ? `unresolved|${model.operationId ? 'op' : 'no-op'}|${startDisabled}|${openDisabled}`
+        : (model.startable ? `start|${startDisabled}`
+          : (model.retryable ? `retry|${startDisabled}` : 'hidden')));
+    if (actionsEl._actionsKey !== actionsKey) {
+      actionsEl._actionsKey = actionsKey;
+      if (model.unresolved && typeof document.createElement === 'function') {
+        const makeActionButton = (label, className, title, onclick, disabled) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = className;
+          btn.textContent = label;
+          btn.title = title;
+          btn.disabled = !!disabled;
+          btn.onclick = onclick;
+          return btn;
+        };
+        // Operator override: deliver the preserved payload now. RelayX
+        // never resends on its own — this two-step confirm is the
+        // operator's explicit call, duplicate risk included (the backend
+        // receipt-first check still avoids resending what provably landed).
+        const postDeliverUnresolved = async () => {
+          if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
+          const payload = typeof pairPayload === 'function'
+            ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+            : { project_id: selectedProjectId };
+          if (model.operationId) payload.id = model.operationId;
+          const slot = {};
+          const result = await post('/api/deliver_unresolved', payload, null, true, slot);
+          if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+            projectNotes[selectedProjectId] = result
+              ? 'Manual delivery of the pending payload started — watch Current Activity.'
+              : `Deliver pending payload failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+          }
+          if (typeof renderActiveOverview === 'function') renderActiveOverview();
+        };
+        let deliverArmed = false;
+        let deliverTimer = null;
+        const deliverBtn = makeActionButton('Deliver pending payload', 'btn small-btn danger',
+          'Operator override: deliver the preserved unconfirmed payload now. If the original already arrived without a confirmed receipt, this can duplicate the delivery. RelayX first checks read-only for a receipt and will not resend if one is proven.',
+          () => {
+            if (!deliverArmed) {
+              deliverArmed = true;
+              deliverBtn.textContent = 'Confirm delivery — may duplicate';
+              if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Confirm delivery of pending payload — may duplicate if the original already arrived');
+              if (typeof setTimeout === 'function') {
+                deliverTimer = setTimeout(() => {
+                  deliverArmed = false;
+                  deliverBtn.textContent = 'Deliver pending payload';
+                  if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Deliver pending payload');
+                }, 5000);
+              }
+              return;
+            }
+            if (deliverTimer && typeof clearTimeout === 'function') clearTimeout(deliverTimer);
+            deliverArmed = false;
+            void postDeliverUnresolved();
+          }, startDisabled);
+        const startFreshBtn = makeActionButton('Start fresh', 'btn small-btn primary',
+          'Start a new session with a fresh Planner kickoff. The unconfirmed payload is kept in the journal as evidence and is never resent.',
+          () => { const b = $('cockpit_start'); if (b && typeof b.click === 'function') b.click(); }, startDisabled);
+        const attentionBtn = makeActionButton('Review on Attention', 'btn small-btn ghost',
+          'Open the Attention page for this slot’s full unresolved history.',
+          () => {
+            pageView = 'attention';
+            if (typeof persistUi03 === 'function') persistUi03('tb-ui03-page', 'attention');
+            if (typeof renderProjectNav === 'function') renderProjectNav();
+            if (typeof renderActiveOverview === 'function') renderActiveOverview();
+          }, false);
+        const openPlannerBtn = makeActionButton('Open Planner', 'btn small-btn ghost',
+          'Open the Planner conversation to inspect the connection before deciding.',
+          () => { const b = $('cockpit_open'); if (b && typeof b.click === 'function') b.click(); }, openDisabled);
+        // Receipt verification is the read-only sibling of delivery: it
+        // confirms without resending when the receipt is now observable.
+        const verifyBtn = makeActionButton('Verify receipt', 'btn small-btn ghost',
+          'Read-only check of the destination for the pending receipt. Confirms the delivery if found — never resends, dispatches, or starts the pair.',
+          async () => {
+            if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
+            const payload = typeof pairPayload === 'function'
+              ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+              : { project_id: selectedProjectId };
+            if (model.operationId) payload.id = model.operationId;
+            const slot = {};
+            const result = await post('/api/verify_receipt', payload, null, true, slot);
+            if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+              projectNotes[selectedProjectId] = result && result.ok
+                ? 'Pending receipt verified — delivery confirmed without resending.'
+                : `Receipt not confirmed — fence unchanged: ${(result && (result.reason || result.error)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'no receipt observed'}`;
+            }
+            if (typeof renderActiveOverview === 'function') renderActiveOverview();
+          }, startDisabled);
+        // Awaiting-worker fences carry no payload operation to deliver or
+        // verify; instead offer the discard break-in for that fence.
+        let discardBtn = null;
+        if (!model.operationId) {
+          let discardArmed = false;
+          let discardTimer = null;
+          discardBtn = makeActionButton('Discard awaiting report', 'btn small-btn danger',
+            'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.',
+            () => {
+              if (!discardArmed) {
+                discardArmed = true;
+                discardBtn.textContent = 'Confirm discard awaiting';
+                if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Confirm discard awaiting Worker report');
+                if (typeof setTimeout === 'function') {
+                  discardTimer = setTimeout(() => {
+                    discardArmed = false;
+                    discardBtn.textContent = 'Discard awaiting report';
+                    if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Discard awaiting report');
+                  }, 5000);
+                }
+                return;
+              }
+              if (discardTimer && typeof clearTimeout === 'function') clearTimeout(discardTimer);
+              discardArmed = false;
+              void (async () => {
+                if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
+                const payload = typeof pairPayload === 'function'
+                  ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+                  : { project_id: selectedProjectId };
+                const slot = {};
+                const result = await post('/api/clear_awaiting_worker', payload, null, true, slot);
+                if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+                  projectNotes[selectedProjectId] = result && result.ok
+                    ? 'Awaiting Worker report discarded — pair paused at the Planner boundary.'
+                    : `Discard awaiting failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+                }
+                if (typeof renderActiveOverview === 'function') renderActiveOverview();
+              })();
+            }, startDisabled);
+        }
+        const actionButtons = model.operationId
+          ? [deliverBtn, verifyBtn, startFreshBtn, attentionBtn, openPlannerBtn]
+          : [discardBtn, startFreshBtn, attentionBtn, openPlannerBtn];
+        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(...actionButtons);
+        else if (typeof actionsEl.append === 'function') actionButtons.forEach((btn) => actionsEl.append(btn));
+        actionsEl.hidden = false;
+      } else if (model.unconfigured && typeof document.createElement === 'function') {
+        // Unconfigured slot: the honest primary action is binding it; the
+        // quick-action Start would only error server-side.
+        const configureBtn2 = document.createElement('button');
+        configureBtn2.type = 'button';
+        configureBtn2.className = 'btn small-btn primary';
+        configureBtn2.textContent = 'Configure slot';
+        configureBtn2.title = 'Bind a Planner conversation and Worker session for this slot.';
+        configureBtn2.disabled = configureDisabled;
+        configureBtn2.onclick = () => { const b = $('cockpit_configure'); if (b && typeof b.click === 'function') b.click(); };
+        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(configureBtn2);
+        else if (typeof actionsEl.append === 'function') actionsEl.append(configureBtn2);
+        actionsEl.hidden = false;
+      } else if (model.startable && typeof document.createElement === 'function') {
+        // Stopped card used to be text-only ("Start fresh to relay again")
+        // while the real button sat in the quick actions above. Mirror it
+        // here, delegating to cockpit_start so state stays in one place.
+        const startBtn2 = document.createElement('button');
+        startBtn2.type = 'button';
+        startBtn2.className = 'btn small-btn primary';
+        startBtn2.textContent = 'Start fresh';
+        startBtn2.title = 'Start a new session with a fresh Planner kickoff; Cycle resets, unconfirmed deliveries kept as evidence, never re-sent automatically.';
+        startBtn2.disabled = startDisabled;
+        startBtn2.onclick = () => { const b = $('cockpit_start'); if (b && typeof b.click === 'function') b.click(); };
+        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(startBtn2);
+        else if (typeof actionsEl.append === 'function') actionsEl.append(startBtn2);
+        actionsEl.hidden = false;
+      } else if (model.retryable && typeof document.createElement === 'function') {
+        // Operator break-in for waits/extraction: while running this
+        // clears automatic deadlines/backoffs so the current step retries
+        // on the next loop iteration; while paused it resumes the
+        // remembered turn (extraction continues from the same position).
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'btn small-btn primary';
+        retryBtn.textContent = 'Retry now';
+        retryBtn.title = 'Break in and retry the current step immediately: clears automatic waits/backoffs while running, or resumes the paused turn (extraction continues) while paused.';
+        retryBtn.disabled = startDisabled;
+        retryBtn.onclick = async () => {
+          if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
+          const payload = typeof pairPayload === 'function'
+            ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+            : { project_id: selectedProjectId };
+          const slot = {};
+          const result = await post('/api/retry_now', payload, null, true, slot);
+          if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+            projectNotes[selectedProjectId] = result && result.ok
+              ? 'Retry requested — the current step resumes now.'
+              : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+          }
+          if (typeof renderActiveOverview === 'function') renderActiveOverview();
+        };
+        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(retryBtn);
+        else if (typeof actionsEl.append === 'function') actionsEl.append(retryBtn);
+        actionsEl.hidden = false;
+      } else {
+        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren();
+        actionsEl.hidden = true;
+      }
+    }
+  }
+  // Exact preserved payload, collapsed by default: the operator should
+  // be able to read precisely what Deliver pending payload would send.
+  // Rebuilt only when the operation changes so an open viewer (and its
+  // scroll position) survives status polls.
+  const payloadEl = $('cockpit_now_payload');
+  if (payloadEl) {
+    const payloadKey = model.operationId && model.payloadText ? model.operationId : '';
+    if ((payloadEl._payloadKey || '') !== payloadKey) {
+      payloadEl._payloadKey = payloadKey;
+      if (payloadKey && typeof document.createElement === 'function') {
+        const details = document.createElement('details');
+        details.className = 'cockpit-now-payload';
+        const summary = document.createElement('summary');
+        summary.textContent = `Pending payload — exact text to deliver (${model.payloadBytes ?? model.payloadText.length} bytes${model.payloadSha ? ` · sha256 ${String(model.payloadSha).slice(0, 12)}` : ''})`;
+        const pre = document.createElement('pre');
+        pre.className = 'payload-view';
+        pre.textContent = model.payloadText;
+        const copyPayloadBtn = document.createElement('button');
+        copyPayloadBtn.type = 'button';
+        copyPayloadBtn.className = 'btn small-btn ghost payload-copy-btn';
+        copyPayloadBtn.textContent = 'Copy payload';
+        copyPayloadBtn.onclick = () => {
+          if (typeof copyBindingText === 'function') void copyBindingText(model.payloadText, copyPayloadBtn);
+        };
+        details.append(summary, pre, copyPayloadBtn);
+        if (typeof payloadEl.replaceChildren === 'function') payloadEl.replaceChildren(details);
+        else if (typeof payloadEl.append === 'function') payloadEl.append(details);
+        payloadEl.hidden = false;
+      } else {
+        if (typeof payloadEl.replaceChildren === 'function') payloadEl.replaceChildren();
+        payloadEl.hidden = true;
+      }
+    }
+  }
+  // Last confirmed message viewer (opened from the receipt menu or the
+  // Verify & binding overflow). Same rebuild-only-on-change discipline.
+  const lastMsgEl = $('cockpit_now_lastmsg');
+  if (lastMsgEl) {
+    const lm = model.lastMessage;
+    const lmKey = lm ? `${lm.operationId || ''}|${lm.confirmedAt || ''}|${lm.text.length}` : '';
+    if ((lastMsgEl._lastMsgKey || '') !== lmKey) {
+      lastMsgEl._lastMsgKey = lmKey;
+      if (lmKey && typeof document.createElement === 'function') {
+        const dirLabel = lm.direction === 'worker_to_planner' ? 'Worker → Planner'
+          : lm.direction === 'planner_to_worker' ? 'Planner → Worker'
+          : lm.direction === 'terminalbot_to_planner' ? 'RelayX → Planner' : 'Message';
+        const whenText = lm.confirmedAt ? ` · confirmed ${new Date(lm.confirmedAt * 1000).toLocaleString()}` : '';
+        const details = document.createElement('details');
+        details.className = 'cockpit-now-payload';
+        const summary = document.createElement('summary');
+        summary.textContent = `Last message — ${dirLabel}${whenText} (${lm.bytes} bytes${lm.sha ? ` · sha256 ${String(lm.sha).slice(0, 12)}` : ''})`;
+        const pre = document.createElement('pre');
+        pre.className = 'payload-view';
+        pre.textContent = lm.text;
+        const copyMsgBtn = document.createElement('button');
+        copyMsgBtn.type = 'button';
+        copyMsgBtn.className = 'btn small-btn ghost payload-copy-btn';
+        copyMsgBtn.textContent = 'Copy message';
+        copyMsgBtn.onclick = () => {
+          if (typeof copyBindingText === 'function') void copyBindingText(lm.text, copyMsgBtn);
+        };
+        details.append(summary, pre, copyMsgBtn);
+        if (typeof lastMsgEl.replaceChildren === 'function') lastMsgEl.replaceChildren(details);
+        else if (typeof lastMsgEl.append === 'function') lastMsgEl.append(details);
+        lastMsgEl.hidden = false;
+      } else {
+        if (typeof lastMsgEl.replaceChildren === 'function') lastMsgEl.replaceChildren();
+        lastMsgEl.hidden = true;
+      }
+    }
+  }
 }
-function cockpitNowModel(eng) {
+function cockpitNowModel(eng, pair) {
+  const configured = !(pair && typeof pairConfigured === 'function') || pairConfigured(pair);
   const e = eng || {};
   const pending = e.pending_detail || null;
   const dir = pending ? pending.direction : null;
@@ -4509,15 +5394,36 @@ function cockpitNowModel(eng) {
   const recovery = Number(e.recovery_open) || 0;
   const expected = e.expected_speaker || null;
   const plannerWait = e.planner_wait_seconds_remaining;
+  const unresolvedOperationId = (e.unresolved_detail && e.unresolved_detail.operation_id)
+    || (unresolved && typeof e.unresolved === 'object' ? e.unresolved.operation_id : null) || null;
+  const payloadDetail = (e.unresolved_detail && typeof e.unresolved_detail === 'object') ? e.unresolved_detail : {};
+  const payloadText = unresolvedOperationId && typeof payloadDetail.text === 'string' && payloadDetail.text ? payloadDetail.text : null;
+  const payloadBytes = typeof payloadDetail.payload_bytes === 'number' ? payloadDetail.payload_bytes
+    : (payloadText ? payloadText.length : null);
+  const payloadSha = typeof payloadDetail.payload_sha256 === 'string' ? payloadDetail.payload_sha256 : null;
+  const lastMsgDetail = (e.last_message_detail && typeof e.last_message_detail === 'object') ? e.last_message_detail : null;
+  const lastMessage = lastMsgDetail && typeof lastMsgDetail.text === 'string' && lastMsgDetail.text ? {
+    text: lastMsgDetail.text,
+    direction: lastMsgDetail.direction || null,
+    operationId: lastMsgDetail.operation_id || null,
+    confirmedAt: typeof lastMsgDetail.confirmed_at === 'number' ? lastMsgDetail.confirmed_at : null,
+    bytes: typeof lastMsgDetail.payload_bytes === 'number' ? lastMsgDetail.payload_bytes : lastMsgDetail.text.length,
+    sha: typeof lastMsgDetail.payload_sha256 === 'string' ? lastMsgDetail.payload_sha256 : null,
+  } : null;
   let title = 'Relay idle';
   let summary = 'No relay operation is in progress.';
   let receipt = null;
   let next = 'Start fresh to begin a new session';
-  if (unresolved) {
+  if (!configured) {
+    title = 'Slot not configured';
+    summary = 'This slot has no Planner conversation or Worker session bound yet. Configure it to start relaying.';
+    receipt = null;
+    next = 'Configure slot → bind Planner conversation + Worker session';
+  } else if (unresolved) {
     title = 'Delivery unresolved';
     summary = 'The last delivery could not be confirmed. The payload is preserved and will not be resent automatically.';
     receipt = { text: 'Unresolved', tone: 'bad' };
-    next = 'Operator reconciliation; no automatic retry or resend';
+    next = 'Start fresh → new session · Review on Attention → full history';
   } else if (paused) {
     title = 'Paused at a safe boundary';
     summary = 'No delivery is in flight. Resume continues the remembered turn; Start fresh begins a new session.';
@@ -4582,11 +5488,15 @@ function cockpitNowModel(eng) {
   if (recovery) healthParts.push(`${recovery} Recovery action${recovery === 1 ? '' : 's'} open`);
   const health = healthParts.join(' · ');
   let action = '';
-  if (unresolved) action = 'Stop to end the run and keep evidence. Open Planner or Refresh Planner to inspect the connection.';
+  if (unresolved) action = 'Start fresh to begin a new session — this payload stays in the journal as evidence and is never resent. Stop ends the run if it is still going; open the Planner to inspect first.';
   else if (error) action = 'Stop or Refresh Planner; check Relay Details for the exact error.';
   else if (paused) action = 'Resume to continue this turn, or Start fresh to begin a new session.';
   else if (recovery) action = 'Review the Recovery request on the Attention page.';
-  return { title, summary, receipt, health, action, next };
+  return { title, summary, receipt, health, action, next, unresolved, operationId: unresolvedOperationId,
+           retryable: paused || !!error,
+           startable: e.status === 'stopped' && !unresolved && !paused && configured,
+           unconfigured: !configured,
+           payloadText, payloadBytes, payloadSha, lastMessage };
 }
 function updateStopAllButton() {
   const btn = $('stop_all_projects');
@@ -4655,12 +5565,38 @@ function updateRelayNotifications() {
   const container = $('relay_notification_lines');
   if (container && typeof container.replaceChildren === 'function') {
     strip.hidden = false;
+    if (!strip._expandedTickerLines) strip._expandedTickerLines = new Set();
+    const expandedTickerLines = strip._expandedTickerLines;
     container.replaceChildren(...lines.map((line) => {
       const row = document.createElement('div');
-      row.className = 'relay-notification-line';
+      // Lines re-render on every status poll as timers advance; expansion
+      // is keyed by pair identity so it survives re-renders.
+      const lineKey = line.split(' · ')[0].trim();
+      const isExpanded = expandedTickerLines.has(lineKey);
+      row.className = isExpanded ? 'relay-notification-line is-expanded' : 'relay-notification-line';
       row.textContent = line;
-      // Phones clamp the line to a few rows: keep the full text reachable.
+      // Phones clamp the line to a few rows: tap/Enter expands it in place
+      // (the title attribute stays as the desktop hover fallback).
       row.title = line;
+      row.tabIndex = 0;
+      if (typeof row.setAttribute === 'function') {
+        row.setAttribute('role', 'button');
+        row.setAttribute('aria-expanded', String(isExpanded));
+        row.setAttribute('aria-label', `${lineKey} status — activate to ${isExpanded ? 'collapse' : 'expand'} the full line`);
+      }
+      const toggleTickerLine = () => {
+        const nowExpanded = !expandedTickerLines.has(lineKey);
+        if (nowExpanded) expandedTickerLines.add(lineKey); else expandedTickerLines.delete(lineKey);
+        row.className = nowExpanded ? 'relay-notification-line is-expanded' : 'relay-notification-line';
+        if (typeof row.setAttribute === 'function') row.setAttribute('aria-expanded', String(nowExpanded));
+      };
+      row.onclick = toggleTickerLine;
+      row.onkeydown = (event) => {
+        if (event && (event.key === 'Enter' || event.key === ' ')) {
+          if (typeof event.preventDefault === 'function') event.preventDefault();
+          toggleTickerLine();
+        }
+      };
       return row;
     }));
   }
@@ -4719,7 +5655,47 @@ function renderActiveOverview() {
   const rows = sortProjectsForDisplay(visible, projectEngineMap(), sortMode, pinnedProjects);
   list.className = 'active-overview-list mode-' + displayMode;
   if (!rows.length) {
-    list.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No projects in this view.' }));
+    // An empty filtered view must not dead-end: offer the way out inline.
+    const emptyView = document.createElement('div');
+    const emptyText = document.createElement('div');
+    emptyText.className = 'sub';
+    emptyText.textContent = 'No projects in this view.';
+    const emptyActions = document.createElement('div');
+    emptyActions.className = 'attention-item-actions';
+    const navBtn = (label, targetPage, targetNav) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn small-btn ghost';
+      btn.textContent = label;
+      btn.onclick = () => {
+        pageView = targetPage;
+        if (typeof persistUi03 === 'function') persistUi03('tb-ui03-page', pageView);
+        if (targetNav) { navView = targetNav; if (typeof persistUi03 === 'function') persistUi03('tb-ui03-nav', navView); }
+        if (typeof closeSidebarMobile === 'function') closeSidebarMobile();
+        if (typeof renderProjectNav === 'function') renderProjectNav();
+        if (typeof renderActiveOverview === 'function') renderActiveOverview();
+      };
+      return btn;
+    };
+    if (searchText) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'btn small-btn ghost';
+      clearBtn.textContent = 'Clear search';
+      clearBtn.onclick = () => {
+        searchText = '';
+        const searchInput = $('project_search');
+        if (searchInput) searchInput.value = '';
+        renderActiveOverview();
+      };
+      emptyActions.append(clearBtn);
+    }
+    if (navView === 'running') emptyActions.append(navBtn('View inactive projects', 'projects', 'inactive'));
+    else if (navView === 'inactive') emptyActions.append(navBtn('View running projects', 'projects', 'running'));
+    else emptyActions.append(navBtn('View all projects', 'projects', 'all'));
+    if (counts.attention) emptyActions.append(navBtn(`Review Attention (${counts.attention})`, 'attention', null));
+    emptyView.append(emptyText, emptyActions);
+    list.replaceChildren(emptyView);
     restoreListFocus(list, focusCapture);
     if (scrollCapture !== null && typeof window !== 'undefined' && typeof window.scrollTo === 'function'
         && Math.abs(window.scrollY - scrollCapture) > 1) window.scrollTo(0, scrollCapture);
@@ -5261,6 +6237,24 @@ if (mobilePairSelect) mobilePairSelect.onchange = () => {
   const [projectId, pairId] = String(mobilePairSelect.value || '').split(':');
   if (projectId) void selectSidebarPair(projectId, pairId || '');
 };
+function selectedPlannerUrl() {
+  const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
+  if (!project) return '';
+  const pairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
+  const pairs = project.pairs_raw || [];
+  const pair = pairs.find((entry) => entry.id === pairId)
+    || pairs.find((entry) => entry.id === project.active_pair_id) || null;
+  return (pair && pair.planner_url) || project.planner || '';
+}
+function openLastMessageViewer() {
+  const wrap = typeof $ === 'function' ? $('cockpit_now_lastmsg') : null;
+  if (!wrap || typeof wrap.querySelector !== 'function') return;
+  const details = wrap.querySelector('details');
+  if (details) {
+    details.open = true;
+    if (typeof details.scrollIntoView === 'function') details.scrollIntoView({ block: 'center' });
+  }
+}
 function cockpitPairIdForSelected() {
   const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
   if (!project) return null;
@@ -5302,6 +6296,13 @@ const cockpitVerifyBtn = $('cockpit_verify');
 if (cockpitVerifyBtn) cockpitVerifyBtn.onclick = () => {
   if (selectedProjectId) connectionAction('verify', selectedProjectId, 'Verified', cockpitPairIdForSelected());
 };
+const cockpitCopyUrlBtn = $('cockpit_copy_url');
+if (cockpitCopyUrlBtn) cockpitCopyUrlBtn.onclick = () => {
+  const url = selectedPlannerUrl();
+  if (url && typeof copyBindingText === 'function') void copyBindingText(url, cockpitCopyUrlBtn);
+};
+const cockpitViewLastBtn = $('cockpit_view_lastmsg');
+if (cockpitViewLastBtn) cockpitViewLastBtn.onclick = () => { openLastMessageViewer(); };
 const cockpitMore = $('cockpit_more');
 if (cockpitMore) {
   const closeCockpitMore = () => { if (cockpitMore.open) cockpitMore.open = false; };
@@ -5354,6 +6355,9 @@ if (cockpitFlowMenuEl && typeof document.addEventListener === 'function') {
     const menu = $('cockpit_flow_menu');
     const flow = $('cockpit_flow');
     if (!menu || menu.hidden) return;
+    // A click whose handler re-rendered the menu (Change model submenu)
+    // arrives here detached; not an outside click.
+    if (event.target && event.target.isConnected === false) return;
     if (typeof menu.contains === 'function' && menu.contains(event.target)) return;
     if (flow && typeof flow.contains === 'function' && flow.contains(event.target)) return;
     closeFlowNodeMenu(false);
@@ -5497,6 +6501,36 @@ if (titlebarAttention) titlebarAttention.onclick = () => {
   pageView = 'attention'; persistUi03('tb-ui03-page', pageView);
   renderProjectNav(); renderActiveOverview();
 };
+const activityRefreshBtn = $('activity_refresh');
+if (activityRefreshBtn) activityRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
+const historyRefreshBtn = $('cockpit_history_refresh');
+if (historyRefreshBtn) historyRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
+const configOverviewBtn = $('configuration_open_overview');
+if (configOverviewBtn) configOverviewBtn.onclick = () => {
+  pageView = 'overview'; persistUi03('tb-ui03-page', pageView);
+  renderProjectNav(); renderActiveOverview();
+  if (window.scrollTo) window.scrollTo({ top: 0 });
+};
+const helpConfigBtn = $('help_open_configuration');
+if (helpConfigBtn) helpConfigBtn.onclick = () => {
+  pageView = 'configuration'; persistUi03('tb-ui03-page', pageView);
+  if (typeof selectActivityTab === 'function') selectActivityTab('configuration', true);
+  renderProjectNav(); renderActiveOverview();
+};
+if (typeof document.addEventListener === 'function') {
+  document.addEventListener('click', (event) => {
+    const menu = $('cockpit_now_receipt_menu');
+    if (!menu || menu.hidden) return;
+    const t = event ? event.target : null;
+    if (t && t.isConnected === false) return;
+    if (t && typeof t.closest === 'function'
+        && (t.closest('#cockpit_now_receipt') || t.closest('#cockpit_now_receipt_menu'))) return;
+    if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event && event.key === 'Escape' && typeof closeReceiptMenu === 'function') closeReceiptMenu();
+  });
+}
 const titlebarActivity = $('titlebar_activity');
 if (titlebarActivity) titlebarActivity.onclick = () => {
   pageView = 'activity'; persistUi03('tb-ui03-page', pageView);
