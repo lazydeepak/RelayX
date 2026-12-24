@@ -20,7 +20,7 @@ import uuid
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 
 class PlannerNotReady(RuntimeError):
@@ -139,6 +139,7 @@ def _empty_state(url, session):
         "last_planner_id": None, "last_worker_id": None,
         "expected_speaker": "planner", "pending": None,
         "last_confirmed_turn": None, "unresolved": None,
+        "queued_operator_worker_message": None,
         "prompt_recovery_attempted": False,
         "prompt_recovery_exhausted": False,
         "prompt_recovery_source_id": None,
@@ -1413,10 +1414,13 @@ class LiveAdapters:
                 return {"id": info.get("id", msg.get("id")), "text": text, "role": "assistant", "completed": True}
         return None
 
-    def deliver_worker(self, session, text, message_id=None):
+    def deliver_worker(self, session, text, message_id=None, model=None):
         if self.worker_delivery == "http_prompt":
-            return self._deliver_worker_prompt(session, text, message_id)
-        command = [self.opencode_bin, "run", "--session", session, "--format", "json", text]
+            return self._deliver_worker_prompt(session, text, message_id, model=model)
+        command = [self.opencode_bin, "run", "--session", session, "--format", "json"]
+        if model:
+            command += ["-m", str(model)]
+        command.append(text)
         kwargs = dict(capture_output=True, text=True, env=os.environ.copy())
         # Run the Worker delivery in its own session so Ctrl+C aimed at the
         # dashboard process group cannot kill an in-flight Worker turn.
@@ -1468,7 +1472,26 @@ class LiveAdapters:
         # extract the completed assistant response there and relay it unchanged.
         return {"confirmed": True, "provenance": "opencode.run.completed"}
 
-    def _deliver_worker_prompt(self, session, text, message_id):
+    def list_worker_models(self):
+        """Installed provider/model ids from `opencode models` (best effort)."""
+        command = [self.opencode_bin, "models"]
+        try:
+            if self.runner is subprocess.run:
+                result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            else:
+                result = self.runner(command, capture_output=True, text=True, timeout=30)
+        except Exception:
+            return []
+        if getattr(result, "returncode", 1):
+            return []
+        models = []
+        for line in (getattr(result, "stdout", "") or "").splitlines():
+            entry = line.strip()
+            if entry and "/" in entry and not any(ch.isspace() for ch in entry):
+                models.append(entry)
+        return models
+
+    def _deliver_worker_prompt(self, session, text, message_id, model=None):
         """Submit one prompt over the OpenCode HTTP API and return acceptance.
 
         The endpoint returns once the message is queued, not when the agent
@@ -1478,6 +1501,10 @@ class LiveAdapters:
         """
         if not message_id:
             raise RuntimeError("HTTP Worker prompt requires a deterministic message id")
+        # NOTE: this server's prompt schema has no model field (verified
+        # against its OpenAPI spec); the session model is set out-of-band
+        # via POST /api/session/{id}/model (see set_session_model), so a
+        # per-message model value is deliberately not sent here.
         payload = {"id": message_id, "text": text, "resume": True, "delivery": "queue"}
         command = [self.opencode_bin, "api", "session.prompt",
                    "--param", f"sessionID={session}",
@@ -1515,6 +1542,42 @@ class LiveAdapters:
                     f"Expected id={message_id} session={session} delivery=queue.")
         return {"accepted": True, "destination_message_id": data["id"],
                 "provenance": "opencode.session.prompt"}
+
+    def _session_api_json(self, method, path, payload=None, timeout=60):
+        command = [self.opencode_bin, "api", method, path]
+        if payload is not None:
+            command += ["--data", json.dumps(payload, ensure_ascii=False)]
+        try:
+            result = self.runner(command, capture_output=True, text=True,
+                                 timeout=timeout, env=os.environ.copy())
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"OpenCode session API timed out ({method} {path})") from exc
+        if result.returncode:
+            detail = (result.stderr or result.stdout or "").strip()[-800:]
+            raise RuntimeError(f"OpenCode session API failed ({method} {path}): {detail}")
+        return self._json(result).get("data")
+
+    def session_model(self, session):
+        """Current Model.Ref of a session as provider/model[#variant], or None."""
+        data = self._session_api_json("GET", f"/api/session/{quote(str(session), safe='')}")
+        model = data.get("model") if isinstance(data, dict) else None
+        if isinstance(model, dict) and model.get("id") and model.get("providerID"):
+            ref = f"{model['providerID']}/{model['id']}"
+            if model.get("variant"):
+                ref += f"#{model['variant']}"
+            return ref
+        return None
+
+    def set_session_model(self, session, model):
+        """Set a session's model via POST /api/session/{id}/model (Model.Ref)."""
+        provider, _, rest = str(model).partition("/")
+        model_id, _, variant = rest.partition("#")
+        ref = {"id": model_id or provider, "providerID": provider}
+        if variant:
+            ref["variant"] = variant
+        self._session_api_json("POST", f"/api/session/{quote(str(session), safe='')}/model",
+                               {"model": ref})
+        return True
 
     @staticmethod
     def _prompt_http_error(result, session):
@@ -2139,6 +2202,15 @@ class RelayRunner:
         self.master_worker_session = master_worker_session
         self.approved_worker_models = tuple(
             str(model).strip() for model in (approved_worker_models or ()) if str(model).strip())
+        # Operator-set Worker model override (Worker flow-node menu),
+        # persisted in the pair journal; None = session default.
+        self.worker_model = None
+        try:
+            persisted_model = self._read_pair_journal().get("worker_model")
+            if persisted_model:
+                self.worker_model = str(persisted_model)
+        except Exception:
+            pass
         self.master_opencode_bin = master_opencode_bin
         self.master_runner = master_runner
         self.master_approved_stop = False
@@ -3545,6 +3617,91 @@ class RelayRunner:
         return {"ok": True, "queued": True, "template_id": template_id,
                 "message": "Custom message queued for Planner; the relay will send it at the next Planner boundary"}
 
+    def send_operator_worker_message(self, text, template_id=None):
+        """Operator-to-Worker direct message (Worker flow-node Prompts menu).
+
+        While the relay is running the message queues and the loop
+        submits it at the next Worker boundary through the normal
+        receipt-verified Worker pipeline. While stopped the operator's
+        explicit submittal runs one receipt-verified attempt on a thread
+        (same discipline as manual pending-payload delivery) and leaves
+        the pair paused. Refuses while a delivery is pending or fenced.
+        """
+        text = str(text or "").strip()
+        if not text:
+            raise ValueError("Worker message text is required")
+        if len(text) > 4000:
+            raise ValueError("Worker message is too long (4000 characters maximum)")
+        template_id = str(template_id or "")[:64] or None
+        with self.lock:
+            if self._shutting_down:
+                raise RuntimeError("Engine is shutting down")
+            if self.state.get("pending") or self.state.get("unresolved") or self._unsafe_operation():
+                raise RuntimeError(
+                    "Finish or reconcile the current delivery before sending a custom Worker message")
+            if self.state.get("queued_operator_worker_message"):
+                raise RuntimeError("An operator Worker message is already queued")
+            thread = getattr(self, "thread", None)
+            if self.running and thread is not None and thread.is_alive():
+                self.state["queued_operator_worker_message"] = {
+                    "text": text, "template_id": template_id, "queued_at": time.time()}
+                self._event("worker", "Operator custom message queued for Worker")
+                self._save()
+                return {"ok": True, "queued": True, "template_id": template_id,
+                        "message": "Custom message queued for Worker; the relay will send it at the next Worker boundary"}
+            delivery_thread = getattr(self, "_manual_delivery_thread", None)
+            if delivery_thread is not None and delivery_thread.is_alive():
+                raise RuntimeError("A manual delivery attempt is already in progress")
+        thread = threading.Thread(
+            target=self._send_operator_worker_attempt, args=(text, template_id),
+            daemon=True, name="relayx-operator-worker-message")
+        self._manual_delivery_thread = thread
+        thread.start()
+        self._event("worker", "Operator custom message submitted directly to Worker")
+        return {"ok": True, "queued": False, "submitted": True, "template_id": template_id,
+                "message": "Custom message submitted to Worker; watch Current Activity for confirmation"}
+
+    def _send_operator_worker_attempt(self, text, template_id):
+        was_stopped = self.stop_event.is_set()
+        was_manual_stop = self.manual_stop_requested
+        self.stop_event.clear()
+        self.manual_stop_requested = False
+        operation = None
+        try:
+            operation = self._new_operation(
+                "planner_to_worker", f"operator-{int(time.time() * 1000)}", text)
+            operation["stage"] = "operator_message"
+            if template_id:
+                operation["operator_template_id"] = template_id
+            # Pre-submit destination baseline, exactly as _worker_turn
+            # captures it, so receipt matching can prove this submission.
+            operation["destination_baseline_ids"] = self._stable_ids(
+                self.adapters.worker_destination_messages(self.worker_session))
+            self._begin_operation(operation)
+            self._submit_prepared_operation(operation)
+            with self.lock:
+                if not self.state.get("pending") and not self.state.get("unresolved"):
+                    self.state["phase"] = "paused"
+                    self.state["paused_at"] = time.time()
+                    self._save()
+            self._persist_resume()
+            self._event("delivery", "Operator Worker message delivered and confirmed")
+        except Exception as exc:  # noqa: BLE001 - fence attempted submits like the loop does
+            with self.lock:
+                if operation and operation.get("submission_attempted"):
+                    self.state["unresolved"] = {**operation, "reason": str(exc)}
+                    self.state["phase"] = "unresolved"
+                else:
+                    self.state["phase"] = "paused"
+                    self.state["paused_at"] = time.time()
+                self.state["pending"] = None
+                self._save()
+            self._event("error", f"Operator Worker message failed: {exc}", "error")
+        finally:
+            if was_stopped:
+                self.stop_event.set()
+            self.manual_stop_requested = was_manual_stop
+
     def emergency_stop(self):
         with self.lock:
             self.manual_stop_requested = True
@@ -3610,6 +3767,21 @@ class RelayRunner:
                         self._kickoff_pending = False
                         if not self._defer_kickoff_for_busy_worker():
                             self._send_startup_kickoff()
+                    queued_worker = self.state.get("queued_operator_worker_message")
+                    if (queued_worker and not self.state.get("pending")
+                            and not self.state.get("unresolved")
+                            and self.state.get("expected_speaker") == "worker"):
+                        self.state["queued_operator_worker_message"] = None
+                        operation = self._new_operation(
+                            "planner_to_worker",
+                            f"operator-{int(time.time() * 1000)}",
+                            queued_worker.get("text") or "")
+                        operation["stage"] = "operator_message"
+                        if queued_worker.get("template_id"):
+                            operation["operator_template_id"] = queued_worker["template_id"]
+                        self._event("worker", "Sending operator custom message to Worker")
+                        self._begin_operation(operation)
+                        self._submit_and_confirm_worker(operation)
                     queued_custom = self.state.get("queued_operator_planner_message")
                     if (queued_custom and not self.state.get("pending")
                             and not self.state.get("unresolved")
@@ -5225,7 +5397,7 @@ class RelayRunner:
         return receipt
 
     def reconcile_uncertain(self, operation_id):
-        """Reconcile ONE fenced operation by verified receipt (internal only).
+        """Reconcile ONE fenced operation by verified receipt.
 
         Validates the exact operation id against the journal fence, inspects the
         bound conversation read-only through the shared browser queue, requires
@@ -5277,6 +5449,234 @@ class RelayRunner:
         return {"ok": True, "message_id": receipt.get("destination_message_id"),
                 "match_method": receipt.get("match_method"), "phase": "paused",
                 "draft_preserved": True}
+
+    def _existing_unresolved_receipt(self, operation):
+        """Read-only receipt probe for a fenced operation (no submit)."""
+        if not (operation.get("operation_id") and isinstance(operation.get("destination_baseline_ids"), list)
+                and not operation.get("legacy") and not operation.get("inflight")):
+            return None
+        if operation.get("direction") == "planner_to_worker":
+            if self.worker_kind == "chatgpt":
+                return self._planner_receipt(operation, self.worker_url)
+            return self._worker_receipt(operation)
+        if operation.get("direction") in ("worker_to_planner", "terminalbot_to_planner"):
+            if self._planner_is_opencode():
+                return self._worker_receipt(operation, session=self.planner_session)
+            return self._planner_receipt(operation, self.planner_url)
+        return None
+
+    def deliver_unresolved(self, operation_id=None):
+        """Operator-authorized manual redelivery of the preserved payload.
+
+        The relay never resends an unconfirmed delivery on its own; this is
+        the explicit operator override. A receipt-first read-only check
+        confirms without resending when the original provably landed;
+        otherwise exactly one new submit attempt runs through the normal
+        submit/confirm paths (fresh baseline, receipt verification, durable
+        confirmation). Failure re-fences the same operation. Runs on a
+        thread because submits wait on destination readiness/receipts; the
+        pair stays stopped afterwards (paused intent persisted).
+        """
+        operation_id = str(operation_id or "")
+        journal = self._read_pair_journal()
+        operation = journal.get("uncertain") or {}
+        if not operation.get("operation_id"):
+            return {"ok": False, "error": "No unresolved delivery to deliver"}
+        if operation_id and operation_id != operation["operation_id"]:
+            return {"ok": False, "error": "operation id does not match the current unresolved delivery"}
+        if self.running or self._shutting_down or self.state.get("pending"):
+            return {"ok": False, "error": "Pair is actively executing; unresolved delivery unchanged"}
+        thread = getattr(self, "_manual_delivery_thread", None)
+        if thread is not None and thread.is_alive():
+            return {"ok": False, "error": "A manual delivery attempt is already in progress"}
+        try:
+            self._assert_operation_attribution(operation)
+        except RuntimeError as exc:
+            return {"ok": False, "error": str(exc)}
+        thread = threading.Thread(
+            target=self._deliver_unresolved_attempt, args=(dict(operation),),
+            daemon=True, name="relayx-manual-delivery")
+        self._manual_delivery_thread = thread
+        thread.start()
+        self._event("delivery", "Operator requested manual delivery of the pending payload; attempt started")
+        return {"ok": True, "status": "delivering", "operation_id": operation["operation_id"]}
+
+    def _deliver_unresolved_attempt(self, operation):
+        operation_id = operation.get("operation_id")
+        was_stopped = self.stop_event.is_set()
+        was_manual_stop = self.manual_stop_requested
+        # The submit paths loop on stop_event / manual-stop transport
+        # validity; this operator-initiated attempt clears both for its
+        # duration and restores them afterwards.
+        self.stop_event.clear()
+        self.manual_stop_requested = False
+        try:
+            receipt = None
+            try:
+                receipt = self._existing_unresolved_receipt(operation)
+            except Exception as exc:  # noqa: BLE001 - a failed probe must not submit blind
+                raise RuntimeError(f"receipt check failed ({exc}); not resending without proof") from exc
+            if receipt:
+                self._record_operator_intent("paused")
+                self.state["receipt_ambiguous"] = None
+                self.state["pending"] = operation
+                self.confirm_delivery(operation, receipt)
+                with self.lock:
+                    self.state["phase"] = "paused"
+                    self.state["paused_at"] = time.time()
+                    self._save()
+                self._persist_resume()
+                self._event("delivery", "Pending payload had already reached its destination; receipt confirmed without resending")
+                return
+            operation = dict(operation)
+            for stale in ("accepted_message_id", "acceptance_provenance", "accepted_at",
+                          "prompt_message_id", "worker_response_baseline_id"):
+                operation.pop(stale, None)
+            operation["destination_baseline_ids"] = None
+            operation["submission_attempted"] = False
+            operation["stage"] = "preparing"
+            operation.pop("reason", None)
+            self._begin_operation(operation)
+            self._submit_prepared_operation(operation)
+            with self.lock:
+                if not self.state.get("pending") and not self.state.get("unresolved"):
+                    self.state["phase"] = "paused"
+                    self.state["paused_at"] = time.time()
+                    self._save()
+            self._persist_resume()
+            self._event("delivery", "Pending payload delivered by operator request; delivery confirmed")
+        except Exception as exc:  # noqa: BLE001 - re-fence the same operation
+            reason = f"Manual redelivery failed: {exc}"
+            with self.lock:
+                journal = self._read_pair_journal()
+                current = journal.get("uncertain") or {}
+                superseded = {row.get("operation_id") for row in journal.get("superseded_uncertain") or []}
+                confirmed = {((row.get("operation") or {}).get("operation_id"))
+                             for row in journal.get("confirmed_deliveries") or []}
+                if operation_id not in superseded and operation_id not in confirmed:
+                    journal["uncertain"] = {**operation, "reason": reason,
+                                            "operator_redelivery_at": time.time()}
+                    self._write_pair_journal(journal)
+                self.state["pending"] = None
+                if current.get("operation_id") == operation_id or operation_id not in superseded:
+                    self.state["unresolved"] = {**operation, "reason": reason}
+                self.state["phase"] = "unresolved"
+                self._save()
+            self._event("error", f"{reason}; delivery remains fenced", "error")
+        finally:
+            if was_stopped:
+                self.stop_event.set()
+            self.manual_stop_requested = was_manual_stop
+
+    def verify_receipt(self, operation_id=None):
+        """Operator break-in: read-only receipt verification for the fence.
+
+        Confirms the preserved operation if its receipt is now observable
+        (same guarantees as reconcile_uncertain: never resends, dispatches,
+        or starts a run; leaves the pair paused). When no receipt is
+        proven the fence is unchanged and the result says so.
+        """
+        operation_id = str(operation_id or "")
+        operation = self._read_pair_journal().get("uncertain") or {}
+        if not operation.get("operation_id"):
+            return {"ok": False, "error": "No unresolved delivery to verify"}
+        if operation_id and operation_id != operation["operation_id"]:
+            return {"ok": False, "error": "operation id does not match the current unresolved delivery"}
+        try:
+            self._assert_operation_attribution(operation)
+        except RuntimeError as exc:
+            return {"ok": False, "error": str(exc)}
+        result = self.reconcile_uncertain(operation["operation_id"])
+        if result.get("ok"):
+            self._event("delivery", "Operator verified the pending receipt; delivery confirmed without resending")
+        return result
+
+    def retry_now(self):
+        """Operator break-in: retry the current step immediately.
+
+        RelayX's automatic waits/backoffs (Planner wait deadline, browser
+        failure backoff, endpoint cooldowns, parked-tab recheck) are
+        cleared so the running loop retries extraction/delivery on its
+        next iteration instead of after the deadline. When the pair is
+        paused — or stopped with a persisted resume position — this
+        resumes the remembered turn (extraction continues where it left
+        off). A fenced delivery is not retried here: use
+        deliver_unresolved / verify_receipt for that.
+        """
+        if self._shutting_down:
+            return {"ok": False, "error": "Engine is shutting down"}
+        with self.lock:
+            if self.running:
+                if self.state.get("unresolved") or self._unsafe_operation():
+                    return {"ok": False,
+                            "error": "Delivery is fenced — use Deliver pending payload or Verify receipt"}
+                cleared = []
+                views = [self.state] + [v for v in (self.state.get("endpoint_backoff") or {}).values()
+                                        if isinstance(v, dict)]
+                for view in views:
+                    if view.get("planner_wait_deadline") is not None:
+                        view["planner_wait_deadline"] = None
+                        cleared.append("wait deadline")
+                    if view.get("browser_failure_backoff"):
+                        view["browser_failure_backoff"] = None
+                        cleared.append("browser failure backoff")
+                    if view.get("planner_backoff"):
+                        view["planner_backoff"] = False
+                        cleared.append("endpoint cooldown")
+                if self.state.get("planner_tab_unresolved"):
+                    self.state["planner_tab_next_check"] = 0
+                    cleared.append("parked Planner tab recheck")
+                self._save()
+                detail = f" (cleared: {', '.join(sorted(set(cleared)))})" if cleared else ""
+                self._event("recovery", f"Operator break-in: retrying the current step now{detail}")
+                return {"ok": True, "status": "running", "cleared": sorted(set(cleared))}
+        if self.state.get("phase") == "paused":
+            return self.resume()
+        if self._load_resume_record() is not None:
+            with self.lock:
+                self.state["phase"] = "paused"
+            return self.resume()
+        return {"ok": False,
+                "error": "Nothing to retry: pair is stopped without a paused turn to continue. "
+                         "Use Start fresh, or Deliver pending payload / Verify receipt for an unresolved delivery."}
+
+    def clear_awaiting_worker(self):
+        """Operator break-in for an awaiting-Worker fence.
+
+        The confirmed Worker delivery's report never arrived (or is being
+        abandoned by operator decision). Archives the awaiting record as
+        journal evidence — nothing deleted, nothing resent — clears the
+        fence, and pauses at the Planner boundary so Resume asks the
+        Planner for the next prompt. Refuses while running or while a
+        journaled uncertain delivery exists (that fence is
+        deliver_unresolved / verify_receipt territory).
+        """
+        if self.running or self._shutting_down:
+            return {"ok": False, "error": "Pair is actively executing; awaiting fence unchanged"}
+        with self.lock:
+            journal = self._read_pair_journal()
+            if journal.get("uncertain"):
+                return {"ok": False,
+                        "error": "An unresolved delivery is fenced — use Deliver pending payload or Verify receipt"}
+            awaiting = journal.get("awaiting_worker")
+            if not awaiting:
+                return {"ok": False, "error": "No awaiting Worker delivery to clear"}
+            archived = list(journal.get("superseded_awaiting_worker") or [])
+            archived.append({**awaiting, "superseded_at": time.time(),
+                             "reason": "operator break-in; awaiting report discarded, evidence retained"})
+            journal["superseded_awaiting_worker"] = archived[-50:]
+            journal["awaiting_worker"] = None
+            self._write_pair_journal(journal)
+            self.state["pending"] = None
+            self.state["unresolved"] = None
+            self.state["expected_speaker"] = "planner"
+            self.state["phase"] = "paused"
+            self.state["paused_at"] = time.time()
+            self._save()
+        self._persist_resume()
+        self._event("recovery",
+                    "Operator discarded the awaiting Worker report; evidence retained; pair paused at the Planner boundary")
+        return {"ok": True, "status": "paused"}
 
     def _planner_thread_messages(self, operation, url=None):
         return self._shared_read(
@@ -5909,8 +6309,12 @@ class RelayRunner:
         operation["stage"] = "submitting"
         self._set_operation(operation, "submitting")
         self._record_attempt(operation)
+        delivery_kwargs = {}
+        if seat == "worker" and getattr(self, "worker_model", None):
+            delivery_kwargs["model"] = self.worker_model
         acceptance = self.adapters.deliver_worker(session, operation["text"],
-                                                  message_id=operation["prompt_message_id"])
+                                                  message_id=operation["prompt_message_id"],
+                                                  **delivery_kwargs)
         if isinstance(acceptance, dict) and acceptance.get("accepted"):
             message_id = acceptance.get("destination_message_id")
             if not message_id:
@@ -6342,6 +6746,60 @@ Based on priorities and queue, prompt please."""
                         for request in self.recovery_requests]
             self._store_recovery_requests(requests)
             return sorted(open_ids)
+
+    def set_worker_model(self, model):
+        """Operator break-in: change the Worker session model for later deliveries.
+
+        The dashboard operator is the authority here, so any well-formed
+        provider/model is accepted (the approved allowlist governs
+        Recovery-Agent auto-switch guidance, not an explicit operator
+        choice). The change is applied to the OpenCode session itself
+        (POST /api/session/{id}/model) so HTTP-prompt deliveries inherit
+        it, persisted in the pair journal, and never touches an in-flight
+        submission or the Planner seat. Clearing (empty model) restores
+        the session model captured before the first override, when known.
+        """
+        model = str(model or "").strip()
+        if model and not re.fullmatch(r"[^\s/]+/\S+", model):
+            return {"ok": False, "error": "Model must use provider/model format"}
+        with self.lock:
+            previous = getattr(self, "worker_model", None)
+            try:
+                journal = self._read_pair_journal()
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": f"Could not read pair journal: {exc}"}
+            default_ref = journal.get("worker_model_default")
+            if model and not previous and not default_ref:
+                getter = getattr(self.adapters, "session_model", None)
+                if callable(getter):
+                    try:
+                        captured = getter(self.worker_session)
+                    except Exception:  # noqa: BLE001 - default capture is best effort
+                        captured = None
+                    if captured:
+                        default_ref = str(captured)
+            target = model or default_ref
+            setter = getattr(self.adapters, "set_session_model", None)
+            if callable(setter) and target and target != previous:
+                try:
+                    setter(self.worker_session, target)
+                except Exception as exc:  # noqa: BLE001 - surface; nothing persisted
+                    return {"ok": False, "error": f"Session model update failed: {exc}"}
+            journal["worker_model"] = model or None
+            if model:
+                if default_ref:
+                    journal["worker_model_default"] = default_ref
+            else:
+                journal.pop("worker_model_default", None)
+            try:
+                self._write_pair_journal(journal)
+            except Exception as exc:  # noqa: BLE001 - surface, keep in-memory value honest
+                return {"ok": False, "error": f"Could not persist worker model: {exc}"}
+            self.worker_model = model or None
+            self._save()
+        self._event("worker_model",
+                    f"Operator changed Worker model to {model or 'session default'} (applies to subsequent deliveries)")
+        return {"ok": True, "model": self.worker_model}
 
     def dismiss_recovery(self, issue_id, note=None):
         """Operator acknowledgement only: no delivery state, fence, or verification changes."""
@@ -6912,6 +7370,7 @@ Based on priorities and queue, prompt please."""
                     "duplicate_prompt_sha256": self.state.get("duplicate_prompt_sha256"),
                     "duplicate_prompt_id": self.state.get("duplicate_prompt_id"),
                     "queued_operator_planner_message": bool(self.state.get("queued_operator_planner_message")),
+                    "queued_operator_worker_message": bool(self.state.get("queued_operator_worker_message")),
                     "last_confirmed_delivery": self.state.get("last_confirmed_delivery"),
                     "last_confirmed_turn": self.state.get("last_confirmed_turn"),
                     "last_planner_id": self.state.get("last_planner_id"),

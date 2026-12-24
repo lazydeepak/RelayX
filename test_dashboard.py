@@ -19,6 +19,10 @@ class FakeAdapters:
         self.planner = {"id": "planner-old", "text": "historical", "role": "assistant", "completed": True}
         self.worker = {"id": "worker-old", "text": "old reply", "role": "assistant", "completed": True}
         self.sent_worker = []
+        self.worker_models = []
+        self.available_worker_models = ["openai/gpt-5", "anthropic/claude-x"]
+        self.session_model_value = "prev/raw-default"
+        self.session_model_calls = []
         self.sent_planner = []
         self.planner_messages = []
         self.worker_messages = []
@@ -159,8 +163,9 @@ class FakeAdapters:
         return list(self.planner_messages)
     match_planner_receipt = staticmethod(LiveAdapters.match_planner_receipt)
 
-    def deliver_worker(self, session, text, message_id=None):
+    def deliver_worker(self, session, text, message_id=None, model=None):
         self.sent_worker.append((session, text))
+        self.worker_models.append(model)
         if self.ambiguous_worker:
             raise RuntimeError("synthetic timeout after submit boundary")
         self.n += 1
@@ -206,6 +211,17 @@ class FakeAdapters:
             return {"submitted": True}
         finally:
             self.release_transport()
+
+    def list_worker_models(self):
+        return list(self.available_worker_models)
+
+    def session_model(self, session):
+        return self.session_model_value
+
+    def set_session_model(self, session, model):
+        self.session_model_calls.append((session, model))
+        self.session_model_value = model
+        return True
 
     def worker_session_identity(self, session):
         return {"session_id": session, "opencode_project_id": "proj-test",
@@ -907,6 +923,108 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.adapters.sent_worker, [])
         with self.assertRaisesRegex(ValueError, "Unknown recovery request"):
             app.mutate("recovery_dismiss", {"id": "missing", "project_id": app.selected_project_id})
+
+    def test_deliver_unresolved_requires_pinned_project_and_refuses_without_fence(self):
+        app = self.app()
+        with self.assertRaisesRegex(ValueError, "project_id is required for deliver_unresolved"):
+            app.mutate("deliver_unresolved", {})
+        result = app.mutate("deliver_unresolved", {"project_id": app.selected_project_id})
+        self.assertFalse(result["ok"])
+        self.assertIn("No unresolved delivery", result["error"])
+        self.assertEqual(self.adapters.sent_planner, [])
+
+    def test_verify_receipt_and_retry_now_require_pinned_project(self):
+        app = self.app()
+        for action in ("verify_receipt", "retry_now"):
+            with self.assertRaisesRegex(ValueError, f"project_id is required for {action}"):
+                app.mutate(action, {})
+        result = app.mutate("verify_receipt", {"project_id": app.selected_project_id})
+        self.assertFalse(result["ok"])
+        self.assertIn("No unresolved delivery", result["error"])
+        result = app.mutate("retry_now", {"project_id": app.selected_project_id})
+        self.assertFalse(result["ok"])
+        self.assertIn("Nothing to retry", result["error"])
+        self.assertEqual(self.adapters.sent_planner, [])
+
+    def test_status_unresolved_detail_exposes_preserved_payload(self):
+        app = self.app()
+        operation = app.relay._new_operation("worker_to_planner", "worker-src", "exact preserved report")
+        operation.update({"destination_baseline_ids": [], "submission_attempted": True})
+        app.relay._record_attempt(operation)
+        app.relay.state["unresolved"] = {**operation, "reason": "synthetic timeout"}
+        app.relay._save()
+        details = [v.get("unresolved_detail") for v in (app.status().get("pair_engines") or {}).values()]
+        match = next((d for d in details if d and d.get("operation_id") == operation["operation_id"]), None)
+        self.assertIsNotNone(match)
+        self.assertEqual(match["text"], operation["text"])
+        self.assertEqual(match["payload_bytes"], operation["payload_bytes"])
+        self.assertEqual(match["payload_sha256"], operation["payload_sha256"])
+
+    def test_status_last_message_detail_exposes_last_confirmed_payload(self):
+        app = self.app()
+        operation = app.relay._new_operation("worker_to_planner", "worker-src2", "last confirmed report")
+        app.relay._begin_operation(operation)
+        app.relay.confirm_delivery(operation, {"confirmed": True, "destination_message_id": "dest-1"})
+        details = [v.get("last_message_detail") for v in (app.status().get("pair_engines") or {}).values()]
+        match = next((d for d in details if d and d.get("operation_id") == operation["operation_id"]), None)
+        self.assertIsNotNone(match)
+        self.assertEqual(match["text"], operation["text"])
+        self.assertEqual(match["direction"], "worker_to_planner")
+        self.assertEqual(match["destination_message_id"], "dest-1")
+
+    def test_change_worker_model_requires_pinned_project_and_validates_format(self):
+        app = self.app()
+        with self.assertRaisesRegex(ValueError, "project_id is required for change_worker_model"):
+            app.mutate("change_worker_model", {"model": "openai/gpt-5"})
+        bad = app.mutate("change_worker_model", {"project_id": app.selected_project_id, "model": "not a model"})
+        self.assertFalse(bad["ok"])
+        self.assertIn("provider/model", bad["error"])
+        changed = app.mutate("change_worker_model", {"project_id": app.selected_project_id, "model": "openai/gpt-5"})
+        self.assertTrue(changed["ok"], changed)
+        self.assertEqual(changed["model"], "openai/gpt-5")
+        statuses = [v.get("worker_model") for v in (app.status().get("pair_engines") or {}).values()]
+        self.assertIn("openai/gpt-5", statuses)
+
+    def test_clear_awaiting_and_worker_models_require_pinned_project(self):
+        app = self.app()
+        with self.assertRaisesRegex(ValueError, "project_id is required for clear_awaiting_worker"):
+            app.mutate("clear_awaiting_worker", {})
+        refused = app.mutate("clear_awaiting_worker", {"project_id": app.selected_project_id})
+        self.assertFalse(refused["ok"])
+        self.assertIn("No awaiting Worker delivery", refused["error"])
+        listing = app.worker_models(app.selected_project_id)
+        self.assertEqual(listing["models"], ["openai/gpt-5", "anthropic/claude-x"])
+        app.mutate("change_worker_model", {"project_id": app.selected_project_id, "model": "openai/gpt-5"})
+        listing = app.worker_models(app.selected_project_id)
+        self.assertEqual(listing["current"], "openai/gpt-5")
+
+    def test_prompts_lists_prompt_files_with_labels_and_text(self):
+        app = self.app()
+        prompts = app.prompts()["prompts"]
+        by_id = {p["id"]: p for p in prompts}
+        self.assertIn("next-worker-prompt", by_id)
+        self.assertEqual(by_id["next-worker-prompt"]["label"], "Next worker prompt")
+        self.assertTrue(by_id["next-worker-prompt"]["text"].startswith("Please generate"))
+        self.assertIn("continue-priority", by_id)
+        self.assertIn("queue-summary", by_id)
+        for prompt in prompts:
+            self.assertTrue(prompt["text"].strip())
+        worker_prompts = app.prompts()["worker_prompts"]
+        worker_by_id = {p["id"]: p for p in worker_prompts}
+        self.assertIn("continue-task", worker_by_id)
+        self.assertTrue(worker_by_id["continue-task"]["text"].startswith("Continue with"))
+
+    def test_send_worker_message_requires_pinned_project_and_submits_when_stopped(self):
+        app = self.app()
+        with self.assertRaisesRegex(ValueError, "project_id is required for send_worker_message"):
+            app.mutate("send_worker_message", {"message": "hello"})
+        result = app.mutate("send_worker_message",
+                            {"project_id": app.selected_project_id, "message": "hello worker"})
+        self.assertTrue(result["ok"], result)
+        app.relay._manual_delivery_thread.join(5)
+        self.assertEqual(len(self.adapters.sent_worker), 1)
+        self.assertEqual(self.adapters.sent_worker[0][0], app.relay.worker_session)
+        self.assertTrue(self.adapters.sent_worker[0][1].endswith("hello worker"))
 
     def test_stop_disables_selected_project_auto_resume_without_clearing_delivery_fence(self):
         app = self.app()

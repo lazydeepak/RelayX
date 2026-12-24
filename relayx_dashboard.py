@@ -436,6 +436,52 @@ def _journal_unresolved_detail(runtime, planner_url, worker_session,
         return None
 
 
+def _journal_last_message_detail(runtime, planner_url, worker_session,
+                                 planner_kind=None, planner_session=None,
+                                 worker_kind=None, worker_url=None):
+    """Last confirmed delivered message for a binding, or None.
+
+    Mirrors _journal_unresolved_detail: reads the pair journal's
+    last_confirmed entry so the UI can show exactly what was last
+    delivered (and confirmed) without opening either destination.
+    """
+    try:
+        identity = _pair_journal_identity(planner_kind, planner_url, planner_session,
+                                          worker_session, worker_kind, worker_url)
+        data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        entry = data.get("last_confirmed") or {}
+        operation = entry.get("operation") or {}
+        receipt = entry.get("receipt") or {}
+        text = operation.get("text")
+        if not isinstance(text, str) or not text:
+            return None
+        return {
+            "direction": operation.get("direction"),
+            "text": text,
+            "payload_bytes": operation.get("payload_bytes"),
+            "payload_sha256": operation.get("payload_sha256"),
+            "operation_id": operation.get("operation_id"),
+            "confirmed_at": entry.get("confirmed_at"),
+            "destination_message_id": receipt.get("destination_message_id") if isinstance(receipt, dict) else None,
+        }
+    except Exception:
+        return None
+
+
+def _journal_worker_model(runtime, planner_url, worker_session,
+                          planner_kind=None, planner_session=None,
+                          worker_kind=None, worker_url=None):
+    """Persisted operator Worker-model override for a binding, or None."""
+    try:
+        identity = _pair_journal_identity(planner_kind, planner_url, planner_session,
+                                          worker_session, worker_kind, worker_url)
+        data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        model = data.get("worker_model")
+        return str(model) if model else None
+    except Exception:
+        return None
+
+
 def _dedupe_slot_bindings(project):
     """Retire within-project duplicate configured bindings on load.
 
@@ -1606,6 +1652,7 @@ class App:
                     "last_confirmed_delivery": None,
                     "recent_activity": [], "recovery_history": [],
                     "master_issues": [], "unresolved_detail": None,
+                    "last_message_detail": None, "worker_model": None,
                     "planner_wait_seconds_remaining": None,
                     "extraction": "Idle", "delivery": "No pending delivery"}
         reported = reported or {}
@@ -1641,8 +1688,19 @@ class App:
                 "stage": unresolved.get("stage") if isinstance(unresolved, dict) else None,
                 "reason": unresolved.get("reason") if isinstance(unresolved, dict) else str(unresolved),
                 "operation_id": unresolved.get("operation_id") if isinstance(unresolved, dict) else None,
+                # The preserved payload itself, so the operator can inspect
+                # exactly what Deliver pending payload would send.
+                "text": unresolved.get("text") if isinstance(unresolved, dict) else None,
+                "payload_bytes": unresolved.get("payload_bytes") if isinstance(unresolved, dict) else None,
+                "payload_sha256": unresolved.get("payload_sha256") if isinstance(unresolved, dict) else None,
             }
+        last_message_detail = _journal_last_message_detail(
+            self.runtime, getattr(engine, "planner_url", None), getattr(engine, "worker_session", None),
+            getattr(engine, "planner_kind", None), getattr(engine, "planner_session", None),
+            getattr(engine, "worker_kind", None), getattr(engine, "worker_url", None))
         return {
+            "last_message_detail": last_message_detail,
+            "worker_model": getattr(engine, "worker_model", None),
             "planner_wait_seconds_remaining": wait_remaining,
             "submission_mode": ("background" if getattr(self.adapters, "background_submit", False)
                                 else "foreground"),
@@ -1724,6 +1782,16 @@ class App:
                         "error": error,
                         **self._binding_fields(project_id, pair=pair),
                         **self._engine_detail_fields(None),
+                        "last_message_detail": (_journal_last_message_detail(
+                            self.runtime, pair.get("planner_url"), pair.get("worker_session"),
+                            pair.get("planner_kind"), pair.get("planner_session"),
+                            pair.get("worker_kind"), pair.get("worker_url"))
+                            if _pair_is_configured(pair) else None),
+                        "worker_model": (_journal_worker_model(
+                            self.runtime, pair.get("planner_url"), pair.get("worker_session"),
+                            pair.get("planner_kind"), pair.get("planner_session"),
+                            pair.get("worker_kind"), pair.get("worker_url"))
+                            if _pair_is_configured(pair) else None),
                         "unresolved_detail": unresolved_detail}
             reported = engine.status()
             pending = reported.get("pending") or {}
@@ -2894,6 +2962,57 @@ class App:
                       "the graceful-shutdown guarantee.", flush=True)
             time.sleep(poll)
 
+    def prompts(self):
+        """Operator prompt files: prompts/ (to Planner) and prompts/worker/ (to Worker)."""
+        def load(subdir):
+            entries = []
+            folder = ROOT / "prompts" / subdir if subdir else ROOT / "prompts"
+            try:
+                files = sorted(folder.glob("*.txt")) if folder.is_dir() else []
+            except OSError:
+                files = []
+            for path in files:
+                try:
+                    text = path.read_text(encoding="utf8").strip()
+                except (OSError, UnicodeDecodeError):
+                    continue
+                if not text:
+                    continue
+                stem = path.stem
+                label = stem.replace("-", " ").strip()
+                label = label[:1].upper() + label[1:] if label else stem
+                entries.append({"id": stem, "label": label, "text": text})
+            return entries
+
+        return {"prompts": load(""), "worker_prompts": load("worker")}
+
+    def worker_models(self, project_id=None, pair_id=None):
+        """Installed Worker models plus the selected pair's current override."""
+        models = []
+        fn = getattr(self.adapters, "list_worker_models", None)
+        if callable(fn):
+            try:
+                models = [str(m).strip() for m in (fn() or []) if str(m).strip()]
+            except Exception:
+                models = []
+        current = None
+        if project_id:
+            try:
+                project = next((p for p in self.projects if p.get("id") == project_id), None)
+                pair = (self._pair_for(project, pair_id=pair_id) if pair_id and project
+                        else (self._active_pair(project) if project else None))
+                engine = self._engine_for_pair(project_id, pair_id=pair_id) if pair else None
+                current = getattr(engine, "worker_model", None)
+                if not current and pair:
+                    current = _journal_worker_model(
+                        self.runtime, pair.get("planner_url"), pair.get("worker_session"),
+                        pair.get("planner_kind"), pair.get("planner_session"),
+                        pair.get("worker_kind"), pair.get("worker_url"))
+            except Exception:
+                current = None
+        return {"models": models, "current": current,
+                "allowlist": list(self.model_allowlist or [])}
+
     def mutate(self, action, data=None):
         # Every mutating dashboard action targets one explicit project
         # and, when pair_id is given, one explicit slot of that project,
@@ -2920,7 +3039,10 @@ class App:
         # started/stopped Bot while resolving an OdareHub escalation).
         _PINNED = {"start", "stop", "pause", "resume", "refresh_planner",
                    "open_planner", "reopen_planner", "allow_duplicate",
-                   "send_planner_message", "emergency_stop", "approve_stop", "recovery_dismiss"}
+                   "send_planner_message", "emergency_stop", "approve_stop", "recovery_dismiss",
+                   "deliver_unresolved", "verify_receipt", "retry_now",
+                   "change_worker_model", "clear_awaiting_worker",
+                   "send_worker_message"}
         if action in _PINNED and not data.get("project_id"):
             raise ValueError(f"project_id is required for {action}; automated mutations must pin their target project")
         if action == "verify" and not data.get("project_id"):
@@ -3001,6 +3123,10 @@ class App:
                 if not result.get("ok"):
                     raise ValueError(result.get("error") or "No suppressed duplicate prompt to allow")
                 return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "send_worker_message":
+                result = engine.send_operator_worker_message(
+                    data.get("message"), data.get("template_id"))
+                return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "send_planner_message":
                 result = engine.send_operator_planner_message(
                     data.get("message"), data.get("template_id"))
@@ -3039,6 +3165,21 @@ class App:
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "approve_stop":
                 result = engine.approve_stop()
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "deliver_unresolved":
+                result = engine.deliver_unresolved(data.get("id") or data.get("operation_id"))
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "verify_receipt":
+                result = engine.verify_receipt(data.get("id") or data.get("operation_id"))
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "retry_now":
+                result = engine.retry_now()
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "change_worker_model":
+                result = engine.set_worker_model(data.get("model"))
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "clear_awaiting_worker":
+                result = engine.clear_awaiting_worker()
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "recovery_dismiss":
                 result = engine.dismiss_recovery(data.get("id"), data.get("note"))
@@ -3146,6 +3287,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/dev_projects":
                 return self.json(200, self.app().dev_projects())
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
+            if path == "/api/prompts": return self.json(200, self.app().prompts())
+            if path == "/api/worker_models":
+                qs = dict(parse_qsl(urlparse(self.path).query))
+                return self.json(200, self.app().worker_models(qs.get("project_id") or None,
+                                                               qs.get("pair_id") or None))
             if path == "/": path = "/index.html"
             if path == "/index.html" or path == "/dashboard.css":
                 content_type = "text/css; charset=utf-8" if path == "/dashboard.css" else "text/html; charset=utf-8"
@@ -3199,7 +3345,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/stop_all": result = self.app().stop_all()
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/send_worker_message", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

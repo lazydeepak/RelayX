@@ -2828,6 +2828,204 @@ class RelayRunnerTests(unittest.TestCase):
         recovered.stop()
         self.assertEqual(len(adapters.sent_planner), submits)
 
+    def _fenced_runner(self, adapters):
+        adapters.auto_ack = False
+        adapters.fail_after_submit = True
+        adapters.delay_receipt_polls = 100
+        adapters.planner = {"id": "old-user", "text": "old", "role": "user", "completed": True}
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             interval=.005, receipt_timeout=.05)
+        runner.start()
+        adapters.planner = {"id": "new-planner", "text": "request", "role": "assistant", "completed": True}
+        self.assertTrue(self.wait_for(lambda: runner.state["unresolved"] is not None))
+        return runner, runner.state["unresolved"]
+
+    def test_operator_deliver_confirms_existing_receipt_without_resending(self):
+        adapters = FakeAdapters()
+        runner, operation = self._fenced_runner(adapters)
+        submits = len(adapters.sent_planner)
+        runner.stop()
+        adapters.planner_messages.append({"id": "late-receipt", "role": "user", "text": operation["text"]})
+        result = runner.deliver_unresolved(operation["operation_id"])
+        self.assertTrue(result["ok"], result)
+        runner._manual_delivery_thread.join(5)
+        self.assertEqual(len(adapters.sent_planner), submits)
+        self.assertIsNone(runner._read_pair_journal().get("uncertain"))
+        self.assertIsNone(runner._unsafe_operation())
+
+    def test_operator_deliver_resubmits_pending_payload_and_confirms(self):
+        adapters = FakeAdapters()
+        runner, operation = self._fenced_runner(adapters)
+        submits = len(adapters.sent_planner)
+        runner.stop()
+        adapters.fail_after_submit = False
+        adapters.delay_receipt_polls = 0
+        adapters.auto_ack = True
+        result = runner.deliver_unresolved(operation["operation_id"])
+        self.assertTrue(result["ok"], result)
+        runner._manual_delivery_thread.join(5)
+        self.assertEqual(len(adapters.sent_planner), submits + 1)
+        self.assertIsNone(runner._read_pair_journal().get("uncertain"))
+        confirmed_ids = {((row.get("operation") or {}).get("operation_id"))
+                         for row in runner._read_pair_journal().get("confirmed_deliveries") or []}
+        self.assertIn(operation["operation_id"], confirmed_ids)
+
+    def test_operator_deliver_refused_while_running_and_refences_on_failure(self):
+        adapters = FakeAdapters()
+        fresh = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                            interval=.005, receipt_timeout=.05)
+        refused = fresh.deliver_unresolved()
+        self.assertFalse(refused["ok"])
+        self.assertIn("No unresolved delivery", refused["error"])
+        runner, operation = self._fenced_runner(adapters)
+        refused = runner.deliver_unresolved(operation["operation_id"])
+        self.assertFalse(refused["ok"])
+        self.assertIn("actively executing", refused["error"])
+        runner.stop()
+        result = runner.deliver_unresolved(operation["operation_id"])
+        self.assertTrue(result["ok"], result)
+        runner._manual_delivery_thread.join(5)
+        fenced = runner._read_pair_journal().get("uncertain") or {}
+        self.assertEqual(fenced.get("operation_id"), operation["operation_id"])
+        self.assertIn("Manual redelivery failed", fenced.get("reason", ""))
+        self.assertIsNotNone(runner.state["unresolved"])
+
+    def test_operator_verify_receipt_confirms_without_resending(self):
+        adapters = FakeAdapters()
+        runner, operation = self._fenced_runner(adapters)
+        submits = len(adapters.sent_planner)
+        runner.stop()
+        adapters.planner_messages.append({"id": "late-receipt", "role": "user", "text": operation["text"]})
+        result = runner.verify_receipt(operation["operation_id"])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(adapters.sent_planner), submits)
+        self.assertIsNone(runner._read_pair_journal().get("uncertain"))
+
+    def test_operator_verify_receipt_without_receipt_keeps_fence(self):
+        adapters = FakeAdapters()
+        runner, operation = self._fenced_runner(adapters)
+        submits = len(adapters.sent_planner)
+        runner.stop()
+        result = runner.verify_receipt(operation["operation_id"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(len(adapters.sent_planner), submits)
+        self.assertEqual((runner._read_pair_journal().get("uncertain") or {}).get("operation_id"),
+                         operation["operation_id"])
+
+    def test_retry_now_resumes_paused_turn(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.state["phase"] = "paused"
+        runner.state["expected_speaker"] = "planner"
+        runner.state["last_planner_id"] = adapters.planner["id"]
+        runner.state["last_worker_id"] = adapters.worker["id"]
+        result = runner.retry_now()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["status"], "running")
+        runner.stop()
+
+    def test_retry_now_clears_waits_while_running(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.start()
+        try:
+            runner.state["planner_tab_unresolved"] = True
+            runner.state["planner_tab_next_check"] = time.time() + 600
+            runner.state["browser_failure_backoff"] = 30.0
+            result = runner.retry_now()
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(runner.state["planner_tab_next_check"], 0)
+            self.assertIsNone(runner.state["browser_failure_backoff"])
+            self.assertIn("parked Planner tab recheck", result["cleared"])
+        finally:
+            runner.stop()
+
+    def test_retry_now_nothing_to_retry_when_stopped_without_position(self):
+        runner = self.make(FakeAdapters())
+        result = runner.retry_now()
+        self.assertFalse(result["ok"])
+        self.assertIn("Nothing to retry", result["error"])
+
+    def test_set_worker_model_validates_format_applies_to_session_and_persists(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters, approved_worker_models=("openai/gpt-5", "anthropic/claude-x"))
+        self.assertFalse(runner.set_worker_model("not a model")["ok"])
+        self.assertFalse(runner.set_worker_model("noslash")["ok"])
+        # Operator authority: models outside the Recovery allowlist are
+        # accepted (including provider tags with ':' like Ollama's).
+        changed = runner.set_worker_model("ollama/qwen3-coder:30b")
+        self.assertTrue(changed["ok"], changed)
+        self.assertEqual(runner.worker_model, "ollama/qwen3-coder:30b")
+        self.assertIn(("ses_one", "ollama/qwen3-coder:30b"), adapters.session_model_calls)
+        restored = self.make(adapters, approved_worker_models=("openai/gpt-5",))
+        self.assertEqual(restored.worker_model, "ollama/qwen3-coder:30b")
+        cleared = restored.set_worker_model("")
+        self.assertTrue(cleared["ok"], cleared)
+        self.assertIsNone(restored.worker_model)
+        # Clearing restores the session model captured before the override.
+        self.assertIn(("ses_one", "prev/raw-default"), adapters.session_model_calls)
+
+    def test_worker_delivery_uses_model_override(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        self.assertTrue(runner.set_worker_model("openai/gpt-5")["ok"])
+        runner.start()
+        try:
+            adapters.planner = {"id": "planner-1", "text": "hello", "role": "assistant", "completed": True}
+            self.assertTrue(self.wait_for(lambda: runner.state["last_confirmed_turn"] is not None))
+            self.assertIn("openai/gpt-5", adapters.worker_models)
+        finally:
+            runner.stop()
+
+    def test_operator_clear_awaiting_worker_archives_fence_and_pauses(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        prompt = runner._new_operation("planner_to_worker", "planner-1", "prompt-1")
+        runner._begin_operation(prompt)
+        runner.confirm_delivery(prompt, {"confirmed": True, "destination_message_id": "worker-dest-1"})
+        self.assertIsNotNone(runner._read_pair_journal().get("awaiting_worker"))
+        result = runner.clear_awaiting_worker()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["status"], "paused")
+        journal = runner._read_pair_journal()
+        self.assertIsNone(journal.get("awaiting_worker"))
+        self.assertEqual(len(journal.get("superseded_awaiting_worker") or []), 1)
+        self.assertEqual(runner.state["expected_speaker"], "planner")
+        refused = runner.clear_awaiting_worker()
+        self.assertFalse(refused["ok"])
+        self.assertIn("No awaiting Worker delivery", refused["error"])
+
+    def test_operator_clear_awaiting_refuses_when_uncertain_delivery_fenced(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        guard = runner._new_operation("planner_to_worker", "planner-2", "prompt-2")
+        runner._begin_operation(guard)
+        runner.confirm_delivery(guard, {"confirmed": True, "destination_message_id": "worker-dest-2"})
+        operation = runner._new_operation("worker_to_planner", "worker-2", "reply-2")
+        runner._record_attempt(operation)
+        refused = runner.clear_awaiting_worker()
+        self.assertFalse(refused["ok"])
+        self.assertIn("Deliver pending payload", refused["error"])
+        self.assertIsNotNone(runner._read_pair_journal().get("awaiting_worker"))
+
+    def test_operator_worker_message_direct_submit_when_stopped(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        result = runner.send_operator_worker_message("hello worker", "status")
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["submitted"])
+        runner._manual_delivery_thread.join(5)
+        self.assertEqual(adapters.sent_worker, [("ses_one", "hello worker")])
+        self.assertIsNone(runner._read_pair_journal().get("uncertain"))
+        self.assertEqual(runner.state["phase"], "paused")
+
+    def test_operator_worker_message_refused_while_fenced(self):
+        adapters = FakeAdapters()
+        runner, _operation = self._fenced_runner(adapters)
+        runner.stop()
+        with self.assertRaises(RuntimeError):
+            runner.send_operator_worker_message("should not send")
+
     def test_start_resets_planner_tabs_once(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
