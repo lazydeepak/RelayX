@@ -5626,6 +5626,29 @@ class RelayRunner:
                     self.state["planner_wait_deadline"] = None
                     self._save()
 
+    @staticmethod
+    def _is_transient_receipt_tab_error(exc):
+        """True for tab-availability races that can clear within the deadline.
+
+        A reload can land the next receipt poll while the page is still
+        hydrating; that transient state must not fence the delivery. Ambiguous
+        tabs and non-hydration blocking reasons (login, error banner, rate
+        limit) stay terminal so they fence immediately with their real reason.
+        """
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return True
+        message = str(exc or "")
+        if "Ambiguous Planner tabs" in message:
+            return False
+        return any(marker in message for marker in (
+            "No healthy Planner tab for this conversation (unhydrated",
+            "No healthy Planner tab for this conversation (unknown",
+            "Planner tab DOM structure not recognized",
+            "No Planner tab for this conversation",
+            "Target page, context or browser has been closed",
+            "Target closed",
+        ))
+
     def _wait_for_planner_receipt(self, operation, url=None, seat="planner"):
         deadline = time.monotonic() + self.receipt_timeout
         refreshed = False
@@ -5645,15 +5668,31 @@ class RelayRunner:
                 if step in ("waiting", "limited"):
                     continue
                 # recovered: resume receipt verification below
+            messages = None
+            receipt = None
+            transient_tab_error = False
             try:
                 messages = self._planner_thread_messages(operation, url)
-                receipt = self._receipt_from_messages(operation, messages, url)
             except BrowserOperationCancelled:
                 raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
+            except Exception as exc:
+                if not self._is_transient_receipt_tab_error(exc):
+                    raise
+                # The tab is momentarily unavailable (typically the poll right
+                # after the one permitted reload, before hydration finishes).
+                # Keep polling until the deadline/refresh path decides; never
+                # fence on a transient probe alone.
+                transient_tab_error = True
+            if messages is not None:
+                try:
+                    receipt = self._receipt_from_messages(operation, messages, url)
+                except BrowserOperationCancelled:
+                    raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
             if receipt:
                 self._clear_send_diagnosis()
                 return receipt
-            if not early_checked and time.monotonic() - started >= self.early_diagnosis_seconds:
+            if (not early_checked and messages is not None
+                    and time.monotonic() - started >= self.early_diagnosis_seconds):
                 # One bounded diagnostic only: no resend, refresh or state
                 # advancement, and the receipt deadline is preserved.
                 early_checked = True
@@ -5683,6 +5722,10 @@ class RelayRunner:
                 early_remaining = self.early_diagnosis_seconds - (time.monotonic() - started)
                 if early_remaining > 0:
                     wait = min(wait, max(0.05, early_remaining))
+            if transient_tab_error:
+                # Re-probe promptly: hydration after a reload takes seconds,
+                # not a whole receipt-poll interval.
+                wait = min(wait, 5.0)
             if self.stop_event.wait(wait):
                 raise RuntimeError("Stopped while Planner receipt was still unconfirmed")
 

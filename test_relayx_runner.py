@@ -2722,6 +2722,69 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.refreshes, 1)
         self.assertEqual(len(adapters.sent_planner), 0)
 
+    def test_planner_receipt_wait_retries_transient_unhydrated_after_refresh(self):
+        class TransientAfterRefresh(FakeAdapters):
+            def __init__(self):
+                super().__init__()
+                self.refreshes = 0
+                self.transient_left = 2
+                self.receipt_row = None
+
+            def refresh_planner(self, url):
+                self.refreshes += 1
+                return []
+
+            def verify_delivery(self, url, require_complete=True):
+                if self.refreshes and self.transient_left > 0:
+                    self.transient_left -= 1
+                    raise RuntimeError(
+                        "No healthy Planner tab for this conversation (unhydrated)")
+                if self.receipt_row and self.refreshes and self.transient_left == 0:
+                    return [dict(self.receipt_row)]
+                return []
+
+        adapters = TransientAfterRefresh()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, receipt_timeout=.05, receipt_poll_interval=.002)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "one response")
+        operation["destination_baseline_ids"] = []
+        adapters.receipt_row = {"id": "late-receipt", "role": "user",
+                                "text": operation["text"]}
+        receipt = runner._wait_for_planner_receipt(operation)
+        self.assertEqual(receipt["destination_message_id"], "late-receipt")
+        self.assertEqual(adapters.refreshes, 1)
+        self.assertEqual(adapters.transient_left, 0)
+        self.assertEqual(len(adapters.sent_planner), 0)
+
+    def test_planner_receipt_wait_persistent_transient_still_fences_after_refresh(self):
+        class AlwaysTransient(FakeAdapters):
+            def __init__(self):
+                super().__init__()
+                self.refreshes = 0
+
+            def refresh_planner(self, url):
+                self.refreshes += 1
+                return []
+
+            def verify_delivery(self, url, require_complete=True):
+                raise RuntimeError(
+                    "No healthy Planner tab for this conversation (unhydrated)")
+
+        adapters = AlwaysTransient()
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
+                             adapters, receipt_timeout=.02, receipt_poll_interval=.002)
+        operation = runner._new_operation("worker_to_planner", "worker-1", "one response")
+        operation["destination_baseline_ids"] = []
+        with self.assertRaisesRegex(RuntimeError, "two verification windows"):
+            runner._wait_for_planner_receipt(operation)
+        self.assertEqual(adapters.refreshes, 1)
+        self.assertFalse(RelayRunner._is_transient_receipt_tab_error(
+            RuntimeError("Ambiguous Planner tabs for this conversation (2)")))
+        self.assertFalse(RelayRunner._is_transient_receipt_tab_error(
+            RuntimeError("No healthy Planner tab for this conversation (login)")))
+        self.assertTrue(RelayRunner._is_transient_receipt_tab_error(
+            RuntimeError("No healthy Planner tab for this conversation (unhydrated)")))
+
     def test_late_planner_receipt_is_reconciled_without_resending(self):
         adapters = FakeAdapters()
         adapters.auto_ack = False
