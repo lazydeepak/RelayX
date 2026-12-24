@@ -325,20 +325,20 @@ class ProjectEnginesTests(unittest.TestCase):
                                     "worker_session": second.worker_session,
                                     "confirmed_deliveries": []})
         self.assertNotEqual(first._pair_journal_path(), second._pair_journal_path())
-        old = json.loads(first._pair_journal_path().read_text(encoding="utf8"))
+        old = first._read_pair_journal()
         self.assertEqual(old["confirmed_deliveries"][0]["operation_id"], "op-seed")
         first._increment_total_cycle_count("op-a")
         second._increment_total_cycle_count("op-b")
         self.assertNotEqual(first._cycle_ledger_path(), second._cycle_ledger_path())
-        total_a = json.loads(first._cycle_ledger_path().read_text(encoding="utf8"))
-        total_b = json.loads(second._cycle_ledger_path().read_text(encoding="utf8"))
+        total_a = first._read_cycle_ledger()
+        total_b = second._read_cycle_ledger()
         self.assertEqual(total_a["total_cycle_count"], 1)
         self.assertEqual(total_b["total_cycle_count"], 1)
         # Sequential reuse of one URL shares that URL's ledger and dedups.
         self.assertEqual(_planner_cycle_key(first.planner_url),
                          _planner_cycle_key(first.planner_url))
         first._increment_total_cycle_count("op-a")
-        total_a = json.loads(first._cycle_ledger_path().read_text(encoding="utf8"))
+        total_a = first._read_cycle_ledger()
         self.assertEqual(total_a["total_cycle_count"], 1)
 
     def test_legacy_evidence_archived_on_start(self):

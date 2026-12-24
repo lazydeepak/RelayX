@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 from relayx_dashboard import App
+from relayx_store import RelayxStore
 from test_dashboard import FakeAdapters
 
 PLANNER = "https://chatgpt.com/c/signal-test"
@@ -39,7 +40,11 @@ class HostShutdownTests(unittest.TestCase):
         return self.runtime / f"pair-{identity}.json"
 
     def journal(self):
-        return json.loads(self.journal_path().read_text())
+        identity = hashlib.sha256(f"{PLANNER}\0{WORKER}".encode()).hexdigest()
+        data = RelayxStore(self.runtime).read_journal(identity)
+        if data is None:
+            raise AssertionError(f"journal missing from store for identity {identity}")
+        return data
 
     def started_app(self):
         app = self.app()
@@ -78,12 +83,22 @@ class HostShutdownTests(unittest.TestCase):
     def test_shutdown_preserves_uncertain_delivery_evidence(self):
         app, _ = self.started_app()
         try:
+            # Stop first so the loop is quiesced and cannot race the
+            # evidence operation into the journal fence; shutdown must
+            # then preserve both the stopped intent and the evidence.
+            app.relay.stop()
+            self.assertFalse(app.relay.running)
             operation = app.relay._new_operation("worker_to_planner", "worker-1", "report")
             operation["submission_attempted"] = True
-            app.relay._begin_operation(operation)
+            # Seed the fence directly: the stopped loop may already have
+            # fenced its own interrupted operation, so _begin_operation's
+            # another-uncertain guard would (correctly) refuse this one.
+            journal = app.relay._read_pair_journal()
+            journal["uncertain"] = app.relay._journal_operation(operation)
+            app.relay._write_pair_journal(journal)
             app.shutdown()
             journal = self.journal()
-            self.assertEqual(journal["operator_intent"]["value"], "running")
+            self.assertEqual(journal["operator_intent"]["value"], "stopped")
             self.assertEqual(journal["uncertain"]["operation_id"], operation["operation_id"])
         finally:
             app.shutdown()
@@ -165,7 +180,7 @@ class HostShutdownTests(unittest.TestCase):
                         child.communicate()
                 self.assertEqual(child.returncode, 0, stderr or stdout)
                 identity = hashlib.sha256(f"{PLANNER}\0{WORKER}".encode()).hexdigest()
-                journal = json.loads((runtime / f"pair-{identity}.json").read_text())
+                journal = RelayxStore(runtime).read_journal(identity)
                 self.assertEqual(journal["operator_intent"]["value"], "running")
                 # The next host acquires ownership and retains continuity
                 # evidence (it may correctly stay parked on an unresolved

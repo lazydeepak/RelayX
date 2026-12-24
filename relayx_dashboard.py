@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
 
+from relayx_store import RelayxStore
 from relayx_runner import (
     LiveAdapters,
     RelayRunner,
@@ -384,6 +385,50 @@ def _pair_cycle_identity(planner_kind, planner_url, planner_session):
     return _planner_cycle_key(planner_url)
 
 
+_store_cache = {}
+_store_cache_lock = threading.Lock()
+
+
+def _store_for(runtime):
+    """Shared RelayxStore per runtime dir (created/migrated on first use)."""
+    key = str(Path(runtime).expanduser())
+    with _store_cache_lock:
+        store = _store_cache.get(key)
+        if store is None:
+            store = RelayxStore(runtime)
+            _store_cache[key] = store
+        return store
+
+
+def _read_journal_dict(runtime, identity):
+    """Journal dict from SQLite store, falling back to the frozen JSON file."""
+    try:
+        data = _store_for(runtime).read_journal(identity)
+    except Exception:
+        data = None
+    if isinstance(data, dict):
+        return data
+    try:
+        loaded = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        return loaded if isinstance(loaded, dict) else None
+    except Exception:
+        return None
+
+
+def _read_ledger_dict(runtime, identity):
+    try:
+        data = _store_for(runtime).read_ledger(identity)
+    except Exception:
+        data = None
+    if isinstance(data, dict):
+        return data
+    try:
+        loaded = json.loads((Path(runtime) / f"planner-cycles-{identity}.json").read_text(encoding="utf8"))
+        return loaded if isinstance(loaded, dict) else None
+    except Exception:
+        return None
+
+
 def _pair_journal_summary(runtime, planner_url, worker_session,
                           planner_kind=None, planner_session=None,
                           worker_kind=None, worker_url=None):
@@ -397,7 +442,7 @@ def _pair_journal_summary(runtime, planner_url, worker_session,
     try:
         identity = _pair_journal_identity(planner_kind, planner_url, planner_session,
                                           worker_session, worker_kind, worker_url)
-        data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        data = _read_journal_dict(runtime, identity) or {}
         confirmed = (data.get("last_confirmed") or {}).get("confirmed_at") or 0
         dispatched = data.get("dispatched_raw_hashes")
         summary["last_confirmed_at"] = confirmed if isinstance(confirmed, (int, float)) else 0
@@ -407,7 +452,7 @@ def _pair_journal_summary(runtime, planner_url, worker_session,
     try:
         cycle_key = _pair_cycle_identity(planner_kind, planner_url, planner_session)
         ledger_identity = hashlib.sha256(cycle_key.encode()).hexdigest()
-        ledger = json.loads((Path(runtime) / f"planner-cycles-{ledger_identity}.json").read_text(encoding="utf8"))
+        ledger = _read_ledger_dict(runtime, ledger_identity) or {}
         total = ledger.get("total_cycle_count")
         summary["exchanges"] = total if isinstance(total, int) and not isinstance(total, bool) and total >= 0 else 0
     except Exception:
@@ -427,7 +472,7 @@ def _journal_unresolved_detail(runtime, planner_url, worker_session,
     try:
         identity = _pair_journal_identity(planner_kind, planner_url, planner_session,
                                           worker_session, worker_kind, worker_url)
-        data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        data = _read_journal_dict(runtime, identity) or {}
         uncertain = data.get("uncertain") or data.get("unresolved")
         if isinstance(uncertain, dict) and uncertain:
             return uncertain
@@ -448,7 +493,7 @@ def _journal_last_message_detail(runtime, planner_url, worker_session,
     try:
         identity = _pair_journal_identity(planner_kind, planner_url, planner_session,
                                           worker_session, worker_kind, worker_url)
-        data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        data = _read_journal_dict(runtime, identity) or {}
         entry = data.get("last_confirmed") or {}
         operation = entry.get("operation") or {}
         receipt = entry.get("receipt") or {}
@@ -475,7 +520,7 @@ def _journal_worker_model(runtime, planner_url, worker_session,
     try:
         identity = _pair_journal_identity(planner_kind, planner_url, planner_session,
                                           worker_session, worker_kind, worker_url)
-        data = json.loads((Path(runtime) / f"pair-{identity}.json").read_text(encoding="utf8"))
+        data = _read_journal_dict(runtime, identity) or {}
         model = data.get("worker_model")
         return str(model) if model else None
     except Exception:
@@ -1090,6 +1135,11 @@ class App:
     def __init__(self, runtime=None, runner=None, adapters=None, dev_root=None):
         self.runtime = resolve_runtime_path(runtime)
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self._sweep_stale_journal_temps()
+        try:
+            self.store = RelayxStore(self.runtime)
+        except Exception:
+            self.store = None
         self.settings_path = self.runtime / "settings.json"
         self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
         self.lock = threading.RLock()
@@ -1141,9 +1191,23 @@ class App:
         # Background submission method: 'enter' (default) or 'dom-click'
         # (experimental, only meaningful when background submission is on).
         self.background_method = "dom-click"
-        settings_existed = self.settings_path.exists()
+        settings_existed = self.settings_path.exists() or (
+            getattr(self, "store", None) is not None and self.store.get_settings() is not None)
         try:
-            saved = json.loads(self.settings_path.read_text(encoding="utf8"))
+            saved = None
+            if getattr(self, "store", None) is not None:
+                # Store row wins normally (dual-written after each save);
+                # a settings.json edited afterwards (newer mtime) wins so
+                # external edits are never shadowed by a stale row.
+                try:
+                    file_mtime = self.settings_path.stat().st_mtime
+                except OSError:
+                    file_mtime = None
+                row_at = self.store.settings_updated_at()
+                if row_at is None or file_mtime is None or file_mtime <= row_at:
+                    saved = self.store.get_settings()
+            if saved is None:
+                saved = json.loads(self.settings_path.read_text(encoding="utf8"))
             if isinstance(saved, dict):
                 if saved.get("master_worker_session"):
                     self.master_worker_session = str(saved.get("master_worker_session")).strip()
@@ -1425,6 +1489,12 @@ class App:
         finally:
             try: os.unlink(temporary)
             except FileNotFoundError: pass
+        store = getattr(self, "store", None)
+        if store is not None:
+            try:
+                store.put_settings(payload)
+            except Exception:
+                pass
 
     def _make_relay(self):
         # All engines are built through the pair registry so every relay
@@ -2985,6 +3055,26 @@ class App:
             return entries
 
         return {"prompts": load(""), "worker_prompts": load("worker")}
+
+    def _sweep_stale_journal_temps(self):
+        """Remove crashed-write .pair-journal-* temps older than an hour.
+
+        _write_pair_journal unlinks its temp on clean paths; a kill or
+        power loss mid-write leaves orphans behind (one reached 16MB).
+        The conservative age gate never touches another live writer's
+        in-flight temp.
+        """
+        cutoff = time.time() - 3600
+        try:
+            candidates = list(self.runtime.glob(".pair-journal-*"))
+        except OSError:
+            return
+        for path in candidates:
+            try:
+                if path.is_file() and path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
 
     def worker_models(self, project_id=None, pair_id=None):
         """Installed Worker models plus the selected pair's current override."""

@@ -115,9 +115,8 @@ class ConcurrentExchangesTests(unittest.TestCase):
             # from journal history.
             rebuilt = self.engine(self.tmp_a, "https://chatgpt.com/c/proj-a",
                                   "ses_proj_a", self.adapters_a)
-            ledger_path = rebuilt._cycle_ledger_path()
-            self.assertTrue(ledger_path.exists(), "per-URL cycle ledger was not restored")
-            ledger_a = json.loads(ledger_path.read_text(encoding="utf8"))
+            self.assertTrue(rebuilt._ledger_exists(), "per-URL cycle ledger was not restored")
+            ledger_a = rebuilt._read_cycle_ledger()
             self.assertGreaterEqual(ledger_a.get("total_cycle_count", 0), 1)
             self.assertGreaterEqual(rebuilt.status()["counters"]["total_cycle_count"], 1)
             # Duplicate prevention: re-presenting the consumed turn dispatches nothing.

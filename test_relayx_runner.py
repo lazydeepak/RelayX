@@ -142,6 +142,8 @@ class RelayRunnerTests(unittest.TestCase):
         adapters = FakeAdapters()
         probe = self.make(adapters, session="ses_one")
         probe._cycle_ledger_path().unlink(missing_ok=True)
+        if getattr(probe, "_store", None) is not None:
+            probe._store.delete_ledger(probe._ledger_identity())
         journal = probe._read_pair_journal()
         def confirmed(operation_id, direction):
             return {"operation": {"operation_id": operation_id, "direction": direction}, "receipt": {}, "confirmed_at": 1}
@@ -160,7 +162,7 @@ class RelayRunnerTests(unittest.TestCase):
         seeded = self.make(adapters, session="ses_two")
         self.assertEqual(seeded.state["total_cycle_count"], 2)
         self.assertEqual(seeded.status()["counters"]["total_cycle_count"], 2)
-        ledger = json.loads(seeded._cycle_ledger_path().read_text(encoding="utf8"))
+        ledger = seeded._read_cycle_ledger()
         self.assertEqual(ledger["total_cycle_count"], 2)
         self.assertEqual(ledger["counted_operation_ids"], ["op-report-1", "op-report-2"])
 
@@ -180,7 +182,7 @@ class RelayRunnerTests(unittest.TestCase):
         second._begin_operation(duplicate_report)
         second.confirm_delivery(duplicate_report, {"confirmed": True, "destination_message_id": "planner-dest-one"})
         self.assertEqual(second.state["total_cycle_count"], 1)
-        ledger = json.loads(second._cycle_ledger_path().read_text(encoding="utf8"))
+        ledger = second._read_cycle_ledger()
         self.assertEqual(ledger["total_cycle_count"], 1)
 
     def test_total_cycle_count_reconciles_with_journal_history_on_restore(self):
@@ -199,7 +201,7 @@ class RelayRunnerTests(unittest.TestCase):
 
         recovered = self.make(adapters, session="ses_two")
         self.assertEqual(recovered.state["total_cycle_count"], 2)
-        ledger = json.loads(recovered._cycle_ledger_path().read_text(encoding="utf8"))
+        ledger = recovered._read_cycle_ledger()
         self.assertEqual(ledger["total_cycle_count"], 2)
         self.assertIn("op-extra-report", ledger["counted_operation_ids"])
 
@@ -3026,6 +3028,34 @@ class RelayRunnerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             runner.send_operator_worker_message("should not send")
 
+    def test_journal_copies_omit_original_text(self):
+        runner = self.make(FakeAdapters())
+        operation = runner._new_operation("worker_to_planner", "src-1", "hello journal")
+        runner._begin_operation(operation)
+        uncertain = runner._read_pair_journal().get("uncertain") or {}
+        self.assertEqual(uncertain.get("text"), operation["text"])
+        self.assertNotIn("original_text", uncertain)
+        runner.confirm_delivery(operation, {"confirmed": True, "destination_message_id": "dest-1"})
+        confirmed = (runner._read_pair_journal().get("confirmed_deliveries") or [])[-1]
+        self.assertNotIn("original_text", confirmed["operation"])
+        self.assertEqual(confirmed["operation"]["text"], operation["text"])
+
+    def test_journal_read_cache_is_revision_keyed_and_isolated(self):
+        runner = self.make(FakeAdapters())
+        operation = runner._new_operation("worker_to_planner", "src-2", "cache journal")
+        runner._begin_operation(operation)
+        first = runner._read_pair_journal_cached()
+        second = runner._read_pair_journal_cached()
+        self.assertEqual(first, second)
+        self.assertIsNot(first, second)
+        first["uncertain"] = None
+        third = runner._read_pair_journal_cached()
+        self.assertIsNotNone(third.get("uncertain"))
+        journal = runner._read_pair_journal()
+        journal["worker_model"] = "x/y"
+        runner._write_pair_journal(journal)
+        self.assertEqual(runner._read_pair_journal_cached().get("worker_model"), "x/y")
+
     def test_start_resets_planner_tabs_once(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
@@ -4529,11 +4559,10 @@ class RelayRunnerTests(unittest.TestCase):
         runner = self.make(adapters)
         operation = runner._new_operation("worker_to_planner", "worker-report", "exact report")
         runner._begin_operation(operation)
-        path = runner._pair_journal_path()
-        before = path.read_bytes()
+        before = runner._read_pair_journal()
         with runner._browser_op("extract"):
             adapters.planner_latest(runner.planner_url)
-        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(runner._read_pair_journal(), before)
         self.assertEqual(runner.state["pending"]["operation_id"], operation["operation_id"])
 
     def test_tab_extraction_failure_never_triggers_another_planner_request(self):

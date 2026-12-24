@@ -892,7 +892,7 @@ class DashboardTests(unittest.TestCase):
         journal = app.relay._pair_journal_path()
         result = app.mutate("start", {"project_id": app.selected_project_id})
         self.assertTrue(result["ok"])
-        data = json.loads(journal.read_text(encoding="utf8"))
+        data = app.relay._read_pair_journal()
         self.assertFalse(data.get("uncertain"))
         archived = data.get("superseded_uncertain") or []
         self.assertEqual([row["source_id"] for row in archived], ["planner-ui32"])
@@ -1025,6 +1025,17 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(self.adapters.sent_worker), 1)
         self.assertEqual(self.adapters.sent_worker[0][0], app.relay.worker_session)
         self.assertTrue(self.adapters.sent_worker[0][1].endswith("hello worker"))
+
+    def test_startup_sweeps_stale_journal_temps_only(self):
+        stale = Path(self.tmp.name) / ".pair-journal-stale"
+        fresh = Path(self.tmp.name) / ".pair-journal-fresh"
+        stale.write_text("x", encoding="utf8")
+        fresh.write_text("x", encoding="utf8")
+        old = time.time() - 7200
+        os.utime(stale, (old, old))
+        self.app()
+        self.assertFalse(stale.exists())
+        self.assertTrue(fresh.exists())
 
     def test_stop_disables_selected_project_auto_resume_without_clearing_delivery_fence(self):
         app = self.app()
@@ -1765,7 +1776,8 @@ class DashboardTests(unittest.TestCase):
             counters = app.status()["counters"]
             self.assertEqual(counters["cycle_count"], 0)
             self.assertEqual(counters["total_cycle_count"], 0)
-            archived = json.loads(old_journal_path.read_text())["superseded_uncertain"]
+            archived = app.store.read_journal(
+                old_journal_path.name[len("pair-"):-len(".json")])["superseded_uncertain"]
             self.assertEqual([row["operation_id"] for row in archived], ["op-old"])
             self.assertFalse(any("old-payload-never-sent" in text for _, text in self.adapters.sent_worker))
         finally:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import fcntl
 import hashlib
 import inspect
@@ -14,6 +15,8 @@ import signal
 import subprocess
 import tempfile
 import threading
+
+from relayx_store import RelayxStore
 import time
 import unicodedata
 import uuid
@@ -2202,6 +2205,12 @@ class RelayRunner:
         self.master_worker_session = master_worker_session
         self.approved_worker_models = tuple(
             str(model).strip() for model in (approved_worker_models or ()) if str(model).strip())
+        # SQLite store (settings/journals/ledgers); falls back to the
+        # legacy per-file JSON paths when unavailable.
+        try:
+            self._store = RelayxStore(self.runtime)
+        except Exception:
+            self._store = None
         # Operator-set Worker model override (Worker flow-node menu),
         # persisted in the pair journal; None = session default.
         self.worker_model = None
@@ -2373,7 +2382,23 @@ class RelayRunner:
         identity = hashlib.sha256(self._binding_key().encode()).hexdigest()
         return self.runtime / f"pair-{identity}.json"
 
+    def _journal_identity(self):
+        return self._pair_journal_path().name[len("pair-"):-len(".json")]
+
+    def _validate_journal_binding(self, data):
+        if (data.get("planner_url"), data.get("worker_session")) != (self.planner_url, self.worker_session):
+            raise RuntimeError("Pair journal binding mismatch; operator reconciliation required")
+        recorded_session = data.get("planner_session")
+        if recorded_session is not None and recorded_session != (self.planner_session or ""):
+            raise RuntimeError("Pair journal binding mismatch; operator reconciliation required")
+
     def _read_pair_journal(self):
+        store = getattr(self, "_store", None)
+        if store is not None:
+            data = store.read_journal(self._journal_identity())
+            if data is not None:
+                self._validate_journal_binding(data)
+                return data
         path = self._pair_journal_path()
         if not path.exists():
             return {"planner_url": self.planner_url, "worker_session": self.worker_session,
@@ -2381,14 +2406,33 @@ class RelayRunner:
                     "planner_kind": self.planner_kind,
                     "dispatched_raw_hashes": [], "uncertain": None}
         data = json.loads(path.read_text(encoding="utf8"))
-        if (data.get("planner_url"), data.get("worker_session")) != (self.planner_url, self.worker_session):
-            raise RuntimeError("Pair journal binding mismatch; operator reconciliation required")
-        recorded_session = data.get("planner_session")
-        if recorded_session is not None and recorded_session != (self.planner_session or ""):
-            raise RuntimeError("Pair journal binding mismatch; operator reconciliation required")
+        self._validate_journal_binding(data)
         return data
 
+    def _read_pair_journal_cached(self):
+        """Revision-keyed cached read for hot read-only paths (status poll).
+
+        Journals can be tens of MB; re-parsing on every poll is pure waste
+        when nothing changed. Returns a deepcopy so callers may freely
+        mutate their copy; _write_pair_journal invalidates on write, and
+        the (mtime_ns, size) key picks up external writers.
+        """
+        key = self._journal_revision()
+        if key is None:
+            return self._read_pair_journal()
+        cache = getattr(self, "_journal_cache", None)
+        if cache and cache[0] == key:
+            return copy.deepcopy(cache[1])
+        data = self._read_pair_journal()
+        self._journal_cache = (key, data)
+        return copy.deepcopy(data)
+
     def _write_pair_journal(self, data):
+        store = getattr(self, "_store", None)
+        if store is not None:
+            store.write_journal(self._journal_identity(), data)
+            self._journal_cache = None
+            return
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd, temporary = tempfile.mkstemp(prefix=".pair-journal-", dir=self.runtime)
         try:
@@ -2398,6 +2442,7 @@ class RelayRunner:
                 os.fsync(stream.fileno())
             os.chmod(temporary, 0o600)
             os.replace(temporary, self._pair_journal_path())
+            self._journal_cache = None
         finally:
             if os.path.exists(temporary): os.unlink(temporary)
 
@@ -2425,11 +2470,21 @@ class RelayRunner:
         total = 0
         counted = []
         seen = set()
+        journal_dicts = []
+        store = getattr(self, "_store", None)
+        if store is not None:
+            for identity in store.journal_identities():
+                data = store.read_journal(identity)
+                if isinstance(data, dict):
+                    journal_dicts.append(data)
         for path in sorted(self.runtime.glob("pair-*.json")):
+            if store is not None and store.has_journal(path.name[len("pair-"):-len(".json")]):
+                continue
             try:
-                data = json.loads(path.read_text(encoding="utf8"))
+                journal_dicts.append(json.loads(path.read_text(encoding="utf8")))
             except (OSError, ValueError):
                 continue
+        for data in journal_dicts:
             if not isinstance(data, dict) or self._journal_planner_cycle_identity(data) != key:
                 continue
             leg = False
@@ -2451,11 +2506,23 @@ class RelayRunner:
         return {"key": key, "planner_url": self.planner_url, "total_cycle_count": total,
                 "counted_operation_ids": counted[-1000:], "updated_at": time.time()}
 
+    def _ledger_identity(self):
+        return self._cycle_ledger_path().name[len("planner-cycles-"):-len(".json")]
+
+    def _ledger_exists(self):
+        store = getattr(self, "_store", None)
+        if store is not None and store.has_ledger(self._ledger_identity()):
+            return True
+        return self._cycle_ledger_path().exists()
+
     def _read_cycle_ledger(self):
-        path = self._cycle_ledger_path()
-        if not path.exists():
-            return self._seed_cycle_totals()
-        data = json.loads(path.read_text(encoding="utf8"))
+        store = getattr(self, "_store", None)
+        data = store.read_ledger(self._ledger_identity()) if store is not None else None
+        if data is None:
+            path = self._cycle_ledger_path()
+            if not path.exists():
+                return self._seed_cycle_totals()
+            data = json.loads(path.read_text(encoding="utf8"))
         key = self._planner_cycle_identity()
         if not isinstance(data, dict) or data.get("key") != key:
             raise RuntimeError("Planner cycle ledger binding mismatch; operator reconciliation required")
@@ -2469,6 +2536,10 @@ class RelayRunner:
                 "updated_at": data.get("updated_at")}
 
     def _write_cycle_ledger(self, data):
+        store = getattr(self, "_store", None)
+        if store is not None:
+            store.write_ledger(self._ledger_identity(), data)
+            return
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd, temporary = tempfile.mkstemp(prefix=".planner-cycles-", dir=self.runtime)
         try:
@@ -2520,7 +2591,7 @@ class RelayRunner:
                                     f"{total}; keeping the ledger value", "warning")
         if hasattr(self, "state"):
             self.state["total_cycle_count"] = total
-        if total and (reconciled or not self._cycle_ledger_path().exists()):
+        if total and (reconciled or not self._ledger_exists()):
             # Persist a reconstructed history once; a fresh URL stays
             # file-free until its first completed cycle is incremented.
             try:
@@ -2653,13 +2724,19 @@ class RelayRunner:
             return None
         return record
 
+    @staticmethod
+    def _journal_operation(operation):
+        # Journal copies omit original_text: it duplicates `text`, is never
+        # read back, and doubles payload storage in every journal entry.
+        return {k: v for k, v in dict(operation).items() if k != "original_text"}
+
     def _record_attempt(self, operation):
         with self.lock:
             journal = self._read_pair_journal()
             existing = journal.get("uncertain")
             if existing and existing.get("operation_id") != operation["operation_id"]:
                 raise RuntimeError("Another delivery remains uncertain; refusing to submit")
-            journal["uncertain"] = dict(operation)
+            journal["uncertain"] = self._journal_operation(operation)
             self._attach_resume_locked(journal, {"pending": operation})
             self._write_pair_journal(journal)
 
@@ -2698,7 +2775,7 @@ class RelayRunner:
                                and journal.get("last_cycle_direction") == "planner_to_worker")
             if operation["direction"] in ("planner_to_worker", "worker_to_planner"):
                 journal["last_cycle_direction"] = operation["direction"]
-            confirmation = {"operation": dict(operation), "receipt": receipt, "confirmed_at": time.time()}
+            confirmation = {"operation": self._journal_operation(operation), "receipt": receipt, "confirmed_at": time.time()}
             journal.setdefault("confirmed_deliveries", []).append(confirmation)
             # Bound the audit trail (same convention as the superseded
             # lists): the ledger holds the cumulative total, last_confirmed
@@ -2715,7 +2792,12 @@ class RelayRunner:
             return confirmation
 
     def _journal_revision(self):
-        """Cheap identity of the journal file to detect concurrent writers."""
+        """Cheap identity of the journal to detect concurrent writers."""
+        store = getattr(self, "_store", None)
+        if store is not None:
+            revision = store.journal_revision(self._journal_identity())
+            if revision is not None:
+                return revision
         try:
             info = os.stat(self._pair_journal_path())
         except OSError:
@@ -2859,7 +2941,7 @@ class RelayRunner:
         if legacy_hashes.exists():
             return {"reason": "Legacy replay hashes lack pair binding and raw-prompt hashes; reconcile first",
                     "legacy": str(legacy_hashes)}
-        journal = self._read_pair_journal()
+        journal = self._read_pair_journal_cached()
         if journal.get("uncertain"):
             return journal["uncertain"]
         if journal.get("awaiting_worker") and not (self.running and self.state.get("expected_speaker") == "worker"):
@@ -5554,7 +5636,7 @@ class RelayRunner:
                 confirmed = {((row.get("operation") or {}).get("operation_id"))
                              for row in journal.get("confirmed_deliveries") or []}
                 if operation_id not in superseded and operation_id not in confirmed:
-                    journal["uncertain"] = {**operation, "reason": reason,
+                    journal["uncertain"] = {**self._journal_operation(operation), "reason": reason,
                                             "operator_redelivery_at": time.time()}
                     self._write_pair_journal(journal)
                 self.state["pending"] = None
@@ -7334,7 +7416,7 @@ Based on priorities and queue, prompt please."""
             try:
                 unresolved = self.state.get("unresolved") or (None if self.running and self.state.get("pending")
                                                               else self._unsafe_operation())
-                journal = self._read_pair_journal()
+                journal = self._read_pair_journal_cached()
                 emergency_stopped = self.emergency_stopped or bool(journal.get("emergency_stopped"))
                 operator_intent = (journal.get("operator_intent") or {}).get(
                     "value", "running" if self.running else "stopped")
@@ -7348,7 +7430,7 @@ Based on priorities and queue, prompt please."""
                 # A missing file means a fresh URL whose restored in-memory
                 # total is authoritative until its first increment creates it.
                 total_cycle_count = int(self.state.get("total_cycle_count") or 0)
-                if self._cycle_ledger_path().exists():
+                if self._ledger_exists():
                     total_cycle_count = max(total_cycle_count,
                                             self._read_cycle_ledger()["total_cycle_count"])
                 self.state["total_cycle_count"] = total_cycle_count

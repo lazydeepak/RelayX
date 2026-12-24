@@ -1,6 +1,7 @@
 """Receipt-identity regression matrix: Relay watermark correlation."""
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,6 +34,12 @@ def render(markdown):
 
 
 class ReceiptIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.runtime = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
     def match(self, messages, expected, baseline=None, conversation=CONV):
         # Planner user bubbles carry verified user-role evidence; an explicit
         # role in the fixture wins.
@@ -136,7 +143,7 @@ class ReceiptIdentityTests(unittest.TestCase):
             def now(cls, tz=None):
                 return frozen
 
-        runner = RelayRunner("unused-runtime", "https://chatgpt.com/c/x", "ses_x", FakeAdapters())
+        runner = RelayRunner(self.runtime, "https://chatgpt.com/c/x", "ses_x", FakeAdapters())
         with mock.patch("relayx_runner.datetime", FrozenDatetime):
             first, second = runner._watermark(), runner._watermark()
         self.assertNotEqual(first, second)
@@ -144,7 +151,7 @@ class ReceiptIdentityTests(unittest.TestCase):
         self.assertRegex(second, r"^\[Relay [0-9a-f]{24} 2026-12-22T00:00:00Z\]$")
 
     def test_identical_payloads_across_operations_get_distinct_watermarks(self):
-        runner = RelayRunner("unused-runtime", "https://chatgpt.com/c/x", "ses_x", FakeAdapters())
+        runner = RelayRunner(self.runtime, "https://chatgpt.com/c/x", "ses_x", FakeAdapters())
         first = runner._new_operation("worker_to_planner", "worker-1", "same report")
         second = runner._new_operation("worker_to_planner", "worker-1", "same report")
         self.assertNotEqual(first["text"].splitlines()[0], second["text"].splitlines()[0])
@@ -152,8 +159,8 @@ class ReceiptIdentityTests(unittest.TestCase):
 
     def test_concurrent_slots_sharing_a_conversation_have_distinct_watermarks(self):
         url = "https://chatgpt.com/c/shared"
-        one = RelayRunner("unused-runtime", url, "ses_one", FakeAdapters())
-        two = RelayRunner("unused-runtime", url, "ses_two", FakeAdapters())
+        one = RelayRunner(self.runtime, url, "ses_one", FakeAdapters())
+        two = RelayRunner(self.runtime, url, "ses_two", FakeAdapters())
         self.assertNotEqual(one._watermark().split()[1], two._watermark().split()[1])
 
     def test_legacy_watermark_remains_readable(self):
