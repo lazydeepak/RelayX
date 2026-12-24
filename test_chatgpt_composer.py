@@ -958,6 +958,8 @@ assert.equal(classifyPlannerTab({...base, visibilityState: 'visible'}).healthy, 
 assert.equal(classifyPlannerTab({...base, composer: false, appShell: false}).hydration, 'unknown');
 assert.equal(classifyPlannerTab({...base, composer: false, appShell: true}).hydration, 'unhydrated');
 assert.equal(classifyPlannerTab({...base, login: true}).blocking, 'login');
+// The account usage window is a load limit too, not a missing reply.
+assert.equal(new RegExp(PLANNER_DOM.rateLimitPattern, 'i').test("You're out of usage until 10:29 PM"), true);
 assert.equal(classifyPlannerTab({...base, errorBanner: true}).blocking, 'error');
 assert.equal(classifyPlannerTab({...base, rateLimited: true}).blocking, 'rate_limited');
 assert.equal(classifyPlannerTab({...base, readyState: 'loading'}).healthy, false);

@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest import mock
 
-from relayx_runner import RESUME_SCHEMA, RelayRunner, _resume_binding
+from relayx_runner import PARKED_ORDERING_REASON, RESUME_SCHEMA, RelayRunner, _resume_binding
 from test_dashboard import FakeAdapters
 
 
@@ -167,6 +167,42 @@ class ResumeContinuityReproductionTests(unittest.TestCase):
         restarted = self.make(adapters)
         self.assertIsNone(restarted._restored_resume)
         self.assertIsNone(restarted.resume_unavailable_reason)
+
+    def test_parked_ordering_recheck_resolves_once_transcript_is_authoritative(self):
+        # A restore can park while the Planner is mid-reply; once it finishes,
+        # the rendered transcript orders both identities and the park must be
+        # re-evaluated instead of blocking forever.
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "pending-planner", "text": "do the next job",
+                            "role": "assistant", "completed": True,
+                            "writing_blocks": ["do the next job"],
+                            "all_turns": [{"id": "older-planner", "text": "old"},
+                                          {"id": "pending-planner", "text": "do the next job"}]}
+        runner = self.make(adapters)
+        runner.state.update({"last_planner_id": "older-planner", "expected_speaker": "planner",
+                             "phase": "waiting_for_planner"})
+        runner.resume_unavailable_reason = PARKED_ORDERING_REASON
+        runner._boundary_guard = True
+        runner._planner_turn()
+        self.assertIsNone(runner.resume_unavailable_reason)
+        self.assertEqual([text for _session, text in adapters.sent_worker], ["do the next job"])
+
+    def test_parked_ordering_recheck_stays_parked_when_still_unknown(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "pending-planner", "text": "reply",
+                            "role": "assistant", "completed": True,
+                            "writing_blocks": [],
+                            "all_turns": [{"id": "pending-planner", "text": "reply"}]}
+        runner = self.make(adapters)
+        runner.state.update({"last_planner_id": "missing-boundary",
+                             "expected_speaker": "planner",
+                             "phase": "waiting_for_planner"})
+        runner.resume_unavailable_reason = PARKED_ORDERING_REASON
+        runner._boundary_guard = True
+        runner._planner_turn()
+        self.assertEqual(runner.resume_unavailable_reason, PARKED_ORDERING_REASON)
+        self.assertEqual(adapters.sent_worker, [])
+        self.assertGreater(runner.state.get("parked_ordering_next_check") or 0, time.time())
 
     def test_malformed_resume_record_is_parked_with_reason(self):
         adapters = FakeAdapters()

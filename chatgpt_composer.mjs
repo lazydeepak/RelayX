@@ -60,7 +60,7 @@ export const PLANNER_DOM = Object.freeze({
     'button', '[role="toolbar"]', 'svg', '[hidden]', '[aria-hidden="true"]']),
   loginSelectors: Object.freeze([
     'a[href*="auth/login"]', 'button[data-testid*="login"]', 'input[type="email"]']),
-  rateLimitPattern: 'temporary limit|rate limit|too many requests',
+  rateLimitPattern: 'temporary limit|rate limit|too many requests|out of usage',
 });
 
 /**

@@ -196,6 +196,14 @@ def pair_binding_key(planner_kind, planner_value, worker_kind="opencode", worker
     return f"{planner_kind}:{planner_value or ''}\0{worker_kind}:{worker_value or ''}"
 
 
+#: Park reason for an ordering-only resume block. Unlike journal conflict
+#: parks this one is re-evaluated on a bounded cadence, because the rendered
+#: transcript can become authoritative after the park (for example once the
+#: Planner finishes a reply that was still generating during restore).
+PARKED_ORDERING_REASON = ("Planner transcript does not establish that the latest message "
+                          "follows the saved boundary")
+
+
 #: Maximum seconds one transport ownership may be held before it is
 #: treated as wedged. Bounds the worst case (submit subprocess timeout +
 #: two bounded receipt windows + refresh) with wide margin.
@@ -1104,7 +1112,8 @@ class LiveAdapters:
         turn = next((m for m in reversed(data.get("all_turns", [])) if m.get("id")), None)
         tab_state = (data.get("diagnostics") or {}).get("tab_state") or {}
         banners = [str(b) for b in (tab_state.get("errorBanners") or [])]
-        load_limited = any("temporary limit" in b.lower() for b in banners)
+        load_limited = any(marker in b.lower() for b in banners
+                           for marker in ("temporary limit", "out of usage"))
         # Confirmed 429 requires a browser-observed HTTP status for this
         # conversation (passive response/console observation). Banner text is
         # only inferred rate-limit evidence; a bare "429" string anywhere in
@@ -4173,8 +4182,12 @@ class RelayRunner:
             return
         if self.resume_unavailable_reason and self._boundary_guard:
             # Parked restoration: never dispatch from ambiguous continuity.
-            self._wait_for_planner("waiting_for_planner")
-            return
+            # An ordering-only park is re-evaluated on a bounded cadence (see
+            # below); conflict parks stay final.
+            if (self.resume_unavailable_reason != PARKED_ORDERING_REASON
+                    or time.time() < (self.state.get("parked_ordering_next_check") or 0)):
+                self._wait_for_planner("waiting_for_planner")
+                return
         # Parked tab: one lightweight, bounded probe per window instead of a
         # full extraction every tick. A usable tab falls through to normal
         # extraction in the same tick.
@@ -4206,6 +4219,22 @@ class RelayRunner:
         except BrowserOperationCancelled:
             return
         self._raise_on_max_length(msg)
+        if (self._boundary_guard and self.resume_unavailable_reason == PARKED_ORDERING_REASON
+                and not self._planner_is_opencode()):
+            # Bounded re-evaluation of an ordering-only park: parking forever
+            # was wrong when the transcript later makes the ordering decidable.
+            if self._planner_ordering(msg) == "newer":
+                self.resume_unavailable_reason = None
+                self.state["parked_ordering_next_check"] = None
+                self._boundary_guard = False
+                self._event("recovery",
+                            "Planner boundary re-established after park: latest message "
+                            "follows the saved boundary")
+            else:
+                self.state["parked_ordering_next_check"] = time.time() + self.planner_wait_timeout
+                self._save()
+                self._wait_for_planner("waiting_for_planner")
+                return
         if (self._boundary_guard and not self.resume_unavailable_reason
                 and not self._planner_is_opencode()):
             ordering = self._planner_ordering(msg)
@@ -4213,9 +4242,7 @@ class RelayRunner:
                 self._wait_for_planner("waiting_for_planner")
                 return
             if ordering == "unknown":
-                self._park_resume(
-                    "Planner transcript does not establish that the latest message "
-                    "follows the saved boundary")
+                self._park_resume(PARKED_ORDERING_REASON)
                 return
             if ordering == "newer":
                 self._boundary_guard = False

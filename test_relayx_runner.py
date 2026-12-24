@@ -700,6 +700,23 @@ class RelayRunnerTests(unittest.TestCase):
             "diagnostics": {"tab_state": {"errorBanners": []}}, "all_turns": []})
         self.assertFalse(normal["load_limited"])
 
+    def test_extract_classifies_out_of_usage_as_load_limit(self):
+        # ChatGPT's account usage window renders as "You're out of usage until
+        # HH:MM"; it is a load limit, not a missing Planner reply.
+        url = "https://chatgpt.com/c/conv1"
+        def fake_extract(payload):
+            def fake_process(command, **kwargs):
+                return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+            return LiveAdapters(self.tmp.name, runner=fake_process).planner_latest(url)
+        limited = fake_extract({
+            "conversation_url": url, "message_identifier": None, "extracted_text": "",
+            "writing_blocks": [], "latest_message_is_assistant": False,
+            "completion_status": "error", "conversation_id": "conv1",
+            "diagnostics": {"tab_state": {"errorBanners": [
+                "You're out of usage until 10:29 PM"]}},
+            "all_turns": []})
+        self.assertTrue(limited["load_limited"])
+
     def test_planner_max_length_raises_clear_error_instead_of_waiting(self):
         # ChatGPT's per-conversation maximum length: the conversation cannot
         # accept or produce messages. The engine must stop with an explicit
