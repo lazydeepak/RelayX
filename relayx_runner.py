@@ -1961,12 +1961,21 @@ class LiveAdapters:
         expected = str(expected_text or "").strip()
         watermark = expected.splitlines()[0].strip() if expected else ""
         has_watermark = watermark.startswith("[Relay ")
+        # Correlate on the bracketed Relay prefix alone (96-bit delivery id):
+        # the remainder of the first line is payload title text, and ChatGPT's
+        # markdown rendering strips characters such as backticks from it, so
+        # requiring the whole rendered first line to match can never confirm
+        # a genuinely delivered report. Payload integrity is already verified
+        # against the composer before submission.
+        prefix_match = re.match(
+            r"^\[Relay [0-9a-f]{24} \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\]", watermark)
+        correlation = prefix_match.group(0) if prefix_match else watermark
 
         def boundary_ok(value):
             text = str(value or "").lstrip()
-            if not text.startswith(watermark):
+            if not text.startswith(correlation):
                 return False
-            following = text[len(watermark):len(watermark) + 1]
+            following = text[len(correlation):len(correlation) + 1]
             return following in ("", " ", "\n", "\t", "\r")
 
         candidates = [row for row in messages

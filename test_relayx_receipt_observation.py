@@ -241,6 +241,25 @@ class ImmediateObservationConsumptionTests(unittest.TestCase):
         self.assertEqual(runner.state["send_diagnosis"]["state"], "confirmed")
         self.assertEqual(runner.state["send_diagnosis"]["source"], "immediate")
 
+    def test_watermark_prefix_survives_markdown_rendering(self):
+        # ChatGPT rendering strips markdown backticks from the report title on
+        # the watermark line; correlation must use the bracketed Relay prefix
+        # (the 96-bit delivery id), not the whole rendered first line.
+        expected = ("[Relay c43278417fa64ec99acad8c3 2026-12-24T03:29:50Z] "
+                    "# M2 Final Integrity Closeout — Publication (`4ca71bf9`)\nbody")
+        rendered = ("[Relay c43278417fa64ec99acad8c3 2026-12-24T03:29:50Z] "
+                    "# M2 Final Integrity Closeout — Publication (4ca71bf9)\nbody")
+        rows = [{"id": "dest-1", "role": "user", "text": rendered}]
+        receipt = FakeAdapters.match_planner_receipt(rows, expected, "conv-1", [])
+        self.assertIsNotNone(receipt)
+        self.assertEqual(receipt["destination_message_id"], "dest-1")
+        self.assertEqual(receipt["match_method"], "relay_watermark_identity")
+        # A different delivery id never matches.
+        other = [{"id": "dest-2", "role": "user",
+                  "text": rendered.replace("c43278417fa64ec99acad8c3",
+                                           "000000000000000000000000")}]
+        self.assertIsNone(FakeAdapters.match_planner_receipt(other, expected, "conv-1", []))
+
     def test_immediate_not_observed_keeps_delayed_path(self):
         runner = self.runner()
         operation = self.operation(runner)

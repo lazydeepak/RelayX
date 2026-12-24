@@ -380,7 +380,12 @@ export async function beginUserMessageObservation(page, expectedWatermark = '') 
   return page.evaluate(({ config, expectedWatermark }) => {
     try {
       const globals = /** @type {any} */ (window);
-      const expected = String(expectedWatermark || '');
+      // Target only the bracketed Relay prefix: the rest of the first line is
+      // payload title text whose markdown characters (e.g. backticks) do not
+      // survive ChatGPT rendering.
+      const rawExpected = String(expectedWatermark || '');
+      const prefixMatch = rawExpected.match(/^\[Relay [0-9a-f]{24} [^\]]+\]/);
+      const expected = prefixMatch ? prefixMatch[0] : rawExpected;
       const baseline = new Set();
       const seen = new Map();
       let baselineReady = false;
