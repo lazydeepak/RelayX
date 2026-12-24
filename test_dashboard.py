@@ -41,6 +41,7 @@ class FakeAdapters:
         self.planner_tab_calls = []
         self.opened_planner_calls = []
         self.opened_planner_foreground = []
+        self.reopened_planner = None
         self.submitted_background = []
         self.submitted_methods = []
         self.planner_draft = None
@@ -100,6 +101,20 @@ class FakeAdapters:
         try:
             self.note_transport_outcome("completed", "tab_open_verified", record)
             return {"ok": True, "conversation_id": url.rsplit("/", 1)[-1], "opened": True, "url": url}
+        finally:
+            self.release_transport()
+
+    def reopen_planner(self, url, owner=None):
+        self.reopened_planner = (url,)
+        identity = {"planner_url": url, "operation": "reopen"}
+        if owner:
+            identity.update(owner)
+        record = self.acquire_transport(identity)
+        if record is False:
+            raise RuntimeError("Planner reopen coalesced with an identical live transport")
+        try:
+            self.note_transport_outcome("completed", "reopen_verified", record)
+            return []
         finally:
             self.release_transport()
 
@@ -664,7 +679,7 @@ class DashboardTests(unittest.TestCase):
     def test_mutate_operational_actions_require_explicit_project_id(self):
         app = self.app()
         for action in ("start", "stop", "pause", "resume", "refresh_planner",
-                       "open_planner", "emergency_stop", "approve_stop"):
+                       "open_planner", "reopen_planner", "emergency_stop", "approve_stop"):
             with self.subTest(action=action), self.assertRaisesRegex(ValueError, "project_id is required"):
                 app.mutate(action)
         with self.assertRaisesRegex(ValueError, "project_id is required"):
@@ -694,6 +709,11 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Planner tab", opened["message"])
         self.assertIn("brought to the front", opened["message"])
         self.assertEqual(self.adapters.opened_planner_foreground, [True])
+        reopened = app.mutate("reopen_planner", {"project_id": app.selected_project_id})
+        self.assertTrue(reopened["ok"])
+        self.assertTrue(reopened["planner_reopened"])
+        self.assertIn("closed and reopened", reopened["message"])
+        self.assertTrue(self.adapters.reopened_planner)
         verified = app.mutate("verify", {"planner_url": "https://chatgpt.com/c/form", "worker_session": "ses_form"})
         self.assertIn("verified", verified["message"])
 

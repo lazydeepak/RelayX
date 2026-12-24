@@ -3476,6 +3476,66 @@ class RelayRunner:
                 self._release_runtime_lock()
                 raise
 
+    def allow_duplicate_prompt(self):
+        """Operator override for one suppressed duplicate Planner prompt.
+
+        Some repeats are harmless (the same job re-issued deliberately).
+        Removing only this digest from the dispatched set/journal lets the
+        next Planner turn dispatch that exact latest prompt once; every
+        other duplicate protection stays in force.
+        """
+        with self.lock:
+            digest = self.state.get("duplicate_prompt_sha256")
+            source_id = self.state.get("duplicate_prompt_id")
+            if (not digest or source_id != self.state.get("last_planner_id")
+                    or digest not in self.dispatched_planner_payloads):
+                return {"ok": False,
+                        "error": "No suppressed duplicate prompt is waiting for override"}
+            self.dispatched_planner_payloads.discard(digest)
+            journal = self._read_pair_journal()
+            hashes = set(journal.get("dispatched_raw_hashes") or [])
+            hashes.discard(digest)
+            journal["dispatched_raw_hashes"] = sorted(hashes)
+            self._write_pair_journal(journal)
+            self.state["duplicate_prompt_sha256"] = None
+            self.state["duplicate_prompt_id"] = None
+            self._event("duplicate",
+                        "Operator overrode duplicate suppression; the suppressed prompt will be dispatched on the next Planner turn",
+                        "warning")
+            self._save()
+        return {"ok": True, "planner_message_id": source_id,
+                "message": "Duplicate override recorded; the suppressed prompt will be dispatched on the next Planner turn"}
+
+    def send_operator_planner_message(self, text, template_id=None):
+        """Queue one operator message for the Planner-seat endpoint.
+
+        The running loop (single writer) submits it at the next Planner
+        boundary through the normal receipt-verified Planner pipeline;
+        this method never submits from the dashboard thread and refuses
+        while a delivery is pending or unresolved.
+        """
+        text = str(text or "").strip()
+        if not text:
+            raise ValueError("Planner message text is required")
+        if len(text) > 4000:
+            raise ValueError("Planner message is too long (4000 characters maximum)")
+        with self.lock:
+            if self.state.get("pending") or self.state.get("unresolved"):
+                raise RuntimeError(
+                    "Finish or reconcile the current delivery before sending a custom Planner message")
+            thread = getattr(self, "thread", None)
+            if thread is None or not thread.is_alive() or not self.running:
+                raise RuntimeError(
+                    "Start this slot first; custom Planner messages are sent by the running relay")
+            self.state["queued_operator_planner_message"] = {
+                "text": text,
+                "template_id": str(template_id or "")[:64] or None,
+                "queued_at": time.time()}
+            self._event("extract", "Operator custom message queued for Planner")
+            self._save()
+        return {"ok": True, "queued": True, "template_id": template_id,
+                "message": "Custom message queued for Planner; the relay will send it at the next Planner boundary"}
+
     def emergency_stop(self):
         with self.lock:
             self.manual_stop_requested = True
@@ -3541,7 +3601,22 @@ class RelayRunner:
                         self._kickoff_pending = False
                         if not self._defer_kickoff_for_busy_worker():
                             self._send_startup_kickoff()
-                    if self.state["expected_speaker"] == "planner": self._planner_turn()
+                    queued_custom = self.state.get("queued_operator_planner_message")
+                    if (queued_custom and not self.state.get("pending")
+                            and not self.state.get("unresolved")
+                            and self.state.get("expected_speaker") == "planner"):
+                        self.state["queued_operator_planner_message"] = None
+                        operation = self._new_operation(
+                            "terminalbot_to_planner",
+                            f"operator-{int(time.time() * 1000)}",
+                            queued_custom.get("text") or "")
+                        operation["stage"] = "operator_message"
+                        if queued_custom.get("template_id"):
+                            operation["operator_template_id"] = queued_custom["template_id"]
+                        self._event("extract", "Sending operator custom message to Planner")
+                        self._begin_operation(operation)
+                        self._submit_and_confirm_planner(operation)
+                    elif self.state["expected_speaker"] == "planner": self._planner_turn()
                     else: self._worker_turn()
                 except Exception as exc:
                     resolved = False
@@ -4300,9 +4375,13 @@ class RelayRunner:
             return
         self._prompt_scan_id = None
         self._prompt_scan_deadline = None
+        self.state["duplicate_prompt_sha256"] = None
+        self.state["duplicate_prompt_id"] = None
         prompt_digest = self._payload_fingerprint(prompts[0])[0]
         if prompt_digest in self.dispatched_planner_payloads:
             self.state["last_planner_id"] = msg["id"]
+            self.state["duplicate_prompt_sha256"] = prompt_digest
+            self.state["duplicate_prompt_id"] = msg["id"]
             self._event("duplicate", "Duplicate Planner prompt suppressed; awaiting a new authorized job", "warning")
             self._wait_for_planner("waiting_for_planner")
             return
@@ -6035,6 +6114,8 @@ Based on priorities and queue, prompt please."""
                     and self._payload_fingerprint(latest_prompts[0])[0] in self.dispatched_planner_payloads):
                 with self.lock:
                     self.state["phase"] = "waiting_for_planner"
+                    self.state["duplicate_prompt_sha256"] = self._payload_fingerprint(latest_prompts[0])[0]
+                    self.state["duplicate_prompt_id"] = latest.get("id")
                     # No response is outstanding for a suppressed duplicate:
                     # keep no deadline so idle polling can ramp down.
                     self.state["planner_wait_deadline"] = None
@@ -6801,6 +6882,9 @@ Based on priorities and queue, prompt please."""
                     "phase_elapsed_seconds": max(0.0, time.time() - stamp[1]),
                     "planner_wait_deadline": self.state.get("planner_wait_deadline"),
                     "pending": self.state.get("pending"), "unresolved": unresolved,
+                    "duplicate_prompt_sha256": self.state.get("duplicate_prompt_sha256"),
+                    "duplicate_prompt_id": self.state.get("duplicate_prompt_id"),
+                    "queued_operator_planner_message": bool(self.state.get("queued_operator_planner_message")),
                     "last_confirmed_delivery": self.state.get("last_confirmed_delivery"),
                     "last_confirmed_turn": self.state.get("last_confirmed_turn"),
                     "last_planner_id": self.state.get("last_planner_id"),

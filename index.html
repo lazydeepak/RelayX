@@ -124,7 +124,15 @@
         <div class="cockpit-now-fact"><dt>Next</dt><dd id="cockpit_now_next"></dd></div>
       </dl>
     </section>
-    <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
+    <section class="cockpit-flow-section" aria-labelledby="cockpit_flow_title">
+      <h3 class="cockpit-flow-title" id="cockpit_flow_title">Planner → Worker → Planner</h3>
+      <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
+      <div class="cockpit-flow-menu" id="cockpit_flow_menu" role="menu" aria-label="Flow node actions" hidden>
+        <div class="cockpit-flow-menu-title" id="cockpit_flow_menu_title"></div>
+        <div class="cockpit-flow-menu-items" id="cockpit_flow_menu_items"></div>
+      </div>
+      <div class="cockpit-flow-timer" id="cockpit_flow_timer" hidden></div>
+    </section>
     <div class="cockpit-section-label" id="cockpit_activity_label">Activity history</div>
     <div class="cockpit-activity" id="cockpit_activity" aria-labelledby="cockpit_activity_label"></div>
     <details class="cockpit-details-disclosure" id="cockpit_details_disclosure">
@@ -3767,12 +3775,21 @@ function pendingDirectionTarget(eng) {
 // Inputs that actually change the rendered flow (see projectFlowStates and
 // buildRelayFlowSvg). Used to skip redundant SVG rebuilds so CSS animations
 // keep their timeline across status polls.
+function flowPairFor(project) {
+  const pairs = (project && project.pairs_raw) || [];
+  const wanted = typeof cockpitPairId !== 'undefined' ? cockpitPairId : null;
+  return pairs.find((pair) => pair.id === wanted)
+    || pairs.find((pair) => pair.id === (project && project.active_pair_id))
+    || pairs[0] || {};
+}
 function flowSignature(project, eng) {
   const pending = (eng && eng.pending_detail) || null;
   const obs = (eng && eng.worker_observation) || {};
   const plannerView = plannerObservationView(eng);
+  const flowPair = flowPairFor(project);
   return JSON.stringify([
     project.id, project.name || '',
+    flowPair.id || '', flowPair.planner_kind || '', flowPair.worker_kind || '',
     eng && eng.status, eng && eng.expected_speaker,
     pending ? [pending.direction, pending.stage, !!pending.submission_attempted] : null,
     obs.state,
@@ -3791,6 +3808,14 @@ function buildRelayFlowSvg(project, eng) {
     return node;
   };
   const states = projectFlowStates(eng);
+  // Node icons follow each endpoint's Agent kind, not its seat: a
+  // ChatGPT endpoint always gets the conversation bubble and an
+  // OpenCode endpoint the terminal, whichever role it fills. The
+  // third node mirrors the planner-seat endpoint it reports back to.
+  const flowPair = flowPairFor(project);
+  const plannerKind = flowPair.planner_kind === 'opencode' ? 'opencode' : 'chatgpt';
+  const workerKind = flowPair.worker_kind === 'chatgpt' ? 'chatgpt' : 'opencode';
+  const kindForIndex = (index) => (index === 1 ? workerKind : plannerKind);
   const pending = (eng && eng.pending_detail) || null;
   const unresolved = !!(eng && eng.unresolved);
   const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -3804,7 +3829,7 @@ function buildRelayFlowSvg(project, eng) {
     if (['Expected', 'Waiting'].includes(state)) return 'info';
     return 'idle';
   };
-  const svg = el('svg', { className: 'tb-flow-svg', viewBox: '0 0 640 232', role: 'img',
+  const svg = el('svg', { className: 'tb-flow-svg', viewBox: '0 0 640 232', role: 'group',
     'aria-label': `${project.name || 'Project'} relay flow: ${states.map((node) => `${node.label} ${node.state}`).join(', ')}` });
   const defs = el('defs');
   const halo = el('radialGradient', { id: 'tbflow-halo' });
@@ -3857,7 +3882,16 @@ function buildRelayFlowSvg(project, eng) {
   centers.forEach((x, index) => {
     const node = states[index] || { label: '', state: 'Idle' };
     const tone = node.tone || toneFor(node.state, index);
-    const group = el('g', { className: `tb-node tb-node--${tone}` });
+    const kind = kindForIndex(index);
+    const group = el('g', { className: `tb-node tb-node--${tone} tb-node--${kind}` });
+    // Nodes are menu triggers (the menu itself is HTML beside the SVG).
+    group.setAttribute('role', 'button');
+    group.setAttribute('tabindex', '0');
+    group.setAttribute('aria-haspopup', 'menu');
+    group.setAttribute('aria-expanded', 'false');
+    group.setAttribute('aria-label', `${node.label} actions`);
+    group.setAttribute('data-flow-seat', index === 1 ? 'worker' : 'planner');
+    group.setAttribute('data-flow-index', String(index));
     group.append(el('text', { className: 'tb-step', x: String(x), y: '26' }, `0${index + 1}`));
     // The soft halo is a live/attention signal: an idle node keeps only its
     // hairline track so all-idle flows do not glow identically.
@@ -3880,8 +3914,8 @@ function buildRelayFlowSvg(project, eng) {
     }
     group.append(el('circle', { className: 'tb-flow-core', cx: String(x), cy: String(centerY), r: '39' }));
     group.append(el('circle', { cx: String(x), cy: String(centerY), r: '33', fill: 'none', stroke: 'var(--hairline)', 'stroke-width': '1' }));
-    const icon = el('g', { className: 'tb-icon', transform: `translate(${x} ${centerY})` });
-    if (index === 1) {
+    const icon = el('g', { className: `tb-icon tb-icon--${kind}`, transform: `translate(${x} ${centerY})` });
+    if (kind === 'opencode') {
       icon.append(el('rect', { x: '-11', y: '-9', width: '22', height: '17', rx: '2' }));
       icon.append(el('path', { d: 'M -6 -3 L -1 1 L -6 5' }));
       icon.append(el('path', { d: 'M 1 5 L 7 5' }));
@@ -3911,6 +3945,200 @@ function buildRelayFlowSvg(project, eng) {
   });
   return svg;
 }
+function flowEndpointLabel(pair, seat) {
+  // Actual endpoint name for one seat, whatever its Agent kind: stored
+  // endpoint titles win, then a short session/conversation id, then the
+  // role word for a seat that is not configured yet.
+  pair = pair || {};
+  const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+  const shorten = (value) => {
+    const text = clean(value);
+    return text.length > 28 ? `${text.slice(0, 27).trimEnd()}…` : text;
+  };
+  const isPlanner = seat === 'planner';
+  const kind = isPlanner
+    ? (pair.planner_kind === 'opencode' ? 'opencode' : 'chatgpt')
+    : (pair.worker_kind === 'chatgpt' ? 'chatgpt' : 'opencode');
+  const role = isPlanner ? 'Planner' : 'Worker';
+  if (kind === 'opencode') {
+    const title = clean(isPlanner
+      ? (pair.planner_title || pair.title || pair.conversation_title)
+      : pair.worker_title);
+    if (title) return shorten(title);
+    const session = clean(isPlanner ? pair.planner_session : pair.worker_session);
+    if (session) return shorten(session.length > 12 ? `${session.slice(0, 12)}…` : session);
+    return role;
+  }
+  const title = clean(isPlanner
+    ? (pair.title || pair.conversation_title) : pair.worker_title);
+  if (title) return shorten(title);
+  const match = String((isPlanner ? pair.planner_url : pair.worker_url) || '').match(/\/c\/([^/?#]+)/);
+  return match ? `c/${match[1].slice(0, 8)}…` : role;
+}
+function flowTitleText(pair) {
+  const planner = flowEndpointLabel(pair, 'planner');
+  const worker = flowEndpointLabel(pair, 'worker');
+  return `${planner} → ${worker} → ${planner}`;
+}
+function closeFlowNodeMenu(restoreFocus) {
+  const menu = $('cockpit_flow_menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  const trigger = menu._flowTrigger || null;
+  menu._flowTrigger = null;
+  if (trigger && typeof trigger.setAttribute === 'function') trigger.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && trigger && typeof trigger.focus === 'function') trigger.focus();
+}
+function openFlowNodeMenu(seat, index, trigger) {
+  // HTML popover anchored in the flow section (never inside the SVG,
+  // which clips and scales); items forward to the existing cockpit
+  // buttons so labels, disabled state and actions stay in one place.
+  const menu = $('cockpit_flow_menu');
+  const itemsEl = $('cockpit_flow_menu_items');
+  if (!menu || !itemsEl) return;
+  if (trigger && menu._flowTrigger === trigger && !menu.hidden) {
+    closeFlowNodeMenu(false);
+    return;
+  }
+  const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
+  const pair = project ? flowPairFor(project) : {};
+  const titleEl = $('cockpit_flow_menu_title');
+  if (titleEl) titleEl.textContent = flowEndpointLabel(pair, seat);
+  const actions = seat === 'planner'
+    ? [['Refresh Planner', 'cockpit_refresh'], ['Open Planner', 'cockpit_open'], ['Configure slot', 'cockpit_configure']]
+    : [['Start', 'cockpit_start'], ['Pause', 'cockpit_pause'], ['Stop', 'cockpit_stop'], ['Configure slot', 'cockpit_configure']];
+  const makeItem = (label, sourceId, onClick, forceDisabled, extraClass, titleText) => {
+    const source = sourceId ? $(sourceId) : null;
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'cockpit-flow-menu-item' + (extraClass ? ` ${extraClass}` : '');
+    item.setAttribute('role', 'menuitem');
+    item.textContent = label;
+    if (titleText) item.title = titleText;
+    item.disabled = !!forceDisabled || !!(source && source.disabled);
+    item.onclick = () => {
+      if (onClick) { onClick(); return; }
+      closeFlowNodeMenu(false);
+      if (source && typeof source.click === 'function') source.click();
+    };
+    return item;
+  };
+  const items = actions.map(([fallback, id]) => {
+    const source = $(id);
+    const mirrorLabel = id === 'cockpit_start' || id === 'cockpit_pause';
+    const label = mirrorLabel && source && source.textContent ? source.textContent : fallback;
+    return makeItem(label, id, null, false);
+  });
+  // Planner-bound templates + free-form custom message. Sending queues
+  // the text on the running relay, which submits it (receipt-verified)
+  // at the next Planner boundary; it refuses while a delivery is pending.
+  if (seat === 'planner') {
+    const sendPlannerText = async (templateId, text) => {
+      closeFlowNodeMenu(false);
+      if (!selectedProjectId || typeof post !== 'function') return;
+      const slot = {};
+      const payload = { project_id: selectedProjectId, message: text, template_id: templateId };
+      const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
+      if (pinnedPairId) payload.pair_id = pinnedPairId;
+      const result = await post('/api/send_planner_message', payload, null, true, slot);
+      projectNotes[selectedProjectId] = result ? 'Custom Planner message queued.'
+        : `Send to Planner failed: ${slot.error || lastPostError || 'unknown error'}`;
+      if (typeof renderActiveOverview === 'function') renderActiveOverview();
+    };
+    const templateItem = (label, templateId, text) => makeItem(label, null, () => { void sendPlannerText(templateId, text); });
+    items.push(templateItem('Ask for next Worker prompt', 'next_prompt',
+      'Please generate the next Worker prompt.'));
+    items.push(templateItem('Continue highest-priority job', 'continue_priority',
+      'Please continue with the highest-priority queued job that needs no new owner authorization. If none exists, say so explicitly.'));
+    items.push(templateItem('Queue & priorities summary', 'queue_summary',
+      'Please summarize the current job queue, priorities, and any decision still waiting on the owner.'));
+    items.push(makeItem('Custom message…', null, async () => {
+      const text = typeof window !== 'undefined' && typeof window.prompt === 'function'
+        ? window.prompt('Custom message to Planner', '') : null;
+      if (text && text.trim()) await sendPlannerText('custom', text.trim());
+      else closeFlowNodeMenu(false);
+    }));
+  }
+  // Error-state recovery controls, only while this slot actually needs
+  // attention. Retry never re-sends an unresolved delivery: when one is
+  // held the retry item is shown disabled with the reason instead.
+  const eng = project && typeof pairEngFor === 'function' ? (pairEngFor(project, pair) || {}) : {};
+  const inError = !!(eng.error || eng.unresolved || (eng.recovery_open || 0) > 0 || eng.pending_detail);
+  if (seat === 'planner' && eng.duplicate_prompt_sha256) {
+    items.push(makeItem('Allow duplicate prompt (override)', null, () => {
+      closeFlowNodeMenu(false);
+      if (selectedProjectId && typeof connectionAction === 'function') {
+        void connectionAction('allow_duplicate', selectedProjectId,
+          'Duplicate prompt allowed', cockpitPairIdForSelected());
+      }
+    }, false, 'is-danger'));
+  }
+  if (inError && seat === 'planner' && pair.planner_kind !== 'opencode' && pair.planner_url) {
+    items.push(makeItem('Close & reopen Planner tab', null, () => {
+      closeFlowNodeMenu(false);
+      if (selectedProjectId && typeof connectionAction === 'function') {
+        void connectionAction('reopen_planner', selectedProjectId,
+          'Planner tab closed and reopened', cockpitPairIdForSelected());
+      }
+    }, false, 'is-danger'));
+  }
+  if (inError) {
+    if (eng.unresolved) {
+      items.push(makeItem('Retry unavailable · unresolved delivery', null, null, true, '',
+        'Unresolved deliveries are never re-sent automatically; reconcile first'));
+    } else if (typeof isPairPaused === 'function' && isPairPaused(eng)) {
+      items.push(makeItem('Retry · Resume turn flow', 'cockpit_pause'));
+    } else if (eng.error && eng.status === 'stopped') {
+      items.push(makeItem('Retry · Start fresh', 'cockpit_start'));
+    } else if (eng.error && seat === 'planner') {
+      items.push(makeItem('Retry · Refresh Planner', 'cockpit_refresh'));
+    } else if (eng.error) {
+      items.push(makeItem('Retry · Pause after current turn', 'cockpit_pause'));
+    }
+    if (eng.unresolved || (eng.recovery_open || 0) > 0) {
+      items.push(makeItem('Review on Attention page', null, () => {
+        closeFlowNodeMenu(false);
+        pageView = 'attention';
+        if (typeof persistUi03 === 'function') persistUi03('tb-ui03-page', 'attention');
+        if (typeof renderProjectNav === 'function') renderProjectNav();
+        if (typeof renderActiveOverview === 'function') renderActiveOverview();
+      }));
+    }
+    const openRequest = (eng.recovery_requests || []).find((req) => req && req.id && (!req.status || req.status === 'open'));
+    if (openRequest) {
+      items.push(makeItem('Mark recovery handled', null, async () => {
+        closeFlowNodeMenu(false);
+        if (!selectedProjectId || typeof post !== 'function') return;
+        const slot = {};
+        const payload = { id: openRequest.id, project_id: selectedProjectId };
+        if (pair.id) payload.pair_id = pair.id;
+        const result = await post('/api/recovery_dismiss', payload, null, true, slot);
+        projectNotes[selectedProjectId] = result ? 'Recovery request marked handled.'
+          : `Recovery dismiss failed: ${slot.error || lastPostError || 'unknown error'}`;
+        if (typeof renderActiveOverview === 'function') renderActiveOverview();
+      }));
+    }
+  }
+  if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...items);
+  else items.forEach((item) => itemsEl.append(item));
+  menu.className = `cockpit-flow-menu is-pos-${index}`;
+  menu._flowTrigger = trigger || null;
+  if (trigger && typeof trigger.setAttribute === 'function') trigger.setAttribute('aria-expanded', 'true');
+  menu.hidden = false;
+  const first = items.find((item) => !item.disabled);
+  if (first && typeof first.focus === 'function') first.focus();
+}
+function tickFlowTimer() {
+  // Advance the flow timer between status polls from the last snapshot
+  // base; paused/stopped snapshots carry no turnAt and stay frozen.
+  const el = $('cockpit_flow_timer');
+  if (!el || el.hidden || !el.dataset) return;
+  const base = Number(el.dataset.turnBase);
+  const at = Number(el.dataset.turnAt);
+  if (!Number.isFinite(base) || !at) return;
+  const elapsed = base + Math.max(0, Math.floor((Date.now() - at) / 1000));
+  el.textContent = `${el.dataset.baseLabel || 'Turn'} ${formatDurationHMS(elapsed)} · ${el.dataset.phaseText || ''}`;
+}
 function updateCockpit() {
   const panel = $('cockpit_panel');
   if (!panel) return;
@@ -3931,6 +4159,12 @@ function updateCockpit() {
   panel.hidden = false;
   const titleEl = $('cockpit_title');
   if (titleEl) titleEl.textContent = formatSlotIdentity(project, pair);
+  const flowTitleEl = $('cockpit_flow_title');
+  if (flowTitleEl) {
+    const flowTitle = flowTitleText(pair);
+    if (flowTitleEl.textContent !== flowTitle) flowTitleEl.textContent = flowTitle;
+    flowTitleEl.title = flowTitle;
+  }
   const identity = $('cockpit_identity');
   if (identity) {
     const line = `${formatSlotIdentity(project, pair)}${(pair.id || project.active_pair_id) ? ` · ${pair.id || project.active_pair_id}` : ''}`;
@@ -4019,6 +4253,28 @@ function updateCockpit() {
       exchanges ? `${exchanges} exchanges` : null,
       exchanges >= 150 ? 'Planner rotation due (~150 exchanges)' : null,
     ].filter(Boolean).join(' · ');
+    // Same turn timer, beside the flow animation: snapshot value now,
+    // then tickFlowTimer advances it locally while running/starting.
+    const flowTimerEl = $('cockpit_flow_timer');
+    if (flowTimerEl) {
+      if (!flowTimerEl.dataset) flowTimerEl.dataset = {};
+      const turnSeconds = Number(counters.turn_elapsed_seconds);
+      const baseLabel = counters.turn_elapsed_seconds != null ? 'Turn'
+        : counters.run_elapsed_seconds != null ? 'Elapsed' : null;
+      const baseSeconds = baseLabel === 'Turn' ? turnSeconds : Number(counters.run_elapsed_seconds);
+      if (baseLabel && Number.isFinite(baseSeconds)) {
+        const ticking = eng.status === 'running' || eng.status === 'starting';
+        flowTimerEl.dataset.turnBase = String(baseSeconds);
+        flowTimerEl.dataset.turnAt = ticking ? String(Date.now()) : '';
+        flowTimerEl.dataset.baseLabel = baseLabel;
+        flowTimerEl.dataset.phaseText = phaseLabel(eng.phase || eng.status || '');
+        flowTimerEl.hidden = false;
+        flowTimerEl.textContent = `${baseLabel} ${formatDurationHMS(baseSeconds)} · ${flowTimerEl.dataset.phaseText}`;
+      } else {
+        flowTimerEl.hidden = true;
+        flowTimerEl.dataset.turnAt = '';
+      }
+    }
   }
   const busyNow = !!cardBusy[project.id] || !!requestBusy;
   const startBtn = $('cockpit_start');
@@ -4076,6 +4332,7 @@ function updateCockpit() {
     } else if (typeof document.createElementNS === 'function') {
       flowEl.replaceChildren(buildRelayFlowSvg(project, eng));
       flowEl.dataset.flowSignature = flowSig;
+      if (typeof closeFlowNodeMenu === 'function') closeFlowNodeMenu(false);
     } else {
       const nodes = [];
       projectFlowStates(eng).forEach((node, index) => {
@@ -4087,6 +4344,14 @@ function updateCockpit() {
         }
         const cell = document.createElement('div');
         cell.className = 'active-flow-node';
+        if (typeof cell.setAttribute === 'function') {
+          cell.setAttribute('role', 'button');
+          cell.setAttribute('tabindex', '0');
+          cell.setAttribute('aria-haspopup', 'menu');
+          cell.setAttribute('aria-expanded', 'false');
+          cell.setAttribute('data-flow-seat', index === 1 ? 'worker' : 'planner');
+          cell.setAttribute('data-flow-index', String(index));
+        }
         const label = document.createElement('strong');
         label.textContent = node.label;
         const state = document.createElement('span');
@@ -4096,6 +4361,7 @@ function updateCockpit() {
       });
       flowEl.replaceChildren(...nodes);
       flowEl.dataset.flowSignature = flowSig;
+      if (typeof closeFlowNodeMenu === 'function') closeFlowNodeMenu(false);
     }
   }
   const flowCaption = $('cockpit_flow_caption');
@@ -5054,6 +5320,48 @@ if (cockpitMore) {
     button.addEventListener('click', closeCockpitMore);
   });
 }
+// Flow node tap/keyboard menu: nodes are triggers only; the menu is the
+// HTML popover beside the SVG and forwards to the cockpit buttons above.
+const cockpitFlowEl = $('cockpit_flow');
+if (cockpitFlowEl && typeof cockpitFlowEl.addEventListener === 'function') {
+  const flowNodeFromEvent = (event) => {
+    const target = event.target;
+    return target && typeof target.closest === 'function'
+      ? target.closest('[data-flow-seat]') : null;
+  };
+  const openFromFlowNode = (event) => {
+    const node = flowNodeFromEvent(event);
+    if (!node || typeof node.getAttribute !== 'function') return;
+    const seat = node.getAttribute('data-flow-seat') || 'planner';
+    const index = Number(node.getAttribute('data-flow-index') || 0);
+    openFlowNodeMenu(seat, index, node);
+  };
+  cockpitFlowEl.addEventListener('click', (event) => {
+    if (!flowNodeFromEvent(event)) return;
+    event.stopPropagation();
+    openFromFlowNode(event);
+  });
+  cockpitFlowEl.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!flowNodeFromEvent(event)) return;
+    event.preventDefault();
+    openFromFlowNode(event);
+  });
+}
+const cockpitFlowMenuEl = $('cockpit_flow_menu');
+if (cockpitFlowMenuEl && typeof document.addEventListener === 'function') {
+  document.addEventListener('click', (event) => {
+    const menu = $('cockpit_flow_menu');
+    const flow = $('cockpit_flow');
+    if (!menu || menu.hidden) return;
+    if (typeof menu.contains === 'function' && menu.contains(event.target)) return;
+    if (flow && typeof flow.contains === 'function' && flow.contains(event.target)) return;
+    closeFlowNodeMenu(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeFlowNodeMenu(true);
+  });
+}
 if (typeof document.querySelectorAll === 'function') {
   document.querySelectorAll('[data-nav-view]').forEach((btn) => {
     btn.onclick = () => {
@@ -5151,6 +5459,7 @@ if (typeof document.querySelectorAll === 'function') {
   });
 }
 setInterval(updateSnapshotAge, 1000);
+setInterval(tickFlowTimer, 1000);
 const sidebarConfigBtn = $('sidebar_configuration');
 if (sidebarConfigBtn) sidebarConfigBtn.onclick = () => {
   closeSidebarMobile();

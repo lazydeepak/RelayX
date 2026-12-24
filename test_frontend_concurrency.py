@@ -45,8 +45,10 @@ def extract_functions(source, names, last_only=True):
             else:
                 raise AssertionError(f"unbalanced function {name}")
         found[name] = blocks[-1] if last_only else blocks
-    joined = "\n".join(str(v) for v in found.values())
-    for helper in ("formatSlotName", "formatSlotIdentity"):
+    for helper in ("formatSlotName", "formatSlotIdentity", "flowTitleText", "flowPairFor", "flowEndpointLabel"):
+        # Recompute per helper so nested dependencies (e.g. flowTitleText
+        # calling flowEndpointLabel) are picked up in the same pass.
+        joined = "\n".join(str(v) for v in found.values())
         if helper not in found and helper in joined:
             found[helper] = extract_functions(source, [helper], last_only=True)[helper]
     return found
@@ -1149,6 +1151,10 @@ assert.equal(elements.cockpit_panel.hidden, false);
 assert.equal(elements.cockpit_start.disabled, true);
 assert.equal(elements.cockpit_stop.disabled, false);
 assert.match(elements.cockpit_counters.textContent, /Total 9/);
+// Flow timer mirrors the turn counter beside the animation (the stub
+// formatter renders 65s as 00:00:65).
+assert.equal(elements.cockpit_flow_timer.hidden, false);
+assert.match(elements.cockpit_flow_timer.textContent, /^Turn 00:00:65 · Worker · waiting for completion$/);
 // Current Activity: normal execution stays compact (no health/action rows).
 assert.equal(elements.cockpit_now_title.textContent, 'Worker executing');
 assert.equal(elements.cockpit_now_receipt.hidden, true);
@@ -1223,13 +1229,60 @@ console.log("cockpit start/stop states ok");
         # still inside the panel) to sit just below the slot tabs.
         self.assertLess(source.index('id="mobile_pair_tabs"'), source.index('id="cockpit_flow"'))
         self.assertLess(source.index('id="cockpit_now"'), source.index('id="cockpit_flow"'))
+        # Visible flow title naming both ends, labelling the section.
+        self.assertLess(source.index('id="cockpit_flow_title"'), source.index('id="cockpit_flow"'))
+        # The heading is dynamic endpoint text, not the static role words:
+        # stored titles win, then short session/conversation ids, for any
+        # binding combination (including two OpenCode sessions).
+        flow_funcs = extract_functions(source, ["flowTitleText"])
+        flow_script = "\n".join(flow_funcs.values()) + r'''
+import assert from "node:assert/strict";
+assert.equal(flowTitleText({ planner_url: "https://chatgpt.com/c/abcdef123456",
+    title: "My Planner Conv", worker_session: "ses_1", worker_title: "Dev Session" }),
+  "My Planner Conv → Dev Session → My Planner Conv");
+assert.equal(flowTitleText({ planner_kind: "opencode", planner_session: "ses_revAAAABBBB",
+    title: "REV Review", worker_kind: "opencode", worker_session: "ses_devCCCCDDDD" }),
+  "REV Review → ses_devCCCCD… → REV Review");
+assert.equal(flowTitleText({ planner_kind: "opencode", planner_session: "ses_revAAAABBBB",
+    worker_kind: "chatgpt", worker_url: "https://chatgpt.com/c/xyz987654321" }),
+  "ses_revAAAAB… → c/xyz98765… → ses_revAAAAB…");
+assert.equal(flowTitleText({}), "Planner → Worker → Planner");
+assert.equal(flowTitleText({ planner_url: "https://chatgpt.com/c/abc123456789",
+    title: "x".repeat(40), worker_session: "ses_1", worker_title: "y".repeat(40) }),
+  `${"x".repeat(27)}… → ${"y".repeat(27)}… → ${"x".repeat(27)}…`);
+console.log("dynamic flow title");
+'''
+        self.assertIn("dynamic flow title", run_node(flow_script))
+        # Timer sits below the animation and ticks from the snapshot base
+        # while running; a frozen (paused/stopped) snapshot never moves.
+        self.assertLess(source.index('id="cockpit_flow"'), source.index('id="cockpit_flow_timer"'))
+        tick_funcs = extract_functions(source, ["tickFlowTimer", "formatDurationHMS"])
+        tick_script = r'''
+const timerEl = { hidden: false, textContent: "",
+  dataset: { turnBase: "65", turnAt: String(Date.now() - 5000),
+             baseLabel: "Turn", phaseText: "Worker · waiting for completion" } };
+function $(id) { return id === "cockpit_flow_timer" ? timerEl : null; }
+''' + "\n".join(tick_funcs.values()) + r'''
+import assert from "node:assert/strict";
+tickFlowTimer();
+assert.equal(timerEl.textContent, "Turn 00:01:10 · Worker · waiting for completion");
+timerEl.dataset.turnAt = "";
+timerEl.textContent = "static";
+tickFlowTimer();
+assert.equal(timerEl.textContent, "static");
+console.log("flow timer ticks and freezes");
+'''
+        self.assertIn("flow timer ticks and freezes", run_node(tick_script))
         self.assertIn('id="cockpit_details_disclosure"', source)
         self.assertLess(source.index('id="cockpit_details_disclosure"'), source.index('id="cockpit_endpoints"'))
         details_tag = re.search(r'<details class="cockpit-details-disclosure"[^>]*>', source).group(0)
         self.assertNotIn(' open', details_tag)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".cockpit-now {", css)
-        self.assertIn(".cockpit-panel > .cockpit-flow { order: -1; }", css)
+        self.assertIn(".cockpit-panel > .cockpit-flow-section { order: -1; }", css)
+        self.assertIn(".cockpit-flow-title {", css)
+        self.assertIn(".cockpit-flow-timer {", css)
+        self.assertIn(".cockpit-flow-menu-item.is-danger", css)
 
     def test_relay_flow_svg_states_and_edges(self):
         source = HTML.read_text(encoding="utf8")
@@ -1260,12 +1313,30 @@ const texts = all.filter((n) => n.textContent).map((n) => n.textContent);
 assert.ok(texts.includes('Planner') && texts.includes('Worker'));
 assert.ok(texts.includes('PROMPT STAGE') && texts.includes('EXECUTION') && texts.includes('REVIEW STAGE'));
 assert.ok(all.some((n) => String(n.attrs.class || '').includes('tb-flow-edge--active')));
+// Nodes are keyboard/click menu triggers, so the SVG is a group of
+// buttons rather than one flat image.
+assert.equal(svg.attrs.role, 'group');
+assert.ok(all.some((n) => n.attrs['data-flow-seat'] === 'planner' && n.attrs.role === 'button' && n.attrs.tabindex === '0'));
+assert.ok(all.some((n) => n.attrs['data-flow-seat'] === 'worker' && n.attrs['aria-haspopup'] === 'menu'));
 assert.ok(all.some((n) => String(n.attrs.class || '').includes('tb-node--active')));
 assert.ok(all.some((n) => n.tagName === 'animateMotion'));
 const done = buildRelayFlowSvg(project, { ...eng, pending_detail: null, expected_speaker: 'planner',
   last_confirmed_delivery: { direction: 'planner_to_worker' }, worker_observation: { state: 'idle' } });
 const doneAll = flatten(done);
 assert.ok(doneAll.some((n) => String(n.attrs.class || '').includes('tb-flow-check')));
+// Icons follow endpoint Agent kind, not seat: an OpenCode planner seat and
+// a ChatGPT worker seat swap the bubble/terminal glyphs.
+assert.ok(all.some((n) => String(n.attrs.class || '').includes('tb-icon--chatgpt')));
+assert.ok(all.some((n) => String(n.attrs.class || '').includes('tb-icon--opencode')));
+const swappedProject = { ...project, active_pair_id: 'pair-oc', pairs_raw: [{
+  id: 'pair-oc', planner_kind: 'opencode', planner_session: 'ses_rev',
+  worker_kind: 'chatgpt', worker_url: 'https://chatgpt.com/c/x' }] };
+const swappedAll = flatten(buildRelayFlowSvg(swappedProject, eng));
+assert.ok(swappedAll.some((n) => String(n.attrs.class || '').includes('tb-node--opencode')));
+assert.ok(swappedAll.some((n) => String(n.attrs.class || '').includes('tb-icon--opencode')));
+assert.ok(swappedAll.some((n) => String(n.attrs.class || '').includes('tb-icon--chatgpt')));
+assert.ok(swappedAll.some((n) => n.tagName === 'rect' && n.attrs.width === '22'));
+assert.ok(swappedAll.some((n) => n.attrs.d === 'M -10 -8 L 10 -8 L 10 4 L 2 4 L -4 9 L -4 4 L -10 4 Z'));
 // Planner observation drives the verdict node, but only while fresh.
 const nowSeconds = Date.now() / 1000;
 const plannerEng = (observation) => ({ ...eng, pending_detail: null, expected_speaker: 'planner',
@@ -1288,6 +1359,104 @@ assert.ok(unknownAll.some((n) => n.textContent === 'Unavailable'));
 console.log("relay flow svg states ok");
 """
         self.assertIn("relay flow svg states ok", run_node(script))
+
+    def test_flow_node_menu_forwards_to_cockpit_actions(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, [
+            "flowPairFor", "flowEndpointLabel", "flowTitleText",
+            "closeFlowNodeMenu", "openFlowNodeMenu"])
+        script = r'''
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
+    this.className = ""; this.attrs = {}; this.hidden = false; this.disabled = false;
+    this.type = ""; this.onclick = null; this.focused = false; this.clicks = 0; }
+  append(...kids) { this.children.push(...kids); }
+  replaceChildren(...kids) { this.children = kids; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  click() { this.clicks += 1; if (this.onclick) this.onclick(); }
+  focus() { this.focused = true; }
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
+const document = { createElement: (tag) => new El(tag) };
+let previewProjects = [{ id: "p1", active_pair_id: "slot1", pairs_raw: [{
+  id: "slot1", planner_kind: "opencode", planner_session: "ses_rev", title: "REV",
+  worker_kind: "opencode", worker_session: "ses_dev", worker_title: "DEV" }] }];
+let selectedProjectId = "p1";
+let cockpitPairId = "slot1";
+let engOverride = {};
+let pageView = "overview";
+let projectNotes = {};
+let connectionCalls = [];
+function pairEngFor() { return engOverride; }
+function isPairPaused(eng) { return !!(eng && eng.counters && eng.counters.paused); }
+function connectionAction(...args) { connectionCalls.push(args); }
+function cockpitPairIdForSelected() { return "slot1"; }
+function persistUi03() {}
+function renderProjectNav() {}
+function renderActiveOverview() {}
+async function post() { return { ok: true }; }
+$("cockpit_start").textContent = "Start fresh";
+$("cockpit_pause").textContent = "Pause after current turn";
+$("cockpit_flow_menu").hidden = true;
+const trigger = { attrs: {}, focused: false,
+  setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; },
+  focus() { this.focused = true; } };
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+openFlowNodeMenu("worker", 1, trigger);
+const menu = $("cockpit_flow_menu");
+assert.equal(menu.hidden, false);
+assert.equal(menu.className, "cockpit-flow-menu is-pos-1");
+assert.equal($("cockpit_flow_menu_title").textContent, "DEV");
+assert.equal(trigger.attrs["aria-expanded"], "true");
+const items = $("cockpit_flow_menu_items").children;
+assert.deepEqual(items.map((item) => item.textContent),
+  ["Start fresh", "Pause after current turn", "Stop", "Configure slot"]);
+items[2].click();
+assert.equal($("cockpit_stop").clicks, 1);
+assert.equal(menu.hidden, true);
+// Same trigger toggles closed; planner seat offers endpoint actions.
+openFlowNodeMenu("planner", 0, trigger);
+assert.equal(menu.hidden, false);
+assert.equal($("cockpit_flow_menu_title").textContent, "REV");
+openFlowNodeMenu("planner", 0, trigger);
+assert.equal(menu.hidden, true);
+// Error state (ChatGPT planner, stopped with error + open recovery):
+// close/reopen, safe retry, attention review and mark-handled appear.
+engOverride = { status: "stopped", error: "boom", recovery_open: 1,
+  recovery_requests: [{ id: "req-1", status: "open" }] };
+previewProjects[0].pairs_raw[0] = { id: "slot1", planner_url: "https://chatgpt.com/c/abc123",
+  title: "ChatConv", worker_kind: "opencode", worker_session: "ses_dev", worker_title: "DEV" };
+openFlowNodeMenu("planner", 0, trigger);
+assert.equal($("cockpit_flow_menu_title").textContent, "ChatConv");
+const errItems = $("cockpit_flow_menu_items").children;
+assert.deepEqual(errItems.map((item) => item.textContent),
+  ["Refresh Planner", "Open Planner", "Configure slot",
+   "Ask for next Worker prompt", "Continue highest-priority job",
+   "Queue & priorities summary", "Custom message…",
+   "Close & reopen Planner tab", "Retry · Start fresh",
+   "Review on Attention page", "Mark recovery handled"]);
+errItems[7].click();
+assert.deepEqual(connectionCalls, [["reopen_planner", "p1", "Planner tab closed and reopened", "slot1"]]);
+// Unresolved delivery: retry is present but disabled, never a resend.
+engOverride = { status: "running", unresolved: { reason: "x" } };
+openFlowNodeMenu("worker", 1, trigger);
+const heldItems = $("cockpit_flow_menu_items").children;
+assert.deepEqual(heldItems.map((item) => item.textContent),
+  ["Start fresh", "Pause after current turn", "Stop", "Configure slot",
+   "Retry unavailable · unresolved delivery", "Review on Attention page"]);
+assert.equal(heldItems[4].disabled, true);
+closeFlowNodeMenu(false);
+// Escape path: closeFlowNodeMenu(true) restores focus to the node.
+openFlowNodeMenu("worker", 1, trigger);
+closeFlowNodeMenu(true);
+assert.equal(trigger.focused, true);
+assert.equal(trigger.attrs["aria-expanded"], "false");
+console.log("flow node menu ok");
+'''
+        self.assertIn("flow node menu ok", run_node(script))
 
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")

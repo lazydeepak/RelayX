@@ -2919,7 +2919,8 @@ class App:
         # live: a Recovery Agent session acting on the selected project
         # started/stopped Bot while resolving an OdareHub escalation).
         _PINNED = {"start", "stop", "pause", "resume", "refresh_planner",
-                   "open_planner", "emergency_stop", "approve_stop", "recovery_dismiss"}
+                   "open_planner", "reopen_planner", "allow_duplicate",
+                   "send_planner_message", "emergency_stop", "approve_stop", "recovery_dismiss"}
         if action in _PINNED and not data.get("project_id"):
             raise ValueError(f"project_id is required for {action}; automated mutations must pin their target project")
         if action == "verify" and not data.get("project_id"):
@@ -2980,6 +2981,30 @@ class App:
                            else "Planner tab was already open in RelayX's browser; brought to the front")
                 return {"ok": True, **result, "project_id": project_id,
                         "pair_id": pair_key, "message": message}
+            if action == "reopen_planner":
+                # Operator recovery for a wedged Planner tab: close and
+                # reopen only this pair's conversation tab, under the same
+                # transport ownership and load-limit/reload budget checks
+                # as refresh. ChatGPT planner endpoints only.
+                if getattr(engine, "planner_kind", "chatgpt") != "chatgpt" or not engine.planner_url:
+                    raise ValueError("Close & reopen requires a ChatGPT Planner endpoint on this pair")
+                with engine._browser_op("reopen"):
+                    self.adapters.reopen_planner(
+                        engine.planner_url,
+                        owner=self._transport_owner(engine, "reopen", project_id))
+                engine._event("open", "Planner tab closed and reopened by operator")
+                return {"ok": True, "planner_reopened": True, "project_id": project_id,
+                        "pair_id": pair_key,
+                        "message": "Planner tab closed and reopened; conversation identity re-verified"}
+            if action == "allow_duplicate":
+                result = engine.allow_duplicate_prompt()
+                if not result.get("ok"):
+                    raise ValueError(result.get("error") or "No suppressed duplicate prompt to allow")
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "send_planner_message":
+                result = engine.send_operator_planner_message(
+                    data.get("message"), data.get("template_id"))
+                return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "start":
                 shared_planner = self._planner_shared_with_other_pair(project_id, pair_key)
                 self._host_begin_admission(pair_key)
@@ -3174,7 +3199,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/stop_all": result = self.app().stop_all()
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
