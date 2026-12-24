@@ -27,7 +27,7 @@
     <span class="titlebar-crumb" id="titlebar_crumb">Overview</span>
   </div>
   <div class="statuscluster">
-    <button type="button" class="status-pill idle" id="status-pill" title="Open Running view" aria-label="Open Running view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span class="phase" id="status-pill-phase">Idle</span></button>
+    <button type="button" class="status-pill idle" id="status-pill" title="Open Running view" aria-label="Open Running view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span class="pill-chip pill-chip-running" id="pill_running_chip" hidden><b>R</b><span id="pill_running_count">0</span></span><span class="pill-chip pill-chip-attention" id="pill_attention_chip" hidden><b>A</b><span id="pill_attention_count">0</span></span><span class="phase" id="status-pill-phase">Idle</span></button>
     <div class="clock" id="clock">Local time</div>
   </div>
   <div class="actions">
@@ -57,6 +57,7 @@
       <div class="section-label">Setup</div>
       <button type="button" class="sidebar-nav-btn" id="sidebar_configuration" data-page-view="configuration"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">Configuration</span></button>
       <button type="button" class="sidebar-nav-btn" id="sidebar_help" data-page-view="help"><span class="nav-icon" aria-hidden="true">?</span><span class="nav-label">How to use</span></button>
+      <button type="button" class="sidebar-nav-btn" id="sidebar_reload" title="Reload the dashboard page"><span class="nav-icon" aria-hidden="true">↻</span><span class="nav-label">Reload dashboard</span></button>
     </nav>
     <div class="sidebar-summary">
       <div class="sidebar-summary-row"><span>Processes running</span><strong id="sidebar_running_count">—</strong></div>
@@ -1052,32 +1053,52 @@ function updateMobilePairSelector() {
   if (snapshotCurrent) {
     for (const project of previewProjects || []) {
       for (const [pairId, eng] of Object.entries(projectPairEngines(project))) {
+        // One tone per tab, worst first: unresolved delivery and engine
+        // error outrank recovery attention, which outranks an intentional
+        // pause, which outranks healthy running/starting.
         let tone = null;
         if (eng.unresolved) tone = 'held';
+        else if (eng.error) tone = 'error';
         else if (projectAttention(eng)) tone = 'attention';
         else if (eng.status === 'paused' || isPairPaused(eng)) tone = 'paused';
         else if (eng.status === 'running' || eng.status === 'starting') tone = 'live';
         if (!tone) continue;
         const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
-        tabs.push({ project, pair, tone });
+        tabs.push({ project, pair, tone, eng });
       }
     }
     tabs.sort((a, b) => {
-      const rank = (entry) => entry.tone === 'live' ? 1 : 0;
-      return rank(a) - rank(b) || String(a.project.name || '').localeCompare(String(b.project.name || ''));
+      const rank = { held: 0, error: 1, attention: 2, paused: 3, live: 4 };
+      return (rank[a.tone] - rank[b.tone])
+        || String(a.project.name || '').localeCompare(String(b.project.name || ''));
     });
   }
   if (typeof tabsWrap.replaceChildren === 'function') {
-    tabsWrap.replaceChildren(...tabs.map(({ project, pair, tone }) => {
+    tabsWrap.replaceChildren(...tabs.map(({ project, pair, tone, eng }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       const isCurrent = project.id === selectedProjectId && pair.id === currentPairId;
-      btn.className = `coord-mobile-tab is-${tone}` + (isCurrent ? ' is-selected' : '');
+      const isStarting = tone === 'live' && eng.status === 'starting';
+      btn.className = `coord-mobile-tab is-${tone}` + (isStarting ? ' is-starting' : '')
+        + (isCurrent ? ' is-selected' : '');
       btn.setAttribute('aria-pressed', String(isCurrent));
+      btn.setAttribute('data-tone', tone);
+      // Color is never the only signal: name the state (and any open
+      // recovery actions) in words for assistive tech and the dot tooltip.
+      const toneLabel = tone === 'held' ? 'unresolved delivery'
+        : tone === 'error' ? 'error'
+        : tone === 'attention' ? 'needs attention'
+        : tone === 'paused' ? 'paused'
+        : isStarting ? 'starting' : 'running';
+      const recoveryCount = Number(eng.recovery_open || 0);
+      const stateText = `${formatSlotIdentity(project, pair)} · ${toneLabel}`
+        + (recoveryCount > 0
+          ? ` · ${recoveryCount} recovery action${recoveryCount === 1 ? '' : 's'} open` : '');
+      btn.setAttribute('aria-label', stateText);
       const dot = document.createElement('span');
       dot.className = `project-dot tone-${tone}`;
       dot.setAttribute('aria-hidden', 'true');
-      dot.title = `${formatSlotIdentity(project, pair)} · ${tone}`;
+      dot.title = stateText;
       const text = document.createElement('span');
       text.className = 'mobile-tab-text';
       const projLabel = document.createElement('span');
@@ -5154,6 +5175,8 @@ if (titlebarHome) titlebarHome.onclick = () => {
   renderProjectNav(); renderActiveOverview();
   if (window.scrollTo) window.scrollTo({ top: 0 });
 };
+const sidebarReload = $('sidebar_reload');
+if (sidebarReload) sidebarReload.onclick = () => location.reload();
 const statusPillBtn = $('status-pill');
 if (statusPillBtn) statusPillBtn.onclick = () => {
   pageView = 'projects'; persistUi03('tb-ui03-page', pageView);
@@ -5336,6 +5359,16 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     var fleetText = fleet.length ? fleet.join(' · ') : 'Idle';
     pillText.textContent = fleetText;
     pillText.title = fleetText;
+    // Phone titlebar compresses the fleet summary to lettered counts:
+    // R (accent) running, A (warn) attention. Full summary stays in the
+    // accessible name and the desktop text.
+    var runChip = document.getElementById('pill_running_chip');
+    var runCount = document.getElementById('pill_running_count');
+    var attChip = document.getElementById('pill_attention_chip');
+    var attCount = document.getElementById('pill_attention_count');
+    if (runChip && runCount) { runChip.hidden = !runningCount; runCount.textContent = runningCount; }
+    if (attChip && attCount) { attChip.hidden = !attentionCount; attCount.textContent = attentionCount; }
+    pill.setAttribute('aria-label', fleetText + ' — open Running view');
     var primaryProject = null;
     var primaryEngine = null;
     var primaryLabel = '';

@@ -1217,8 +1217,11 @@ console.log("cockpit start/stop states ok");
 
     def test_cockpit_activity_precedes_flow_and_details_collapse(self):
         source = HTML.read_text(encoding="utf8")
-        # Current Activity sits above the animation; technical fields live
-        # inside a Relay Details disclosure that starts collapsed.
+        # Desktop DOM order: Current Activity above the animation, with
+        # technical fields inside a Relay Details disclosure that starts
+        # collapsed. On mobile/tablet the flow is lifted (CSS order only,
+        # still inside the panel) to sit just below the slot tabs.
+        self.assertLess(source.index('id="mobile_pair_tabs"'), source.index('id="cockpit_flow"'))
         self.assertLess(source.index('id="cockpit_now"'), source.index('id="cockpit_flow"'))
         self.assertIn('id="cockpit_details_disclosure"', source)
         self.assertLess(source.index('id="cockpit_details_disclosure"'), source.index('id="cockpit_endpoints"'))
@@ -1226,6 +1229,7 @@ console.log("cockpit start/stop states ok");
         self.assertNotIn(' open', details_tag)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".cockpit-now {", css)
+        self.assertIn(".cockpit-panel > .cockpit-flow { order: -1; }", css)
 
     def test_relay_flow_svg_states_and_edges(self):
         source = HTML.read_text(encoding="utf8")
@@ -1495,6 +1499,84 @@ assert.equal(other.attrs["aria-pressed"], "false");
 console.log("one mobile slot selected");
 '''
         self.assertIn("one mobile slot selected", run_node(script))
+
+    def test_mobile_slot_tab_tones_rank_health_before_running(self):
+        # Dynamic tab color: one tone per active slot, worst health first.
+        # Unresolved delivery outranks error, which outranks recovery
+        # attention, which outranks intentional pause, then healthy
+        # starting/running. The selected tab keeps its health tone class
+        # (CSS keeps the tone bar under the accent selection border), and
+        # the state is named in words, never color alone.
+        funcs = extract_functions(HTML.read_text(encoding="utf8"), ["updateMobilePairSelector"])
+        script = r'''
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
+    this.className = ""; this.value = ""; this.attrs = {}; this.hidden = false; }
+  append(...kids) { this.children.push(...kids); }
+  replaceChildren(...kids) { this.children = kids; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
+const document = { createElement: (tag) => new El(tag) };
+let previewProjects = [{
+  id: "proj-od", name: "OdareHub", active_pair_id: "pair-live",
+  pairs_raw: [
+    { id: "pair-live", slot: "development", name: "Development", planner_url: "u1", worker_session: "s1" },
+    { id: "pair-starting", slot: "misc", name: "Misc works", planner_url: "u2", worker_session: "s2" },
+    { id: "pair-paused", slot: "reviewer", name: "Reviewer", planner_url: "u3", worker_session: "s3" },
+    { id: "pair-attn", slot: "development", name: "Development", planner_url: "u4", worker_session: "s4" },
+    { id: "pair-error", slot: "misc", name: "Misc works", planner_url: "u5", worker_session: "s5" },
+    { id: "pair-held", slot: "reviewer", name: "Reviewer", planner_url: "u6", worker_session: "s6" },
+  ],
+}];
+let selectedProjectId = "proj-od";
+let cockpitPairId = "pair-attn";
+let cockpitPairPrefs = {};
+let lastStatusAt = Date.now();
+function pairConfigured(pair) { return !!(pair.planner_url && pair.worker_session); }
+function isPairPaused(eng) { return !!(eng && eng.counters && eng.counters.paused); }
+function projectAttention(eng) { return !!(eng && (eng.error || eng.unresolved || (eng.recovery_open || 0) > 0)); }
+function projectPairEngines() {
+  return {
+    "pair-live": { status: "running" },
+    "pair-starting": { status: "starting" },
+    "pair-paused": { status: "stopped", phase: "paused", counters: { paused: true } },
+    "pair-attn": { status: "running", recovery_open: 2 },
+    "pair-error": { status: "running", error: "boom", recovery_open: 1 },
+    "pair-held": { status: "running", error: "boom", unresolved: { id: 1 }, recovery_open: 3 },
+  };
+}
+function selectSidebarPair() {}
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+updateMobilePairSelector();
+const tabs = $("mobile_pair_tabs").children;
+assert.deepEqual(tabs.map((tab) => tab.attrs["data-tone"]),
+  ["held", "error", "attention", "paused", "live", "live"]);
+const byTone = (tone) => tabs.find((tab) => tab.attrs["data-tone"] === tone);
+assert.match(byTone("held").attrs["aria-label"], /unresolved delivery.*3 recovery actions open/);
+assert.match(byTone("error").attrs["aria-label"], /error.*1 recovery action open/);
+assert.match(byTone("attention").attrs["aria-label"], /needs attention.*2 recovery actions open/);
+assert.match(byTone("paused").attrs["aria-label"], /paused/);
+assert.match(byTone("live").attrs["aria-label"], /running/);
+assert.ok(tabs.some((tab) => tab.className.includes("is-starting")
+  && /starting/.test(tab.attrs["aria-label"])));
+// The selected cockpit slot (pair-attn) keeps its health tone class.
+const selected = tabs.find((tab) => tab.className.includes("is-selected"));
+assert.equal(selected.attrs["data-tone"], "attention");
+console.log("mobile tab tones ranked by health");
+'''
+        self.assertIn("mobile tab tones ranked by health", run_node(script))
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # One tone variable drives bar, dot and tint in both themes.
+        for token in ("--slot-tone: var(--bad)", "--slot-tone: var(--warn)",
+                      "--slot-tone: var(--ok)", "inset 3px 0 0 var(--slot-tone)"):
+            self.assertIn(token, css)
+        # Selection no longer suppresses the health bar, and the starting
+        # pulse honors reduced motion.
+        self.assertNotIn("is-live:not(.is-selected)", css)
+        self.assertIn(".coord-mobile-tab.is-starting .project-dot { animation: none; }", css)
 
     def test_duplicate_binding_message_names_matched_slot(self):
         source = HTML.read_text(encoding="utf8")
