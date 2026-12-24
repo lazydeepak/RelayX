@@ -1060,6 +1060,13 @@ main, .active-overview-list { min-width: 0; }
 #relay_notifications_freshness { white-space: nowrap; }
 /* Long fleet summaries truncate instead of stretching the titlebar. */
 #status-pill-text { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Top bar responsiveness: full fleet text on wide screens, abbreviated
+   at <=1020px, lettered R/A chips at <=760px (below). */
+#status-pill-abbr { display: none; }
+@media (max-width: 1020px) {
+  #status-pill-text { display: none; }
+  #status-pill-abbr { display: inline; }
+}
 @media (min-width: 741px) {
   .console-sidebar.is-collapsed { width: 68px; flex-basis: 68px; padding-inline: var(--space-2); overflow-x: hidden; }
   .console-sidebar.is-collapsed .brand-lockup { justify-content: center; padding-inline: 0; }
@@ -1973,7 +1980,8 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .titlebar-crumb { font-size: var(--text-lg); }
   .status-pill { gap: 6px; padding: 6px 10px; max-width: none; }
   .pill-chip:not([hidden]) { display: inline-flex; }
-  .status-pill:has(.pill-chip:not([hidden])) #status-pill-text { display: none; }
+  .status-pill:has(.pill-chip:not([hidden])) #status-pill-text,
+  .status-pill:has(.pill-chip:not([hidden])) #status-pill-abbr { display: none; }
 }
 
 /* Idle nodes are quiet: no live glow, muted core and track. */
@@ -2136,10 +2144,18 @@ h2.summary-title, h3.subpanel-title { margin: 0; }
   .cockpit-now-menu .btn { min-height: 44px; }
 }
 
+.first-run-banner {
+  margin-top: var(--space-3); padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md);
+  background: var(--panel-soft);
+}
+.first-run-banner ol { margin: var(--space-2) 0 var(--space-3) 22px; padding: 0; display: grid; gap: 2px; }
 /* Card header ⋯ menu (always reachable, unlike the receipt chip). */
 .cockpit-now-headrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cockpit-card-menu { top: 44px; }
 .payload-copy-btn { margin-top: 8px; }
 @media (max-width: 760px) {
+  .payload-copy-btn, .binding-drawer-foot .btn, .binding-drawer-head .btn,
+  .modal-card .btn { min-height: 44px; }
   .cockpit-now-menu-btn { min-height: 44px; min-width: 44px; }
 }

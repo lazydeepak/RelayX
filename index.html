@@ -29,7 +29,7 @@
     <span class="titlebar-crumb" id="titlebar_crumb">Overview</span>
   </div>
   <div class="statuscluster">
-    <button type="button" class="status-pill idle" id="status-pill" title="Open Running view" aria-label="Open Running view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span class="pill-chip pill-chip-running" id="pill_running_chip" hidden><b>R</b><span id="pill_running_count">0</span></span><span class="pill-chip pill-chip-attention" id="pill_attention_chip" hidden><b>A</b><span id="pill_attention_count">0</span></span><span class="phase" id="status-pill-phase">Idle</span></button>
+    <button type="button" class="status-pill idle" id="status-pill" title="Open Running view" aria-label="Open Running view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span id="status-pill-abbr">Idle</span><span class="pill-chip pill-chip-running" id="pill_running_chip" hidden><b>R</b><span id="pill_running_count">0</span></span><span class="pill-chip pill-chip-attention" id="pill_attention_chip" hidden><b>A</b><span id="pill_attention_count">0</span></span><span class="phase" id="status-pill-phase">Idle</span></button>
     <div class="clock" id="clock">Local time</div>
   </div>
   <div class="actions">
@@ -184,6 +184,17 @@
       </div>
       <button class="btn small-btn" id="expand_all_projects" type="button">Expand all</button>
       <button class="btn small-btn" id="fold_all_projects" type="button">Fold all</button>
+      <button class="btn small-btn primary" id="projects_add_project" type="button">+ Add project</button>
+    </div>
+    <div class="first-run-banner" id="first_run_banner" hidden>
+      <strong>No projects yet.</strong> Set up your first relay in four steps:
+      <ol>
+        <li>Add a project and pick its /dev folder</li>
+        <li>Paste the Planner conversation URL and Verify</li>
+        <li>Pick the Worker session for that folder</li>
+        <li>Save, then Start fresh on the Dev card</li>
+      </ol>
+      <button type="button" class="btn small-btn primary" id="first_run_add">+ Add project</button>
     </div>
     <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
           <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
@@ -286,7 +297,7 @@
         <button type="button" class="btn small-btn" data-page-view="endpoints">Open Endpoints</button>
       </div>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent automatically; it never blocks Start. As an explicit operator override, Deliver pending payload on the unresolved card sends it once (duplicate risk if the original already arrived). 2b. Each project owns three fixed slots (Dev, Misc, Rev); every configured slot runs independently — several slots of one project (for example Dev and Misc) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Batch starts: tick card checkboxes and press Start selected — each project starts independently, already-running counts as done, and one failure never rolls back the rest. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent automatically). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; RelayX never re-sends it automatically. Deliver pending payload is the operator's explicit override to deliver it once. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent automatically; it never blocks Start. As an explicit operator override, Deliver pending payload on the unresolved card sends it once (duplicate risk if the original already arrived). 2b. Each project owns three fixed slots (Dev, Misc, Rev); every configured slot runs independently — several slots of one project (for example Dev and Misc) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Start each slot from its own card row — already-running counts as done, and one slot failing never rolls back the others. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent automatically). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; RelayX never re-sends it automatically. Deliver pending payload is the operator's explicit override to deliver it once. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </section>
     </section>
   </div>
@@ -1386,6 +1397,13 @@ function renderProjectNav() {
   if (runningCountEl) runningCountEl.textContent = `${counts.running || 0} / ${(previewProjects || []).length}`;
   updateSnapshotAge();
   const selectedProject = (previewProjects || []).find((project) => project.id === selectedProjectId) || null;
+  // Top-bar responsiveness: abbreviated view prefixes on narrow screens,
+  // full words on wide ones (slot identity itself is already short).
+  const narrowCrumb = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 760px)').matches;
+  const crumbViewLabel = (view) => (narrowCrumb
+    ? ({ all: 'Proj', running: 'Run', inactive: 'Inactive' }[view] || null)
+    : ({ all: 'Projects', running: 'Running', inactive: 'Inactive' }[view] || null));
   const crumb = $('titlebar_crumb');
   if (crumb && !['overview', 'projects'].includes(pageView)) {
     crumb.textContent = { endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview';
@@ -1396,10 +1414,10 @@ function renderProjectNav() {
     } else if (selectedProject) {
       const viewedPair = (selectedProject.pairs_raw || []).find((pair) => pair.id === cockpitPairId) || null;
       const identity = formatSlotIdentity(selectedProject, viewedPair);
-      const viewLabel = pageView === 'projects' ? ({ all: 'Projects', running: 'Running', inactive: 'Inactive' }[navView] || null) : null;
+      const viewLabel = pageView === 'projects' ? crumbViewLabel(navView) : null;
       crumb.textContent = viewLabel ? `${viewLabel} · ${identity}` : identity;
     } else {
-      crumb.textContent = { all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview';
+      crumb.textContent = { all: 'Overview', running: crumbViewLabel('running') || 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview';
     }
   }
   const mobileCurrent = $('mobile_nav_current');
@@ -1412,8 +1430,8 @@ function renderProjectNav() {
     const mobileIdentity = selectedProject ? formatSlotIdentity(selectedProject, mobileCurrentPair) : 'Overview';
     mobileCurrent.textContent = pageView !== 'projects'
       ? ({ overview: mobileIdentity, endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview')
-      : (selectedProject && navView === 'all' ? `Projects · ${mobileIdentity}`
-        : ({ all: 'Overview', running: 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
+      : (selectedProject && navView === 'all' ? `${crumbViewLabel('all') || 'Projects'} · ${mobileIdentity}`
+        : ({ all: 'Overview', running: crumbViewLabel('running') || 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
   }
   const wrap = $('sidebar_projects');
   const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
@@ -2310,6 +2328,8 @@ async function commitProject(projectId, isDraft) {
     if (created) {
       pinnedProjects[created.id] = true;
       persistUi03('tb-ui03-pins', pinnedProjects);
+      selectedProjectId = created.id;
+      projectNotes[created.id] = 'Project created — press Start fresh on the Dev card to begin.';
     }
   }
 }
@@ -5613,6 +5633,8 @@ function renderActiveOverview() {
       : navView === 'attention' ? 'Attention'
       : 'Active automation';
   }
+  const firstRunBanner = $('first_run_banner');
+  if (firstRunBanner) firstRunBanner.hidden = (previewProjects || []).length > 0;
   const summary = $('active_overview_summary');
   if (summary) {
     // Same wording as the header pill: only non-zero counts.
@@ -5928,6 +5950,33 @@ function renderActiveOverview() {
       slotRow.append(slotHead, slotActions);
       slotsWrap.append(slotRow);
     }
+    // Add-slot affordance on the card itself: the rail copy is unreachable
+    // at <=1020px where the pair rail is hidden.
+    const addSlotBtn = document.createElement('button');
+    addSlotBtn.type = 'button';
+    addSlotBtn.className = 'btn small-btn ghost';
+    addSlotBtn.textContent = '+ Add slot';
+    addSlotBtn.disabled = busy;
+    addSlotBtn.title = `Add a custom slot to ${pname}`;
+    addSlotBtn.onclick = async (event) => {
+      event.stopPropagation();
+      const rawName = typeof window.prompt === 'function'
+        ? window.prompt(`New slot name for ${pname}:`)
+        : '';
+      const slotName = String(rawName || '').trim();
+      if (!slotName) return;
+      addSlotBtn.disabled = true;
+      try {
+        const res = await post('/api/projects/slot/add', { project_id: project.id, name: slotName });
+        if (!res || !res.ok) return;
+        const newPairId = res.pair && res.pair.id ? res.pair.id : '';
+        await refresh();
+        if (newPairId) void openBindingDrawer(project.id, newPairId, addSlotBtn);
+      } finally {
+        addSlotBtn.disabled = false;
+      }
+    };
+    slotsWrap.append(addSlotBtn);
     // --- evidence panel (UI-04A: binding editing moved to the shared
     // slide-over drawer; per-slot Rotate/Configure buttons above open it) ---
     const panel = document.createElement('div');
@@ -6220,6 +6269,9 @@ if (backgroundMethodSelect) backgroundMethodSelect.onchange = () => {
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
+if ($('projects_add_project')) $('projects_add_project').onclick = () => startAddProject();
+if ($('first_run_add')) $('first_run_add').onclick = () => startAddProject();
+
 const sidebarSearchInput = $('sidebar_search');
 if (sidebarSearchInput) sidebarSearchInput.oninput = () => {
   sidebarQuery = sidebarSearchInput.value || '';
@@ -6530,6 +6582,31 @@ if (typeof document.addEventListener === 'function') {
   document.addEventListener('keydown', (event) => {
     if (event && event.key === 'Escape' && typeof closeReceiptMenu === 'function') closeReceiptMenu();
   });
+  // Documented P/S shortcuts (see How to use): P pauses/resumes and S
+  // stops the selected slot via the cockpit buttons. Never fires while
+  // typing in a field or while a drawer/modal is open.
+  document.addEventListener('keydown', (event) => {
+    if (!event || event.metaKey || event.ctrlKey || event.altKey) return;
+    const t = event.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
+    const drawerOverlay = $('binding_drawer_overlay');
+    if (drawerOverlay && !drawerOverlay.hidden) return;
+    const addModal = $('add_project_modal');
+    if (addModal && !addModal.hidden) return;
+    const key = String(event.key || '').toLowerCase();
+    if (key !== 'p' && key !== 's') return;
+    const btn = $(key === 'p' ? 'cockpit_pause' : 'cockpit_stop');
+    if (btn && !btn.disabled && typeof btn.click === 'function') {
+      event.preventDefault();
+      btn.click();
+    }
+  });
+}
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  const narrowMq = window.matchMedia('(max-width: 760px)');
+  const onNarrowChange = () => { if (typeof renderProjectNav === 'function') renderProjectNav(); };
+  if (typeof narrowMq.addEventListener === 'function') narrowMq.addEventListener('change', onNarrowChange);
+  else if (typeof narrowMq.addListener === 'function') narrowMq.addListener(onMq);
 }
 const titlebarActivity = $('titlebar_activity');
 if (titlebarActivity) titlebarActivity.onclick = () => {
@@ -6702,6 +6779,16 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     var fleetText = fleet.length ? fleet.join(' · ') : 'Idle';
     pillText.textContent = fleetText;
     pillText.title = fleetText;
+    var pillAbbr = document.getElementById('status-pill-abbr');
+    if (pillAbbr) {
+      var abbrParts = [];
+      if (runningCount) abbrParts.push(runningCount + ' run');
+      if (pausedCount) abbrParts.push(pausedCount + ' paused');
+      if (attentionCount) abbrParts.push(attentionCount + ' attn');
+      var abbrText = abbrParts.length ? abbrParts.join(' · ') : 'Idle';
+      pillAbbr.textContent = abbrText;
+      pillAbbr.title = fleetText;
+    }
     // Phone titlebar compresses the fleet summary to lettered counts:
     // R (accent) running, A (warn) attention. Full summary stays in the
     // accessible name and the desktop text.
