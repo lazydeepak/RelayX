@@ -704,7 +704,7 @@ jobs:
   slot: null
   depends_on: []
   authorization:
-    ref: null
+    ref: OWNER-DEC-20261225T120003Z-01
     text: null
     scope_in: []
     scope_out: []
@@ -743,7 +743,7 @@ jobs:
   slot: null
   depends_on: []
   authorization:
-    ref: null
+    ref: OWNER-DEC-20261225T120002Z-01
     text: null
     scope_in: []
     scope_out: []

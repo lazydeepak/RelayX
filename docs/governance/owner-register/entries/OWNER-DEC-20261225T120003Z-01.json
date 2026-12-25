@@ -1,0 +1,38 @@
+{
+  "schema": "relay-owner-register-entry/v1",
+  "id": "OWNER-DEC-20261225T120003Z-01",
+  "kind": "approval",
+  "title": "MP-02 \u2014 Owner implementation approval \u2014 2026-12-13 JST",
+  "owner_statement": "MP-02 \u2014 Owner implementation approval \u2014 2026-12-13 JST\n\n**Status: Approved, active.** Source: Owner replied \u201capproved\u201d to the bounded MP-02 implementation proposal. This supersedes the pending-approval status of the convergence entries below, not their technical constraints. Authorized: staged TerminalBot host Worker implementation and isolated verification of the converged parallel-project scope under TB-MP-D01, with Planner review between stages. One current binding per project; independent project starts (including Start Selected), controls, state and auto-resume; reuse existing relay behavior. Global ownership, endpoint exclusivity, shared-write safety and current Master result attribution are mandatory. Existing invocation identity preferred; RESULT format change only if necessary and compatible with canonical rules, prompt/parser coordinated. No new normal dispatch gate or authority change. Unrelated fixes, scheduler, multiple bindings per project, live relay changes, restart/deployment and live acceptance are excluded. Canonical Global Rules still unverified. Planner sequencing decision: MP-02A first; local scoped Git commit after verification if consistent with repository instructions; no push/deployment assumed from this approval. See DEVELOPMENT_QUEUE.\n\n---",
+  "owner_channel": "planner",
+  "owner_date": "2026-12-13",
+  "recorded_by": "Worker",
+  "recorded_at": "2026-12-25T12:00:03Z",
+  "provenance": {
+    "type": "drive_document",
+    "reference": "Google Drive dev/RelayX/planning/DECISION_REGISTER.md \u2014 imported 2026-12-25 into repo owner register",
+    "verification": "owner_quote_recorded"
+  },
+  "scope": {
+    "repository": "lazydeepak/RelayX",
+    "projects": [
+      "RelayX"
+    ],
+    "pairs": [],
+    "actions": [
+      "MP-02 \u2014 Owner implementation approval \u2014 2026-12-13 JST"
+    ],
+    "paths": [],
+    "environment": null,
+    "exclusions": []
+  },
+  "constraints": [],
+  "valid_from": "2026-12-13",
+  "expires_at": null,
+  "review_by": null,
+  "supersedes": [],
+  "evidence": [
+    "docs/progress.yaml"
+  ],
+  "runtime_reference": null
+}

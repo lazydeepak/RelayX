@@ -1,0 +1,40 @@
+{
+  "schema": "relay-owner-register-entry/v1",
+  "id": "OWNER-DEC-20261225T120004Z-01",
+  "kind": "decision",
+  "title": "MP-02 final convergence \u2014 2026-12-13 JST",
+  "owner_statement": "MP-02 final convergence \u2014 2026-12-13 JST\n\nPlanner/Worker technical convergence (proposal, not Owner approval) under TB-MP-D01: project-ID registry; one current binding/project; existing global lock retained at host tier with independent project admission; preserve existing persistence/adapter mechanisms unless evidence requires minimal change; explicit targeted controls, multi-start and auto-resume. Master response attribution required; Worker proposes a unique RESULT correlation token, not an approved protocol amendment or normal dispatch authorization token. Prefer existing exact invocation identity where sufficient; if format change necessary, verify canonical rule compatibility and deploy prompt/parser together with currentness checks. No change to approved MW permissions, no live actions or implementation authorization. Owner decision pending. See DEVELOPMENT_QUEUE.\n\n---",
+  "owner_channel": "planner",
+  "owner_date": "2026-12-13",
+  "recorded_by": "Worker",
+  "recorded_at": "2026-12-25T12:00:04Z",
+  "provenance": {
+    "type": "drive_document",
+    "reference": "Google Drive dev/RelayX/planning/DECISION_REGISTER.md \u2014 imported 2026-12-25 into repo owner register",
+    "verification": "owner_quote_recorded"
+  },
+  "scope": {
+    "repository": "lazydeepak/RelayX",
+    "projects": [
+      "RelayX"
+    ],
+    "pairs": [],
+    "actions": [
+      "MP-02 final convergence \u2014 2026-12-13 JST"
+    ],
+    "paths": [],
+    "environment": null,
+    "exclusions": []
+  },
+  "constraints": [
+    "Proposal/convergence record at recording time, not Owner approval; see MP-02 Owner implementation approval entry."
+  ],
+  "valid_from": "2026-12-13",
+  "expires_at": null,
+  "review_by": null,
+  "supersedes": [],
+  "evidence": [
+    "docs/progress.yaml"
+  ],
+  "runtime_reference": null
+}

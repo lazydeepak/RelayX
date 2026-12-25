@@ -1,0 +1,38 @@
+{
+  "schema": "relay-owner-register-entry/v1",
+  "id": "OWNER-DEC-20261225T120005Z-01",
+  "kind": "decision",
+  "title": "TB-MP-D01 \u2014 project start workflows (2026-12-12 JST)",
+  "owner_statement": "TB-MP-D01 \u2014 project start workflows (2026-12-12 JST)\n\nOwner clarification, 2026-12-12 JST (screenshots and accompanying instruction): existing automation works; allow selecting multiple configured projects and starting them, and starting another project while one is running. Retain one current Planner URL and one selected Worker session per project. This clarifies TB-MP-D01; multiple simultaneous bindings per project remain out of scope. The requirement includes both individual Start while another project is active and multi-selection Start of configured projects. The existing project setup remains unchanged. This defines product scope, not implementation or live-control authorization.\n\n---",
+  "owner_channel": "planner",
+  "owner_date": "2026-12-12",
+  "recorded_by": "Worker",
+  "recorded_at": "2026-12-25T12:00:05Z",
+  "provenance": {
+    "type": "drive_document",
+    "reference": "Google Drive dev/RelayX/planning/DECISION_REGISTER.md \u2014 imported 2026-12-25 into repo owner register",
+    "verification": "owner_quote_recorded"
+  },
+  "scope": {
+    "repository": "lazydeepak/RelayX",
+    "projects": [
+      "RelayX"
+    ],
+    "pairs": [],
+    "actions": [
+      "TB-MP-D01 \u2014 project start workflows (2026-12-12 JST)"
+    ],
+    "paths": [],
+    "environment": null,
+    "exclusions": []
+  },
+  "constraints": [],
+  "valid_from": "2026-12-12",
+  "expires_at": null,
+  "review_by": null,
+  "supersedes": [],
+  "evidence": [
+    "docs/progress.yaml"
+  ],
+  "runtime_reference": null
+}

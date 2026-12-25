@@ -1,0 +1,38 @@
+{
+  "schema": "relay-owner-register-entry/v1",
+  "id": "OWNER-DEC-20261225T120007Z-01",
+  "kind": "decision",
+  "title": "TB-MP-D01 \u2014 Preserve existing automation; extend to parallel pairs (2026-12-12 JST)",
+  "owner_statement": "TB-MP-D01 \u2014 Preserve existing automation; extend to parallel pairs (2026-12-12 JST)\n\n**Status:** Owner-directed development objective and scope constraint; specific implementation jobs not authorized by this statement alone. **Source:** Owner statement, 2026-12-12 JST: \"terminalbot automation is working fine, we are not gonna change easily\"; \"just what I want is current single pair setup to extent to support multiple pair parallel\".\n\nPreserve the working single-pair relay behavior as the baseline. Extend that setup to independent concurrent pairs, not a sequential scheduler or a general automation redesign. Planner disposition: prioritize only changes demonstrably needed for concurrency and preservation of existing guarantees; keep unrelated defect findings and policy questions in their existing registers for separate review. Do not make correction of B-1\u2013B-7 or broad reliability refactoring an automatic prerequisite. For any necessary change, explain dependency, impact, alternative and regression risk with Worker; obtain existing applicable Owner authorization. No change to normal dispatch, Master Worker authority, or live runtime authorized here. Owner's observation of working automation is not an independent or comprehensive live acceptance result. This clarifies the earlier proposed sequence, not historical evidence.\n\n---",
+  "owner_channel": "planner",
+  "owner_date": "2026-12-12",
+  "recorded_by": "Worker",
+  "recorded_at": "2026-12-25T12:00:07Z",
+  "provenance": {
+    "type": "drive_document",
+    "reference": "Google Drive dev/RelayX/planning/DECISION_REGISTER.md \u2014 imported 2026-12-25 into repo owner register",
+    "verification": "owner_quote_recorded"
+  },
+  "scope": {
+    "repository": "lazydeepak/RelayX",
+    "projects": [
+      "RelayX"
+    ],
+    "pairs": [],
+    "actions": [
+      "TB-MP-D01 \u2014 Preserve existing automation; extend to parallel pairs (2026-12-12 JST)"
+    ],
+    "paths": [],
+    "environment": null,
+    "exclusions": []
+  },
+  "constraints": [],
+  "valid_from": "2026-12-12",
+  "expires_at": null,
+  "review_by": null,
+  "supersedes": [],
+  "evidence": [
+    "docs/progress.yaml"
+  ],
+  "runtime_reference": null
+}

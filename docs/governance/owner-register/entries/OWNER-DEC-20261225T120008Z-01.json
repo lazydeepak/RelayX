@@ -1,0 +1,40 @@
+{
+  "schema": "relay-owner-register-entry/v1",
+  "id": "OWNER-DEC-20261225T120008Z-01",
+  "kind": "standing_permission",
+  "title": "TB-DOC-D01 \u2014 Standing Planner record maintenance (2026-12-12 JST)",
+  "owner_statement": "TB-DOC-D01 \u2014 Standing Planner record maintenance (2026-12-12 JST)\n\n**Status:** Owner-directed, active for host Planner conduct. **Source:** Owner instruction in TerminalBot conversation: set own rules; update records while talking to Owner or Worker; maintain milestones, jobs, queues and priorities, decisions, authority and permissions, Owner wishes and pending future-development discussions, and bugs/errors. **Disposition:** same-turn material-delta maintenance and readback verification in existing Drive records; standing procedure in `../instructions/PROJECT_INSTRUCTIONS.md`. No change to approved Master Worker permissions, global relay rules, implementation scope, or runtime control. No Owner reminders required. Proposed future work remains distinct from authorization.\n\n---",
+  "owner_channel": "planner",
+  "owner_date": "2026-12-12",
+  "recorded_by": "Worker",
+  "recorded_at": "2026-12-25T12:00:08Z",
+  "provenance": {
+    "type": "drive_document",
+    "reference": "Google Drive dev/RelayX/planning/DECISION_REGISTER.md \u2014 imported 2026-12-25 into repo owner register",
+    "verification": "owner_quote_recorded"
+  },
+  "scope": {
+    "repository": "lazydeepak/RelayX",
+    "projects": [
+      "RelayX"
+    ],
+    "pairs": [],
+    "actions": [
+      "TB-DOC-D01 \u2014 Standing Planner record maintenance (2026-12-12 JST)"
+    ],
+    "paths": [],
+    "environment": null,
+    "exclusions": []
+  },
+  "constraints": [
+    "Drive record-maintenance superseded 2026-12-25: Worker maintains repository records (Bot DDD-DEC-04 pattern adopted in RelayX register); Planner Drive duty removed."
+  ],
+  "valid_from": "2026-12-12",
+  "expires_at": null,
+  "review_by": null,
+  "supersedes": [],
+  "evidence": [
+    "docs/progress.yaml"
+  ],
+  "runtime_reference": null
+}

@@ -1,0 +1,38 @@
+{
+  "schema": "relay-owner-register-entry/v1",
+  "id": "OWNER-DEC-20261225T120002Z-01",
+  "kind": "decision",
+  "title": "Shared transport serialization \u2014 Owner direction and UI scope convergence \u2014 2026-12-13 JST",
+  "owner_statement": "Shared transport serialization \u2014 Owner direction and UI scope convergence \u2014 2026-12-13 JST\n\nTB-MP-D02 \u2014 Owner direction: \u201cbackend should also maintain queue for transport etc. parallel feed to planner may cause problem to unable to feed or verify. our system needs to focus on , refresh before feed. so that should be done one by one\u201d. Accepted as a required design direction: projects execute concurrently, shared Planner browser transport serialized one transaction at a time. This revises the earlier no-queue assumption only for shared transport resource coordination, not a sequential project scheduler, new authorization gate or change to normal dispatch policy. Planner proposes queue mechanics below in DEVELOPMENT_QUEUE for Worker technical review; exact implementation and rollout not yet authorized. Worker response confirms expanded TB-MP-UI-01 scope, no implementation and requests role/approval clarification. Worker 2 is the proposed UI assignment, Worker 1 proposed backend review; actual session identity/assignment not verified. No push, restart, live intervention or recovery dismissal authorized.\n\n---",
+  "owner_channel": "planner",
+  "owner_date": "2026-12-13",
+  "recorded_by": "Worker",
+  "recorded_at": "2026-12-25T12:00:02Z",
+  "provenance": {
+    "type": "drive_document",
+    "reference": "Google Drive dev/RelayX/planning/DECISION_REGISTER.md \u2014 imported 2026-12-25 into repo owner register",
+    "verification": "owner_quote_recorded"
+  },
+  "scope": {
+    "repository": "lazydeepak/RelayX",
+    "projects": [
+      "RelayX"
+    ],
+    "pairs": [],
+    "actions": [
+      "Shared transport serialization \u2014 Owner direction and UI scope convergence \u2014 2026-12-13 JST"
+    ],
+    "paths": [],
+    "environment": null,
+    "exclusions": []
+  },
+  "constraints": [],
+  "valid_from": "2026-12-13",
+  "expires_at": null,
+  "review_by": null,
+  "supersedes": [],
+  "evidence": [
+    "docs/progress.yaml"
+  ],
+  "runtime_reference": null
+}

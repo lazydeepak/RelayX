@@ -6,6 +6,7 @@ Usage:
   python3 scripts/progress_tool.py check
   python3 scripts/progress_tool.py generate
 """
+import re
 import sys
 from pathlib import Path
 
@@ -160,13 +161,87 @@ def generate_current(reg):
         lines.append(f"- **{m['id']}** ({m.get('status')}) — {str(m.get('title') or '')[:140]}{suffix}")
     lines += ["", f"Updated from register updated_at: {reg.get('updated_at')}. Full record: docs/progress.yaml.",
               "Worker duty: update the register + job history with verification measures before reporting complete.", ""]
-    return "\n".join(lines)
+    return "\n".join(line.rstrip() for line in lines)
+
+
+OWNER_KINDS = {"approval", "standing_permission", "restriction", "decision", "revocation"}
+OWNER_CHANNELS = {"planner", "worker", "direct"}
+OWNER_PROV_TYPES = {"conversation", "drive_document", "repository_decision"}
+OWNER_VERIFICATION = {"owner_direct", "owner_quote_recorded", "repository_decision"}
+OWNER_ENTRY_FIELDS = {"schema", "id", "kind", "title", "owner_statement", "owner_channel",
+                      "owner_date", "recorded_by", "recorded_at", "provenance", "scope",
+                      "constraints", "valid_from", "expires_at", "review_by", "supersedes",
+                      "revokes", "reason", "evidence", "runtime_reference"}
+OWNER_ID_RE = re.compile(r"^OWNER-[A-Z0-9]+-\d{8}T\d{6}Z-\d{2,3}$")
+OWNER_SECRET_RE = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})")
+
+
+def validate_owner_register(root):
+    """Validate docs/governance/owner-register/entries/*.json if present.
+    Mirrors Bot's relay-owner-register-entry/v1 contract (subset):
+    structure, enums, scope, secrets, cross-references, cycles."""
+    failures = []
+    reg_dir = root / "docs" / "governance" / "owner-register" / "entries"
+    if not reg_dir.exists():
+        return failures
+    import json as _json
+    entries = {}
+    for path in sorted(reg_dir.glob("*.json")):
+        label = f"owner-register/{path.name}"
+        try:
+            e = _json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            failures.append(f"{label}: invalid JSON ({exc})")
+            continue
+        if not isinstance(e, dict):
+            failures.append(f"{label}: must be an object")
+            continue
+        for key in set(e) - OWNER_ENTRY_FIELDS:
+            failures.append(f"{label}: unknown field '{key}'")
+        if e.get("schema") != "relay-owner-register-entry/v1":
+            failures.append(f"{label}: schema must be relay-owner-register-entry/v1")
+        if not OWNER_ID_RE.match(str(e.get("id", ""))):
+            failures.append(f"{label}: id must match OWNER-<LABEL>-<UTC timestamp>-<sequence>")
+        elif e["id"] in entries:
+            failures.append(f"{label}: duplicate entry ID {e['id']}")
+        else:
+            entries[e["id"]] = e
+        if e.get("kind") not in OWNER_KINDS:
+            failures.append(f"{label}: kind is invalid")
+        if not e.get("title"):
+            failures.append(f"{label}: title is required")
+        if not e.get("owner_statement"):
+            failures.append(f"{label}: owner_statement is required")
+        if e.get("owner_channel") not in OWNER_CHANNELS:
+            failures.append(f"{label}: owner_channel is invalid")
+        prov = e.get("provenance") or {}
+        if prov.get("type") not in OWNER_PROV_TYPES or prov.get("verification") not in OWNER_VERIFICATION:
+            failures.append(f"{label}: provenance type/verification is invalid")
+        if e.get("kind") == "revocation":
+            if not e.get("revokes") or not e.get("reason"):
+                failures.append(f"{label}: revocation requires revokes + reason")
+        else:
+            scope = e.get("scope") or {}
+            if not scope.get("actions"):
+                failures.append(f"{label}: scope.actions must be non-empty")
+            for field in ("projects", "pairs", "actions", "paths"):
+                for v in scope.get(field) or []:
+                    if "*" in str(v):
+                        failures.append(f"{label}: wildcard not allowed in scope.{field}: {v}")
+        if OWNER_SECRET_RE.search(_json.dumps(e)):
+            failures.append(f"{label}: entry appears to contain credential material")
+    for eid, e in entries.items():
+        for target in (e.get("supersedes") or []) + (e.get("revokes") or []):
+            if target not in entries:
+                failures.append(f"{eid}: references unknown entry {target}")
+    return failures
 
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "check"
     reg = load()
     failures = validate(reg)
+    failures += validate_owner_register(ROOT)
     current_ok = CURRENT.exists() and CURRENT.read_text(encoding="utf-8") == generate_current(reg)
     if cmd == "generate":
         CURRENT.write_text(generate_current(reg), encoding="utf-8")

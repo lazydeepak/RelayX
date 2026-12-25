@@ -1,0 +1,38 @@
+{
+  "schema": "relay-owner-register-entry/v1",
+  "id": "OWNER-DEC-20261225T120001Z-01",
+  "kind": "decision",
+  "title": "TB-DOC-D02 \u2014 Owner-first host planning discussion \u2014 2026-12-13 JST",
+  "owner_statement": "TB-DOC-D02 \u2014 Owner-first host planning discussion \u2014 2026-12-13 JST\n\nOwner direction: \u201cyou need to talk to me before asking to worker. tell me in very simple first\u201d. For host planning, explain the issue, findings, uncertainties and proposed next action in simple language to the Owner before preparing new Worker requests. Discuss and obtain the Owner\u2019s direction before issuing the next host Worker prompt. The previous Planner delivery clarification prompt is a proposal, not confirmed delivered. This is a host Planner communication practice, not a new runtime approval gate or change to already-authorized normal relay dispatch. No implementation or live intervention authorized.\n\n---",
+  "owner_channel": "planner",
+  "owner_date": "2026-12-13",
+  "recorded_by": "Worker",
+  "recorded_at": "2026-12-25T12:00:01Z",
+  "provenance": {
+    "type": "drive_document",
+    "reference": "Google Drive dev/RelayX/planning/DECISION_REGISTER.md \u2014 imported 2026-12-25 into repo owner register",
+    "verification": "owner_quote_recorded"
+  },
+  "scope": {
+    "repository": "lazydeepak/RelayX",
+    "projects": [
+      "RelayX"
+    ],
+    "pairs": [],
+    "actions": [
+      "TB-DOC-D02 \u2014 Owner-first host planning discussion \u2014 2026-12-13 JST"
+    ],
+    "paths": [],
+    "environment": null,
+    "exclusions": []
+  },
+  "constraints": [],
+  "valid_from": "2026-12-13",
+  "expires_at": null,
+  "review_by": null,
+  "supersedes": [],
+  "evidence": [
+    "docs/progress.yaml"
+  ],
+  "runtime_reference": null
+}

@@ -61,3 +61,8 @@ planning records beyond the repo seed sources. Imported here:
   files, not duplicated as jobs.
 - Verification: `python3 scripts/progress_tool.py check` ok after
   regeneration; CURRENT.md regenerated from the updated register.
+
+
+## Owner register (2026-12-25, later)
+
+Created `docs/governance/owner-register/` (schema `relay-owner-register-entry/v1`) with 8 entries imported from the archived Drive DECISION_REGISTER (TB-DOC-D02 owner-first discussion, shared-transport direction, MP-02 approval, TB-MP-D01 records, TB-DOC-D01 standing record maintenance with supersession constraint). Live links: `MP-02-PARALLEL-PROJECTS` and `TB-MP-TRANSPORT-01` reference their entries. MP-02 proposal/convergence and reconciliation addendum records remain archive-only. Validation via `scripts/progress_tool.py check`.
