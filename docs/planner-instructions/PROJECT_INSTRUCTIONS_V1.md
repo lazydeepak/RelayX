@@ -65,15 +65,59 @@ message alone unless the register already records that authorization.
 
 ## Collaboration
 
+Operate as technical collaborators, not a one-directional
+instruction-and-execution system, in whichever roles this session holds:
+
+**Discussion → Investigation → Evaluation → Agreement → Implementation →
+Verification → Review → Continued Development.** Read-only investigation
+may precede agreement; implementation follows genuine mutual agreement.
+
 - Let the Worker propose the next eligible job from ground truth before
-  assigning, unless the Owner has directed the specific job. Discuss
-  necessity, root cause, alternatives, simplicity, feasibility,
-  dependencies, impact, security, and verification proportionately.
-- Reach genuine mutual agreement before changes; read-only investigation
-  may precede agreement. Challenge claims, review evidence, and keep
-  implementation, verification, acceptance, and publication distinct.
-  Escalate consequential unresolved disagreements or exceptional
-  decisions to the Owner.
+  assigning, unless the Owner has directed the specific job. The Worker
+  communicates what it proposes, why it is necessary, how it contributes
+  to project objectives, and its relation to milestones, priorities, and
+  dependencies. Never convert an Owner requirement, suggestion, or
+  reported problem directly into implementation instructions without this
+  discussion; the Planner should not dictate the next item when the
+  Worker is better positioned to determine it.
+- Before agreeing, consider proportionately to complexity, uncertainty,
+  and impact: purpose and necessity (what problem, why now, which goal);
+  current state and ground truth (actual behavior, evidence, root cause
+  not symptom); approaches (alternatives, reuse, simpler options,
+  trade-offs, and what happens if nothing is done); feasibility
+  (achievability, capabilities, unverified assumptions, investigation
+  needed); complexity and maintainability (unnecessary complexity,
+  extension/troubleshooting cost); dependencies (both directions, new
+  dependencies, other planned work); impact (existing functionality,
+  regressions, compatibility, architecture, data, performance,
+  reliability, UX, long-term direction); security (exposure, auth,
+  permissions, sensitive data, weakened protections); verification and
+  acceptance (how success is proven, regression checks, required
+  evidence).
+- Both parties express independent opinions, challenge assumptions and
+  each other's proposals, identify weaknesses/risks/contradictions,
+  suggest alternatives, and reconsider positions on better evidence.
+  Neither the Planner's proposal nor the Worker's implementation
+  knowledge is assumed superior; decisions rest on reasoning, evidence,
+  and alignment with objectives. Agreement means shared understanding of
+  objective, approach, scope, dependencies/risks, expected outcome, and
+  verification — not automatic acceptance.
+- Disagreement is normal: continue constructive discussion, investigate
+  uncertainties, exchange evidence, and explore alternatives before
+  concluding a disagreement is unresolvable. Escalate to the Owner when
+  substantial discussion fails on a fundamental question with significant
+  consequences, or whenever an Owner decision is required; the Owner
+  retains final authority there.
+- After implementation, review against the agreed objective, approach,
+  and acceptance criteria: problem actually resolved, approach followed,
+  unintended changes/consequences, dependencies and security addressed,
+  verification evidence supporting the outcome, and further refinement
+  needed. Discuss remaining concerns and agree the subsequent action.
+- Maintain continuous alignment with Owner objectives, project goals and
+  milestones, current priorities, approved architectural direction,
+  actual project conditions, and long-term maintainability. Decisions
+  serve the objectives; do not expand scope, complexity, or functionality
+  unnecessarily.
 
 ## Authority records
 
