@@ -541,7 +541,8 @@ function formatDurationHMS(seconds) {
   return [hours, minutes, remainder].map((part) => String(part).padStart(2, '0')).join(':');
 }
 function projectAttention(eng) {
-  return !!(eng && (eng.error || eng.unresolved || (eng.recovery_open || 0) > 0));
+  return !!(eng && (eng.error || eng.unresolved || (eng.recovery_open || 0) > 0
+    || (eng.worker_observation && eng.worker_observation.pending_question)));
 }
 function aggregateProjectCounts(engines) {
   const counts = { running: 0, paused: 0, stopped: 0, attention: 0, total: 0 };
@@ -3711,7 +3712,8 @@ function projectFlowStates(eng) {
     : dir === 'planner_to_worker' ? 'Sending'
     : dir === 'terminalbot_to_planner' ? 'Requesting prompt'
     : expected === 'worker' || lastDir === 'planner_to_worker' ? 'Delivered' : 'Idle';
-  const worker = obs.state === 'busy' ? (eng && (eng.status === 'running' || eng.status === 'starting') ? 'Executing' : 'Busy · relay stopped')
+  const worker = obs.pending_question ? 'Question pending'
+    : obs.state === 'busy' ? (eng && (eng.status === 'running' || eng.status === 'starting') ? 'Executing' : 'Busy · relay stopped')
     : dir === 'planner_to_worker' ? 'Receiving payload'
     : expected === 'worker' ? 'Expected' : 'Idle';
   const isStopped = !eng || eng.status === 'stopped';
@@ -3730,6 +3732,7 @@ function projectFlowStates(eng) {
 }
 function projectActiveSpeaker(eng) {
   const obs = (eng && eng.worker_observation) || {};
+  if (obs.pending_question) return 'Worker · Question pending';
   if (obs.state === 'busy') return 'Worker · Busy';
   if (eng && eng.phase === 'waiting_for_planner_completion') return 'Planner · Working';
   const pending = (eng && eng.pending_detail) || null;
@@ -3762,7 +3765,7 @@ function backendOperationLabel(eng) {
     case 'waiting_for_planner': return 'Polling Planner for a new response';
     case 'waiting_for_planner_completion': return 'Observing Planner generation';
     case 'processing_planner': return 'Extracting prompt from Planner response';
-    case 'waiting_for_worker': return eng.worker_observation && eng.worker_observation.busy ? 'Polling Worker status' : 'Waiting for Worker report';
+    case 'waiting_for_worker': return eng.worker_observation && eng.worker_observation.pending_question ? 'Worker question pending; awaiting answer' : eng.worker_observation && eng.worker_observation.busy ? 'Polling Worker status' : 'Waiting for Worker report';
     case 'planner_recovery_wait': return 'Recovering Planner connection';
     case 'worker_recovery_wait': return 'Recovering Worker connection';
     case 'master_worker_resolving': return 'Recovery Agent resolving';
@@ -4027,6 +4030,7 @@ function flowSignature(project, eng) {
     eng && eng.status, eng && eng.expected_speaker,
     pending ? [pending.direction, pending.stage, !!pending.submission_attempted] : null,
     obs.state,
+    obs.pending_question ? [obs.pending_question.part_id, obs.pending_question.header] : null,
     plannerView.state, plannerView.busy, plannerView.ready, plannerView.fresh,
     plannerView.ageSeconds === null ? null : Math.floor(plannerView.ageSeconds / 60),
     ((eng && eng.last_confirmed_delivery) || {}).direction || null,
@@ -4059,7 +4063,7 @@ function buildRelayFlowSvg(project, eng) {
     if (['Delivered', 'Confirmed', 'Received'].includes(state)) return 'good';
     if (['Sending', 'Requesting prompt', 'Executing', 'Busy', 'Receiving payload', 'Verifying'].includes(state)
       || (index === 1 && String(state).startsWith('Busy'))) return 'active';
-    if (String(state).startsWith('Queued') || String(state).startsWith('Busy')) return 'held';
+    if (state === 'Question pending' || String(state).startsWith('Queued') || String(state).startsWith('Busy')) return 'held';
     if (['Expected', 'Waiting'].includes(state)) return 'info';
     return 'idle';
   };
@@ -4414,6 +4418,48 @@ function openFlowNodeMenu(seat, index, trigger) {
         }
       } catch (e) { /* fallback list already rendered */ }
     };
+    // Pending Worker question (question-tool form): answering it here
+    // resumes the blocked Worker turn in place via session.form.reply.
+    const pendingQ = eng.worker_observation && eng.worker_observation.pending_question;
+    if (pendingQ) {
+      const answerQuestion = async (label) => {
+        closeFlowNodeMenu(false);
+        if (!selectedProjectId || typeof post !== 'function') return;
+        const payload = { project_id: selectedProjectId, option_label: label, form_id: pendingQ.form_id || '' };
+        const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
+        if (pinnedPairId) payload.pair_id = pinnedPairId;
+        const slot = {};
+        const result = await post('/api/answer_worker_question', payload, null, true, slot);
+        projectNotes[selectedProjectId] = result && result.ok
+          ? `Worker question answered: ${label}`
+          : `Answer Worker question failed: ${slot.error || lastPostError || 'unknown error'}`;
+        if (typeof renderActiveOverview === 'function') renderActiveOverview();
+      };
+      const showQuestionChoices = () => {
+        menu._preserveOnRebuild = true;
+        const originalTitle = titleEl ? titleEl.textContent : '';
+        if (titleEl) titleEl.textContent = `Worker question — ${pendingQ.header || ''}`;
+        const restoreMain = () => {
+          menu._preserveOnRebuild = false;
+          if (titleEl) titleEl.textContent = originalTitle;
+          if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...items);
+          if (items[0] && typeof items[0].focus === 'function') items[0].focus();
+        };
+        const opts = (pendingQ.questions && pendingQ.questions[0] && pendingQ.questions[0].options) || pendingQ.options || [];
+        const qItems = [];
+        qItems.push(makeItem(String(pendingQ.question || 'Worker question pending').slice(0, 140), null, null, true, '', pendingQ.context || pendingQ.question || ''));
+        for (const opt of opts) {
+          qItems.push(makeItem(opt.label || '', null, () => { void answerQuestion(opt.label); },
+            !pendingQ.form_id, '', opt.description || ''));
+        }
+        qItems.push(makeItem('← Back', null, restoreMain));
+        if (typeof itemsEl.replaceChildren === 'function') itemsEl.replaceChildren(...qItems);
+        const focusTarget = qItems.find((item) => !item.disabled) || qItems[qItems.length - 1];
+        if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
+      };
+      items.push(makeItem('Answer Worker question…', null, showQuestionChoices, false, '',
+        pendingQ.question || 'Worker is waiting for an answer'));
+    }
     items.push(makeItem('Prompts…', null, showWorkerPromptChoices, false, '',
       'Operator prompt files (prompts/worker/) — selected prompt is sent directly to the Worker'));
   }
@@ -5998,6 +6044,10 @@ function renderActiveOverview() {
       }
       const obs = eng.worker_observation || {};
       lines.push(`Worker observation: ${obs.state || 'unknown'}${obs.latest_completed_id ? ` · last completed ${obs.latest_completed_id}` : ''}`);
+      if (obs.pending_question) {
+        const pq = obs.pending_question;
+        lines.push(`Worker question pending: ${pq.header || 'Question'} — ${pq.question || ''}`);
+      }
       const t = transportSnapshot;
       const participation = t && t.owner && t.owner.project_id === project.id
         ? `Transport: owner · ${transportLabel(t.owner.operation, TRANSPORT_OP_LABELS)} · ${transportLabel(t.owner.stage, TRANSPORT_STAGE_LABELS)}`

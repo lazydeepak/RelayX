@@ -1692,7 +1692,8 @@ class App:
         polling must not multiply live provider reads by project count, and
         a stale observation is reported as unknown rather than current.
         """
-        unknown = {"state": "unknown", "busy": None, "latest_completed_id": None}
+        unknown = {"state": "unknown", "busy": None, "latest_completed_id": None,
+                   "pending_question": None}
         fn = getattr(self.adapters, "worker_state", None)
         if not callable(fn) or not worker_session:
             return unknown
@@ -1706,15 +1707,19 @@ class App:
         if not isinstance(observed, dict):
             return unknown
         latest = observed.get("latest_completed") or observed.get("latest")
+        pending_question = observed.get("pending_question")
         return {"state": "busy" if observed.get("busy") else "idle",
                 "busy": bool(observed.get("busy")),
-                "latest_completed_id": latest.get("id") if isinstance(latest, dict) else None}
+                "latest_completed_id": latest.get("id") if isinstance(latest, dict) else None,
+                "pending_question": (pending_question
+                                       if isinstance(pending_question, dict) else None)}
 
     def _engine_detail_fields(self, engine, reported=None):
         """Per-engine detail for project cards (UI-02A); additive only."""
         if engine is None:
             return {"worker_observation": {"state": "unknown", "busy": None,
-                                            "latest_completed_id": None},
+                                            "latest_completed_id": None,
+                                            "pending_question": None},
                     "submission_mode": ("background" if getattr(self.adapters, "background_submit", False)
                                         else "foreground"),
                     "pending_detail": None, "expected_speaker": None,
@@ -3132,7 +3137,7 @@ class App:
                    "send_planner_message", "emergency_stop", "approve_stop", "recovery_dismiss",
                    "deliver_unresolved", "verify_receipt", "retry_now",
                    "change_worker_model", "clear_awaiting_worker",
-                   "send_worker_message"}
+                   "send_worker_message", "answer_worker_question"}
         if action in _PINNED and not data.get("project_id"):
             raise ValueError(f"project_id is required for {action}; automated mutations must pin their target project")
         if action == "verify" and not data.get("project_id"):
@@ -3216,6 +3221,13 @@ class App:
             if action == "send_worker_message":
                 result = engine.send_operator_worker_message(
                     data.get("message"), data.get("template_id"))
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "answer_worker_question":
+                result = engine.answer_pending_worker_question(
+                    answers=data.get("answers"),
+                    option_label=(data.get("option_label") or data.get("option")
+                                  or data.get("answer_text")),
+                    form_id=data.get("form_id"))
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "send_planner_message":
                 result = engine.send_operator_planner_message(
@@ -3435,7 +3447,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/stop_all": result = self.app().stop_all()
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/send_worker_message", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/send_worker_message", "/api/answer_worker_question", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

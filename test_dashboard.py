@@ -1060,7 +1060,8 @@ class DashboardTests(unittest.TestCase):
     def test_status_exposes_live_worker_observation_and_unavailable_state(self):
         app = self.app()
         self.assertEqual(app.status()["worker_observation"], {
-            "state": "idle", "busy": False, "latest_completed_id": "worker-old"})
+            "state": "idle", "busy": False, "latest_completed_id": "worker-old",
+            "pending_question": None})
         self.adapters.worker_busy = True
         self.assertEqual(app.status()["worker_observation"]["state"], "busy")
         self.adapters.worker_state = lambda _session: (_ for _ in ()).throw(RuntimeError("offline"))

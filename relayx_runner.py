@@ -1402,8 +1402,87 @@ class LiveAdapters:
                 elif timing_of.get("completed") is None and finish is None:
                     busy = True
         latest = self._completed_worker_message(messages)
+        pending_question = self._pending_worker_question(messages, session)
+        if pending_question:
+            # A Worker blocked on a question-tool call cannot finish its turn,
+            # whatever the stale session timing stamps say.
+            busy = True
         return {"busy": busy, "latest": None if busy else latest, "latest_completed": latest,
-                "progress_marker": timing.get("updated")}
+                "progress_marker": timing.get("updated"),
+                "pending_question": pending_question}
+
+    def _pending_worker_question(self, messages, session=None):
+        """Extract a live `question` tool call from the newest assistant
+        messages, or None. Mid-run only: completed questions in history are
+        ignored, so a stale answered question never resurfaces."""
+        if not messages:
+            return None
+        for msg in reversed(messages):
+            if not isinstance(msg, dict):
+                continue
+            info = msg.get("info") or {}
+            role = info.get("role", msg.get("type"))
+            if role != "assistant":
+                continue
+            parts = msg.get("parts") or msg.get("content") or info.get("parts") or []
+            if not isinstance(parts, list):
+                continue
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                if (part.get("name") or part.get("tool")) != "question":
+                    continue
+                state = part.get("state") or {}
+                if not isinstance(state, dict) or state.get("status") not in ("running", "pending"):
+                    continue
+                raw_input = state.get("input") or part.get("input") or {}
+                raw_questions = raw_input.get("questions") if isinstance(raw_input, dict) else None
+                questions = []
+                for raw in raw_questions or []:
+                    if not isinstance(raw, dict):
+                        continue
+                    options = [{"label": str(opt.get("label") or ""),
+                                "description": str(opt.get("description") or "")}
+                               for opt in (raw.get("options") or []) if isinstance(opt, dict)]
+                    questions.append({"header": str(raw.get("header") or ""),
+                                      "question": str(raw.get("question") or ""),
+                                      "options": options,
+                                      "multiple": bool(raw.get("multiple")),
+                                      "custom": raw.get("custom")})
+                if not questions:
+                    continue
+                first = questions[0]
+                result = {"state": "pending",
+                          "message_id": info.get("id", msg.get("id")),
+                          "part_id": part.get("id"),
+                          "header": first["header"],
+                          "question": first["question"],
+                          "options": first["options"],
+                          "multiple": first["multiple"],
+                          "questions": questions,
+                          "context": self._worker_text(msg).strip()[:1000]}
+                if session:
+                    result["form_id"] = self._worker_question_form_id(
+                        session, result["part_id"], result["message_id"])
+                return result
+        return None
+
+    def _worker_question_form_id(self, session, part_id, message_id):
+        """Form id of the pending question form matching this tool call."""
+        try:
+            forms = self._session_api_json(
+                "GET", f"/api/session/{quote(str(session), safe='')}/form")
+        except Exception:
+            return None
+        if not isinstance(forms, list):
+            return None
+        for form in forms:
+            if not isinstance(form, dict):
+                continue
+            tool = ((form.get("metadata") or {}).get("tool") or {})
+            if tool.get("id") == part_id or tool.get("messageID") == message_id:
+                return form.get("id")
+        return None
 
     def _completed_worker_message(self, messages):
         if not messages: return None
@@ -1581,6 +1660,27 @@ class LiveAdapters:
         self._session_api_json("POST", f"/api/session/{quote(str(session), safe='')}/model",
                                {"model": ref})
         return True
+
+    def reply_worker_question(self, session, form_id, answer):
+        """Answer a pending question form via session.form.reply.
+
+        ``answer`` maps field keys (q0, q1, ...) to the chosen option
+        label (or list of labels for multi-select). Returns only after
+        the server accepts the reply; the blocked Worker turn then
+        resumes on its own."""
+        command = [self.opencode_bin, "api", "session.form.reply",
+                   "--param", f"sessionID={session}",
+                   "--param", f"formID={form_id}",
+                   "--data", json.dumps({"answer": answer}, ensure_ascii=False)]
+        try:
+            result = self.runner(command, capture_output=True, text=True,
+                                 timeout=60, env=os.environ.copy())
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"Worker question reply timed out. Session: {session}.") from exc
+        if result.returncode:
+            detail = (result.stderr or result.stdout or "").strip()[-800:]
+            raise RuntimeError(f"Worker question reply failed: {detail}")
+        return {"ok": True, "form_id": form_id}
 
     @staticmethod
     def _prompt_http_error(result, session):
@@ -3698,6 +3798,60 @@ class RelayRunner:
             self._save()
         return {"ok": True, "queued": True, "template_id": template_id,
                 "message": "Custom message queued for Planner; the relay will send it at the next Planner boundary"}
+
+    def answer_pending_worker_question(self, answers=None, option_label=None, form_id=None):
+        """Answer the Worker's pending question-tool form mid-run.
+
+        Re-reads fresh Worker state, verifies the pending form matches,
+        validates the choice against the offered options (custom text is
+        allowed only where the question permits it), then replies via
+        the session form API so the blocked turn resumes. The relay loop
+        is not interrupted: it simply observes the question clear.
+        """
+        if getattr(self, "worker_kind", "opencode") != "opencode":
+            raise RuntimeError("Worker question answers require an OpenCode Worker endpoint")
+        reply_fn = getattr(self.adapters, "reply_worker_question", None)
+        if not callable(reply_fn):
+            raise RuntimeError("Worker endpoint cannot answer questions")
+        state = self.adapters.worker_state(self.worker_session)
+        pending = state.get("pending_question") if isinstance(state, dict) else None
+        if not isinstance(pending, dict):
+            raise ValueError("No pending Worker question")
+        expected_form = pending.get("form_id")
+        if form_id and expected_form and str(form_id) != str(expected_form):
+            raise ValueError("Worker question changed; refresh and retry")
+        if not expected_form:
+            raise RuntimeError("Pending Worker question has no form id; cannot answer safely")
+        questions = pending.get("questions") or []
+        if isinstance(answers, dict) and answers:
+            chosen = {str(k): v for k, v in answers.items()}
+        elif option_label:
+            if len(questions) != 1:
+                raise ValueError("Multiple Worker questions require per-question answers")
+            chosen = {"q0": str(option_label)}
+        else:
+            raise ValueError("Choose an answer option")
+        for index, question in enumerate(questions):
+            key = f"q{index}"
+            value = chosen.get(key)
+            if value in (None, ""):
+                raise ValueError(f"Missing answer for question {index + 1}")
+            values = [value] if isinstance(value, str) else list(value)
+            labels = {str(o.get("label")) for o in (question.get("options") or [])}
+            allow_custom = question.get("custom") is not False
+            for item in values:
+                if labels and str(item) not in labels and not allow_custom:
+                    raise ValueError(f"Answer for question {index + 1} is not one of the offered options")
+            chosen[key] = values[0] if len(values) == 1 else values
+        reply_fn(self.worker_session, expected_form, chosen)
+        header = pending.get("header") or "Worker question"
+        chosen_text = ", ".join(str(v) for v in chosen.values())
+        with self.lock:
+            self._event("worker", f"Operator answered Worker question ({header}): {chosen_text}")
+            self._save()
+        return {"ok": True, "answered": True, "form_id": expected_form,
+                "answers": chosen,
+                "message": f"Worker question answered: {chosen_text}"}
 
     def send_operator_worker_message(self, text, template_id=None):
         """Operator-to-Worker direct message (Worker flow-node Prompts menu).
