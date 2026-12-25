@@ -5914,6 +5914,91 @@ class RelayRunner:
                     "Operator discarded the awaiting Worker report; evidence retained; pair paused at the Planner boundary")
         return {"ok": True, "status": "paused"}
 
+    def feed_awaiting_worker_report(self):
+        """Operator break-in preserving a finished Worker report.
+
+        The Worker already completed the confirmed assignment, but the
+        relay stopped before extracting its report. Archive the awaiting
+        fence as evidence (nothing deleted, nothing resent), clear it
+        expecting the Worker, pause, then Resume so the loop's normal
+        Worker-turn extraction delivers the existing completed report
+        to the Planner as a receipt-verified worker_to_planner operation
+        and captures the Planner reply through the usual baseline —
+        unlike Start fresh, which would kick off a new cycle blind to
+        the report. Refuses while running, while a journaled uncertain
+        delivery exists, while the Worker is busy or question-blocked,
+        or when no new completed report exists beyond the baseline.
+        """
+        if self.running or self._shutting_down:
+            return {"ok": False,
+                    "error": "Pair is already running; the loop will extract the Worker report itself"}
+        with self.lock:
+            journal = self._read_pair_journal()
+            if journal.get("uncertain"):
+                return {"ok": False,
+                        "error": "An unresolved delivery is fenced — use Deliver pending payload or Verify receipt"}
+            awaiting = journal.get("awaiting_worker")
+            if not awaiting:
+                return {"ok": False, "error": "No awaiting Worker delivery to feed"}
+        try:
+            snapshot = self._worker_snapshot()
+        except Exception as exc:
+            return {"ok": False, "error": f"Worker state unavailable: {exc}"}
+        if isinstance(snapshot.get("pending_question"), dict):
+            return {"ok": False,
+                    "error": "Worker is blocked on a pending question; answer it before feeding a report"}
+        if snapshot.get("busy"):
+            return {"ok": False,
+                    "error": "Worker is still executing; no completed report to feed yet"}
+        msg = snapshot.get("latest_completed") or snapshot.get("latest")
+        if (not isinstance(msg, dict) or not msg.get("completed")
+                or msg.get("role") != "assistant" or not msg.get("id")
+                or not str(msg.get("text") or "").strip()):
+            return {"ok": False, "error": "No completed Worker report found to feed to Planner"}
+        baselines = {awaiting.get("worker_response_baseline_id"),
+                     self.state.get("last_worker_id"),
+                     self.state.get("worker_response_baseline_id")}
+        if msg.get("id") in baselines:
+            return {"ok": False,
+                    "error": "Latest Worker message is the pre-delivery baseline, not a new report"}
+        with self.lock:
+            journal = self._read_pair_journal()
+            if journal.get("uncertain") or not journal.get("awaiting_worker"):
+                return {"ok": False, "error": "Awaiting Worker fence changed; refresh and retry"}
+            awaiting = journal["awaiting_worker"]
+            archived = list(journal.get("superseded_awaiting_worker") or [])
+            archived.append({**awaiting, "superseded_at": time.time(),
+                             "reason": ("operator feed: finished Worker report preserved "
+                                        "for Planner delivery via normal extraction"),
+                             "report_message_id": msg["id"]})
+            journal["superseded_awaiting_worker"] = archived[-50:]
+            journal["awaiting_worker"] = None
+            self._write_pair_journal(journal)
+            self.state["pending"] = None
+            self.state["unresolved"] = None
+            self.state["expected_speaker"] = "worker"
+            self.state["phase"] = "paused"
+            self.state["paused_at"] = time.time()
+            self._save()
+        self._persist_resume()
+        self._event("worker",
+                    "Operator preserved the finished Worker report for Planner delivery; resuming to extract it")
+        try:
+            resumed = self.resume()
+        except Exception as exc:
+            return {"ok": False, "status": "paused",
+                    "report_message_id": msg["id"],
+                    "error": (f"Report preserved and pair paused expecting Worker, but Resume failed: {exc}. "
+                              "Resume manually to deliver the report")}
+        if not resumed.get("ok"):
+            return {"ok": False, "status": resumed.get("status"),
+                    "report_message_id": msg["id"],
+                    "error": ("Report preserved and pair paused expecting Worker, but Resume did not "
+                              f"start ({resumed.get('status')}); Resume manually to deliver the report")}
+        return {"ok": True, "status": "running", "report_message_id": msg["id"],
+                "message": ("Finished Worker report will be delivered to Planner by the resumed "
+                            "relay; the Planner reply will be captured normally")}
+
     def _planner_thread_messages(self, operation, url=None):
         return self._shared_read(
             "receipt",

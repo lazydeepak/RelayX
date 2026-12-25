@@ -5059,6 +5059,19 @@ function updateCockpitNow(eng, pair) {
           'Read-only check of the destination for the pending receipt. Confirms if found — never resends.',
           closeThen(() => delegate('Verify receipt', null)));
       } else {
+        let feedArmed = false;
+        const feedItem = menuItem('Feed Worker report to Planner', 'btn small-btn primary',
+          'Preserve the finished Worker report and deliver it to the Planner via the resumed relay.',
+          () => {
+            if (!feedArmed) {
+              feedArmed = true;
+              feedItem.textContent = 'Confirm feed Worker report';
+              return;
+            }
+            if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+            delegate('Feed Worker report to Planner', null);
+            delegate('Feed Worker report to Planner', null);
+          });
         let discardArmed = false;
         const discardItem = menuItem('Discard awaiting report', 'btn small-btn danger',
           'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.',
@@ -5270,6 +5283,41 @@ function updateCockpitNow(eng, pair) {
           }, startDisabled);
         // Awaiting-worker fences carry no payload operation to deliver or
         // verify; instead offer the discard break-in for that fence.
+        let feedArmed = false;
+        let feedTimer = null;
+        const feedBtn = makeActionButton('Feed Worker report to Planner', 'btn small-btn primary',
+          'Preserve the finished Worker report: archive the awaiting fence as evidence, resume expecting the Worker, and let the relay deliver the existing report to the Planner and capture its reply.',
+          () => {
+            if (!feedArmed) {
+              feedArmed = true;
+              feedBtn.textContent = 'Confirm feed Worker report';
+              if (typeof feedBtn.setAttribute === 'function') feedBtn.setAttribute('aria-label', 'Confirm feed Worker report to Planner');
+              if (typeof setTimeout === 'function') {
+                feedTimer = setTimeout(() => {
+                  feedArmed = false;
+                  feedBtn.textContent = 'Feed Worker report to Planner';
+                  if (typeof feedBtn.setAttribute === 'function') feedBtn.setAttribute('aria-label', 'Feed Worker report to Planner');
+                }, 5000);
+              }
+              return;
+            }
+            if (feedTimer && typeof clearTimeout === 'function') clearTimeout(feedTimer);
+            feedArmed = false;
+            void (async () => {
+              if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
+              const payload = typeof pairPayload === 'function'
+                ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+                : { project_id: selectedProjectId };
+              const slot = {};
+              const result = await post('/api/feed_awaiting_report', payload, null, true, slot);
+              if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+                projectNotes[selectedProjectId] = result && result.ok
+                  ? 'Finished Worker report will be delivered to Planner by the resumed relay.'
+                  : `Feed Worker report failed: ${slot.error || lastPostError || 'unknown error'}`;
+              }
+              if (typeof renderActiveOverview === 'function') renderActiveOverview();
+            })();
+          }, startDisabled);
         let discardBtn = null;
         if (!model.operationId) {
           let discardArmed = false;
@@ -5310,7 +5358,7 @@ function updateCockpitNow(eng, pair) {
         }
         const actionButtons = model.operationId
           ? [deliverBtn, verifyBtn, startFreshBtn, attentionBtn, openPlannerBtn]
-          : [discardBtn, startFreshBtn, attentionBtn, openPlannerBtn];
+          : [feedBtn, discardBtn, startFreshBtn, attentionBtn, openPlannerBtn];
         if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(...actionButtons);
         else if (typeof actionsEl.append === 'function') actionButtons.forEach((btn) => actionsEl.append(btn));
         actionsEl.hidden = false;

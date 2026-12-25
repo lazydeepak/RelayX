@@ -3136,7 +3136,7 @@ class App:
                    "open_planner", "reopen_planner", "allow_duplicate",
                    "send_planner_message", "emergency_stop", "approve_stop", "recovery_dismiss",
                    "deliver_unresolved", "verify_receipt", "retry_now",
-                   "change_worker_model", "clear_awaiting_worker",
+                   "change_worker_model", "clear_awaiting_worker", "feed_awaiting_report",
                    "send_worker_message", "answer_worker_question"}
         if action in _PINNED and not data.get("project_id"):
             raise ValueError(f"project_id is required for {action}; automated mutations must pin their target project")
@@ -3282,6 +3282,9 @@ class App:
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "clear_awaiting_worker":
                 result = engine.clear_awaiting_worker()
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "feed_awaiting_report":
+                result = engine.feed_awaiting_worker_report()
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "recovery_dismiss":
                 result = engine.dismiss_recovery(data.get("id"), data.get("note"))
@@ -3447,7 +3450,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/stop_all": result = self.app().stop_all()
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/send_worker_message", "/api/answer_worker_question", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
