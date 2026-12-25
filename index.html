@@ -6,8 +6,8 @@
 <meta name="description" content="Loopback-only dashboard for the RelayX Planner ↔ Worker relay.">
 <meta name="theme-color" content="#0a0d11" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#f2f4f7" media="(prefers-color-scheme: light)">
-<link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: dark)" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 96,50 50,96 4,50' fill='%236ee3f5'/%3E%3C/svg%3E">
-<link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: light)" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 96,50 50,96 4,50' fill='%23005f76'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: dark)" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12C3 8.5 6.5 7.5 9 9.8C10.8 11.4 13.2 12.6 15 14.2C17.5 16.5 21 15.5 21 12C21 8.5 17.5 7.5 15 9.8C13.2 11.4 10.8 12.6 9 14.2C6.5 16.5 3 15.5 3 12Z' stroke='%236ee3f5' stroke-width='3.2' fill='none' stroke-linejoin='round'/%3E%3Cpath d='M12 12C9 9 9 6.5 12 4.6' stroke='%236ee3f5' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Cpath d='M12 12C15 15 15 17.5 12 19.4' stroke='%236ee3f5' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='2.5' fill='%236ee3f5'/%3E%3Ccircle cx='12' cy='4.2' r='2' fill='%236ee3f5'/%3E%3Ccircle cx='12' cy='19.8' r='2' fill='%236ee3f5'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: light)" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 12C3 8.5 6.5 7.5 9 9.8C10.8 11.4 13.2 12.6 15 14.2C17.5 16.5 21 15.5 21 12C21 8.5 17.5 7.5 15 9.8C13.2 11.4 10.8 12.6 9 14.2C6.5 16.5 3 15.5 3 12Z' stroke='%23005f76' stroke-width='3.2' fill='none' stroke-linejoin='round'/%3E%3Cpath d='M12 12C9 9 9 6.5 12 4.6' stroke='%23005f76' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Cpath d='M12 12C15 15 15 17.5 12 19.4' stroke='%23005f76' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='2.5' fill='%23005f76'/%3E%3Ccircle cx='12' cy='4.2' r='2' fill='%23005f76'/%3E%3Ccircle cx='12' cy='19.8' r='2' fill='%23005f76'/%3E%3C/svg%3E">
 <title>RelayX — Planner ↔ Worker relay</title>
 <script>
   (function () {
@@ -24,7 +24,7 @@
 <div class="app-shell">
 <header class="appbar console-titlebar">
   <div class="titlebar-left">
-    <button type="button" id="titlebar_home" class="titlebar-brand" aria-label="RelayX home" title="Go to Overview"><span class="brand-mark" aria-hidden="true">◆</span><span class="titlebar-label">RelayX</span></button>
+    <button type="button" id="titlebar_home" class="titlebar-brand" aria-label="RelayX home" title="Go to Overview"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M3 12C3 8.5 6.5 7.5 9 9.8C10.8 11.4 13.2 12.6 15 14.2C17.5 16.5 21 15.5 21 12C21 8.5 17.5 7.5 15 9.8C13.2 11.4 10.8 12.6 9 14.2C6.5 16.5 3 15.5 3 12Z" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/><path d="M12 12C9 9 9 6.5 12 4.6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 12C15 15 15 17.5 12 19.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><circle cx="12" cy="4.2" r="2" fill="currentColor"/><circle cx="12" cy="19.8" r="2" fill="currentColor"/></svg></span><span class="titlebar-label">RelayX</span></button>
     <span class="titlebar-separator" aria-hidden="true">/</span>
     <span class="titlebar-crumb" id="titlebar_crumb">Overview</span>
   </div>
@@ -42,7 +42,7 @@
   <button type="button" class="sidebar-scrim" id="sidebar_scrim" aria-label="Close navigation" hidden></button>
   <aside class="console-sidebar" id="console_sidebar" aria-label="Workspace">
     <div class="brand-lockup">
-      <span class="brand-mark" aria-hidden="true">◆</span>
+      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" focusable="false"><path d="M3 12C3 8.5 6.5 7.5 9 9.8C10.8 11.4 13.2 12.6 15 14.2C17.5 16.5 21 15.5 21 12C21 8.5 17.5 7.5 15 9.8C13.2 11.4 10.8 12.6 9 14.2C6.5 16.5 3 15.5 3 12Z" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/><path d="M12 12C9 9 9 6.5 12 4.6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 12C15 15 15 17.5 12 19.4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><circle cx="12" cy="4.2" r="2" fill="currentColor"/><circle cx="12" cy="19.8" r="2" fill="currentColor"/></svg></span>
       <span class="brand-copy"><h1 class="brand-name">RelayX</h1><span class="brand-sub">Command center</span></span>
     </div>
     <button type="button" class="sidebar-fold-toggle" id="sidebar_fold_toggle" aria-expanded="true" aria-controls="workspace_navigation"><span class="fold-icon" aria-hidden="true">»</span><span class="nav-label" id="sidebar_fold_label">Fold navigation</span></button>
@@ -4108,7 +4108,7 @@ function buildRelayFlowSvg(project, eng) {
     }
     const arrowX = toX - 58;
     group.append(el('path', { className: 'tb-flow-arrow', d: `M ${arrowX - 8} ${centerY - 6} L ${arrowX} ${centerY} L ${arrowX - 8} ${centerY + 6}` }));
-    group.append(el('text', { className: 'tb-edge-caption', x: String(midX), y: '178' }, caption));
+    group.append(el('text', { className: 'tb-edge-caption', x: String(midX), y: '150' }, caption));
     return group;
   };
   svg.append(drawEdge(0, 'Planner → Worker', pending && pending.direction === 'planner_to_worker', unresolved));
@@ -4200,7 +4200,7 @@ function buildRelayFlowSvg(project, eng) {
     }
     const nodeName = index === 1 ? flowEndpointLabel(flowPair, 'worker') : flowEndpointLabel(flowPair, 'planner');
     group.append(el('text', { className: 'tb-node-name', x: String(x), y: '181' },
-      nodeName.length > 20 ? `${nodeName.slice(0, 19)}…` : nodeName));
+      nodeName.length > 16 ? `${nodeName.slice(0, 15)}…` : nodeName));
     group.append(el('text', { className: 'tb-node-stage', x: String(x), y: '199' }, stageNames[index] || ''));
     group.append(el('text', { className: 'tb-node-status', x: String(x), y: '217' }, node.state));
     svg.append(group);

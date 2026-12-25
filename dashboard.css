@@ -1001,6 +1001,7 @@ main, .active-overview-list { min-width: 0; }
 .titlebar-left { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex: 1 1 auto; }
 .titlebar-brand { appearance: none; background: transparent; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text); font: 700 var(--text-base)/1 var(--font-sans); letter-spacing: .04em; padding: 4px 2px; }
 .titlebar-brand .brand-mark { color: var(--accent); font-size: var(--text-lg); }
+.brand-mark svg { width: 1.15em; height: 1.15em; display: block; }
 .titlebar-separator { color: var(--muted); font-weight: 600; }
 .titlebar-crumb { color: var(--text); font-family: var(--font-mono); font-size: var(--text-md); font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .console-titlebar .status-pill { cursor: pointer; font-family: inherit; }
@@ -1060,10 +1061,10 @@ main, .active-overview-list { min-width: 0; }
 #relay_notifications_freshness { white-space: nowrap; }
 /* Long fleet summaries truncate instead of stretching the titlebar. */
 #status-pill-text { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Top bar responsiveness: full fleet text on wide screens, abbreviated
-   at <=1020px, lettered R/A chips at <=760px (below). */
+/* Top bar responsiveness: full fleet text wherever the bar fits on one
+   line, abbreviated only at <=760px, lettered R/A chips there too. */
 #status-pill-abbr { display: none; }
-@media (max-width: 1020px) {
+@media (max-width: 760px) {
   #status-pill-text { display: none; }
   #status-pill-abbr { display: inline; }
 }
@@ -2107,6 +2108,12 @@ h2.summary-title, h3.subpanel-title { margin: 0; }
   .cockpit-now-actions .btn { min-height: 44px; }
   .active-overview-head input, .active-overview-head select { min-height: 44px; }
   .raw-evidence-line { font-size: 12px; }
+}
+
+/* Slot chips fill the selector row at every width it appears (<=1020px),
+   not just on phones; text truncates inside its segment. */
+@media (max-width: 1020px) {
+  .coord-mobile-tab { flex: 1 1 0; min-width: 0; max-width: none; }
 }
 
 /* Receipt chip is a menu button, not a passive label. */
