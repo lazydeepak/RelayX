@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 16 · fully_accepted: 0 · claimed: 3 · verified: 0 · technically_accepted: 9 · active: 0 · ready: 0 · proposed: 3 · blocked: 0
+- Jobs: 23 · fully_accepted: 0 · claimed: 7 · verified: 0 · technically_accepted: 11 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -38,11 +38,17 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-WATCH-MOBILE-NAV** (technically_accepted) — Mobile navigation (<=760px bottom bar + popover menu)
 - **RELAYX-WATCH-VERIFIED-RUNNING** (claimed) — Verified-running predicate + snapshot freshness states
 - **RELAYX-WATCH-SLOT-CHIP-TOOLTIPS** (technically_accepted) — Slot-chip tooltips for truncated labels
+- **MP-02-PARALLEL-PROJECTS** (technically_accepted) — MP-02 parallel projects implementation (one binding/project, independent starts, auto-resume)
+- **TB-MP-TRANSPORT-01** (technically_accepted) — Shared Planner transport serialization (one transaction through receipt)
+- **TB-MP-TRANSPORT-SAFEGUARDS** (claimed) — Concern 1 delivery safeguards (foreground before reload, full payload check, actionability diagnostics)
+- **TB-LIVE-20261213-SEND-01** (claimed) — Planner Send click timeout incident investigation (15s actionability)
+- **TB-LIVE-20261213-COMPOSER** (claimed) — Planner composer-click timeout failures (Worker 2 report, mitigated)
+- **TB-MP-UI-OWN-01** (claimed) — Multi-project control ownership presentation concerns (screenshots 2026-12-13)
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport
-- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/13
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/5
+- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/15
 
 Updated from register updated_at: 2026-12-25. Full record: docs/progress.yaml.
 Worker duty: update the register + job history with verification measures before reporting complete.

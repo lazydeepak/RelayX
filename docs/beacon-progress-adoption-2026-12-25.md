@@ -40,3 +40,24 @@ Relay Beacon runtime dependency (adapter map: `.relay-beacon/manifest.yaml`).
   remains authoritative (unchanged rule).
 - Runtime enforcement (host prompting/promotion, conversation recording)
   is Relay Beacon product work; this adoption is documentation + validation only.
+
+## Drive dev-export import (2026-12-25)
+
+The Owner supplied the full Google Drive `dev` export
+(`dev-20261225T055129Z-1-001.zip`), containing Planner-maintained RelayX
+planning records beyond the repo seed sources. Imported here:
+
+- Archived verbatim (Markdown) under
+  `docs/history/drive-planning-2026-12-25/` (16 files) plus 4 docx
+  documents converted to Markdown text. Frozen evidence; the register
+  governs current state.
+- Live records added to `docs/progress.yaml` (16 → 23 jobs):
+  `MP-02-PARALLEL-PROJECTS` and `TB-MP-TRANSPORT-01`
+  (technically_accepted), `TB-MP-TRANSPORT-SAFEGUARDS`,
+  `TB-LIVE-20261213-SEND-01`, `TB-LIVE-20261213-COMPOSER`,
+  `TB-MP-UI-OWN-01` (claimed), `TB-MP-UI-01` (proposed, Owner approval
+  pending). Decision records TB-DOC-D02 / TB-MP-D01 / TB-MP-D02 and
+  MP-02 stage sub-items are preserved in the archived decision/queue
+  files, not duplicated as jobs.
+- Verification: `python3 scripts/progress_tool.py check` ok after
+  regeneration; CURRENT.md regenerated from the updated register.

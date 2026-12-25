@@ -692,6 +692,288 @@ jobs:
     derived_from: []
   extensions:
     migration: pre-v1-2026-12-25
+- id: MP-02-PARALLEL-PROJECTS
+  milestone: RELAYX-MULTISLOT
+  title: MP-02 parallel projects implementation (one binding/project, independent starts, auto-resume)
+  objective: MP-02 parallel projects implementation (one binding/project, independent starts, auto-resume)
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/history/drive-planning-2026-12-25/planning/DECISION_REGISTER.md
+    history: docs/history/drive-planning-2026-12-25/planning/DECISION_REGISTER.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Owner-approved and implemented (stages MP-02A-E preserved in archived Drive queue); Owner
+    acceptance pending. Live acceptance excluded from that approval.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: drive-import-2026-12-25
+- id: TB-MP-TRANSPORT-01
+  milestone: RELAYX-MULTISLOT
+  title: Shared Planner transport serialization (one transaction through receipt)
+  objective: Shared Planner transport serialization (one transaction through receipt)
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records: &id001
+    record: docs/history/drive-planning-2026-12-25/planning/CURRENT.md
+    history: docs/history/drive-planning-2026-12-25/planning/CURRENT.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented as shared serial FIFO transport per current README/AGENTS; Concern-1 safeguard
+    amendments continue in TB-MP-TRANSPORT-SAFEGUARDS.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: drive-import-2026-12-25
+- id: TB-MP-TRANSPORT-SAFEGUARDS
+  milestone: RELAYX-MULTISLOT
+  title: Concern 1 delivery safeguards (foreground before reload, full payload check, actionability diagnostics)
+  objective: Concern 1 delivery safeguards (foreground before reload, full payload check, actionability
+    diagnostics)
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records: *id001
+  conversation: null
+  blockers:
+  - reason: W2 agreement and Owner implementation approval pending
+    owner: owner
+    release_condition: Agreement recorded
+  next_action: W1 source review done 2026-12-13; narrow amendments proposed (explicit foreground, bounded
+    readiness, full normalized payload at send boundary, exclusive transaction, receipt-aware retry).
+    W2 agreement + Owner implementation approval pending.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: drive-import-2026-12-25
+- id: TB-LIVE-20261213-SEND-01
+  milestone: RELAYX-MULTISLOT
+  title: Planner Send click timeout incident investigation (15s actionability)
+  objective: Planner Send click timeout incident investigation (15s actionability)
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/history/drive-planning-2026-12-25/planning/RELAY_ISSUE_REGISTER.md
+    history: docs/history/drive-planning-2026-12-25/planning/RELAY_ISSUE_REGISTER.md
+    decisions: []
+  conversation: null
+  blockers:
+  - reason: Exact failed predicate and retry receipt unknown
+    owner: worker
+    release_condition: Cause established from logs/source with evidence
+  next_action: 'INVESTIGATING: cause/outcome unknown (timestamp/revision/cycle/receipt unknown); keep
+    separate from composer-focus incident; no blind resend.'
+  provenance:
+    derived_from: []
+  extensions:
+    migration: drive-import-2026-12-25
+- id: TB-LIVE-20261213-COMPOSER
+  milestone: RELAYX-MULTISLOT
+  title: Planner composer-click timeout failures (Worker 2 report, mitigated)
+  objective: Planner composer-click timeout failures (Worker 2 report, mitigated)
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/history/drive-planning-2026-12-25/planning/RELAY_ISSUE_REGISTER.md
+    history: docs/history/drive-planning-2026-12-25/planning/RELAY_ISSUE_REGISTER.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: MITIGATED on attributed recovery evidence (later confirmed delivery, no loss reported);
+    fix effectiveness not independently verified. Linked host defect MP-02-W2-DELIVERY-01 (601ae4e) preserved
+    in archive.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: drive-import-2026-12-25
+- id: TB-MP-UI-01
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Multi-project UI correction (persistent project identity in hero/controls)
+  objective: Multi-project UI correction (persistent project identity in hero/controls)
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/history/drive-planning-2026-12-25/planning/BUG_REGISTER.md
+    history: docs/history/drive-planning-2026-12-25/planning/BUG_REGISTER.md
+    decisions: []
+  conversation: null
+  blockers:
+  - reason: Owner approval pending
+    owner: owner
+    release_condition: Approval recorded
+  next_action: Frontend-only correction proposed (named hero/controls, consistent target/display, stale-selection
+    guards); Owner approval pending, no implementation authorized yet.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: drive-import-2026-12-25
+- id: TB-MP-UI-OWN-01
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Multi-project control ownership presentation concerns (screenshots 2026-12-13)
+  objective: Multi-project control ownership presentation concerns (screenshots 2026-12-13)
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/history/drive-planning-2026-12-25/planning/BUG_REGISTER.md
+    history: docs/history/drive-planning-2026-12-25/planning/BUG_REGISTER.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Presentation/control-state concerns consolidated under TB-MP-UI-01; operator risk medium,
+    no wrong-project action established. Owner rejects UI readiness; correction proposal pending approval.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: drive-import-2026-12-25
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
