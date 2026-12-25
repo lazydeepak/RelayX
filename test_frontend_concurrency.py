@@ -347,8 +347,8 @@ console.log("transport helpers verified against corpus");
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
-            "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
-            "updateActivityPage", "updateAttentionPage",
+            "applyPageVisibility", "openSlotConfiguration",
+            "updateAttentionPage",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail", "resumeView",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
@@ -464,12 +464,16 @@ const startBtn = findBtn(botRow, "Start");
 const pauseBtn = findBtn(botRow, "Pause");
 assert.equal(startBtn.disabled, true);
 assert.equal(pauseBtn.disabled, false);
-// Full card interface: flow, readout, evidence, health, connection controls.
+// Compact card: flow + one merged status line + controls + slot rows.
+// Monitoring/evidence duplicates (live-state grid, raw IDs, evidence
+// panel) live on Overview/Activity, so none of them render here.
 assert.match(texts.join(" "), /Executing/);
 assert.match(texts.join(" "), /Verifying/);
-assert.match(texts.join(" "), /Worker response extracted/);
-assert.match(texts.join(" "), /Last receipt: planner_to_worker/);
 assert.match(texts.join(" "), /Relay health: Attention required/);
+assert.doesNotMatch(texts.join(" "), /Last receipt:/);
+assert.doesNotMatch(texts.join(" "), /Master Worker interventions/);
+assert.match(texts.join(" "), /Open in Overview/);
+assert.doesNotMatch(texts.join(" "), /View evidence/);
 const botButtons = [];
 const collectBtns = (el) => { if (el.tag === "button") botButtons.push(el); (el.children || []).forEach(collectBtns); };
 collectBtns(botRow);
@@ -480,15 +484,17 @@ for (const expected of ["Verify connection", "Open Planner", "Refresh Planner", 
 assert.match(findBtn(botRow, "Start").title, /Start fresh/);
 assert.match(findBtn(botRow, "Resume").title, /no fresh kickstart/);
 assert.match(findBtn(botRow, "Stop").title, /Resume is unavailable/);
-// Running cards default expanded; manual collapse persists across re-render.
-assert.equal(botRow.children[1].className.includes('is-collapsed'), false);
-const toggle = botRow.children[0].children.find((el) => el.textContent === "Collapse");
-assert.ok(toggle, "collapse toggle present");
+// Compact first view: only the selected project (OdareHub) defaults
+// expanded; running Bot starts folded. Manual expand persists.
+assert.equal(botRow.children[1].className.includes('is-collapsed'), true);
+assert.equal(list.children[1].children[1].className.includes('is-collapsed'), false);
+const toggle = botRow.children[0].children.find((el) => el.textContent === "Expand");
+assert.ok(toggle, "expand toggle present");
 toggle.onclick({ stopPropagation() {} });
 renderActiveOverview();
-const collapsedRow = $("active_overview_list").children[0];
-assert.equal(collapsedRow.children[1].className.includes('is-collapsed'), true);
-assert.equal(cardExpandedPrefs["proj-bot"], false);
+const expandedRow = $("active_overview_list").children[0];
+assert.equal(expandedRow.children[1].className.includes('is-collapsed'), false);
+assert.equal(cardExpandedPrefs["proj-bot"], true);
 renderTransportPanel();
 assert.match($("transport_owner_line").textContent, /Current owner: Bot/);
 assert.match($("transport_owner_line").textContent, /Verifying receipt/);
@@ -505,19 +511,18 @@ assert.match($("transport_outcome_line").textContent, /Cancelled/);
 transportAcceptedAtMs = 0;
 renderTransportPanel();
 assert.equal($("transport_owner_line").textContent, "Unknown");
-// Workspace subtabs: Activity shows recent events; Recovery attributes
-// the open request to OdareHub; Configuration mounts the shared funnel.
+// Workspace subtabs: Recovery attributes the open request to OdareHub;
+// Configuration mounts the shared funnel. (No Activity page: recent
+// events render in the Overview cockpit activity history.)
 const odRow = list.children[1];
 const findBtn2 = (root, label) => { let f = null; const walk = (el) => { if (f) return; if (el.tag === "button" && el.textContent === label) { f = el; return; } (el.children || []).forEach(walk); }; walk(root); return f; };
-pageView = 'activity';
-renderActiveOverview();
-assert.match(allText($("activity_page_list")), /Worker response extracted/);
 pageView = 'attention';
 renderActiveOverview();
 assert.match(allText($("attention_list")), /OdareHub planner readiness timed out/);
 pageView = 'projects';
 renderActiveOverview();
-assert.match(allText($("active_overview_list")), /Master Worker interventions/);
+assert.doesNotMatch(allText($("active_overview_list")), /Master Worker interventions/);
+assert.doesNotMatch(allText($("active_overview_list")), /View evidence/);
 const odRow3 = $("active_overview_list").children[1];
 findBtn2(odRow3, "Rotate binding").onclick({ stopPropagation() {} });
 // UI-04A: the per-slot button opens the shared drawer scoped to that slot;
@@ -584,8 +589,8 @@ console.log("connection action targeted captured project");
             "shortId", "shortPlanner", "pairLabel", "displayName", "cardMetaText",
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
-            "applyPageVisibility", "openSlotConfiguration", "updateEndpointsPage",
-            "updateActivityPage", "updateAttentionPage",
+            "applyPageVisibility", "openSlotConfiguration",
+            "updateAttentionPage",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails",
         ])
         script = "\n".join(funcs.values()) + r'''
@@ -862,9 +867,12 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("counts.attention ? `${counts.attention} attention` : null", source)
         # Helper line moved below the cards.
         self.assertLess(source.index('id="active_overview_list"'), source.index('id="message"'))
-        # Raw ids collapsed into a details footer.
-        self.assertIn("raw-evidence", source)
-        self.assertIn("const isRaw = (line) => /^(Last Planner ID|Last Worker ID|Last receipt|Worker observation)/", source)
+        # Projects cards link to Overview/Activity instead of duplicating
+        # the live-state grid / raw-ID evidence views.
+        self.assertNotIn("const isRaw = (line) => /^(Last Planner ID|Last Worker ID|Last receipt|Worker observation)/", source)
+        self.assertNotIn("const liveState = liveStateDetail(project, eng);\n    const bodyKids", source)
+        self.assertIn("Open in Overview", source)
+        self.assertIn("(pageView === 'configuration' || pageView === 'projects')", source)
         # Empty transport box compacted.
         self.assertIn("transportPanel.classList.toggle('is-empty'", source)
         # Sub-row buttons quieter; current slot's duplicate lifecycle hidden.
@@ -969,7 +977,7 @@ console.log("parallel pair names distinct and searchable");
     def test_notifications_hidden_on_configuration_and_help(self):
         source = HTML.read_text(encoding="utf8")
         self.assertIn("const hideForPage = typeof pageView !== 'undefined'", source)
-        self.assertIn("pageView === 'configuration' || pageView === 'help'", source)
+        self.assertIn("pageView === 'configuration' || pageView === 'projects'", source)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Phone identity stays one ellipsized line: the pair hash must not
         # wrap into a second line. Full text remains in the title attribute.
@@ -977,11 +985,11 @@ console.log("parallel pair names distinct and searchable");
 
     def test_setup_nav_and_attention_tone(self):
         # Setup entries use explicit click handlers; they still need
-        # data-page-view so renderProjectNav marks the right item current
-        # (previously the tint landed on How to use on the Configuration page).
+        # data-page-view so renderProjectNav marks the right item current.
+        # (How to use is folded into Configuration; no separate nav entry.)
         source = HTML.read_text(encoding="utf8")
         self.assertIn('id="sidebar_configuration" data-page-view="configuration"', source)
-        self.assertIn('id="sidebar_help" data-page-view="help"', source)
+        self.assertNotIn('id="sidebar_help"', source)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Attention is amber in the pill and the overview summary.
         self.assertIn(".status-pill.attention { color: var(--warn);", css)
@@ -1543,10 +1551,16 @@ console.log("flow node menu ok");
         self.assertIn('id="cockpit_start"', source)
         self.assertIn('id="cockpit_stop"', source)
         self.assertIn("function updateSnapshotAge()", source)
-        self.assertIn('id="page_endpoints"', source)
-        self.assertIn('id="page_activity"', source)
+        # Consolidated IA: Endpoints/Activity/Help/Running/Inactive are
+        # gone as pages/nav; Projects is the only registry page.
+        self.assertNotIn('id="page_endpoints"', source)
+        self.assertNotIn('id="page_activity"', source)
+        self.assertNotIn('id="help_section"', source)
+        self.assertNotIn('data-nav-view="running"', source)
+        self.assertNotIn('data-nav-view="inactive"', source)
         self.assertIn('id="page_attention"', source)
-        self.assertIn("function updateEndpointsPage()", source)
+        self.assertNotIn("function updateEndpointsPage()", source)
+        self.assertNotIn("function updateActivityPage()", source)
         self.assertIn("/api/stop_all", source)
         self.assertIn('id="sidebar_scrim"', source)
         self.assertIn("wrap.dataset.signature === signature", source)
@@ -1572,105 +1586,43 @@ console.log("flow node menu ok");
 
 
 class MultiSlotFrontendTests(unittest.TestCase):
-    """One project, two slots running at once: Endpoints rows show
+    """One project, two slots running at once: Projects slot rows show
     per-slot state and every lifecycle click pins its own pair_id."""
 
-    def test_endpoints_rows_are_slot_scoped(self):
+    def test_configuration_agents_section_wired(self):
+        # Agents section on Configuration: selected-slot Worker model
+        # (pinned change_worker_model via the worker_models list),
+        # per-slot binding rows, and copyable operator prompt files.
         source = HTML.read_text(encoding="utf8")
-        funcs = extract_functions(source, [
-            "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor",
-            "pairPayload", "activatePair", "projectPairEngines",
-            "engineForPairByIds", "updateEndpointsPage", "displayName",
-            "shortId", "shortPlanner", "pairLabel", "resumeView",
-        ])
-        script = r'''
-class El {
-  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
-    this.className = ""; this.disabled = false; this.title = ""; this.attrs = {}; this.onclick = null; this.style = {}; }
-  append(...kids) { for (const k of kids) { if (k.parentEl) { const i = k.parentEl.children.indexOf(k); if (i >= 0) k.parentEl.children.splice(i, 1); } k.parentEl = this; this.children.push(k); } }
-  replaceChildren(...kids) { this.children = kids; }
-  setAttribute(k, v) { this.attrs[k] = v; }
-  scrollIntoView() {}
-}
-const __els = {};
-function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
-const document = { createElement: (tag) => new El(tag), activeElement: null };
-const calls = [];
-function startProject(id, pairId) { calls.push(["start", id, pairId]); }
-function pauseProject(id, pairId) { calls.push(["pause", id, pairId]); }
-function resumeProject(id, pairId) { calls.push(["resume", id, pairId]); }
-function stopProject(id, pairId) { calls.push(["stop", id, pairId]); }
-function openBindingDrawer(id, pairId) { calls.push(["drawer", id, pairId]); }
-function renderActiveOverview() {}
-async function post(path, data) { calls.push(["post", path, data]); return { ok: true }; }
-let lastPostError = null;
-let editingPairId = null;
-let draftEdits = {};
-let projectNotes = {};
-let cardBusy = {};
-let requestBusy = false;
-let previewProjects = [{
-  id: "bot", name: "Bot", active_pair_id: "pair-dev", pair_name: "Development",
-  detail: { chatgpt_project: { slug: "bot" } },
-  pairs_raw: [
-    { id: "pair-dev", slot: "development", name: "Development", title: "Bot-Dev-1",
-      planner_url: "https://chatgpt.com/c/dev1", worker_session: "ses_dev" },
-    { id: "pair-misc", slot: "misc", name: "Misc works", title: "Ruff Assessment",
-      planner_url: "https://chatgpt.com/c/misc1", worker_session: "ses_misc" },
-    { id: "pair-rev", slot: "reviewer", name: "Reviewer", title: null,
-      planner_url: null, worker_session: null },
-  ],
-}];
-let engineState = { bot: { status: "running", phase: "waiting_for_planner" } };
-let pairEngineState = {
-  "pair-dev": { status: "running", phase: "waiting_for_worker" },
-  "pair-misc": { status: "running", phase: "submitting" },
-  "pair-rev": { status: "stopped", phase: "stopped" },
-};
-''' + "\n".join(funcs.values()) + r'''
-import assert from "node:assert/strict";
-updateEndpointsPage();
-const wrap = $("endpoints_list");
-function collect(node, out = []) {
-  out.push(node);
-  for (const child of node.children || []) collect(child, out);
-  return out;
-}
-const all = collect(wrap);
-const rows = all.filter((n) => n.attrs && n.attrs["data-pair-id"]);
-assert.equal(rows.length, 3);
-const byPair = Object.fromEntries(rows.map((r) => [r.attrs["data-pair-id"], collect(r)]));
-function btn(pairId, label) {
-  return byPair[pairId].find((n) => n.tag === "button" && n.textContent === label);
-}
-// Both configured slots are running: Start disabled, Pause/Stop enabled, per slot.
-for (const pairId of ["pair-dev", "pair-misc"]) {
-  assert.equal(btn(pairId, "Start").disabled, true, pairId + " Start");
-  assert.equal(btn(pairId, "Pause").disabled, false, pairId + " Pause");
-  assert.equal(btn(pairId, "Stop").disabled, false, pairId + " Stop");
-  assert.equal(btn(pairId, "Resume").disabled, true, pairId + " Resume");
-}
-// Unconfigured slot: configure only, no lifecycle buttons.
-assert.equal(btn("pair-rev", "Start"), undefined);
-assert.ok(btn("pair-rev", "Configure slot"));
-// Clicks pin their own slot.
-btn("pair-misc", "Stop").onclick({ stopPropagation() {} });
-btn("pair-dev", "Pause").onclick({ stopPropagation() {} });
-assert.deepEqual(calls, [["stop", "bot", "pair-misc"], ["pause", "bot", "pair-dev"]]);
-// Misc row keeps its own Make current; Dev (already current) has none.
-assert.ok(btn("pair-misc", "Make current"));
-assert.equal(btn("pair-dev", "Make current"), undefined);
-btn("pair-misc", "Make current").onclick({ stopPropagation() {} });
-await new Promise((r) => setTimeout(r, 0));
-assert.deepEqual(calls[2], ["post", "/api/projects/pair/activate", { project_id: "bot", pair_id: "pair-misc" }]);
-// UI-04A: Rotate/Configure open the shared drawer scoped to their own slot.
-btn("pair-misc", "Rotate binding").onclick({ stopPropagation() {} });
-assert.deepEqual(calls[3], ["drawer", "bot", "pair-misc"]);
-btn("pair-rev", "Configure slot").onclick({ stopPropagation() {} });
-assert.deepEqual(calls[4], ["drawer", "bot", "pair-rev"]);
-console.log("multi-slot endpoints rows verified");
-'''
-        self.assertIn("multi-slot endpoints rows verified", run_node(script))
+        self.assertIn('id="agents-title"', source)
+        self.assertIn('id="agent_model_row"', source)
+        self.assertIn('id="agent_binding_list"', source)
+        self.assertIn('id="agent_planner_prompts"', source)
+        self.assertIn('id="agent_worker_prompts"', source)
+        self.assertIn("function renderAgentControls(locked)", source)
+        self.assertIn("fetch(`/api/worker_models?${qs.toString()}`", source)
+        self.assertIn("post('/api/change_worker_model', payload, null, true, slot)", source)
+        self.assertIn("fetch('/api/prompts', { cache: 'no-store' })", source)
+        self.assertIn("void openBindingDrawer(project.id, slotPair.id || '', rotateBtn)", source)
+        self.assertIn("void selectSidebarPair(project.id, slotPair.id || '', 'overview')", source)
+
+    def test_projects_slot_rows_carry_endpoint_summary_and_pinning(self):
+        # The Endpoints page is gone: its per-slot rows (summary line +
+        # pinned lifecycle buttons) now live on the Projects cards.
+        source = HTML.read_text(encoding="utf8")
+        self.assertNotIn('id="page_endpoints"', source)
+        self.assertNotIn("function updateEndpointsPage()", source)
+        # Endpoint summary line folded into each Projects slot row.
+        self.assertIn("slot-endpoint-summary", source)
+        self.assertIn("Not configured yet", source)
+        self.assertIn("Planner configured", source)
+        # Per-slot pinning retained on the Projects rows.
+        self.assertIn("mkSlot('Start', () => startProject(project.id, pair.id)", source)
+        self.assertIn("mkSlot('Pause', () => pauseProject(project.id, pair.id)", source)
+        self.assertIn("mkSlot('Resume', () => resumeProject(project.id, pair.id)", source)
+        self.assertIn("mkSlot('Stop', () => stopProject(project.id, pair.id)", source)
+        self.assertIn("void activatePair(project.id, pair.id, pair.name || pair.slot)", source)
+        self.assertIn("void openBindingDrawer(project.id, pair.id || '', bindingBtn)", source)
 
     def test_mobile_slot_tabs_select_one_pair(self):
         # Regression: the mobile tab row highlighted every pair of the
@@ -1895,11 +1847,12 @@ console.log("commit duplicate block verified");
     def test_ui04a_unified_binding_drawer(self):
         source = HTML.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
-        # One shared slide-over drawer reached from all four entry points.
+        # One shared slide-over drawer reached from all entry points
+        # (cockpit, Projects slot rows, pair rail — Endpoints page gone).
         self.assertIn('id="binding_drawer_overlay"', source)
         self.assertIn('id="binding_drawer" role="dialog" aria-modal="true"', source)
         self.assertIn("void openBindingDrawer(project.id, cockpitPairIdForSelected() || project.active_pair_id || '', cockpitConfigureBtn);", source)
-        self.assertIn("void openBindingDrawer(project.id, pair.id || '', configureBtn);", source)
+        self.assertNotIn("void openBindingDrawer(project.id, pair.id || '', configureBtn);", source)
         self.assertIn("void openBindingDrawer(project.id, pair.id || '', bindingBtn);", source)
         self.assertIn("void openBindingDrawer(project.id, pair.id || '', btn);", source)
         self.assertIn("bindingBtn.textContent = slotConfigured ? 'Rotate binding' : 'Configure slot';", source)

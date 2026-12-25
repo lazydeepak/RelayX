@@ -1132,7 +1132,8 @@ def _delivery_texts(pending, unresolved, phase):
 
 
 class App:
-    def __init__(self, runtime=None, runner=None, adapters=None, dev_root=None):
+    def __init__(self, runtime=None, runner=None, adapters=None, dev_root=None,
+                 defer_auto_resume=False):
         self.runtime = resolve_runtime_path(runtime)
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._sweep_stale_journal_temps()
@@ -1270,7 +1271,27 @@ class App:
         self.adapters.background_method = self.background_method
         self.relay = self._make_relay()
         self._restore_pending_runs()
-        self._maybe_auto_resume()
+        self._deferred_auto_resume_thread = None
+        if defer_auto_resume:
+            # main() binds the HTTP server first and starts auto-resume
+            # in the background, so a slow/wedged pair admission (planner
+            # tab verifies through the shared browser queue) can no
+            # longer delay the dashboard becoming reachable.
+            self._auto_resume_deferred = True
+        else:
+            self._auto_resume_deferred = False
+            self._maybe_auto_resume()
+
+    def start_deferred_auto_resume(self):
+        """Run the startup auto-resume pass on a background thread."""
+        thread = getattr(self, "_deferred_auto_resume_thread", None)
+        if thread is not None and thread.is_alive():
+            return False
+        thread = threading.Thread(target=self._maybe_auto_resume,
+                                  name="relayx-auto-resume", daemon=True)
+        self._deferred_auto_resume_thread = thread
+        thread.start()
+        return True
 
     def _register_master_token(self, token, project_id):
         """Register a per-delegation Master token scoped to one project.
@@ -2067,8 +2088,21 @@ class App:
                     self.history_retention_days = None
                 else:
                     self.history_retention_days = int(value)
+            auto_resume_target = None
             if "auto_resume" in data:
-                self._selected_project()["auto_resume"] = bool(data.get("auto_resume"))
+                # Pinned by project_id when the caller names one (the
+                # Configuration page lists every project); otherwise the
+                # legacy selected-project target. Unknown ids fail closed
+                # instead of silently retargeting the selected project.
+                pin = data.get("project_id")
+                if pin:
+                    auto_resume_target = next(
+                        (p for p in self.projects if p.get("id") == pin), None)
+                    if auto_resume_target is None:
+                        raise ValueError(f"Unknown project: {pin}")
+                else:
+                    auto_resume_target = self._selected_project()
+                auto_resume_target["auto_resume"] = bool(data.get("auto_resume"))
             if master_only:
                 self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days)
@@ -2090,7 +2124,7 @@ class App:
                         "history_retention_days": self.history_retention_days,
                         "background_submission": self.background_submission,
                         "background_method": self.background_method,
-                        "auto_resume": self._selected_project().get("auto_resume", False),
+                        "auto_resume": (auto_resume_target or self._selected_project()).get("auto_resume", False),
                         "message": message}
             # Connection replace: allowed stopped (plain update + rebuild) or
             # running (live swap that re-baselines without stopping). The
@@ -3173,7 +3207,8 @@ class App:
         # started/stopped Bot while resolving an OdareHub escalation).
         _PINNED = {"start", "stop", "pause", "resume", "refresh_planner",
                    "open_planner", "reopen_planner", "allow_duplicate",
-                   "send_planner_message", "emergency_stop", "approve_stop", "recovery_dismiss",
+                   "send_planner_message", "emergency_stop", "release_emergency_stop",
+                   "approve_stop", "recovery_dismiss",
                    "deliver_unresolved", "verify_receipt", "retry_now",
                    "change_worker_model", "clear_awaiting_worker", "feed_awaiting_report",
                    "send_worker_message", "answer_worker_question",
@@ -3302,8 +3337,17 @@ class App:
                 self._disable_pair_auto_resume(project_id, pair_key)
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "emergency_stop":
-                result = engine.stop()
+                # Distinct from Stop: sets the journal emergency hold the
+                # startup pass respects, and interrupts without joining.
+                fn = getattr(engine, "emergency_stop", None) or engine.stop
+                result = fn()
                 self._disable_pair_auto_resume(project_id, pair_key)
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "release_emergency_stop":
+                fn = getattr(engine, "resume_after_emergency_stop", None)
+                if fn is None:
+                    raise ValueError("Emergency-stop release is not supported by this engine")
+                result = fn()
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "resume":
                 self._host_begin_admission(pair_key)
@@ -3437,6 +3481,27 @@ class App:
                              self.master_worker_session, self.model_allowlist, self.history_retention_days)
         self.projects = projects
 
+    def set_project_name(self, project_id, name):
+        """Rename a project by pinned id (Configuration page list).
+
+        The target is named explicitly — never the selected project —
+        so renaming from a global list cannot retarget another project.
+        """
+        clean = str(name or "").strip()
+        if not clean:
+            raise ValueError("Project name is required")
+        if len(clean) > 80:
+            raise ValueError("Project name is too long")
+        with self.lock:
+            project = next((p for p in self.projects if p.get("id") == project_id), None)
+            if project is None:
+                raise ValueError("Unknown project")
+            project["name"] = clean
+            self._write_projects(self.projects, self.selected_project_id,
+                                 self.master_worker_session, self.model_allowlist,
+                                 self.history_retention_days)
+        return {"ok": True, "id": project_id, "name": clean}
+
     def _disable_project_auto_resume(self, project_id):
         projects = [{**p, "auto_resume": False} if p["id"] == project_id else p
                     for p in self.projects]
@@ -3536,7 +3601,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/stop_all": result = self.app().stop_all()
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
@@ -3586,13 +3651,14 @@ def install_shutdown_handlers(app, server, signals=None):
 
 def main():
     parser = argparse.ArgumentParser(); parser.add_argument("--runtime", default=None, help="Runtime directory (omitted: resolve automatically, adopting an existing legacy runtime)"); parser.add_argument("--port", type=int, default=DEFAULT_PORT); parser.add_argument("--host", default="127.0.0.1", help="Interface to bind (default loopback only; use the Tailnet IP for tailnet access, never expose publicly — the dashboard has no login)"); parser.add_argument("--open", action="store_true")
-    args = parser.parse_args(); app = App(args.runtime)
+    args = parser.parse_args(); app = App(args.runtime, defer_auto_resume=True)
     try: server = make_server(app, args.port, args.host)
     except OSError as exc: print(f"Failed to bind {args.host}:{args.port}: {exc}", flush=True); raise SystemExit(1)
     shown_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     url = f"http://{shown_host}:{server.server_port}/"; print(url, flush=True)
     if args.open: webbrowser.open(url)
     install_shutdown_handlers(app, server)
+    app.start_deferred_auto_resume()
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally:

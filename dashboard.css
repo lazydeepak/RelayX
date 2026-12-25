@@ -996,11 +996,20 @@ main, .active-overview-list { min-width: 0; }
 /* Fixed pair slots folded inside a project (Development/Misc/Reviewer) */
 .project-pairs { display: flex; flex-direction: column; gap: var(--space-2); }
 .pairs-panel-title { font-weight: 700; }
-.pair-slot-row { border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); display: flex; flex-direction: column; gap: var(--space-1); }
+.pair-slot-row { border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.pair-slot-row > .active-row-actions { margin-left: auto; }
+.pair-slot-row > .slot-endpoint-summary { flex-basis: 100%; }
+.startup-auto-row { margin-top: var(--space-2); }
+.project-name-input { flex: 1 1 auto; min-width: 0; height: 36px; padding: var(--space-2) 10px; background: var(--panel-solid); border: var(--border-width) solid var(--hairline-strong); border-radius: 8px; color: var(--text); }
+.agent-model-select { flex: 1 1 auto; min-width: 0; max-width: 320px; height: 36px; padding: var(--space-2) 10px; background: var(--panel-solid); border: var(--border-width) solid var(--hairline-strong); border-radius: 8px; color: var(--text); }
+.project-admin-row .btn { flex: none; }
+.help-details { margin-top: var(--space-3); }
+.help-details > summary { cursor: pointer; font-weight: 700; }
 .pair-slot-row.current { border-color: var(--accent); }
 .active-row-title { margin: 0; font-size: var(--text-xl); font-weight: 700; }
 .pair-slot-title { margin: 0; font-size: var(--text-xl); font-weight: 700; }
-.pair-slot-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.pair-slot-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; flex: none; }
+.project-links { justify-content: flex-start; }
 
 /* ---------- App shell: slim titlebar + collapsible sidebar (Relay Beacon-inspired) ---------- */
 .app-shell { display: flex; flex-direction: column; min-height: 100vh; }

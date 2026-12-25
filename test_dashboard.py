@@ -768,6 +768,50 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(result["auto_resume"])
         self.assertFalse(app.projects[0]["auto_resume"])
 
+    def test_auto_resume_save_pins_named_project_not_selection(self):
+        app = self.app()
+        other = {"id": "proj-other", "name": "Other", "auto_resume": False,
+                 "pairs": [{"id": "pair-other", "slot": "development",
+                            "name": "Development", "planner_url": "",
+                            "worker_session": "", "worker_kind": "opencode"}],
+                 "active_pair_id": "pair-other"}
+        app.projects.append(other)
+        # Selected project stays untouched when the save pins the other one.
+        result = app.save({"auto_resume": True, "project_id": "proj-other"})
+        self.assertTrue(result["auto_resume"])
+        self.assertTrue(other["auto_resume"])
+        self.assertFalse(app.projects[0].get("auto_resume"))
+        with self.assertRaises(ValueError):
+            app.save({"auto_resume": True, "project_id": "proj-missing"})
+
+    def test_emergency_stop_sets_journal_hold_and_release_clears_it(self):
+        app = self.app()
+        result = app.mutate("emergency_stop", {"project_id": app.selected_project_id})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "emergency_stopped")
+        journal = app.relay._read_pair_journal()
+        self.assertTrue(journal.get("emergency_stopped"))
+        released = app.mutate("release_emergency_stop", {"project_id": app.selected_project_id})
+        self.assertTrue(released["ok"])
+        journal = app.relay._read_pair_journal()
+        self.assertFalse(journal.get("emergency_stopped"))
+
+    def test_set_project_name_pins_by_id(self):
+        app = self.app()
+        other = {"id": "proj-other", "name": "Other", "auto_resume": False,
+                 "pairs": [{"id": "pair-other", "slot": "development",
+                            "name": "Development", "planner_url": "",
+                            "worker_session": "", "worker_kind": "opencode"}],
+                 "active_pair_id": "pair-other"}
+        app.projects.append(other)
+        result = app.set_project_name("proj-other", "Renamed Other")
+        self.assertEqual(result["name"], "Renamed Other")
+        self.assertEqual(other["name"], "Renamed Other")
+        with self.assertRaises(ValueError):
+            app.set_project_name("proj-missing", "Nope")
+        with self.assertRaises(ValueError):
+            app.set_project_name("proj-other", "  ")
+
     def test_background_submission_setting_persists_and_applies_without_restart(self):
         app = self.app()
         self.assertFalse(app.background_submission)

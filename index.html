@@ -29,12 +29,11 @@
     <span class="titlebar-crumb" id="titlebar_crumb">Overview</span>
   </div>
   <div class="statuscluster">
-    <button type="button" class="status-pill idle" id="status-pill" title="Open Running view" aria-label="Open Running view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span id="status-pill-abbr">Idle</span><span class="pill-chip pill-chip-running" id="pill_running_chip" hidden><b>R</b><span id="pill_running_count">0</span></span><span class="pill-chip pill-chip-attention" id="pill_attention_chip" hidden><b>A</b><span id="pill_attention_count">0</span></span><span class="phase" id="status-pill-phase">Idle</span></button>
+    <button type="button" class="status-pill idle" id="status-pill" title="Open Projects view" aria-label="Open Projects view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span id="status-pill-abbr">Idle</span><span class="pill-chip pill-chip-running" id="pill_running_chip" hidden><b>R</b><span id="pill_running_count">0</span></span><span class="pill-chip pill-chip-attention" id="pill_attention_chip" hidden><b>A</b><span id="pill_attention_count">0</span></span><span class="phase" id="status-pill-phase">Idle</span></button>
     <div class="clock" id="clock">Local time</div>
   </div>
   <div class="actions">
     <button type="button" class="btn small-btn ghost" id="titlebar_attention" aria-label="Open Attention view">Attention <span class="nav-badge" id="attention_badge" hidden>0</span></button>
-    <button type="button" class="btn small-btn ghost" id="titlebar_activity">Activity</button>
     <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled>Stop all</button>
   </div>
 </header>
@@ -49,16 +48,11 @@
     <nav id="workspace_navigation" class="workspace-navigation" aria-label="Workspace sections">
       <div class="section-label">Monitor</div>
       <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="running"><span class="nav-icon" aria-hidden="true">▸</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Running</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="inactive"><span class="nav-icon" aria-hidden="true">Ⅱ</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Inactive</span></button>
       <button type="button" class="sidebar-nav-btn" data-page-view="attention"><span class="nav-icon" aria-hidden="true">△</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
       <div class="section-label">Resources</div>
-      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-icon" aria-hidden="true">▥</span><span class="nav-label">Projects</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="endpoints"><span class="nav-icon" aria-hidden="true">⇄</span><span class="nav-label">Endpoints</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="activity"><span class="nav-icon" aria-hidden="true">▤</span><span class="nav-label">Activity &amp; Evidence</span><span class="nav-badge" id="sidebar_activity_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-icon" aria-hidden="true">▥</span><span class="nav-label">Projects</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
       <div class="section-label">Setup</div>
       <button type="button" class="sidebar-nav-btn" id="sidebar_configuration" data-page-view="configuration"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-label">Configuration</span></button>
-      <button type="button" class="sidebar-nav-btn" id="sidebar_help" data-page-view="help"><span class="nav-icon" aria-hidden="true">?</span><span class="nav-label">How to use</span></button>
       <button type="button" class="sidebar-nav-btn" id="sidebar_reload" title="Reload the dashboard page"><span class="nav-icon" aria-hidden="true">↻</span><span class="nav-label">Reload dashboard</span></button>
     </nav>
     <div class="sidebar-summary">
@@ -207,14 +201,6 @@
           <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
   </section>
 
-  <section class="panel page-section" id="page_endpoints" aria-labelledby="page-endpoints-title" hidden>
-    <div class="tab-panel-heading"><div><span class="panel-label">Work</span><br><h2 class="summary-title" id="page-endpoints-title">Endpoints</h2></div><span class="sub">Fixed pair bindings per project — rotate from the project or here</span></div>
-    <div id="endpoints_list"></div>
-  </section>
-  <section class="panel page-section" id="page_activity" aria-labelledby="page-activity-title" hidden>
-    <div class="tab-panel-heading"><div><span class="panel-label">Evidence</span><br><h2 class="summary-title" id="page-activity-title">Activity &amp; Evidence</h2></div><span class="sub" id="activity_transport_summary">Transport status unknown.</span><button type="button" class="btn small-btn ghost" id="activity_refresh">Refresh now</button></div>
-    <div id="activity_page_list"></div>
-  </section>
   <section class="panel page-section" id="page_attention" aria-labelledby="page-attention-title" hidden>
     <div class="tab-panel-heading"><div><span class="panel-label">Operator attention</span><br><h2 class="summary-title" id="page-attention-title">Action required</h2></div><span class="sub" id="attention_page_count"></span></div>
     <div id="attention_list"></div>
@@ -226,9 +212,6 @@
       <div class="activity-tabs" role="tablist" aria-label="Dashboard sections">
         <button id="configuration_tab" class="activity-tab" type="button" role="tab" aria-label="Configuration" aria-controls="configuration_section" aria-selected="false" tabindex="-1">
           <span class="panel-label">Control</span><span>Configuration</span>
-        </button>
-        <button id="help_tab" class="activity-tab" type="button" role="tab" aria-label="How to use this dashboard" aria-controls="help_section" aria-selected="false" tabindex="-1">
-          <span class="panel-label">Guide</span><span>How to use</span>
         </button>
       </div>
       <section class="tab-panel configuration-panel" id="configuration_section" role="tabpanel" aria-labelledby="configuration_tab" hidden>
@@ -271,6 +254,44 @@
           <div class="sub" id="background_method_status" role="status" aria-live="polite">Effective method: Enter</div>
         </section>
 
+        <section class="subpanel" aria-labelledby="startup-title">
+          <h3 class="subpanel-title" id="startup-title">Startup</h3>
+          <div class="sub">Auto-resume per project when the dashboard restarts. An explicit Pause or Stop always wins over auto-resume. Each toggle is pinned to its project.</div>
+          <div id="startup_auto_resume_list"></div>
+          <div class="sub" id="startup_runtime_line" role="status" aria-live="polite"></div>
+          <div class="form-actions"><button type="button" class="btn small-btn" id="startup_open_queue">Open transport queue</button></div>
+        </section>
+
+        <section class="subpanel" aria-labelledby="operations-title">
+          <h3 class="subpanel-title" id="operations-title">Operations</h3>
+          <div class="sub" id="operations_status_line" role="status" aria-live="polite">Selected slot: —</div>
+          <div class="form-actions">
+            <button type="button" class="btn small-btn" id="ops_refresh">Refresh status</button>
+            <button type="button" class="btn small-btn danger" id="ops_stop_all">Stop all pairs</button>
+            <button type="button" class="btn small-btn danger" id="ops_emergency_stop">Emergency stop selected slot</button>
+            <button type="button" class="btn small-btn" id="ops_release_emergency">Release emergency stop</button>
+          </div>
+          <div class="sub">Emergency stop sets a journal hold that startup respects until released here (destination identity is re-verified on release). Stop all uses the same two-click confirmation as the titlebar button.</div>
+        </section>
+
+        <section class="subpanel" aria-labelledby="project-admin-title">
+          <h3 class="subpanel-title" id="project-admin-title">Projects</h3>
+          <div class="sub">Rename projects by pinned id. Renames apply immediately and never retarget another project.</div>
+          <div id="project_admin_list"></div>
+        </section>
+
+        <section class="subpanel" aria-labelledby="agents-title">
+          <h3 class="subpanel-title" id="agents-title">Agents</h3>
+          <div class="sub">Selected slot's Worker model (validated against the approved allowlist in Compliance; applies to subsequent deliveries), slot bindings, and operator prompt files.</div>
+          <div id="agent_model_row"></div>
+          <div id="agent_binding_list"></div>
+          <div class="sub" id="agent_status_line" role="status" aria-live="polite"></div>
+          <div class="sub"><strong>Planner prompts</strong></div>
+          <div id="agent_planner_prompts"></div>
+          <div class="sub"><strong>Worker prompts</strong></div>
+          <div id="agent_worker_prompts"></div>
+        </section>
+
         <section class="subpanel" aria-labelledby="compliance-title">
           <h3 class="subpanel-title" id="compliance-title">Compliance</h3>
           <div class="form"><label>History retention days<input id="history_retention_days" type="number" min="0" inputmode="numeric" placeholder="Not configured"></label>
@@ -289,17 +310,11 @@
         </section>
 
       </div>
-      </section>
-      <section class="tab-panel help-panel" id="help_section" role="tabpanel" aria-labelledby="help_tab" hidden>
-      <h2 class="summary-title" id="help-title">How to use</h2>
-      <div class="help-actions">
-        <button type="button" class="btn small-btn primary" data-page-view="projects" data-nav-view="all">View projects</button>
-        <button type="button" class="btn small-btn" data-page-view="attention">Review Attention</button>
-        <button type="button" class="btn small-btn" id="help_open_configuration" data-page-view="configuration">Open Configuration</button>
-        <button type="button" class="btn small-btn" data-page-view="endpoints">Open Endpoints</button>
-      </div>
+      <details class="help-details">
+        <summary>How to use RelayX</summary>
 
       1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent automatically; it never blocks Start. As an explicit operator override, Deliver pending payload on the unresolved card sends it once (duplicate risk if the original already arrived). 2b. Each project owns three fixed slots (Dev, Misc, Rev); every configured slot runs independently — several slots of one project (for example Dev and Misc) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Start each slot from its own card row — already-running counts as done, and one slot failing never rolls back the others. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent automatically). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; RelayX never re-sends it automatically. Deliver pending payload is the operator's explicit override to deliver it once. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      </details>
       </section>
     </section>
   </div>
@@ -405,8 +420,11 @@ let configMounts = {};
 let configMountStamps = {};
 let projectActivityCache = {};
 // UI-03 presentation preferences (localStorage only; never automation state).
-let navView = 'running';
-let displayMode = 'grid';
+let navView = 'all';
+// Projects is a scan-and-operate list (workflow order top-to-bottom), so
+// the first view defaults to single-column list rows; a saved display
+// preference still wins.
+let displayMode = 'list';
 let sortMode = 'lifecycle';
 let searchText = '';
 let pinnedProjects = {};
@@ -424,16 +442,18 @@ try {
   const savedSort = localStorage.getItem('tb-ui03-sort');
   if (['lifecycle', 'attention', 'name'].includes(savedSort)) sortMode = savedSort;
   const savedNav = localStorage.getItem('tb-ui03-nav');
-  if (savedNav) navView = savedNav;
+  // Running/Inactive are no longer separate nav views: normalize any
+  // saved filter from the old sidebar entries back to the full list.
+  if (savedNav && !['running', 'inactive'].includes(savedNav)) navView = savedNav;
   pinnedProjects = JSON.parse(localStorage.getItem('tb-ui03-pins') || '{}');
-  cardExpandedPrefs = JSON.parse(localStorage.getItem('tb-ui03-expanded') || '{}');
+  cardExpandedPrefs = JSON.parse(localStorage.getItem('tb-ui03-expanded-v2') || '{}');
   cardSubtabPrefs = JSON.parse(localStorage.getItem('tb-ui03-subtabs') || '{}');
   sidebarCollapsedGroups = JSON.parse(localStorage.getItem('tb-ui03-sidebar-groups') || '{}');
   sidebarCollapsed = localStorage.getItem('tb-ui03-sidebar-collapsed') === '1';
   pairDrawerCollapsed = localStorage.getItem('tb-ui03-pair-drawer') === '1';
   cockpitPairPrefs = JSON.parse(localStorage.getItem('tb-ui03-cockpit-pairs') || '{}');
   const savedPage = localStorage.getItem('tb-ui03-page');
-  if (['overview', 'projects', 'endpoints', 'activity', 'attention', 'configuration', 'help'].includes(savedPage)) pageView = savedPage;
+  if (['overview', 'projects', 'attention', 'configuration'].includes(savedPage)) pageView = savedPage;
 } catch (e) { /* private mode / quota / node harness: in-memory defaults */ }
 function persistUi03(key, value) {
   try { localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value)); } catch (e) {}
@@ -525,7 +545,7 @@ async function activatePair(projectId, pairId, slotLabel) {
   renderActiveOverview();
 }
 let activityTabInitialized = false;
-let activityTab = 'journal';
+let activityTab = 'configuration';
 const activityTabStorageKey = 'tb-activity-tab';
 const $ = (id) => document.getElementById(id);
 
@@ -642,8 +662,14 @@ function applyPageVisibility() {
   const overviewSection = $('overview_section');
   if (overviewSection) overviewSection.hidden = pageView !== 'projects';
   const secondary = $('secondary_grid');
-  if (secondary) secondary.hidden = !(pageView === 'configuration' || pageView === 'help');
-  for (const [id, page] of [['page_endpoints', 'endpoints'], ['page_activity', 'activity'], ['page_attention', 'attention']]) {
+  if (secondary) secondary.hidden = pageView !== 'configuration';
+  // Landing directly on Configuration (saved page) must unhide its
+  // panel: the section starts hidden in markup and only the sidebar
+  // click used to reveal it, leaving a blank page otherwise.
+  if (pageView === 'configuration' && typeof selectActivityTab === 'function') {
+    selectActivityTab('configuration');
+  }
+  for (const [id, page] of [['page_attention', 'attention']]) {
     const el = $(id);
     if (el) el.hidden = pageView !== page;
   }
@@ -654,7 +680,7 @@ async function openSlotConfiguration(projectId, pairId) {
   delete configMounts[projectId];
   delete configMountStamps[projectId];
   cardExpandedPrefs[projectId] = true;
-  persistUi03('tb-ui03-expanded', cardExpandedPrefs);
+  persistUi03('tb-ui03-expanded-v2', cardExpandedPrefs);
   cardSubtabPrefs[projectId] = 'configuration';
   persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
   pageView = 'projects';
@@ -670,250 +696,6 @@ async function openSlotConfiguration(projectId, pairId) {
   const row = typeof document.querySelector === 'function'
     ? document.querySelector(`#active_overview_list [data-project-id="${projectId}"]`) : null;
   if (row && row.scrollIntoView) row.scrollIntoView({ block: 'start' });
-}
-function updateEndpointsPage() {
-  const wrap = $('endpoints_list');
-  if (!wrap || typeof wrap.replaceChildren !== 'function') return;
-  const sections = [];
-  for (const project of previewProjects || []) {
-    const eng = engineState[project.id] || {};
-    const pairs = (project.pairs_raw && project.pairs_raw.length ? project.pairs_raw
-      : [{ id: project.active_pair_id || '', slot: project.active_slot || 'development',
-           name: project.pair_name || 'Development', title: project.pairTitle,
-           planner_url: project.planner, worker_session: project.worker }]);
-    const group = document.createElement('section');
-    group.className = 'endpoint-group';
-    group.setAttribute('aria-label', `Project ${project.name || 'project'} endpoints`);
-    const head = document.createElement('div');
-    head.className = 'endpoint-group-head';
-    const nameEl = document.createElement('strong');
-    nameEl.textContent = project.name || 'Project';
-    const meta = document.createElement('span');
-    meta.className = 'sub';
-    const slug = (((project.detail || {}).chatgpt_project || {}).slug || '');
-    meta.textContent = `${slug ? `GPT ${slug} · ` : ''}current: ${formatSlotName(project.active_slot || project.pair_name || 'Dev')}`;
-    head.append(nameEl, meta);
-    group.append(head);
-    for (const pair of pairs) {
-      const configured = pairConfigured(pair);
-      const isCurrent = pair.id === project.active_pair_id;
-      const pairEng = pairEngFor(project, pair) || {};
-      const pairBusy = !!cardBusy[project.id] || !!requestBusy;
-      const pairPaused = isPairPaused(pairEng);
-      const pairRunning = pairEng.status === 'running' || pairEng.status === 'starting';
-      const pairAttn = configured && typeof projectAttention === 'function' && projectAttention(pairEng);
-      const rowEl = document.createElement('div');
-      rowEl.className = 'pair-slot-row endpoint-row'
-        + (isCurrent ? ' current' : '')
-        + (pairRunning ? ' is-running' : '')
-        + (pairPaused ? ' is-paused' : '')
-        + (pairAttn ? ' is-attention' : '')
-        + (!configured ? ' is-unconfigured' : '');
-      rowEl.setAttribute('data-project-id', project.id);
-      if (pair.id) rowEl.setAttribute('data-pair-id', pair.id);
-      const slotHead = document.createElement('div');
-      slotHead.className = 'pair-slot-head';
-      const slotName = document.createElement('h4');
-      slotName.className = 'pair-slot-title';
-      slotName.textContent = formatSlotName(pair);
-      const stateChip = document.createElement('span');
-      stateChip.className = 'chip' + (isCurrent ? ' current-slot-chip' : '');
-      stateChip.textContent = isCurrent ? 'Current' : (configured ? 'Standby' : 'Not configured');
-      slotHead.append(slotName, stateChip);
-      if (configured && pair.id && ((typeof pairEngineState !== 'undefined' && pairEngineState[pair.id]) || isCurrent)) {
-        const runChip = document.createElement('span');
-        runChip.className = 'chip' + (pairRunning ? ' live' : pairPaused ? ' warn' : '');
-        runChip.textContent = pairEng.status === 'starting' ? 'Starting'
-          : pairPaused ? 'Paused'
-          : pairEng.status ? pairEng.status[0].toUpperCase() + pairEng.status.slice(1) : 'Stopped';
-        slotHead.append(runChip);
-      }
-      if (pairAttn) {
-        const attnChip = document.createElement('span');
-        attnChip.className = 'chip bad';
-        attnChip.textContent = 'Attention needed';
-        slotHead.append(attnChip);
-      }
-      const busy = pairBusy;
-      if (configured && !isCurrent) {
-        const activateBtn = document.createElement('button');
-        activateBtn.type = 'button';
-        activateBtn.className = 'btn ghost small-btn endpoint-make-current';
-        activateBtn.textContent = 'Make current';
-        activateBtn.disabled = busy;
-        activateBtn.title = `Make ${pair.name || pair.slot} the current slot for ${project.name || 'project'} (other running slots keep running)`;
-        activateBtn.onclick = (event) => {
-          event.stopPropagation();
-          void activatePair(project.id, pair.id, pair.name || pair.slot);
-        };
-        slotHead.append(activateBtn);
-      }
-      const sub = document.createElement('div');
-      sub.className = 'sub endpoint-summary';
-      const plannerLabel = pair.title ? `“${pair.title}”` : 'Planner configured';
-      const workerLabel = pair.worker_title ? `“${pair.worker_title}”` : (pair.worker_session ? 'Worker linked' : 'Worker missing');
-      sub.textContent = configured
-        ? `${plannerLabel} · Worker ${workerLabel}`
-        : 'Not configured yet';
-      if (pair.planner_url) sub.title = pair.planner_url;
-      const actions = document.createElement('div');
-      actions.className = 'project-actions endpoint-actions';
-      const configureBtn = document.createElement('button');
-      configureBtn.type = 'button';
-      configureBtn.className = 'btn ghost small-btn';
-      configureBtn.textContent = configured ? 'Rotate binding' : 'Configure slot';
-      // Slots edit independently: a running slot live-swaps its own
-      // binding; only a PAUSED slot must be stopped/resumed first.
-      configureBtn.disabled = busy || pairPaused || pairEng.status === 'starting';
-      configureBtn.title = pairPaused
-        ? 'Stop or resume this pair before editing its binding'
-        : `${configured ? 'Rotate binding for' : 'Configure'} ${pair.name || pair.slot} · ${project.name || 'project'}`;
-      configureBtn.onclick = (event) => {
-        event.stopPropagation();
-        void openBindingDrawer(project.id, pair.id || '', configureBtn);
-      };
-      actions.append(configureBtn);
-      if (configured && pair.id) {
-        const startPrimary = !pairRunning && !pairPaused && pairEng.status !== 'starting';
-        const mkPairBtn = (label, fn, disabled, title) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn small-btn' + (label === 'Start' && startPrimary ? ' primary' : '');
-          btn.textContent = label;
-          btn.disabled = !!disabled;
-          btn.title = title;
-          btn.setAttribute('aria-label', `${label} ${pair.name || pair.slot || 'pair'} · ${project.name || 'project'}`);
-          btn.onclick = (event) => { event.stopPropagation(); fn(); };
-          return btn;
-        };
-        const slotNameText = formatSlotIdentity(project, pair);
-        actions.append(mkPairBtn('Start', () => startProject(project.id, pair.id),
-          busy || pairEng.status === 'running' || pairEng.status === 'starting',
-          `Start fresh — ${slotNameText}`));
-        actions.append(mkPairBtn('Pause', () => pauseProject(project.id, pair.id),
-          busy || pairEng.status !== 'running',
-          `Pause after current turn — ${slotNameText}`));
-        const resumeState = resumeView(pairEng);
-        actions.append(mkPairBtn('Resume', () => resumeProject(project.id, pair.id),
-          busy || !pairPaused || !resumeState.available,
-          resumeState.reason
-            ? `Resume blocked: ${resumeState.reason}`
-            : `Resume paused turn${resumeState.restored ? ' (restored after restart)' : ''} — ${slotNameText}`));
-        actions.append(mkPairBtn('Stop', () => stopProject(project.id, pair.id),
-          busy || !(pairRunning || pairPaused),
-          `Stop — ${slotNameText}`));
-      }
-      if (configured) {
-        const details = document.createElement('details');
-        details.className = 'endpoint-details';
-        const summary = document.createElement('summary');
-        summary.textContent = 'Details';
-        details.append(summary);
-        const detailRows = [
-          ['Planner URL', pair.planner_url || ''],
-          ['Worker session', pair.worker_session || ''],
-          ['Worker model', pairEng.worker_model || 'session default'],
-          ['Pair ID', pair.id || ''],
-          ['OpenCode project ID', ((project.detail || {}).opencode_project_id || project.opencode_project_id || '')],
-        ].filter(([, val]) => val);
-        for (const [label, value] of detailRows) {
-          const drow = document.createElement('div');
-          drow.className = 'endpoint-detail-row';
-          const lbl = document.createElement('span');
-          lbl.className = 'endpoint-detail-label';
-          lbl.textContent = label;
-          const val = document.createElement('code');
-          val.className = 'endpoint-detail-value';
-          val.textContent = value;
-          const copyBtn = document.createElement('button');
-          copyBtn.type = 'button';
-          copyBtn.className = 'btn ghost small-btn endpoint-copy-btn';
-          copyBtn.textContent = 'Copy';
-          if (typeof copyBtn.setAttribute === 'function') copyBtn.setAttribute('aria-label', `Copy ${label}`);
-          copyBtn.onclick = (event) => {
-            event.stopPropagation();
-            if (typeof copyBindingText === 'function') void copyBindingText(value, copyBtn);
-          };
-          drow.append(lbl, val, copyBtn);
-          details.append(drow);
-        }
-        rowEl.append(slotHead, sub, actions, details);
-      } else {
-        rowEl.append(slotHead, actions);
-      }
-      group.append(rowEl);
-    }
-    sections.push(group);
-  }
-  wrap.replaceChildren(...sections);
-}
-function updateActivityPage() {
-  const wrap = $('activity_page_list');
-  const summary = $('activity_transport_summary');
-  const badge = $('sidebar_activity_badge');
-  const anyRunning = (previewProjects || []).some((project) =>
-    Object.values(projectPairEngines(project)).some((eng) => eng.status === 'running' || eng.status === 'starting'));
-  if (badge) { badge.textContent = anyRunning ? 'LIVE' : ''; badge.hidden = !anyRunning; }
-  if (!wrap || typeof wrap.replaceChildren !== 'function') return;
-  const t = transportSnapshot;
-  const stale = !t || t.available === false || transportIsStale({ acceptedAtMs: transportAcceptedAtMs }, Date.now());
-  if (summary) {
-    if (stale) summary.textContent = 'Transport status unavailable or stale.';
-    else if (t.owner) {
-      summary.textContent = `Transport: ${t.owner.project_id || ''} · ${transportLabel(t.owner.operation, TRANSPORT_OP_LABELS)} · ${transportLabel(t.owner.stage, TRANSPORT_STAGE_LABELS)}`;
-    } else summary.textContent = 'No current transport owner.';
-  }
-  const groups = [];
-  for (const project of previewProjects || []) {
-    const group = document.createElement('section');
-    group.className = 'activity-page-group';
-    group.setAttribute('aria-label', `${displayName(project, previewProjects)} recent activity`);
-    const head = document.createElement('div');
-    head.className = 'sub pairs-panel-title';
-    head.textContent = `${displayName(project, previewProjects)} — recent activity`;
-    group.append(head);
-    // One activity stream per running/configured slot; with only the
-    // legacy active summary available this degrades to that pair alone.
-    const slotRows = [];
-    const pairList = (project.pairs_raw && project.pairs_raw.length)
-      ? project.pairs_raw.filter((pair) => pairConfigured(pair)) : [];
-    if (pairList.length) {
-      for (const pair of pairList) {
-        const peng = pairEngFor(project, pair);
-        if (!peng) continue;
-        for (const row of (peng.recent_activity || []).slice(0, 4)) {
-          slotRows.push({ ...row, slotLabel: formatSlotName(pair) });
-        }
-      }
-    } else {
-      const eng = engineState[project.id] || {};
-      for (const row of (eng.recent_activity || []).slice(0, 6)) slotRows.push(row);
-    }
-    if (!slotRows.length) {
-      const empty = document.createElement('div');
-      empty.className = 'sub';
-      empty.textContent = 'No recent activity recorded.';
-      group.append(empty);
-    } else {
-      for (const row of slotRows) {
-        const wrapRow = document.createElement('div');
-        wrapRow.className = 'cockpit-activity-row';
-        const time = document.createElement('span');
-        time.className = 'cockpit-activity-time';
-        time.textContent = row.time || '';
-        const kind = document.createElement('span');
-        kind.className = 'cockpit-activity-kind';
-        kind.textContent = row.slotLabel ? `${row.slotLabel} · ${row.kind || 'Event'}` : (row.kind || 'Event');
-        const msg = document.createElement('span');
-        msg.className = 'cockpit-activity-msg';
-        msg.textContent = row.message || '';
-        wrapRow.append(time, kind, msg);
-        group.append(wrapRow);
-      }
-    }
-    groups.push(group);
-  }
-  wrap.replaceChildren(...groups);
 }
 function updateAttentionPage() {
   const wrap = $('attention_list');
@@ -1210,13 +992,13 @@ function closeSidebarMobile() {
   const scrim = $('sidebar_scrim');
   if (scrim) scrim.hidden = true;
 }
-async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
+async function selectSidebarPair(projectId, pairId, dest = 'overview') {
   closeSidebarMobile();
   delete draftEdits[projectId];
   delete configMounts[projectId];
   delete configMountStamps[projectId];
   cardExpandedPrefs[projectId] = true;
-  persistUi03('tb-ui03-expanded', cardExpandedPrefs);
+  persistUi03('tb-ui03-expanded-v2', cardExpandedPrefs);
   pageView = dest;
   persistUi03('tb-ui03-page', pageView);
   if (dest === 'projects') {
@@ -1235,9 +1017,7 @@ async function selectSidebarPair(projectId, pairId, dest = 'endpoints') {
   }
   renderProjectNav();
   renderActiveOverview();
-  const selector = dest === 'endpoints' && pairId
-    ? `#endpoints_list [data-pair-id="${pairId}"]`
-    : dest === 'overview' ? '#cockpit_panel'
+  const selector = dest === 'overview' ? '#cockpit_panel'
     : `#active_overview_list [data-project-id="${projectId}"]`;
   const row = typeof document.querySelector === 'function' ? document.querySelector(selector) : null;
   if (row && row.scrollIntoView) row.scrollIntoView({ block: 'start' });
@@ -1418,7 +1198,7 @@ function renderProjectNav() {
     : ({ all: 'Projects', running: 'Running', inactive: 'Inactive' }[view] || null));
   const crumb = $('titlebar_crumb');
   if (crumb && !['overview', 'projects'].includes(pageView)) {
-    crumb.textContent = { endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview';
+    crumb.textContent = { attention: 'Attention', configuration: 'Configuration' }[pageView] || 'Overview';
   } else if (crumb) {
     if (navView && navView.startsWith('project:')) {
       const byId = (previewProjects || []).find((project) => project.id === navView.slice('project:'.length));
@@ -1441,7 +1221,7 @@ function renderProjectNav() {
       : null;
     const mobileIdentity = selectedProject ? formatSlotIdentity(selectedProject, mobileCurrentPair) : 'Overview';
     mobileCurrent.textContent = pageView !== 'projects'
-      ? ({ overview: mobileIdentity, endpoints: 'Endpoints', activity: 'Activity & Evidence', attention: 'Attention', configuration: 'Configuration', help: 'How to use' }[pageView] || 'Overview')
+      ? ({ overview: mobileIdentity, attention: 'Attention', configuration: 'Configuration' }[pageView] || 'Overview')
       : (selectedProject && navView === 'all' ? `${crumbViewLabel('all') || 'Projects'} · ${mobileIdentity}`
         : ({ all: 'Overview', running: crumbViewLabel('running') || 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
   }
@@ -1686,8 +1466,6 @@ function renderProjectNav() {
   }
   updateMobilePairSelector();
   applyPageVisibility();
-  updateEndpointsPage();
-  updateActivityPage();
   updateAttentionPage();
   if (navScrollEl) navScrollEl.scrollTop = navScrollTop;
   const sortSel = $('project_sort');
@@ -1843,7 +1621,7 @@ function updateText(id, value) {
   if (element && element.textContent !== value) element.textContent = value;
 }
 function selectActivityTab(tab, userSelected = false) {
-  const tabs = [['configuration', 'configuration_tab', 'configuration_section'], ['help', 'help_tab', 'help_section']];
+  const tabs = [['configuration', 'configuration_tab', 'configuration_section']];
   const selected = tabs.some(([name]) => name === tab) ? tab : 'configuration';
   for (const [name, tabId, panelId] of tabs) {
     const isSelected = name === selected;
@@ -1857,10 +1635,302 @@ function selectActivityTab(tab, userSelected = false) {
     try { window.localStorage.setItem(activityTabStorageKey, selected); } catch (error) {}
   }
 }
+function renderStartupControls(data, locked) {
+  const list = $('startup_auto_resume_list');
+  if (list && typeof list.replaceChildren === 'function') {
+    // Rebuild only when the project set / toggles / lock state changes,
+    // so the 2s poll does not steal focus from a toggle being operated.
+    const signature = (previewProjects || [])
+      .map((project) => `${project.id}:${project.auto_resume ? 1 : 0}`)
+      .join('|') + `|locked:${locked ? 1 : 0}|busy:${requestBusy ? 1 : 0}`;
+    if (!list.dataset) list.dataset = {};
+    if (list.dataset.signature !== signature) {
+      list.dataset.signature = signature;
+      list.replaceChildren(...(previewProjects || []).map((project) => {
+        const row = document.createElement('div');
+        row.className = 'project-row startup-auto-row';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'toggle';
+        btn.setAttribute('role', 'switch');
+        btn.setAttribute('aria-checked', String(!!project.auto_resume));
+        btn.disabled = !!locked || !!requestBusy;
+        btn.title = `Auto-resume ${project.name || 'project'} on dashboard restart`;
+        btn.setAttribute('aria-label', btn.title);
+        const knob = document.createElement('span');
+        knob.className = 'toggle-knob';
+        const state = document.createElement('span');
+        state.className = 'toggle-state';
+        state.textContent = project.auto_resume ? 'On' : 'Off';
+        btn.append(knob, state);
+        btn.onclick = async () => {
+          btn.disabled = true;
+          await post('/api/settings', { auto_resume: !project.auto_resume, project_id: project.id });
+          await refresh();
+        };
+        const label = document.createElement('span');
+        label.className = 'sub';
+        label.textContent = `${project.name || '(unnamed project)'} — auto-resume`;
+        row.append(btn, label);
+        return row;
+      }));
+    }
+  }
+  const runtimeLine = $('startup_runtime_line');
+  if (runtimeLine && data) {
+    const t = data.transport;
+    const owner = t && t.owner
+      ? `${t.owner.project_id || ''} · ${transportLabel(t.owner.operation, TRANSPORT_OP_LABELS)} · ${transportLabel(t.owner.stage, TRANSPORT_STAGE_LABELS)}`
+      : 'no owner';
+    runtimeLine.textContent = `Runtime: ${data.runtime || 'unknown'} · Transport: ${owner} · Queue: ${(t && t.pending || []).length}`;
+    if (data.runtime) runtimeLine.title = data.runtime;
+  }
+}
+function selectedSlotForOps() {
+  const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
+  if (!project) return { project: null, pair: null, eng: {} };
+  const pairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
+  const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId)
+    || (project.pairs_raw || []).find((entry) => entry.id === project.active_pair_id)
+    || (project.pairs_raw || [])[0] || null;
+  const eng = (pair && typeof pairEngFor === 'function' ? pairEngFor(project, pair) : null)
+    || engineState[project.id] || {};
+  return { project, pair, eng };
+}
+function renderOperationsControls() {
+  const { project, pair, eng } = selectedSlotForOps();
+  const statusLine = $('operations_status_line');
+  const emergencyBtn = $('ops_emergency_stop');
+  const releaseBtn = $('ops_release_emergency');
+  const emergency = !!(eng && eng.emergency_stopped);
+  const active = !!(eng && (eng.status === 'running' || eng.status === 'starting' || eng.status === 'paused' || isPairPaused(eng)));
+  if (statusLine) {
+    statusLine.textContent = project
+      ? `Selected slot: ${displayName(project, previewProjects)} · ${emergency ? 'EMERGENCY STOPPED (journal hold)' : (eng.status || 'not started')}${eng.phase ? ` · ${phaseLabel(eng.phase) || eng.phase}` : ''}`
+      : 'Selected slot: none';
+  }
+  if (emergencyBtn) {
+    const armed = emergencyBtn.dataset && Number(emergencyBtn.dataset.armUntil || 0) > Date.now();
+    emergencyBtn.disabled = !project || !active || emergency || requestBusy;
+    emergencyBtn.textContent = armed ? 'Confirm emergency stop' : 'Emergency stop selected slot';
+    emergencyBtn.title = 'Interrupt the selected slot now and set a journal emergency hold (released explicitly below)';
+  }
+  if (releaseBtn) {
+    releaseBtn.disabled = !project || !emergency || requestBusy;
+    releaseBtn.title = emergency
+      ? 'Re-verify destinations, clear the emergency hold, and stay stopped (Start remains explicit)'
+      : 'No emergency hold on the selected slot';
+  }
+}
+function renderProjectAdminList(locked) {
+  const list = $('project_admin_list');
+  if (!list || typeof list.replaceChildren !== 'function') return;
+  const signature = (previewProjects || [])
+    .map((project) => `${project.id}:${project.name || ''}`)
+    .join('|') + `|locked:${locked ? 1 : 0}|busy:${requestBusy ? 1 : 0}`;
+  if (!list.dataset) list.dataset = {};
+  if (list.dataset.signature === signature) return;
+  list.dataset.signature = signature;
+  list.replaceChildren(...(previewProjects || []).map((project) => {
+    const row = document.createElement('div');
+    row.className = 'project-row startup-auto-row project-admin-row';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'project-name-input';
+    input.value = project.name || '';
+    input.disabled = !!locked || !!requestBusy;
+    input.setAttribute('aria-label', `Name for ${project.name || 'project'}`);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small-btn';
+    btn.textContent = 'Rename';
+    btn.disabled = !!locked || !!requestBusy;
+    btn.title = `Rename ${project.name || 'project'} (pinned by id)`;
+    btn.onclick = async () => {
+      const name = input.value.trim();
+      if (!name || name === project.name) return;
+      btn.disabled = true;
+      input.disabled = true;
+      await post('/api/project_name', { id: project.id, name });
+      await refresh();
+    };
+    row.append(input, btn);
+    return row;
+  }));
+}
+let agentPromptsLoaded = false;
+function renderAgentPromptList(containerId, entries) {
+  const wrap = $(containerId);
+  if (!wrap || typeof wrap.replaceChildren !== 'function') return;
+  if (!entries || !entries.length) {
+    wrap.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No prompt files.' }));
+    return;
+  }
+  wrap.replaceChildren(...entries.map((entry) => {
+    const row = document.createElement('div');
+    row.className = 'project-row startup-auto-row';
+    const label = document.createElement('span');
+    label.className = 'sub';
+    label.textContent = entry.label || entry.id || 'Prompt';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small-btn ghost';
+    btn.textContent = 'Copy';
+    btn.title = 'Copy prompt text to the clipboard';
+    btn.onclick = () => { if (typeof copyBindingText === 'function') void copyBindingText(entry.text || '', btn); };
+    row.append(label, btn);
+    return row;
+  }));
+}
+function renderAgentControls(locked) {
+  const { project, pair, eng } = typeof selectedSlotForOps === 'function' ? selectedSlotForOps() : {};
+  // --- Worker model for the selected slot (pinned change) ---
+  const modelRow = $('agent_model_row');
+  if (modelRow && typeof modelRow.replaceChildren === 'function') {
+    const pairKey = project && pair ? `${project.id}:${pair.id || ''}` : '';
+    const currentModel = (eng && eng.worker_model) || '';
+    if (!modelRow.dataset) modelRow.dataset = {};
+    if (modelRow.dataset.pairKey !== pairKey) {
+      modelRow.dataset.pairKey = pairKey;
+      modelRow.replaceChildren();
+      if (project && pair) {
+        const label = document.createElement('span');
+        label.className = 'sub';
+        label.setAttribute('data-agent-current', '1');
+        label.textContent = `Worker model: ${currentModel || 'session default'}`;
+        const select = document.createElement('select');
+        select.className = 'agent-model-select';
+        select.setAttribute('aria-label', 'Worker model for selected slot');
+        const allowlistText = typeof $ === 'function' ? $('model_allowlist') : null;
+        const fallbackModels = allowlistText && typeof allowlistText.value === 'string'
+          ? allowlistText.value.split('\n').map((s) => s.trim()).filter((s) => /^[^\s/]+\/[^\s]+$/.test(s))
+          : [];
+        const fillModels = (models) => {
+          const opts = [];
+          const seen = new Set();
+          const addOpt = (value, text) => {
+            if (seen.has(value)) return;
+            seen.add(value);
+            const opt = document.createElement('option');
+            opt.value = value;
+            opt.textContent = text;
+            opts.push(opt);
+          };
+          if (currentModel) addOpt(currentModel, `${currentModel} (current)`);
+          addOpt('', 'Session default (clear override)');
+          for (const m of models) addOpt(m, m);
+          select.replaceChildren(...opts);
+          select.value = currentModel;
+        };
+        fillModels(fallbackModels);
+        const applyBtn = document.createElement('button');
+        applyBtn.type = 'button';
+        applyBtn.className = 'btn small-btn';
+        applyBtn.textContent = 'Apply model';
+        applyBtn.title = 'Change the Worker model for subsequent deliveries on this slot';
+        applyBtn.onclick = async () => {
+          const line = $('agent_status_line');
+          const payload = { project_id: project.id, model: select.value || '' };
+          if (pair.id) payload.pair_id = pair.id;
+          applyBtn.disabled = true;
+          const slot = {};
+          const result = await post('/api/change_worker_model', payload, null, true, slot);
+          if (line) line.textContent = result && result.ok
+            ? `Worker model changed to ${result.model || 'session default'} (applies to subsequent deliveries).`
+            : `Change model failed: ${slot.error || lastPostError || 'unknown error'}`;
+          if (typeof refresh === 'function') await refresh();
+        };
+        modelRow.append(label, select, applyBtn);
+        try {
+          if (typeof fetch === 'function') {
+            const qs = new URLSearchParams();
+            qs.set('project_id', project.id);
+            if (pair.id) qs.set('pair_id', pair.id);
+            fetch(`/api/worker_models?${qs.toString()}`, { cache: 'no-store' })
+              .then((r) => (r && r.ok ? r.json() : null))
+              .then((data) => {
+                if (!data || !Array.isArray(data.models) || !data.models.length) return;
+                if (modelRow.dataset.pairKey !== pairKey) return;
+                fillModels(data.models.filter((m) => typeof m === 'string' && /^[^\s/]+\/[^\s]+$/.test(m)));
+                const cur = data.current || currentModel;
+                if (cur) select.value = [...select.options].some((o) => o.value === cur) ? cur : select.value;
+              })
+              .catch(() => {});
+          }
+        } catch (e) { /* allowlist fallback already rendered */ }
+      } else {
+        modelRow.append(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No slot selected.' }));
+      }
+    } else if (project && pair) {
+      const cur = modelRow.querySelector('[data-agent-current]');
+      if (cur) cur.textContent = `Worker model: ${currentModel || 'session default'}`;
+      const applyBtn = modelRow.querySelector('button');
+      if (applyBtn) applyBtn.disabled = !!requestBusy;
+    }
+  }
+  // --- Slot bindings for the selected project ---
+  const bindings = $('agent_binding_list');
+  if (bindings && typeof bindings.replaceChildren === 'function') {
+    const signature = project
+      ? `${project.id}|${(project.pairs_raw || []).map((p) => `${p.id}:${p.title || ''}:${p.worker_title || ''}:${p.worker_session || ''}`).join('|')}|locked:${locked ? 1 : 0}`
+      : 'none';
+    if (!bindings.dataset) bindings.dataset = {};
+    if (bindings.dataset.signature !== signature) {
+      bindings.dataset.signature = signature;
+      if (!project) {
+        bindings.replaceChildren(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'No project selected.' }));
+      } else {
+        bindings.replaceChildren(...(project.pairs_raw || []).map((slotPair) => {
+          const configured = typeof pairConfigured === 'function' ? pairConfigured(slotPair) : !!slotPair.planner_url;
+          const row = document.createElement('div');
+          row.className = 'project-row startup-auto-row';
+          const label = document.createElement('span');
+          label.className = 'sub';
+          label.textContent = configured
+            ? `${formatSlotName(slotPair)} · ${slotPair.title ? `“${slotPair.title}”` : 'Planner configured'} · Worker ${slotPair.worker_title ? `“${slotPair.worker_title}”` : slotPair.worker_session ? 'linked' : 'missing'}`
+            : `${formatSlotName(slotPair)} · Not configured yet`;
+          const rotateBtn = document.createElement('button');
+          rotateBtn.type = 'button';
+          rotateBtn.className = 'btn small-btn ghost';
+          rotateBtn.textContent = configured ? 'Rotate binding' : 'Configure slot';
+          rotateBtn.disabled = !!locked || !!requestBusy;
+          rotateBtn.onclick = (event) => {
+            event.stopPropagation();
+            if (typeof openBindingDrawer === 'function') void openBindingDrawer(project.id, slotPair.id || '', rotateBtn);
+          };
+          const overviewBtn = document.createElement('button');
+          overviewBtn.type = 'button';
+          overviewBtn.className = 'btn small-btn ghost';
+          overviewBtn.textContent = 'Overview';
+          overviewBtn.onclick = (event) => {
+            event.stopPropagation();
+            if (typeof selectSidebarPair === 'function') void selectSidebarPair(project.id, slotPair.id || '', 'overview');
+          };
+          row.append(label, rotateBtn, overviewBtn);
+          return row;
+        }));
+      }
+    }
+  }
+  // --- Operator prompt files (fetched once) ---
+  if (!agentPromptsLoaded && typeof fetch === 'function') {
+    agentPromptsLoaded = true;
+    try {
+      fetch('/api/prompts', { cache: 'no-store' })
+        .then((r) => (r && r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data) return;
+          renderAgentPromptList('agent_planner_prompts', data.prompts);
+          renderAgentPromptList('agent_worker_prompts', data.worker_prompts);
+        })
+        .catch(() => {});
+    } catch (e) { /* lists stay empty */ }
+  }
+}
 function storedActivityTab() {
   try {
     const value = window.localStorage.getItem(activityTabStorageKey);
-    return ['recovery', 'journal', 'projects', 'configuration', 'help'].includes(value) ? value : null;
+    return ['recovery', 'journal', 'projects', 'configuration'].includes(value) ? value : null;
   } catch (error) { return null; }
 }
 
@@ -1967,6 +2037,10 @@ function render(data) {
     const el = $(id);
     if (el) el.disabled = locked || requestBusy;
   }
+  if (typeof renderStartupControls === 'function') renderStartupControls(data, locked);
+  if (typeof renderOperationsControls === 'function') renderOperationsControls();
+  if (typeof renderProjectAdminList === 'function') renderProjectAdminList(locked);
+  if (typeof renderAgentControls === 'function') renderAgentControls(locked);
   if (!dirty && data.settings) {
     if ($('history_retention_days')) $('history_retention_days').value = data.history_retention_days == null ? '' : data.history_retention_days;
     if ($('model_allowlist')) $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\n') : '';
@@ -3588,18 +3662,6 @@ function buildBindingDrawer(projectId, pairId) {
       histDet.append(item);
     }
   }
-  const endpointsLink = document.createElement('button');
-  endpointsLink.type = 'button';
-  endpointsLink.className = 'btn small-btn ghost binding-history-link';
-  endpointsLink.textContent = 'View full history on Endpoints';
-  endpointsLink.onclick = () => {
-    closeBindingDrawer(false);
-    pageView = 'endpoints';
-    persistUi03('tb-ui03-page', pageView);
-    renderProjectNav();
-    renderActiveOverview();
-  };
-  histDet.append(endpointsLink);
   body.replaceChildren(currentSec, newSec, histDet);
   // --- verify + save actions (existing handlers only) ---
   const verifyDestinations = async () => {
@@ -3765,7 +3827,11 @@ function projectConfidence(eng) {
   return 'No active delivery';
 }
 function cardDefaultExpanded(eng) {
-  return !!(eng && (eng.status === 'running' || eng.status === 'starting' || projectAttention(eng)));
+  // Compact first view: no card auto-expands from lifecycle alone. The
+  // selected project's card expands (see renderActiveOverview); every
+  // other project starts as a one-line scan row unless the operator
+  // expanded it explicitly. Kept as a hook so defaults stay in one place.
+  return false;
 }
 // Human-readable backend operation derived only from actual engine
 // phase/stage/observation values already in the status payload; unknown
@@ -5646,10 +5712,11 @@ function updateStopAllButton() {
 function updateRelayNotifications() {
   const strip = $('relay_notifications');
   if (!strip) return;
-  // Relay notifications are operational context: on the Configuration and
-  // Help pages they are noise. Hidden there, restored everywhere else.
+  // Relay notifications are operational context: on the Configuration,
+  // Help, and Projects pages they are noise/duplication (Projects cards
+  // carry the per-project status scan). Hidden there, restored elsewhere.
   const hideForPage = typeof pageView !== 'undefined'
-    && (pageView === 'configuration' || pageView === 'help');
+    && (pageView === 'configuration' || pageView === 'projects');
   if (hideForPage) { strip.hidden = true; return; }
   strip.hidden = false;
   const lines = [];
@@ -5826,9 +5893,7 @@ function renderActiveOverview() {
       };
       emptyActions.append(clearBtn);
     }
-    if (navView === 'running') emptyActions.append(navBtn('View inactive projects', 'projects', 'inactive'));
-    else if (navView === 'inactive') emptyActions.append(navBtn('View running projects', 'projects', 'running'));
-    else emptyActions.append(navBtn('View all projects', 'projects', 'all'));
+    emptyActions.append(navBtn('View all projects', 'projects', 'all'));
     if (counts.attention) emptyActions.append(navBtn(`Review Attention (${counts.attention})`, 'attention', null));
     emptyView.append(emptyText, emptyActions);
     list.replaceChildren(emptyView);
@@ -5840,7 +5905,8 @@ function renderActiveOverview() {
   const items = rows.map((project) => {
     const eng = engineState[project.id] || {};
     const counters = eng.counters || {};
-    const expanded = project.id in cardExpandedPrefs ? cardExpandedPrefs[project.id] : cardDefaultExpanded(eng);
+    const expanded = project.id in cardExpandedPrefs ? cardExpandedPrefs[project.id]
+      : (project.id === selectedProjectId || cardDefaultExpanded(eng));
     const row = document.createElement('div');
     row.className = 'active-row' + (project.id === selectedProjectId ? ' selected' : '');
     row.setAttribute('data-project-id', project.id);
@@ -5867,11 +5933,8 @@ function renderActiveOverview() {
     const meta = document.createElement('div');
     meta.className = 'sub';
     const configuredCount = (project.pairs_raw || []).filter((pair) => pairConfigured(pair)).length;
-    meta.textContent = `Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'} · Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)} · Turn ${formatDurationHMS(counters.turn_elapsed_seconds)} · ${configuredCount}/${(project.pairs_raw || []).length} slots${runningPairCount > 1 ? ` · ${runningPairCount} slots running` : ''}`;
-    const activity = document.createElement('div');
-    activity.className = 'sub';
-    activity.textContent = currentActivityText(project, eng);
-    main.append(name, slotChip, chip, selChip, meta, activity);
+    meta.textContent = `Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'} · Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)} · Turn ${formatDurationHMS(counters.turn_elapsed_seconds)} · ${configuredCount}/${(project.pairs_raw || []).length} slots${runningPairCount > 1 ? ` · ${runningPairCount} slots running` : ''} · ${currentActivityText(project, eng)}`;
+    main.append(name, slotChip, chip, selChip, meta);
     const pname = displayName(project, previewProjects);
     const busy = !!cardBusy[project.id] || requestBusy;
     const toggle = document.createElement('button');
@@ -5883,7 +5946,7 @@ function renderActiveOverview() {
     toggle.onclick = (event) => {
       event.stopPropagation();
       cardExpandedPrefs[project.id] = !expanded;
-      persistUi03('tb-ui03-expanded', cardExpandedPrefs);
+      persistUi03('tb-ui03-expanded-v2', cardExpandedPrefs);
       renderActiveOverview();
     };
     const pinBtn = document.createElement('button');
@@ -5926,14 +5989,12 @@ function renderActiveOverview() {
       cell.append(nodeLabel, nodeState);
       flow.append(cell);
     });
-    // --- readout (always) ---
+    // --- one-line status scan (always): readout + relay health merged.
+    // The full live-state grid and evidence lines live on Overview
+    // (selected pair) — not duplicated here. ---
     const readout = document.createElement('div');
     readout.className = 'sub active-readout';
     const pendingStage = eng.pending_detail ? eng.pending_detail.stage : null;
-    readout.textContent = `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Delivery confidence: ${projectConfidence(eng)}${eng.planner_wait_seconds_remaining != null ? ` · Planner wait ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining` : ''}`;
-    // --- relay health summary (always) ---
-    const health = document.createElement('div');
-    health.className = 'sub active-health';
     const healthState = eng.error ? 'Error' : projectAttention(eng) ? 'Attention required' : 'Healthy';
     const healthParts = [
       `Relay health: ${healthState}`,
@@ -5941,7 +6002,8 @@ function renderActiveOverview() {
       eng.unresolved ? 'Unresolved delivery' : 'No unresolved delivery',
       eng.recovery_open ? `Recovery: ${eng.recovery_open} action${eng.recovery_open === 1 ? '' : 's'}` : 'No recovery actions',
     ];
-    health.textContent = healthParts.join(' · ');
+    const pendingQuestion = eng.worker_observation && eng.worker_observation.pending_question;
+    readout.textContent = `Active: ${projectActiveSpeaker(eng)} · Expected: ${eng.expected_speaker || 'Unknown'} · Phase: ${phaseLabel(eng.phase || '') || 'Unknown'} · Stage: ${pendingStage ? stageLabel(pendingStage) : (eng.delivery || 'Idle')} · Delivery confidence: ${projectConfidence(eng)}${eng.planner_wait_seconds_remaining != null ? ` · Planner wait ${formatDurationHMS(eng.planner_wait_seconds_remaining)} remaining` : ''}${pendingQuestion ? ' · Worker question pending' : ''} · ${healthParts.join(' · ')}`;
     // --- controls (always) ---
     const mk = (label, fn, disabled) => {
       const btn = document.createElement('button');
@@ -6061,7 +6123,15 @@ function renderActiveOverview() {
         mkCurrent.onclick = (event) => { event.stopPropagation(); void activatePair(project.id, pair.id, pair.name || pair.slot); };
         slotActions.append(mkCurrent);
       }
-      slotRow.append(slotHead, slotActions);
+      // Endpoint summary on the slot row itself (the old Endpoints page
+      // duplicated these rows): planner conversation + worker identity.
+      const slotMeta = document.createElement('div');
+      slotMeta.className = 'sub slot-endpoint-summary';
+      slotMeta.textContent = slotConfigured
+        ? `${pair.title ? `“${pair.title}”` : 'Planner configured'} · Worker ${pair.worker_title ? `“${pair.worker_title}”` : pair.worker_session ? 'linked' : 'missing'}`
+        : 'Not configured yet';
+      if (pair.planner_url) slotMeta.title = pair.planner_url;
+      slotRow.append(slotHead, slotMeta, slotActions);
       slotsWrap.append(slotRow);
     }
     // Add-slot affordance on the card itself: the rail copy is unreachable
@@ -6091,66 +6161,24 @@ function renderActiveOverview() {
       }
     };
     slotsWrap.append(addSlotBtn);
-    // --- evidence panel (UI-04A: binding editing moved to the shared
-    // slide-over drawer; per-slot Rotate/Configure buttons above open it) ---
-    const panel = document.createElement('div');
-    panel.className = 'active-subtab-panel';
-    panel.id = `subtab-panel-${project.id}`;
-    panel.setAttribute('aria-label', `${pname} evidence`);
-    {
-      const lastReceipt = eng.last_confirmed_delivery;
-      const lines = [
-        `Extraction: ${eng.extraction || 'Idle'}`,
-        `Delivery: ${eng.delivery || 'No pending delivery'}`,
-        `Last Planner ID: ${eng.last_planner_id || 'none'}`,
-        `Last Worker ID: ${eng.last_worker_id || 'none'}`,
-        `Last receipt: ${lastReceipt ? `${lastReceipt.direction || 'delivery'} · ${lastReceipt.destination_message_id || 'recorded'}` : 'none'}`,
-      ];
-      if (eng.unresolved_detail) {
-        const und = eng.unresolved_detail;
-        lines.push(`Unresolved: ${und.direction || 'unknown'} · ${und.stage || 'stage unavailable'}${und.reason ? ` · ${und.reason}` : ''}${und.operation_id ? ` · operation ${und.operation_id}` : ''}`);
-      }
-      const obs = eng.worker_observation || {};
-      lines.push(`Worker observation: ${obs.state || 'unknown'}${obs.latest_completed_id ? ` · last completed ${obs.latest_completed_id}` : ''}`);
-      if (obs.pending_question) {
-        const pq = obs.pending_question;
-        lines.push(`Worker question pending: ${pq.header || 'Question'} — ${pq.question || ''}`);
-      }
-      const t = transportSnapshot;
-      const participation = t && t.owner && t.owner.project_id === project.id
-        ? `Transport: owner · ${transportLabel(t.owner.operation, TRANSPORT_OP_LABELS)} · ${transportLabel(t.owner.stage, TRANSPORT_STAGE_LABELS)}`
-        : (t && Array.isArray(t.pending) && t.pending.some((entry) => entry.project_id === project.id)
-          ? 'Transport: waiting in queue'
-          : 'Transport: not participating');
-      lines.push(participation);
-      lines.push(`Master Worker interventions: ${((eng.master_issues || []).length)} recorded`);
-      // Raw ids / worker observation are audit detail: keep them, but
-      // collapsed below the human-readable summary instead of inline.
-      const isRaw = (line) => /^(Last Planner ID|Last Worker ID|Last receipt|Worker observation)/.test(line);
-      for (const line of lines.filter((line) => !isRaw(line))) {
-        const div = document.createElement('div');
-        div.className = 'sub';
-        div.textContent = line;
-        panel.append(div);
-      }
-      const rawLines = lines.filter(isRaw);
-      if (rawLines.length) {
-        const raw = document.createElement('details');
-        raw.className = 'raw-evidence';
-        const rawSummary = document.createElement('summary');
-        rawSummary.textContent = `Raw IDs & worker observation (${rawLines.length})`;
-        raw.append(rawSummary);
-        for (const line of rawLines) {
-          const div = document.createElement('div');
-          div.className = 'sub raw-evidence-line';
-          div.textContent = line;
-          raw.append(div);
-        }
-        panel.append(raw);
-      }
-    }
-    const liveState = liveStateDetail(project, eng);
-    const bodyKids = [flow, readout, health, ...(liveState ? [liveState] : []), lifecycle, connection, slotsWrap, panel];
+    // --- connected views, linked not duplicated: monitoring details
+    // (live-state grid, raw IDs, evidence lines) live on Overview for
+    // the selected pair. This card stays scan-and-operate: flow, one
+    // status line, actions, slot rows, then a link onward. ---
+    const links = document.createElement('div');
+    links.className = 'active-row-actions project-links';
+    const overviewLink = document.createElement('button');
+    overviewLink.type = 'button';
+    overviewLink.className = 'btn small-btn ghost';
+    overviewLink.textContent = 'Open in Overview';
+    overviewLink.title = `Monitor ${pname} in Overview (live state, flow actions, evidence)`;
+    overviewLink.setAttribute('aria-label', `Open ${pname} in Overview`);
+    overviewLink.onclick = (event) => {
+      event.stopPropagation();
+      if (typeof selectSidebarPair === 'function') void selectSidebarPair(project.id, activePairId || '', 'overview');
+    };
+    links.append(overviewLink);
+    const bodyKids = [flow, readout, lifecycle, connection, slotsWrap, links];
     body.append(...bodyKids);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };
@@ -6481,7 +6509,7 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
   finally { if (!quiet) requestBusy = false; await refresh(); }
 }
 
-const activityTabOrder = ['configuration', 'help'];
+const activityTabOrder = ['configuration'];
 for (const [index, tabName] of activityTabOrder.entries()) {
   const tabId = `${tabName}_tab`;
   $(tabId).addEventListener('click', () => selectActivityTab(tabName, true));
@@ -6495,6 +6523,53 @@ for (const [index, tabName] of activityTabOrder.entries()) {
   });
 }
 $('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
+const startupQueueBtn = $('startup_open_queue');
+if (startupQueueBtn) startupQueueBtn.onclick = () => openTransportQueueOverlay();
+const opsRefreshBtn = $('ops_refresh');
+if (opsRefreshBtn) opsRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
+const opsStopAllBtn = $('ops_stop_all');
+if (opsStopAllBtn) opsStopAllBtn.onclick = () => {
+  const titlebarStopAll = $('stop_all_projects');
+  if (titlebarStopAll && typeof titlebarStopAll.click === 'function') titlebarStopAll.click();
+};
+const opsEmergencyBtn = $('ops_emergency_stop');
+if (opsEmergencyBtn) opsEmergencyBtn.onclick = async () => {
+  if (!opsEmergencyBtn.dataset) opsEmergencyBtn.dataset = {};
+  const armed = Number(opsEmergencyBtn.dataset.armUntil || 0) > Date.now();
+  if (!armed) {
+    opsEmergencyBtn.dataset.armUntil = String(Date.now() + 10000);
+    opsEmergencyBtn.textContent = 'Confirm emergency stop';
+    return;
+  }
+  opsEmergencyBtn.dataset.armUntil = '0';
+  opsEmergencyBtn.textContent = 'Emergency stop selected slot';
+  const { project, pair } = typeof selectedSlotForOps === 'function' ? selectedSlotForOps() : {};
+  if (!project) return;
+  const payload = { project_id: project.id };
+  if (pair && pair.id) payload.pair_id = pair.id;
+  const slot = {};
+  const result = await post('/api/emergency_stop', payload, null, true, slot);
+  const line = $('operations_status_line');
+  if (line) line.textContent = result && result.ok
+    ? 'Emergency stop applied to the selected slot (journal hold set).'
+    : `Emergency stop failed: ${slot.error || lastPostError || 'unknown error'}`;
+  if (typeof refresh === 'function') await refresh();
+};
+const opsReleaseBtn = $('ops_release_emergency');
+if (opsReleaseBtn) opsReleaseBtn.onclick = async () => {
+  const { project, pair } = typeof selectedSlotForOps === 'function' ? selectedSlotForOps() : {};
+  if (!project) return;
+  const payload = { project_id: project.id };
+  if (pair && pair.id) payload.pair_id = pair.id;
+  opsReleaseBtn.disabled = true;
+  const slot = {};
+  const result = await post('/api/release_emergency_stop', payload, null, true, slot);
+  const line = $('operations_status_line');
+  if (line) line.textContent = result && result.ok
+    ? 'Emergency hold released after destination checks; slot stays stopped until Start.'
+    : `Release failed: ${slot.error || lastPostError || 'unknown error'}`;
+  if (typeof refresh === 'function') await refresh();
+};
 const backgroundSubmissionToggle = $('background_submission_toggle');
 if (backgroundSubmissionToggle) backgroundSubmissionToggle.onclick = () => {
   void toggleBackgroundSubmission(backgroundSubmissionToggle, post);
@@ -6759,15 +6834,6 @@ if (sidebarConfigBtn) sidebarConfigBtn.onclick = () => {
   const panel = $('configuration_section');
   if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'start' });
 };
-const sidebarHelpBtn = $('sidebar_help');
-if (sidebarHelpBtn) sidebarHelpBtn.onclick = () => {
-  closeSidebarMobile();
-  pageView = 'help'; persistUi03('tb-ui03-page', pageView);
-  selectActivityTab('help', true);
-  renderProjectNav();
-  const panel = $('help_section');
-  if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'start' });
-};
 const titlebarHome = $('titlebar_home');
 if (titlebarHome) titlebarHome.onclick = () => {
   pageView = 'overview'; persistUi03('tb-ui03-page', pageView);
@@ -6779,7 +6845,7 @@ if (sidebarReload) sidebarReload.onclick = () => location.reload();
 const statusPillBtn = $('status-pill');
 if (statusPillBtn) statusPillBtn.onclick = () => {
   pageView = 'projects'; persistUi03('tb-ui03-page', pageView);
-  navView = 'running'; persistUi03('tb-ui03-nav', navView);
+  navView = 'all'; persistUi03('tb-ui03-nav', navView);
   renderProjectNav(); renderActiveOverview();
 };
 const titlebarAttention = $('titlebar_attention');
@@ -6787,8 +6853,6 @@ if (titlebarAttention) titlebarAttention.onclick = () => {
   pageView = 'attention'; persistUi03('tb-ui03-page', pageView);
   renderProjectNav(); renderActiveOverview();
 };
-const activityRefreshBtn = $('activity_refresh');
-if (activityRefreshBtn) activityRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
 const historyRefreshBtn = $('cockpit_history_refresh');
 if (historyRefreshBtn) historyRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
 const configOverviewBtn = $('configuration_open_overview');
@@ -6796,12 +6860,6 @@ if (configOverviewBtn) configOverviewBtn.onclick = () => {
   pageView = 'overview'; persistUi03('tb-ui03-page', pageView);
   renderProjectNav(); renderActiveOverview();
   if (window.scrollTo) window.scrollTo({ top: 0 });
-};
-const helpConfigBtn = $('help_open_configuration');
-if (helpConfigBtn) helpConfigBtn.onclick = () => {
-  pageView = 'configuration'; persistUi03('tb-ui03-page', pageView);
-  if (typeof selectActivityTab === 'function') selectActivityTab('configuration', true);
-  renderProjectNav(); renderActiveOverview();
 };
 if (typeof document.addEventListener === 'function') {
   document.addEventListener('click', (event) => {
@@ -6842,13 +6900,6 @@ if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
   if (typeof narrowMq.addEventListener === 'function') narrowMq.addEventListener('change', onNarrowChange);
   else if (typeof narrowMq.addListener === 'function') narrowMq.addListener(onMq);
 }
-const titlebarActivity = $('titlebar_activity');
-if (titlebarActivity) titlebarActivity.onclick = () => {
-  pageView = 'activity'; persistUi03('tb-ui03-page', pageView);
-  closeSidebarMobile();
-  renderProjectNav();
-  renderActiveOverview();
-};
 if ($('stop_all_projects')) {
   const stopAllBtn = $('stop_all_projects');
   let stopAllArmed = false;
@@ -6927,7 +6978,7 @@ const bulkFoldProjects = (expanded) => {
   for (const proj of visibleProjectsForNav(previewProjects, projectEngineMap(), navView)) {
     cardExpandedPrefs[proj.id] = expanded;
   }
-  persistUi03('tb-ui03-expanded', cardExpandedPrefs);
+  persistUi03('tb-ui03-expanded-v2', cardExpandedPrefs);
   renderActiveOverview();
 };
 if ($('expand_all_projects')) $('expand_all_projects').onclick = () => bulkFoldProjects(true);
@@ -7032,7 +7083,7 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     var attCount = document.getElementById('pill_attention_count');
     if (runChip && runCount) { runChip.hidden = !runningCount; runCount.textContent = runningCount; }
     if (attChip && attCount) { attChip.hidden = !attentionCount; attCount.textContent = attentionCount; }
-    pill.setAttribute('aria-label', fleetText + ' — open Running view');
+    pill.setAttribute('aria-label', fleetText + ' — open Projects view');
     var primaryProject = null;
     var primaryEngine = null;
     var primaryLabel = '';
