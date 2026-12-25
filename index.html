@@ -99,18 +99,19 @@
       <div class="cockpit-actions" role="group" aria-label="Quick operator interventions">
         <button type="button" class="btn small-btn primary" id="cockpit_start">Start</button>
         <button type="button" class="btn small-btn danger" id="cockpit_stop">Stop</button>
-        <button type="button" class="btn small-btn" id="cockpit_pause">Pause after current turn</button>
-        <button type="button" class="btn small-btn ghost" id="cockpit_refresh">Refresh Planner</button>
-        <button type="button" class="btn small-btn ghost" id="cockpit_open">Open Planner</button>
-        <details class="overflow-menu cockpit-more" id="cockpit_more">
-          <summary class="btn small-btn ghost" aria-label="Verify and binding actions">Verify &amp; binding</summary>
-          <div class="overflow-menu-list">
-            <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
-            <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure slot</button>
-            <button type="button" class="btn small-btn ghost" id="cockpit_copy_url">Copy Planner URL</button>
-            <button type="button" class="btn small-btn ghost" id="cockpit_view_lastmsg">View last message</button>
-          </div>
-        </details>
+        <button type="button" class="btn small-btn ghost" id="cockpit_queue">Queue</button>
+        <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
+        <!-- Flow-node (SVG) menus mirror these cockpit buttons by id and
+             delegate clicks to them; they stay wired here but are not
+             repeated in the row above (already on the SVG menus). -->
+        <div hidden>
+          <button type="button" class="btn small-btn" id="cockpit_pause">Pause after current turn</button>
+          <button type="button" class="btn small-btn ghost" id="cockpit_refresh">Refresh Planner</button>
+          <button type="button" class="btn small-btn ghost" id="cockpit_open">Open Planner</button>
+          <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure slot</button>
+          <button type="button" class="btn small-btn ghost" id="cockpit_copy_url">Copy Planner URL</button>
+          <button type="button" class="btn small-btn ghost" id="cockpit_view_lastmsg">View last message</button>
+        </div>
       </div>
     </div>
     <section class="cockpit-now" id="cockpit_now" aria-label="Current activity">
@@ -133,6 +134,12 @@
       <div id="cockpit_now_lastmsg" hidden></div>
       <div class="cockpit-now-menu cockpit-card-menu" id="cockpit_now_card_menu" role="menu" aria-label="Card actions" hidden></div>
     </section>
+    <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
+      <div class="transport-head"><span class="panel-label">Browser transport</span><strong id="transport_owner_line">Unknown</strong><span id="transport_owner_actions"></span></div>
+      <div class="transport-queue" id="transport_queue_list"><span class="sub">Transport status unknown.</span></div>
+      <div class="sub" id="transport_outcome_line"></div>
+      <div class="sub" id="transport_fence_line"></div>
+    </div>
     <section class="cockpit-flow-section" aria-labelledby="cockpit_flow_title">
       <h3 class="cockpit-flow-title" id="cockpit_flow_title">Planner → Worker → Planner</h3>
       <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
@@ -198,11 +205,6 @@
     </div>
     <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
           <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
-    <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
-      <div class="transport-head"><span class="panel-label">Browser transport</span><strong id="transport_owner_line">Unknown</strong></div>
-      <div class="transport-queue" id="transport_queue_list"><span class="sub">Transport status unknown.</span></div>
-      <div class="sub" id="transport_outcome_line"></div>
-    </div>
   </section>
 
   <section class="panel page-section" id="page_endpoints" aria-labelledby="page-endpoints-title" hidden>
@@ -305,6 +307,15 @@
   <span id="status" hidden></span><span id="health" hidden></span>
 </main>
 </div>
+</div>
+<div class="modal-overlay" id="transport_queue_modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="transport_queue_title">
+    <div class="modal-head">
+      <h2 id="transport_queue_title">Browser transport queue</h2>
+      <button class="btn small-btn" id="transport_queue_close" type="button" aria-label="Close transport queue">×</button>
+    </div>
+    <div id="transport_queue_overlay_body"></div>
+  </div>
 </div>
 <div class="modal-overlay" id="add_project_modal" hidden>
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add_project_title">
@@ -1682,7 +1693,7 @@ function renderProjectNav() {
   const sortSel = $('project_sort');
   if (sortSel) sortSel.value = sortMode;
 }
-const TRANSPORT_OP_LABELS = { submit: 'Submit', refresh: 'Refresh', verify: 'Verify receipt', reopen: 'Reopen tab', open: 'Open tab' };
+const TRANSPORT_OP_LABELS = { submit: 'Submit', refresh: 'Refresh', verify: 'Verify receipt', reopen: 'Reopen tab', open: 'Open tab', extract: 'Extract', readiness: 'Readiness', title: 'Title', draft: 'Draft', receipt: 'Receipt', 'tab-open': 'Open tab', 'tab-state': 'Tab state' };
 const TRANSPORT_STAGE_LABELS = { queued: 'Queued', executing: 'Executing', resolving: 'Resolving tab', focusing: 'Focusing tab', refreshing: 'Refreshing', readiness: 'Checking readiness', feeding: 'Feeding payload', verifying: 'Verifying receipt', terminating: 'Terminating' };
 const TRANSPORT_OUTCOME_LABELS = { deferred: 'Deferred (not sent)', completed: 'Completed (non-delivery)', confirmed: 'Confirmed delivery', uncertain: 'Uncertain delivery', timeout: 'Timed out', cancelled: 'Cancelled' };
 function transportLabel(value, labels) {
@@ -1717,6 +1728,9 @@ function transportQueueRows(transport, projectsById) {
     stageLabel: transportLabel(transport.owner.stage, TRANSPORT_STAGE_LABELS),
     elapsedSeconds: (transport.snapshot_at != null && transport.owner.started_at != null)
       ? Math.max(0, transport.snapshot_at - transport.owner.started_at) : null,
+    request_id: transport.owner.request_id, attempt_id: transport.owner.attempt_id,
+    binding_id: transport.owner.binding_id, deadline_at: transport.owner.deadline_at,
+    planner_url: transport.owner.planner_url, worker_session: transport.owner.worker_session,
   } : null;
   const pending = ((transport && transport.pending) || []).map((entry) => ({
     position: entry.position, project_id: entry.project_id, name: nameOf(entry.project_id),
@@ -1724,6 +1738,8 @@ function transportQueueRows(transport, projectsById) {
     operationLabel: transportLabel(entry.operation, TRANSPORT_OP_LABELS),
     waitSeconds: (transport.snapshot_at != null && entry.enqueued_at != null)
       ? Math.max(0, transport.snapshot_at - entry.enqueued_at) : null,
+    request_id: entry.request_id, binding_id: entry.binding_id,
+    planner_url: entry.planner_url, worker_session: entry.worker_session,
   }));
   return { owner, pending };
 }
@@ -4360,6 +4376,10 @@ function openFlowNodeMenu(seat, index, trigger) {
       if (text && text.trim()) await sendPlannerText('custom', text.trim());
       else closeFlowNodeMenu(false);
     }));
+    items.push(makeItem('Copy Planner URL', 'cockpit_copy_url', null, false, '',
+      'Copy the Planner conversation URL for this slot'));
+    items.push(makeItem('View last message', 'cockpit_view_lastmsg', null, false, '',
+      'View the last Planner/Worker message for this slot'));
   }
   // Error-state recovery controls, only while this slot actually needs
   // attention. Retry never re-sends an unresolved delivery: when one is
@@ -6170,13 +6190,84 @@ function renderTransportPanel() {
   const t = transportSnapshot;
   if (stale || !t || t.available === false) {
     ownerLine.textContent = 'Unknown';
+    const staleQueueBtn = typeof $ === 'function' ? $('cockpit_queue') : null;
+    if (staleQueueBtn) {
+      staleQueueBtn.textContent = 'Queue';
+      if (staleQueueBtn.classList && typeof staleQueueBtn.classList.toggle === 'function') {
+        staleQueueBtn.classList.toggle('danger', false);
+      }
+    }
+
     queueList.replaceChildren(Object.assign(document.createElement('span'), { className: 'sub', textContent: 'Transport status unavailable or stale.' }));
     if (outcomeLine) outcomeLine.textContent = '';
+    const staleOwnerActions = $('transport_owner_actions');
+    if (staleOwnerActions) staleOwnerActions.replaceChildren();
+    const staleFenceLine = $('transport_fence_line');
+    if (staleFenceLine) staleFenceLine.textContent = '';
     return;
   }
   const byId = {};
   for (const proj of previewProjects || []) byId[proj.id] = proj;
   const rows = transportQueueRows(t, byId);
+  const queueBtn = typeof $ === 'function' ? $('cockpit_queue') : null;
+  if (queueBtn) {
+    queueBtn.textContent = rows.pending.length ? `Queue (${rows.pending.length})` : 'Queue';
+    const stuck = !!(rows.owner && (rows.owner.stage === 'terminating'
+      || (rows.owner.deadline_at != null && t.snapshot_at != null && t.snapshot_at > rows.owner.deadline_at)));
+    if (queueBtn.classList && typeof queueBtn.classList.toggle === 'function') {
+      queueBtn.classList.toggle('danger', stuck);
+    }
+    queueBtn.title = stuck
+      ? 'Browser transport stuck (owner terminating/overdue) — click to open queue'
+      : 'Open browser transport queue';
+  }
+  // Operator queue overrides (confirm-arm survives re-renders via a
+  // global stamp; the second click within 10s executes).
+  const findEntryPair = (entry) => {
+    if (!entry) return null;
+    for (const proj of previewProjects || []) {
+      for (const pair of proj.pairs_raw || []) {
+        if ((pair.planner_url || '') === (entry.planner_url || '')
+          && (pair.worker_session || '') === (entry.worker_session || '')) {
+          return { projectId: proj.id, pairId: pair.id };
+        }
+      }
+    }
+    return null;
+  };
+  const overrideBtn = (label, armedLabel, titleText, entry, action, extra) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small-btn danger';
+    btn.textContent = label;
+    btn.title = titleText;
+    const pair = entry ? findEntryPair(entry)
+      : (typeof selectedProjectId !== 'undefined' && selectedProjectId
+        ? { projectId: selectedProjectId, pairId: typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null }
+        : null);
+    btn.disabled = !pair || typeof post !== 'function';
+    if (!pair) btn.title = 'Pair for this queue entry not found';
+    const key = `${action}:${(extra && (extra.request_id || extra.attempt_id)) || (entry && entry.request_id) || 'global'}`;
+    btn.onclick = async () => {
+      const arm = globalThis.__transportOverrideArm || null;
+      if (!arm || arm.key !== key || Date.now() - arm.at > 10000) {
+        globalThis.__transportOverrideArm = { key, at: Date.now() };
+        btn.textContent = armedLabel;
+        return;
+      }
+      globalThis.__transportOverrideArm = null;
+      const payload = { project_id: pair.projectId, ...(pair.pairId ? { pair_id: pair.pairId } : {}), ...(extra || {}) };
+      const slot = {};
+      const result = await post(action, payload, null, true, slot);
+      if (outcomeLine) {
+        outcomeLine.textContent = result && result.ok
+          ? (result.message || 'Queue override applied.')
+          : `Queue override failed: ${slot.error || lastPostError || 'unknown error'}`;
+      }
+      if (typeof refresh === 'function') refresh();
+    };
+    return btn;
+  };
   const transportPanel = $('transport_panel');
   if (transportPanel && transportPanel.classList) {
     transportPanel.classList.toggle('is-empty', !rows.owner && rows.pending.length === 0);
@@ -6184,11 +6275,36 @@ function renderTransportPanel() {
   ownerLine.textContent = rows.owner
     ? `Current owner: ${rows.owner.name} \u00b7 ${rows.owner.operationLabel} \u00b7 ${rows.owner.stageLabel} \u00b7 ${formatDurationHMS(rows.owner.elapsedSeconds)}`
     : 'No current transport owner';
+  const ownerActions = $('transport_owner_actions');
+  if (ownerActions) {
+    const o = rows.owner;
+    const overdue = !!(o && o.deadline_at != null && t.snapshot_at != null && t.snapshot_at > o.deadline_at);
+    ownerActions.replaceChildren(...(o && (o.stage === 'terminating' || overdue)
+      ? [overrideBtn('Retire stuck owner', 'Confirm retire owner',
+          'Operator override: retire this wedged transport owner so the queue can move',
+          o, '/api/retire_transport_owner', { attempt_id: o.attempt_id || '', request_id: o.request_id || '' })]
+      : []));
+  }
+  const fenceLine = $('transport_fence_line');
+  if (fenceLine) {
+    const fence = t.metrics && t.metrics.termination_fence;
+    if (fence) {
+      fenceLine.textContent = `Termination fence: ${fence.detail || ''}`;
+      fenceLine.append(overrideBtn('Clear fence', 'Confirm clear fence',
+        'Kill the fenced process group and clear the termination fence',
+        null, '/api/clear_termination_fence', {}));
+    } else {
+      fenceLine.textContent = '';
+    }
+  }
   if (rows.pending.length) {
     queueList.replaceChildren(...rows.pending.map((entry) => {
       const line = document.createElement('div');
       line.className = 'transport-queue-row';
       line.textContent = `Position ${entry.position} \u2014 ${entry.name} \u00b7 ${entry.operationLabel} \u00b7 waiting ${formatDurationHMS(entry.waitSeconds)}`;
+      line.append(overrideBtn('Cancel wait', 'Confirm cancel',
+        'Operator override: cancel this queued transport wait',
+        entry, '/api/cancel_transport_waiter', { request_id: entry.request_id || '' }));
       return line;
     }));
   } else {
@@ -6206,6 +6322,29 @@ function renderTransportPanel() {
       outcomeLine.textContent = '';
     }
   }
+}
+let transportPanelHome = null;
+function openTransportQueueOverlay() {
+  const modal = $('transport_queue_modal');
+  const body = $('transport_queue_overlay_body');
+  const panel = $('transport_panel');
+  if (!modal || !body || !panel) return;
+  if (!transportPanelHome) {
+    transportPanelHome = { parent: panel.parentNode, next: panel.nextSibling };
+  }
+  body.appendChild(panel);
+  modal.hidden = false;
+  if (typeof renderTransportPanel === 'function') renderTransportPanel();
+  const closeBtn = $('transport_queue_close');
+  if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
+}
+function closeTransportQueueOverlay() {
+  const modal = $('transport_queue_modal');
+  const panel = $('transport_panel');
+  if (panel && transportPanelHome && transportPanelHome.parent) {
+    transportPanelHome.parent.insertBefore(panel, transportPanelHome.next || null);
+  }
+  if (modal) modal.hidden = true;
 }
 function closeAddProjectModal() {
   const returnFocus = addProjectReturnFocus;
@@ -6442,6 +6581,21 @@ const cockpitOpenBtn = $('cockpit_open');
 if (cockpitOpenBtn) cockpitOpenBtn.onclick = () => {
   if (selectedProjectId) connectionAction('open_planner', selectedProjectId, 'Planner tab opened', cockpitPairIdForSelected());
 };
+const cockpitQueueBtn = $('cockpit_queue');
+if (cockpitQueueBtn) cockpitQueueBtn.onclick = () => openTransportQueueOverlay();
+const transportQueueCloseBtn = $('transport_queue_close');
+if (transportQueueCloseBtn) transportQueueCloseBtn.onclick = () => closeTransportQueueOverlay();
+const transportQueueModalEl = $('transport_queue_modal');
+if (transportQueueModalEl) transportQueueModalEl.onclick = (event) => {
+  if (event.target && event.target.id === 'transport_queue_modal') closeTransportQueueOverlay();
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const modal = $('transport_queue_modal');
+    if (modal && !modal.hidden) closeTransportQueueOverlay();
+  });
+}
 const cockpitVerifyBtn = $('cockpit_verify');
 if (cockpitVerifyBtn) cockpitVerifyBtn.onclick = () => {
   if (selectedProjectId) connectionAction('verify', selectedProjectId, 'Verified', cockpitPairIdForSelected());
@@ -6453,24 +6607,6 @@ if (cockpitCopyUrlBtn) cockpitCopyUrlBtn.onclick = () => {
 };
 const cockpitViewLastBtn = $('cockpit_view_lastmsg');
 if (cockpitViewLastBtn) cockpitViewLastBtn.onclick = () => { openLastMessageViewer(); };
-const cockpitMore = $('cockpit_more');
-if (cockpitMore) {
-  const closeCockpitMore = () => { if (cockpitMore.open) cockpitMore.open = false; };
-  // <details> only toggles from its summary: close it like a real menu.
-  document.addEventListener('click', (event) => {
-    if (cockpitMore.open && !cockpitMore.contains(event.target)) closeCockpitMore();
-  });
-  cockpitMore.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || !cockpitMore.open) return;
-    event.preventDefault();
-    closeCockpitMore();
-    const summary = cockpitMore.querySelector('summary');
-    if (summary && typeof summary.focus === 'function') summary.focus();
-  });
-  cockpitMore.querySelectorAll('.overflow-menu-list button').forEach((button) => {
-    button.addEventListener('click', closeCockpitMore);
-  });
-}
 // Flow node tap/keyboard menu: nodes are triggers only; the menu is the
 // HTML popover beside the SVG and forwards to the cockpit buttons above.
 const cockpitFlowEl = $('cockpit_flow');

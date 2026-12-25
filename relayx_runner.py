@@ -229,6 +229,11 @@ BROWSER_TERMINATION_GRACE = 5.0
 BROWSER_REAP_TIMEOUT = 10.0
 #: A queue wait beyond this is surfaced as excessive.
 BROWSER_EXCESSIVE_WAIT = 60.0
+#: Grace after an owner's hold deadline before the watchdog escalates:
+#: the terminating owner is retired and any unverified termination
+#: process group is SIGKILLed, so one wedged thread cannot fence the
+#: shared browser queue forever.
+BROWSER_TERMINATING_GRACE = 60.0
 
 
 class BrowserTerminationUnverified(RuntimeError):
@@ -357,6 +362,7 @@ class _BrowserTransport:
                          "termination_recovered": 0}
         self._termination_unverified = None
         self._termination_fence = None
+        self._retired_idents = set()
         self._watchdog = None
         self._watchdog_interval = 5.0
         self._excessive_wait_seconds = BROWSER_EXCESSIVE_WAIT
@@ -406,9 +412,16 @@ class _BrowserTransport:
                     stored.get("planner_url") or stored.get("worker_session")):
                 stored["binding_id"] = _binding_id(
                     stored.get("planner_url"), stored.get("worker_session"))
-            entry = {"owner": stored, "enqueued_at": time.time(),
+            enqueued_at = time.time()
+            entry = {"owner": stored, "enqueued_at": enqueued_at,
                      "valid": valid, "hold_timeout": hold_timeout,
-                     "granted": False}
+                     "granted": False,
+                     # Bounded queue wait: a waiter must never park
+                     # forever behind a wedged owner. Expiry withdraws
+                     # the attempt (callers read False as cancelled/
+                     # coalesced and must not launch a second copy).
+                     "wait_deadline_at": enqueued_at + max(
+                         300.0, 2.0 * (hold_timeout or TRANSPORT_HOLD_TIMEOUT))}
             live = []
             if self._owner is not None:
                 live.append(self._owner)
@@ -423,6 +436,9 @@ class _BrowserTransport:
             while True:
                 with self._cond:
                     self._enforce_expired(time.time())
+                    if entry.get("cancelled"):
+                        self._withdraw(entry)
+                        return False
                     check = entry.get("valid")
                     if check is not None:
                         try:
@@ -433,6 +449,10 @@ class _BrowserTransport:
                             self._withdraw(entry)
                             self._metrics["cancelled"] += 1
                             return False
+                    if time.time() > entry.get("wait_deadline_at", float("inf")):
+                        self._withdraw(entry)
+                        self._metrics["expired"] += 1
+                        return False
                     if (self._owner_ident is None and self._waiters
                             and self._waiters[0] is entry
                             and not self._fence_blocks()):
@@ -471,6 +491,77 @@ class _BrowserTransport:
                     except ValueError:
                         pass
 
+    def cancel_waiter(self, request_id):
+        """Operator override: withdraw one queued attempt by request id.
+
+        The waiter thread observes `cancelled` on its next loop pass
+        (≤1s) and returns False without ever launching its operation,
+        which also releases any dashboard busy marker its caller holds.
+        """
+        if not request_id:
+            return False
+        with self._cond:
+            for entry in list(self._waiters):
+                if (entry.get("owner") or {}).get("request_id") == request_id:
+                    entry["cancelled"] = True
+                    self._withdraw(entry)
+                    self._record_outcome_locked(
+                        "cancelled", "operator_override_cancel_waiter", entry["owner"])
+                    self._metrics["cancelled"] += 1
+                    self._cond.notify_all()
+                    return True
+            return False
+
+    def retire_owner(self, attempt_id=None, request_id=None):
+        """Operator override: retire the current owner immediately.
+
+        Used when the owner thread is wedged in `terminating` past its
+        deadline. A live holder is recorded retired so its late release
+        is a tolerated no-op, and any unverified termination process
+        group is SIGKILLed so the fence can clear.
+        """
+        with self._cond:
+            owner = self._owner
+            if owner is None:
+                return False
+            if attempt_id and owner.get("attempt_id") != attempt_id:
+                return False
+            if request_id and owner.get("request_id") != request_id:
+                return False
+            thread = self._owner_thread
+            if thread is not None and thread.is_alive() and thread.ident is not None:
+                self._retired_idents.add(thread.ident)
+            fence = self._termination_fence
+            if fence and fence.get("pid"):
+                try:
+                    os.killpg(fence["pid"], signal.SIGKILL)
+                except OSError:
+                    pass
+            retired = dict(owner)
+            self._record_outcome_locked("timeout", "operator_override_retire_owner", retired)
+            self._owner_ident = None
+            self._owner = None
+            self._owner_thread = None
+            self._depth = 0
+            self._cond.notify_all()
+            return True
+
+    def clear_termination_fence(self):
+        """Operator override: kill the fenced process group and clear it."""
+        with self._cond:
+            fence = self._termination_fence
+            if not fence:
+                return False
+            if fence.get("pid"):
+                try:
+                    os.killpg(fence["pid"], signal.SIGKILL)
+                except OSError:
+                    pass
+            self._termination_fence = None
+            self._metrics["termination_recovered"] += 1
+            self._cond.notify_all()
+            return True
+
     def _withdraw(self, entry):
         try:
             self._waiters.remove(entry)
@@ -486,6 +577,15 @@ class _BrowserTransport:
         operation is never traded away mid-flight. Returns the owner
         record when the deadline has passed, else None.
         """
+        # Escalate a stale termination fence: after the grace period the
+        # unverified process group is SIGKILLed so _fence_blocks can clear
+        # instead of fencing every later grant forever.
+        fence = self._termination_fence
+        if fence and fence.get("pid") and now - (fence.get("since") or now) > BROWSER_TERMINATING_GRACE:
+            try:
+                os.killpg(fence["pid"], signal.SIGKILL)
+            except OSError:
+                pass
         owner = self._owner
         if owner is None:
             return None
@@ -494,8 +594,14 @@ class _BrowserTransport:
             return None
         owner["stage"] = "terminating"
         thread = self._owner_thread
-        if thread is not None and thread.is_alive():
+        if thread is not None and thread.is_alive() and now <= deadline + BROWSER_TERMINATING_GRACE:
             return dict(owner)
+        if thread is not None and thread.is_alive() and thread.ident is not None:
+            # Grace exceeded with the holder still alive (wedged outside
+            # its subprocess timeouts): retire ownership anyway so the
+            # queue can move. The retired thread's later release() is a
+            # tolerated no-op (see _retired_idents), never a steal-back.
+            self._retired_idents.add(thread.ident)
         retired = dict(owner)
         self._record_outcome_locked("timeout", "owner_hold_timeout", retired)
         self._owner_ident = None
@@ -571,6 +677,12 @@ class _BrowserTransport:
         ident = threading.get_ident()
         with self._cond:
             if self._owner_ident != ident:
+                if ident in self._retired_idents:
+                    # This thread's ownership was retired by the watchdog
+                    # after the terminating grace; its late release must
+                    # not mask the original outcome or steal the new hold.
+                    self._retired_idents.discard(ident)
+                    return False
                 raise RuntimeError("Browser transport released by a non-owner thread")
             self._depth -= 1
             if self._depth == 0:
@@ -1036,6 +1148,18 @@ class LiveAdapters:
     def is_transport_owner(self):
         """True when the calling thread holds the transport."""
         return self._transport.is_owner()
+
+    def cancel_transport_waiter(self, request_id):
+        """Operator override: cancel one queued transport attempt."""
+        return self._transport.cancel_waiter(request_id)
+
+    def retire_transport_owner(self, attempt_id=None, request_id=None):
+        """Operator override: retire the wedged current transport owner."""
+        return self._transport.retire_owner(attempt_id=attempt_id, request_id=request_id)
+
+    def clear_termination_fence(self):
+        """Operator override: kill and clear the termination fence."""
+        return self._transport.clear_termination_fence()
 
     def note_transport_stage(self, stage):
         """Advance the current owner's observable stage; no-op if unowned."""

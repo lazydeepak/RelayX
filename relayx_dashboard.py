@@ -3176,7 +3176,9 @@ class App:
                    "send_planner_message", "emergency_stop", "approve_stop", "recovery_dismiss",
                    "deliver_unresolved", "verify_receipt", "retry_now",
                    "change_worker_model", "clear_awaiting_worker", "feed_awaiting_report",
-                   "send_worker_message", "answer_worker_question"}
+                   "send_worker_message", "answer_worker_question",
+                   "cancel_transport_waiter", "retire_transport_owner",
+                   "clear_termination_fence"}
         if action in _PINNED and not data.get("project_id"):
             raise ValueError(f"project_id is required for {action}; automated mutations must pin their target project")
         if action == "verify" and not data.get("project_id"):
@@ -3195,7 +3197,14 @@ class App:
         pair_key = pair.get("id") or project_id
         is_active_pair = pair.get("id") == self._active_pair(project).get("id")
         with self.lock:
-            if pair_key in self._busy_pairs or project_id in self._busy_projects:
+            # Stop/pause and transport-queue overrides are safety actions:
+            # a queued or wedged operation holding the busy marker must
+            # not be able to block them — setting the stop event is what
+            # cancels the queued work.
+            if action not in ("stop", "emergency_stop", "pause",
+                              "cancel_transport_waiter", "retire_transport_owner",
+                              "clear_termination_fence") and (
+                    pair_key in self._busy_pairs or project_id in self._busy_projects):
                 # Record the rejection for per-pair/project attribution:
                 # a repeated click while an operation is in flight must
                 # be visible in status, not silently dropped (MP-02E.5).
@@ -3322,6 +3331,44 @@ class App:
             if action == "clear_awaiting_worker":
                 result = engine.clear_awaiting_worker()
                 return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action in ("cancel_transport_waiter", "retire_transport_owner",
+                          "clear_termination_fence"):
+                fn = getattr(self.adapters, action, None)
+                if not callable(fn):
+                    raise RuntimeError("Transport queue override is unavailable for this endpoint")
+                snapshot = self._transport_snapshot()
+                binding = _binding_id(getattr(engine, "planner_url", "") or "",
+                                       getattr(engine, "worker_session", "") or "")
+                if action == "cancel_transport_waiter":
+                    request_id = str(data.get("request_id") or "")
+                    entry = next((e for e in (snapshot.get("pending") or [])
+                                  if e.get("request_id") == request_id), None)
+                    if entry is None:
+                        raise ValueError("Queue entry changed; refresh and retry")
+                    if entry.get("binding_id") != binding or entry.get("project_id") != project_id:
+                        raise ValueError("Queue entry does not belong to this slot")
+                    cancelled = bool(fn(request_id))
+                    return {"ok": cancelled, "cancelled": cancelled,
+                            "project_id": project_id, "pair_id": pair_key,
+                            "message": ("Queued transport operation cancelled" if cancelled
+                                        else "Queue entry already gone")}
+                if action == "retire_transport_owner":
+                    owner = snapshot.get("owner") or {}
+                    if not owner:
+                        raise ValueError("No current transport owner")
+                    if owner.get("binding_id") != binding or owner.get("project_id") != project_id:
+                        raise ValueError("Transport owner does not belong to this slot")
+                    retired = bool(fn(attempt_id=data.get("attempt_id") or owner.get("attempt_id"),
+                                      request_id=data.get("request_id") or owner.get("request_id")))
+                    return {"ok": retired, "owner_retired": retired,
+                            "project_id": project_id, "pair_id": pair_key,
+                            "message": ("Wedged transport owner retired; queue can move" if retired
+                                        else "Transport owner already gone")}
+                cleared = bool(fn())
+                return {"ok": cleared, "fence_cleared": cleared,
+                        "project_id": project_id, "pair_id": pair_key,
+                        "message": ("Termination fence cleared" if cleared
+                                    else "No termination fence present")}
             if action == "feed_awaiting_report":
                 result = engine.feed_awaiting_worker_report()
                 return {**result, "project_id": project_id, "pair_id": pair_key}
@@ -3489,7 +3536,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/stop_all": result = self.app().stop_all()
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

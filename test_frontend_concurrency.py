@@ -987,11 +987,15 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".status-pill.attention { color: var(--warn);", css)
         self.assertIn('#active_overview_summary[data-tone="attention"]', css)
 
-    def test_overflow_menu_closes_on_outside_click_escape_and_action(self):
+    def test_cockpit_actions_row_has_no_overflow_menu(self):
+        # The cockpit action row is intentionally just Start/Stop/Queue/
+        # Verify; the remaining actions live on the SVG flow-node menus,
+        # so no ⋯ overflow menu is rendered for them here.
         source = HTML.read_text(encoding="utf8")
-        self.assertIn("!cockpitMore.contains(event.target)", source)
-        self.assertIn("cockpitMore.open = false", source)
-        self.assertIn("cockpitMore.querySelectorAll('.overflow-menu-list button')", source)
+        self.assertNotIn('id="cockpit_more"', source)
+        self.assertNotIn("cockpitMore", source)
+        self.assertIn('id="cockpit_queue"', source)
+        self.assertIn('id="transport_queue_modal"', source)
 
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")
@@ -1459,9 +1463,10 @@ assert.equal($("cockpit_flow_menu_title").textContent, "ChatConv");
 const errItems = $("cockpit_flow_menu_items").children;
 assert.deepEqual(errItems.map((item) => item.textContent),
   ["Refresh Planner", "Open Planner", "Configure slot", "Prompts…", "Custom message…",
+   "Copy Planner URL", "View last message",
    "Close & reopen Planner tab", "Retry · Start fresh",
    "Review on Attention page", "Mark recovery handled"]);
-errItems[5].click();
+errItems[7].click();
 assert.deepEqual(connectionCalls, [["reopen_planner", "p1", "Planner tab closed and reopened", "slot1"]]);
 // Prompts submenu: fallback list first, Back restores the main menu.
 openFlowNodeMenu("planner", 0, trigger);
