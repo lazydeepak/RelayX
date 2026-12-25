@@ -1,0 +1,711 @@
+schema: relay-beacon/progress@v1
+updated_at: '2026-12-25'
+project:
+  id: relayx
+  name: RelayX
+canonical_view: docs/CURRENT.md
+migrated_from:
+  schema: native RelayX documentation (AGENTS/README/watchlist)
+  source_commit: null
+  migrated_at: '2026-12-25'
+autonomy:
+  planner_participation: on_demand
+  standing_authorization: null
+  acceptance_backlog_limit: null
+current_assignment:
+  id: RELAYX-BEACON-ALIGNMENT
+  title: Relay Beacon console alignment (watchlist process)
+next_priority:
+  id: RELAYX-WATCH-CHECKPOINT-CHIPS
+  state: claimed
+  reason: 'Partial watchlist item: map worker observation + master state explicitly.'
+slot_assignments: {}
+milestones:
+- id: RELAYX-MULTISLOT
+  title: Multi-project multi-slot parallel relay over shared serial FIFO browser transport
+  outcome: Projects/slots run concurrently over one serial FIFO transport with pair-keyed engines
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  next_action: Owner acceptance pending; keep slot semantics in sync with Bot (watchlist).
+  records:
+    record: README.md
+    history: null
+    decisions: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: auto_on_verify
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-BEACON-ALIGNMENT
+  title: Relay Beacon console alignment (watchlist process)
+  outcome: TerminalBot UI shell stays aligned with Relay Beacon console patterns, adapted not copied
+  status: active
+  priority:
+    value: null
+    set_by: documented_order
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  next_action: Re-run Bot review (last reviewed a8abbaab, 2026-12-15) before next UI work.
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  extensions:
+    migration: pre-v1-2026-12-25
+    stale_review:
+      reviewed_at: '2026-12-25'
+      basis: Watchlist last reviewed Bot a8abbaab on 2026-12-15; Bot has moved since (v1 docs pilot 2026-12-25).
+jobs:
+- id: RELAYX-WATCH-FIXED-SLOTS
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Fixed pair slots (development/misc/reviewer)
+  objective: Fixed pair slots (development/misc/reviewer)
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted (0b7471b). Keep in sync; slot semantics changes land in Bot first.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-SLIM-TITLEBAR
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: 'Slim titlebar: status, attention bell, activity, stop-all'
+  objective: 'Slim titlebar: status, attention bell, activity, stop-all'
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted (2889d6e). Consider attention drawer if attention items grow.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-NAV-PANE
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Collapsible navigation pane
+  objective: Collapsible navigation pane
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted adapted. Re-check Bot pane width/hover behaviour each review.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-PROJECT-GROUPED-NAV
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Project-grouped nav pane with search + group collapse
+  objective: Project-grouped nav pane with search + group collapse
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Partial: flat sidebar project list, search in main controls. Candidate adapt when project
+    count grows.'
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-COCKPIT
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Coordination cockpit promoted to Overview; fleet board in Projects
+  objective: Coordination cockpit promoted to Overview; fleet board in Projects
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted adapted. Watch cockpit header density.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-SLOT-TIMERS
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Per-slot timers/exchange counters on fleet rows
+  objective: Per-slot timers/exchange counters on fleet rows
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted adapted. Keep Bot fleet-row summary composition aligned.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-CHECKPOINT-CHIPS
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
+  objective: Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Partial: live-state detail panel shows backend/transport/waiting/retry. Map worker observation
+    + master state explicitly.'
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-INTERVENTION-RIBBON
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Intervention ribbon (gated quick actions, queued guidance)
+  objective: Intervention ribbon (gated quick actions, queued guidance)
+  status: deferred
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Not adopted (deferred). Revisit after relay stability; needs backend intervention APIs.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-RECENT-ACTIVITY
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Recent activity card (last 4, direction/outcome labels)
+  objective: Recent activity card (last 4, direction/outcome labels)
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted adapted. Keep outcome wording aligned with Bot labels.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-MOBILE-SELECTOR
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Mobile selector (grouped dropdown + active-pair tabs, <=760px)
+  objective: Mobile selector (grouped dropdown + active-pair tabs, <=760px)
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted adapted. Verify on a real phone-width viewport.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-MOBILE-NAV
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Mobile navigation (<=760px bottom bar + popover menu)
+  objective: Mobile navigation (<=760px bottom bar + popover menu)
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted adapted. Verify tap targets/open-close on a real phone.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-VERIFIED-RUNNING
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Verified-running predicate + snapshot freshness states
+  objective: Verified-running predicate + snapshot freshness states
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Partial: engine status + snapshot-age footer. Distinguish unverified/stale pair states
+    in cards.'
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-SLOT-CHIP-TOOLTIPS
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Slot-chip tooltips for truncated labels
+  objective: Slot-chip tooltips for truncated labels
+  status: technically_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: accepted
+      by: legacy_inherited
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Adopted. Keep when adding truncated labels.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-GLOBAL-RULES-5-7
+  milestone: null
+  title: Cross-engine restart checks, desktop-UI secondary inspection, full message/job reconciliation
+    for post-disconnection resume
+  objective: Cross-engine restart checks, desktop-UI secondary inspection, full message/job reconciliation
+    for post-disconnection resume
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Not implemented (README global-rules boundary): unresponsive Worker stays visibly unavailable;
+    successful identity check is not full missed-event reconciliation.'
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-GLOBAL-RULES-12-13
+  milestone: null
+  title: Absence proof for uncertain delivery (currently fenced, never auto-resent)
+  objective: Absence proof for uncertain delivery (currently fenced, never auto-resent)
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Absence cannot be proven reliably from UI/API snapshots; uncertain delivery stays fenced
+    until verified.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+- id: RELAYX-GLOBAL-RULES-18-22
+  milestone: null
+  title: Approved-model allowlist, model/context telemetry thresholds, configurable history archive engine
+  objective: Approved-model allowlist, model/context telemetry thresholds, configurable history archive
+    engine
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands: []
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Not implemented; operator approval and infrastructure needed before model-switching or
+    engine-source repair authority.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: pre-v1-2026-12-25
+blockers:
+- id: RELAYX-LIVE-AUTHORIZATION
+  owner: Owner
+  reason: Never start/stop/rebind a pair, send Planner messages, or restart the live dashboard without
+    explicit Owner authorization for that action (AGENTS.md runtime rules).
+  next_action: Obtain explicit Owner authorization before any live relay action.
+pending_owner_decisions: []
+resolved_owner_decisions: []
+technical_debt: []
+decisions: []
+extensions:
+  native_sources:
+  - AGENTS.md (operator playbook, authoritative for runtime rules)
+  - docs/relay-beacon-watch.md (alignment queue)
+  - prompts/ (legacy prompt folder)
+  - runtime state ~/.local/state/terminalbot/standalone/settings.json (operational, outside repo; journals
+    are evidence, never hand-edited)

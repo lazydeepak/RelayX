@@ -277,6 +277,25 @@ Recovery rules above remain in force; these add the mediator role.
    what the Operator executed (if anything), current pair state, and
    any decision still needed. Never claim done without verification.
 
+## Relay Beacon managed development (documentation)
+
+Project state for Beacon-managed development lives in `docs/progress.yaml`
+(Relay Beacon progress format v1; adapter map: `.relay-beacon/manifest.yaml`).
+`docs/CURRENT.md` is a generated view — regenerate with
+`python3 scripts/progress_tool.py generate` after register edits and
+validate with `python3 scripts/progress_tool.py check` (requires PyYAML).
+This AGENTS.md playbook remains authoritative for runtime/operator rules;
+the register tracks milestones/jobs/acceptance state, seeded from
+`docs/relay-beacon-watch.md`. Nothing is fully accepted until the Owner
+accepts it. Agents fill roles (Planner, Worker, Reviewer, Master, Host,
+Recovery/Operator sessions) — role is an assignment, never inferred from
+agent type or connection; verify the Master Worker session id via
+`/api/status` before use (see Session roles above). Raw conversation
+archive: `.relay-beacon/conversations/` (Beacon-owned, bodies gitignored).
+Runtime state (`~/.local/state/terminalbot/standalone/`) stays outside the
+repo exactly as described below; pair journals/cycle ledgers are evidence
+and are never hand-edited.
+
 ## Maintaining this file
 
 - Durable rules only: prefer `/api/status` or `docs/` for live state (which

@@ -1,0 +1,30 @@
+schema: relay-beacon/manifest@v1
+project: relayx
+purpose: >-
+  Adapter map for Relay Beacon managed project development (adopted
+  2026-12-25 by documentation correction). Canonical register:
+  docs/progress.yaml; docs/CURRENT.md is generated. RelayX remains an
+  independent relay (no Relay Beacon authority service/DB/runtime calls);
+  this manifest maps documentation only.
+register: docs/progress.yaml
+current_view: docs/CURRENT.md
+decisions: docs/ (dated reports) and AGENTS.md
+history: docs/relay-beacon-watch.md (alignment evidence) and dated docs reports
+conversations:
+  directory: .relay-beacon/conversations
+  index: .relay-beacon/conversations/index.yaml
+  raw_in_git: false
+  started_at: "2026-12-25"
+native_sources:
+  - path: AGENTS.md
+    role: operator playbook (authoritative for runtime/live-operation rules; unchanged)
+  - path: docs/relay-beacon-watch.md
+    role: Beacon alignment watchlist (register seed source; retained as evidence)
+  - path: prompts/
+    role: legacy prompt folder (10 txt files; Beacon prompt layer points here and at .relay-beacon/prompts/)
+  - path: README.md
+    role: product/use/safety summary (unchanged)
+runtime_boundary: >-
+  Runtime state (~/.local/state/terminalbot/standalone/settings.json, pair
+  journals, cycle ledgers) stays outside the repo and is never hand-edited;
+  live pair actions require explicit Owner authorization (AGENTS.md).

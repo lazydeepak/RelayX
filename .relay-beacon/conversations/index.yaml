@@ -1,0 +1,10 @@
+schema: relay-beacon/conversation-index@v1
+project: relayx
+started_at: "2026-12-25"
+note: >-
+  Beacon-owned raw conversation archive (append-only JSONL per session).
+  Raw bodies are machine-local and gitignored; this committed index links
+  jobs to conversation segments. Archive starts at v1 adoption; pre-adoption
+  sessions are not backfilled. RelayX pair journals in the runtime dir are
+  separate operational evidence and are unaffected.
+sessions: []
