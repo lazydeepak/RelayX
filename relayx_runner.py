@@ -5118,6 +5118,214 @@ class RelayRunner:
         return {"busy": busy, "latest": latest, "latest_completed": completed,
                 "progress_marker": (latest or {}).get("id")}
 
+    @staticmethod
+    def _worker_question_feed_text(pending):
+        questions = pending.get("questions") or []
+        lines = ["[RelayX automatic Worker question feed — the Worker is "
+                 "blocked mid-run on this question and cannot continue "
+                 "until it receives an answer. Answer only this "
+                 "question; do not issue a new task.]", ""]
+        context = str(pending.get("context") or "").strip()
+        if context:
+            lines.append(f"Worker context: {context}")
+            lines.append("")
+        for index, question in enumerate(questions):
+            lines.append(f"Question q{index} ({question.get('header') or 'question'}): "
+                         f"{question.get('question') or ''}")
+            for number, option in enumerate(question.get("options") or [], 1):
+                suffix = f" — {option['description']}" if option.get("description") else ""
+                lines.append(f" {number}. {option.get('label') or ''}{suffix}")
+            lines.append("")
+        if len(questions) == 1:
+            lines.append("Reply with first line exactly: ANSWER: <option label verbatim>")
+        else:
+            lines.append("Reply with one line per question: "
+                         "ANSWER q0: <option label verbatim>, ANSWER q1: <option label verbatim>, ...")
+        lines.append("Then at most two short reason lines.")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _parse_worker_question_answer(reply_text, questions):
+        """Map a Planner reply to per-question option labels, or None."""
+        text = str(reply_text or "")
+
+        def norm(value):
+            return re.sub(r"\s+", " ", str(value or "")).strip().lower().strip(" .`\"*")
+
+        explicit = {}
+        for match in re.finditer(r"(?im)^\s*ANSWER(?:\s+(q\d+))?\s*:\s*(.+?)\s*$", text):
+            explicit[(match.group(1) or "q0").lower()] = match.group(2)
+        chosen = {}
+        for index, question in enumerate(questions):
+            key = f"q{index}"
+            labels = [str(o.get("label") or "") for o in (question.get("options") or [])]
+            answer = None
+            raw = explicit.get(key)
+            if raw:
+                wanted = norm(raw)
+                for label in labels:
+                    candidate = norm(label)
+                    if wanted == candidate or wanted.startswith(candidate) or candidate.startswith(wanted):
+                        answer = label
+                        break
+                if answer is None and question.get("custom") is not False:
+                    answer = str(raw).strip()
+            if answer is None:
+                mentioned = [label for label in labels if norm(label) and norm(label) in norm(text)]
+                if len(set(mentioned)) == 1:
+                    answer = mentioned[0]
+            if answer is None:
+                return None
+            chosen[key] = answer
+        return chosen
+
+    def _worker_question_autofeed(self, pending):
+        """Primary Worker-question path: feed the pending question to the
+        Planner automatically, parse its answer, and reply to the Worker
+        form so the blocked turn resumes. The flow-node Answer menu
+        remains the manual fallback. One attempt per form: failures are
+        recorded (failed_manual / failed_unresolved) and never retried
+        automatically, so the Planner is never spammed. Returns True
+        when an attempt was made or already recorded."""
+        if not isinstance(pending, dict):
+            return False
+        form_id = pending.get("form_id")
+        feed_key = form_id or pending.get("part_id")
+        if not feed_key:
+            return False
+        existing = self.state.get("worker_question_autofeed") or {}
+        if existing.get("feed_key") == feed_key and existing.get("stage") != "deferred":
+            return False
+        if self.state.get("pending") or self.state.get("unresolved"):
+            return False
+        reply_fn = getattr(self.adapters, "reply_worker_question", None)
+        if not callable(reply_fn):
+            return False
+        questions = pending.get("questions") or []
+        if not questions:
+            return False
+        # Never let the extra loop wedge or fence the normal relay: only
+        # start when the Planner is demonstrably ready right now. Not
+        # ready is a cheap deferral (no record, next tick rechecks),
+        # not a failure and not a submission attempt.
+        try:
+            readiness = self._planner_readiness()
+        except Exception:
+            return False
+        if not readiness.get("ready") or readiness.get("busy") or self._planner_cooldown_active():
+            return False
+        def record(stage, reason=None, answers=None):
+            entry = {"feed_key": feed_key, "form_id": form_id, "stage": stage,
+                     "started_at": started}
+            if reason:
+                entry["reason"] = str(reason)[:300]
+            if answers:
+                entry["answers"] = answers
+            with self.lock:
+                self.state["worker_question_autofeed"] = entry
+                self._save()
+            return entry
+        started = time.time()
+        try:
+            before = self._read_planner_message()
+        except Exception:
+            before = None
+        baseline = set()
+        if isinstance(before, dict):
+            for turn in before.get("all_turns") or []:
+                if isinstance(turn, dict) and turn.get("id"):
+                    baseline.add(turn["id"])
+            if before.get("id"):
+                baseline.add(before["id"])
+        record("submitting")
+        header = pending.get("header") or "Worker question"
+        self._event("worker", f"Worker question detected ({header}); feeding it to Planner automatically")
+        operation = self._new_operation(
+            "terminalbot_to_planner", f"worker-question-{feed_key}",
+            self._worker_question_feed_text(pending))
+        operation["stage"] = "operator_message"
+        self._begin_operation(operation)
+        try:
+            self._submit_and_confirm_planner(operation)
+        except Exception as exc:
+            fenced = bool(self.state.get("unresolved")
+                          or (self._read_pair_journal().get("uncertain") or {}).get("operation_id")
+                          == operation.get("operation_id"))
+            record("failed_unresolved" if fenced else "failed_manual", reason=exc)
+            self._event("worker",
+                        f"Automatic Worker question feed to Planner failed: {exc}; "
+                        "manual Answer Worker question remains available", "warning")
+            return True
+        if (self.state.get("last_confirmed_operation_id") != operation.get("operation_id")
+                or self.state.get("pending")):
+            # Submit returned without confirming (stop/cooldown/invalidated
+            # transport): the question may not have reached the Planner.
+            # Never poll for a reply or record a terminal failure — leave
+            # a retryable deferred record unless the operation fenced.
+            fenced = bool(self.state.get("unresolved")
+                          or (self._read_pair_journal().get("uncertain") or {}).get("operation_id")
+                          == operation.get("operation_id"))
+            record("failed_unresolved" if fenced else "deferred",
+                   reason="Planner submission did not confirm; not polling for a reply")
+            if fenced:
+                self._event("worker",
+                            "Automatic Worker question feed fenced during Planner submission; "
+                            "reconcile the delivery or use manual Answer Worker question", "warning")
+            return True
+        chosen = None
+        reply_id = None
+        deadline = time.monotonic() + float(getattr(self, "planner_wait_timeout", 300) or 300)
+        while (not self.stop_event.is_set() and not getattr(self, "pause_requested", False)
+               and time.monotonic() < deadline):
+            try:
+                msg = self._read_planner_message()
+            except Exception:
+                msg = None
+            if (isinstance(msg, dict) and msg.get("role") == "assistant"
+                    and msg.get("completed") and msg.get("id")
+                    and msg["id"] not in baseline):
+                blocks = msg.get("writing_blocks") if isinstance(msg.get("writing_blocks"), list) else []
+                full = str(msg.get("text") or "") + "\n" + "\n".join(str(b) for b in blocks)
+                chosen = self._parse_worker_question_answer(full, questions)
+                reply_id = msg.get("id")
+                break
+            if self.stop_event.wait(getattr(self, "interval", 5) or 5):
+                break
+        if not chosen:
+            if self.stop_event.is_set() or getattr(self, "pause_requested", False):
+                record("deferred", reason="Feed interrupted by stop/pause; retryable after resume")
+                return True
+            record("failed_manual",
+                   reason="Planner reply not received or answer not parseable before the deadline")
+            self._event("worker",
+                        "Automatic Worker question feed did not yield a parseable Planner answer; "
+                        "manual Answer Worker question remains available", "warning")
+            return True
+        if not form_id:
+            record("failed_manual", reason="Pending Worker question has no form id; cannot reply safely",
+                   answers=chosen)
+            return True
+        try:
+            reply_fn(self.worker_session, form_id, chosen)
+        except Exception as exc:
+            record("failed_manual", reason=exc, answers=chosen)
+            self._event("worker", f"Feeding Planner answer to Worker failed: {exc}", "warning")
+            return True
+        with self.lock:
+            self.state["worker_question_autofeed"] = {
+                "feed_key": feed_key, "form_id": form_id, "stage": "answered",
+                "started_at": started, "answers": chosen}
+            self.state["expected_speaker"] = "worker"
+            self.state["phase"] = "waiting_for_worker"
+            self.state["awaiting_planner_response"] = False
+            self.state["planner_wait_deadline"] = None
+            if reply_id:
+                self.state["last_planner_id"] = reply_id
+            self._save()
+        chosen_text = ", ".join(str(v) for v in chosen.values())
+        self._event("worker", f"Planner answered Worker question ({header}): {chosen_text}; answer fed to Worker")
+        return True
+
     def _worker_turn(self):
         if self.worker_connection_retry_at and time.time() < self.worker_connection_retry_at:
             return
@@ -5158,6 +5366,27 @@ class RelayRunner:
             self._close_recovery_source("worker-unavailable")
         self.worker_connection_stage = 0
         self.worker_connection_retry_at = None
+        pending_question = worker_state.get("pending_question") if isinstance(worker_state, dict) else None
+        if isinstance(pending_question, dict) and not getattr(self, "pause_requested", False):
+            # Primary path: feed the question to the Planner automatically
+            # and reply with its answer. The flow-node Answer menu in the
+            # dashboard remains the manual fallback when this fails.
+            try:
+                self._worker_question_autofeed(pending_question)
+            except Exception as exc:
+                try:
+                    with self.lock:
+                        key = pending_question.get("form_id") or pending_question.get("part_id")
+                        if key:
+                            self.state["worker_question_autofeed"] = {
+                                "feed_key": key, "form_id": pending_question.get("form_id"),
+                                "stage": "failed_manual", "reason": str(exc)[:300]}
+                            self._save()
+                except Exception:
+                    pass
+                self._event("worker",
+                            f"Automatic Worker question feed failed: {exc}; manual answer available",
+                            "warning")
         msg = worker_state.get("latest")
         accepted = self.state.get("worker_acceptance") or None
         # Accepted but the Worker has not produced a new assistant message

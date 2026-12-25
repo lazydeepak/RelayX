@@ -2116,8 +2116,7 @@ class App:
                 raise ValueError("Another dashboard operation is already in progress on this project")
             baseline = (pair.get("id"), pair.get("planner_url"), pair.get("worker_session"))
             self._busy_projects.add(pid)
-        staged_title = (self._read_conversation_title(settings["planner_url"])
-                        or self._candidate_conversation_title(data, settings))
+        staged_title = self._obtain_conversation_title(data, settings)
         staged_detail = self._fetch_replace_detail(project.get("detail"), settings)
         staged_worker_title = ((staged_detail.get("worker") or {}).get("title")
                                or self._candidate_worker_title(data, settings))
@@ -2342,6 +2341,43 @@ class App:
         except Exception:
             return None
 
+    def _obtain_conversation_title(self, data, settings):
+        """Best-effort real Planner title for a save, verify-backed.
+
+        Save must not depend on the operator having pressed Verify
+        first: try the cheap title read (or the title carried from an
+        explicit Verify for this exact URL), and when neither yields a
+        real title, run the endpoint verification itself — its extract
+        stability-polls the tab until rendered, after which the title
+        read returns the conversation name instead of a generic
+        placeholder. Never raises: a save still succeeds untitled when
+        the Planner is unreachable.
+        """
+        url = str(settings.get("planner_url") or "")
+        title = (self._read_conversation_title(url) if url else None) \
+            or self._candidate_conversation_title(data, settings)
+        if title:
+            return title
+        try:
+            if (settings.get("planner_kind") == "chatgpt"
+                    or settings.get("worker_kind") == "chatgpt"):
+                with browser_operation(self.adapters, "verify", {
+                        "planner_url": url,
+                        "planner_session": settings.get("planner_session") or "",
+                        "worker_url": settings.get("worker_url") or "",
+                        "worker_session": settings.get("worker_session") or ""}):
+                    result = self._verify_endpoint_pair(settings)
+            else:
+                result = self._verify_endpoint_pair(settings)
+        except Exception:
+            return None
+        title = _usable_conversation_title(
+            result.get("planner_title")) if isinstance(result, dict) else None
+        if title:
+            return title
+        return (self._read_conversation_title(url) if url else None) \
+            or self._candidate_conversation_title(data, settings)
+
     _MISSING = object()
 
     def _apply_connection_replace(self, project, settings, pair=None, title=_MISSING, detail=_MISSING, worker_title=_MISSING):
@@ -2380,6 +2416,11 @@ class App:
             slot_name = next((name for key, name in PAIR_SLOTS if key == pair.get("slot")), None)
             if slot_name:
                 pair["name"] = slot_name
+        elif not pair.get("title") and title is not self._MISSING and title:
+            # Unchanged re-save still backfills a missing title obtained
+            # at save time, instead of leaving the slot name-only forever.
+            pair["title"] = title
+            pair["conversation_title"] = title
         if worker_title is not self._MISSING and worker_title and not changed:
             pair["worker_title"] = worker_title
         if self._active_pair(project) is pair:
@@ -2513,8 +2554,7 @@ class App:
                 if busy_pid in self._busy_projects or self.operation_busy:
                     raise ValueError("Another dashboard operation is already in progress on this project")
                 self._busy_projects.add(busy_pid)
-        staged_title = (self._read_conversation_title(settings["planner_url"])
-                        or self._candidate_conversation_title(data, settings))
+        staged_title = self._obtain_conversation_title(data, settings)
         staged_detail = self._fetch_replace_detail(previous_detail, settings)
         staged_worker_title = ((staged_detail.get("worker") or {}).get("title")
                                or self._candidate_worker_title(data, settings))
@@ -2907,8 +2947,7 @@ class App:
             # outside App.lock; the file write revalidates under it.
             stored = stored_pair
             staged_detail = self._fetch_replace_detail(stored.get("detail"), stored)
-            staged_title = (self._read_conversation_title(stored["planner_url"])
-                            if stored.get("planner_kind") != "opencode" else None)
+            staged_title = self._obtain_conversation_title(data, settings)
             try:
                 with self.lock:
                     current = next((p for p in self.projects if p["id"] == target_id), None)
