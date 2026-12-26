@@ -3,6 +3,17 @@
 RelayX (formerly TerminalBot) relays a ChatGPT Planner and an OpenCode Worker. Python stdlib
 HTTP dashboard + vanilla JS frontend, no build step.
 
+## Documentation gate — no change without its documentation update
+
+Any change must land with its documentation/register update in the same
+change (active job evidence in the register, decision records, and
+affected docs as applicable). If you cannot identify the documentation
+update for a change, the write is not allowed: stop and obtain an
+explicit recorded Owner/Planner waiver in the register first. Never
+commit, push, or report complete an undocumented change; a self-declared
+"no documentation applies" is not a waiver. (Adopted from Relay Beacon
+DDD-DEC-06.)
+
 ## Commands (run from the repo root)
 
 ```sh
