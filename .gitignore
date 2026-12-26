@@ -11,3 +11,5 @@ controller-runtime/
 # Relay Beacon conversation archive: raw bodies local only, index tracked.
 .relay-beacon/conversations/*.jsonl
 .relay-beacon/conversations/**/*.jsonl
+
+.DS_Store
