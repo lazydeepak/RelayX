@@ -1,1 +1,30 @@
-Please generate the next Worker prompt.
+Please generate the next Worker prompt for this project.
+
+OBJECTIVE:
+Produce exactly one bounded, ready-to-execute Worker job from the current queue and repository state.
+
+REQUIREMENTS:
+- Pick the highest-priority job that needs no new owner authorization. Tie-break: higher priority first, then smaller scope. User-set priorities outrank documented order; respect dependency levels (promote independent jobs around Owner-acceptance waits, never promote dependent ones early). Let the Worker propose the next eligible job from ground truth unless the Owner has directed the specific job.
+- Every generated Worker prompt must include the documentation duty: update the job record in `docs/progress.yaml` and its history evidence with verification measures (per acceptance criterion: measure, expected, actual, result) before reporting complete; regenerate `docs/CURRENT.md` with `python3 scripts/progress_tool.py generate` and validate with `python3 scripts/progress_tool.py check` — `docs/CURRENT.md` is generated and must never be hand-edited. A "complete" claim without measures is incomplete.
+- Scope it as one coherent round: objective, scope in, scope out, expected outcome, and concrete verification steps.
+- Name the exact files/areas involved when repository evidence supports it; never invent paths.
+- Keep preserved behavior explicit: anything that must not change or be replayed. Runtime state (`~/.local/state/terminalbot/standalone/`: SQLite store, pair journals, cycle ledgers, settings) is evidence — the Worker prompt must never instruct hand-editing or deleting it to fix state.
+- No live/provider/runtime action (starting, stopping, or rebinding a pair, sending Planner messages, restarting the dashboard) unless the register already records that authorization.
+- If no job qualifies without new authorization, say so explicitly and name the decision needed.
+
+OUTPUT FORMAT:
+NEXT:
+TASK: <canonical job id or short title>
+OBJECTIVE: <one sentence>
+CONTEXT: <project, slot, priority, phase>
+INSTRUCTIONS:
+- <numbered execution steps>
+CONSTRAINTS:
+- <boundaries; no live mutation unless authorized>
+VERIFICATION:
+- <commands/checks that prove completion, with expected results>
+REPORT:
+- <what the Worker must return: evidence, changed files, remaining risks>
+END_NEXT
+
+Put the whole NEXT block in exactly one writing block; brief owner-facing commentary may sit outside it. Do not add commentary inside the block.

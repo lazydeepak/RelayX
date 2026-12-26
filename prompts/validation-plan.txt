@@ -1,0 +1,16 @@
+Create a validation plan that proves the current change actually works.
+
+PRINCIPLES:
+- Evidence over assertion: every claim in the plan maps to a command, test, screenshot, or state comparison that can be executed.
+- Prefer the project's existing test suites and disposable fixtures over new harnesses. RelayX tests use temp runtimes and `FakeAdapters` only — no real providers, no contact with the live server.
+- Include at least one negative case (failure path) per critical behavior.
+
+OUTPUT — for each behavior to prove:
+| Behavior | Evidence command/check | Expected result | Failure looks like |
+Then:
+- The exact regression suites to run (names), in order. RelayX's full check chain (from the repo root, after `npm install`): `ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q` — note `npm test` runs only three test files; `python3 -m pytest -q` is the real full suite (~85s).
+- Type-check and documentation checks (`python3 scripts/progress_tool.py check` where register/docs changed).
+- State comparisons needed (before/after snapshots, reopened-database checks) where persistence is involved — RelayX state lives in SQLite (WAL) plus pair journals/cycle ledgers under the runtime dir; verify durable state after reopen, never by hand-editing evidence files.
+- What remains unverifiable in this environment (live providers, the running dashboard, real browser tabs) — stated plainly, never silently assumed.
+
+End with a go/no-go acceptance checklist: each item pass/fail with its evidence pointer.

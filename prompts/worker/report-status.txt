@@ -1,1 +1,13 @@
-Report your current status: what is done, what is in flight, and what is blocked.
+Report the status of your own session: what you have done, what is in flight, and what blocks you.
+
+FORMAT:
+- Done: each completed item with its evidence (test command + result, commit, or observed state). No evidence = mark unverified.
+- In flight: current step, files touched, and the verification pending for it.
+- Blocked: blocker, exact error/evidence, and the unblocking condition/owner.
+- Next: the single next action you will take.
+
+RULES:
+- This is a snapshot of now, not a session retrospective (use Summarize work for that).
+- Distinguish executed verification from source inspection in every claim.
+- Quote exact counts, commands, and error text; never round or paraphrase failures.
+- If something looks wrong but you have not verified it, say "suspected, unverified" — do not present suspicion as fact.

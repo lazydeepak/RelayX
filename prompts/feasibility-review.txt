@@ -1,0 +1,16 @@
+Assess the feasibility of the leading proposal for the current decision/problem.
+
+INVESTIGATE BEFORE ANSWERING:
+- The actual code paths, storage, and constraints involved (cite files/functions — e.g. `relayx_dashboard.py`, `relayx_runner.py`, `relayx_store.py`, `index.html`).
+- Existing mechanisms that already solve part of it — reuse beats new subsystems.
+- For RelayX specifically: pair-journal/cycle-ledger evidence, SQLite (WAL) store behavior under `~/.local/state/terminalbot/standalone/`, the single-writer relay loop, and the receipt-verification/fencing discipline. Runtime state is evidence: a proposal that requires hand-editing it is suspect by default.
+
+OUTPUT:
+1. Verdict: feasible / feasible with constraints / not feasible as stated.
+2. Approach sketch: smallest implementation that satisfies the requirement, in dependency order.
+3. Scope estimate: which files/modules change, and what stays untouched.
+4. Risks and unknowns: concurrency, persistence, compatibility, rollback — each with how it would be verified.
+5. Alternatives considered and why the recommended one wins.
+6. Decision needed from the owner, if any, stated as one explicit question.
+
+Rules: evidence over opinion — every feasibility claim needs a code or record citation. Do not implement; assess only.

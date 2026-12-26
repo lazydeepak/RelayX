@@ -4382,9 +4382,10 @@ function openFlowNodeMenu(seat, index, trigger) {
     const label = mirrorLabel && source && source.textContent ? source.textContent : fallback;
     return makeItem(label, id, null, false);
   });
-  // Planner-bound templates + free-form custom message. Sending queues
-  // the text on the running relay, which submits it (receipt-verified)
-  // at the next Planner boundary; it refuses while a delivery is pending.
+  // Planner-bound templates + free-form custom message. Sending durably
+  // queues the text (journaled); the relay submits it (receipt-verified)
+  // at the next Planner boundary — including after a later Start when
+  // the slot is currently stopped/paused or a delivery is pending.
   if (seat === 'planner') {
     const sendPlannerText = async (templateId, text) => {
       closeFlowNodeMenu(false);
@@ -4394,7 +4395,8 @@ function openFlowNodeMenu(seat, index, trigger) {
       const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
       if (pinnedPairId) payload.pair_id = pinnedPairId;
       const result = await post('/api/send_planner_message', payload, null, true, slot);
-      projectNotes[selectedProjectId] = result ? 'Custom Planner message queued.'
+      projectNotes[selectedProjectId] = result && result.ok
+        ? (result.message || 'Custom Planner message queued.')
         : `Send to Planner failed: ${slot.error || lastPostError || 'unknown error'}`;
       if (typeof renderActiveOverview === 'function') renderActiveOverview();
     };
@@ -4452,10 +4454,10 @@ function openFlowNodeMenu(seat, index, trigger) {
   // held the retry item is shown disabled with the reason instead.
   const eng = project && typeof pairEngFor === 'function' ? (pairEngFor(project, pair) || {}) : {};
   if (seat !== 'planner') {
-    // Operator → Worker direct prompts (prompts/worker/*.txt): queued
-    // for the next Worker boundary while running, submitted directly
-    // (receipt-verified) while stopped. The backend refuses while a
-    // delivery is pending or fenced.
+    // Operator → Worker direct prompts (prompts/worker/*.txt): durably
+    // queued for the next Worker boundary while running or while a
+    // delivery is pending/fenced; submitted directly (receipt-verified)
+    // while stopped with nothing pending.
     const sendWorkerText = async (templateId, text) => {
       closeFlowNodeMenu(false);
       if (!selectedProjectId || typeof post !== 'function') return;

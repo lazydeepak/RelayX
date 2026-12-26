@@ -1,1 +1,13 @@
 State the single next step you will take, then proceed with it if the current task is complete.
+
+BEFORE ACTING:
+1. State the next step in one sentence, and why it is next (what it unblocks or proves).
+2. Name the files/commands it involves and the expected result.
+3. If the current task is not complete, this prompt does not apply — continue the current task instead and say so.
+
+THEN:
+- Execute only that step. If it reveals a blocker, stop and report it with evidence instead of improvising around it.
+- Verify the step with the smallest check that proves it worked.
+
+OUTPUT:
+- The step taken, its result (pass/fail with evidence), and the new single next step.

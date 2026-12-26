@@ -1,1 +1,16 @@
-Continue with the current task. If you are blocked, report the blocker explicitly instead of guessing.
+Continue with the current task in this session.
+
+CONTEXT FIRST:
+- Reconstruct where things stand from evidence before acting: last instruction, changed files so far, pending verification. State that reconstruction in one line; if it contradicts the task, flag it instead of guessing.
+
+EXECUTION RULES:
+- If blocked, stop and report explicitly: what you tried, the exact error/evidence, and what decision or access would unblock you. Never guess past a blocker.
+- Keep changes scoped to the task; no unrelated refactors.
+- Never start, stop, or rebind a pair, send Planner messages, or restart the live dashboard unless the task explicitly carries that Owner authorization. Never hand-edit or delete runtime evidence (`~/.local/state/terminalbot/standalone/`: SQLite store, pair journals, cycle ledgers, settings) to "fix" state.
+- Preserve existing verified behavior; when a check fails, report the failing output verbatim instead of weakening the check.
+- STOP conditions: missing authorization, a failing check you cannot explain, or evidence that the task premise is wrong. Report, do not improvise.
+
+OUTPUT:
+1. What you continued and completed this round.
+2. Verification actually executed (commands + results, counts).
+3. Remaining steps, or "task complete" with the evidence that proves it.

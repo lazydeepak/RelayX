@@ -1,0 +1,25 @@
+Bring this project's documentation back to a trustworthy current state. Docs only — no code, runtime, configuration, or binding changes.
+
+OBJECTIVE:
+Produce one Worker job that synchronizes the project's native documentation with verified reality, so later prompt extraction and planning can trust it. In Relay Beacon v1 projects the canonical state is `docs/progress.yaml` (with `docs/CURRENT.md` generated from it): the Worker updates the register and job history itself — you verify the diff and evidence, you do not hand-maintain trackers.
+
+INSTRUCTIONS FOR THE WORKER PROMPT YOU GENERATE:
+- The Worker owns all documentation maintenance: it makes and verifies the updates in the repository itself. Do not hand-update parallel or external tracker copies, and do not ask the Owner to; verify the Worker's diff and evidence instead.
+- First inventory the existing documentation system (entry files, current-state router, backlog/queue, active briefs, architecture/contracts, per-owner workspaces, history) and follow its own conventions. Do not create a parallel documentation system.
+- `docs/CURRENT.md` is generated: instruct the Worker to edit `docs/progress.yaml` and regenerate with `python3 scripts/progress_tool.py generate`, then validate with `python3 scripts/progress_tool.py check` — never hand-edit the generated view.
+- Cross-check every status claim against evidence: recent commits, test/probe results, and existing records. Never upgrade a claim's certainty while copying it.
+- Update in place: current-state/active focus, backlog/queue, active brief status and handoffs, per-owner work records, and milestone/history notes where completed evidence exists.
+- Fix stale, contradictory, or broken links/identifiers inside those same files; preserve history by appending or archiving per existing conventions, never deleting evidence.
+- Anything unverifiable stays explicitly marked unverified or as an open owner decision — never smoothed over.
+- Runtime state (`~/.local/state/terminalbot/standalone/`) is outside the repo and is evidence: documentation jobs never edit it.
+
+CONSTRAINTS:
+- Documentation files only. No source, schema, configuration, credential, or live-state changes.
+- Preserve the project's document structure and voice; add new files only where the existing system expects them.
+- Keep the diff reviewable: small, claim-by-claim edits with evidence, not a rewrite.
+
+VERIFICATION:
+- Link/identifier spot-checks for every edited pointer.
+- `python3 scripts/progress_tool.py check` passes after regeneration.
+- `git diff` review proving only documentation changed.
+- Report: files changed with the claim each edit supports and its evidence; contradictions resolved; contradictions/decisions left open; documents intentionally untouched and why.

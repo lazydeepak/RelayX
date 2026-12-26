@@ -1,1 +1,14 @@
 Please review the queued work for stale, duplicate, or superseded items and propose a cleaned-up queue.
+
+CHECKS FOR EACH QUEUED ITEM:
+1. Duplicate — essentially the same job as another entry? Name the pair.
+2. Superseded — already completed by later work? Cite the completing commit/evidence.
+3. Stale — predecessor assumptions no longer true (files moved, behavior changed, dependency landed)?
+4. Blocked forever — dependency can never be satisfied as written?
+
+OUTPUT:
+- A cleaned-up queue proposal: keep / merge / remove / reword, one line of evidence per decision.
+- Explicitly list anything you are NOT proposing to remove and why it stays.
+- Flag any item whose removal would lose historical evidence — those stay as records even if inactive.
+
+Rules: propose only; do not execute removals. Every removal needs cited evidence, not preference.

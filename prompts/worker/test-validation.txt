@@ -1,0 +1,21 @@
+Validate the current change with tests. Your job is evidence, not optimism.
+
+CONTEXT: current project/slot/session as given by the operator. If the touched area is unclear, state your assumption before running anything.
+
+EXECUTE (in this order):
+1. Smallest relevant suite first (the ones covering touched files), then the broader regression set. RelayX's full check chain from the repo root (after `npm install`; `ruff` is installed separately): `ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q`. Note: `npm test` runs only three test files — `python3 -m pytest -q` is the real full suite (~85s). Capture for each: exact command, test counts, pass/fail, exit code.
+2. If a test fails: re-run that suite once to check flakiness. Report both runs; never silently rerun until green.
+3. Add or extend a focused regression test for any touched behavior with no coverage — especially failure paths (rejection, rollback, expiry, conflict). Tests use temp runtimes and `FakeAdapters` only: no real providers, no contact with the live server.
+4. For persistence claims, verify durable state after close/reopen where the suite supports it (SQLite store, pair journals, cycle ledgers — read them, never hand-edit them).
+5. Run the documentation check where docs/register changed: `python3 scripts/progress_tool.py check`.
+
+REPORT:
+- Table: suite | command | result (counts) | evidence pointer.
+- Every failure verbatim (test name + assertion), classified: product defect / fixture defect / environmental (with reason).
+- Anything you could not execute, and why — stated plainly.
+
+RULES:
+- Never weaken an assertion to make a suite green; a failing test is a finding, not an inconvenience.
+- Distinguish "ran and passed" from "read the code and it looks right" in every claim.
+- Fix only defects your validation exposes, within the task scope; report the rest with evidence.
+- STOP and report instead of guessing when a suite cannot run in this environment (missing service/device/credentials): name the exact missing dependency.

@@ -1,0 +1,19 @@
+Assess the feasibility of the proposed change. Do not implement it.
+
+PROPOSAL:
+The change described in the preceding operator message. First restate it in one sentence in your own words. If no proposal was given, say so and assess nothing — do not invent one. Flag any ambiguity in the proposal before assessing.
+
+INVESTIGATE:
+- The exact code paths involved (cite files/functions you actually read).
+- Existing mechanisms that already do part of the job — reuse candidates.
+- Data/persistence constraints, concurrency/lifecycle interactions, and compatibility risks. For RelayX: pair journals/cycle ledgers and the SQLite (WAL) store are evidence — a proposal requiring hand-editing runtime state is suspect by default; the relay loop is single-writer and receipt-verified, so new send paths must fence, not fire-and-forget.
+
+OUTPUT:
+1. Verdict: feasible / feasible with constraints / not feasible as stated.
+2. Smallest viable approach, in dependency order (what changes first, what depends on it).
+3. Scope estimate: files/modules touched, what stays untouched, migration needs.
+4. Risks ranked by impact, each with the check that would prove/disprove it early.
+5. Hidden prerequisites or owner decisions the proposal silently assumes.
+6. Recommendation: proceed / proceed after X / drop — with the evidence behind it.
+
+Rules: evidence over opinion; every claim cites a file, function, record, or observed behavior. Unknowns are labeled unknown, never smoothed over.

@@ -143,6 +143,7 @@ def _empty_state(url, session):
         "expected_speaker": "planner", "pending": None,
         "last_confirmed_turn": None, "unresolved": None,
         "queued_operator_worker_message": None,
+        "queued_operator_planner_message": None,
         "prompt_recovery_attempted": False,
         "prompt_recovery_exhausted": False,
         "prompt_recovery_source_id": None,
@@ -2522,6 +2523,7 @@ class RelayRunner:
         self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
         self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
         self.state["prompt_recovery_source_id"] = recovery.get("source_id")
+        self._restore_queued_operator_messages()
         self._restore_total_cycle_count()
         self.recovery_requests = self._load_recovery_requests()
         # FH-CLOSE-03: stash a journal-preserved, never-submitted queued
@@ -3250,6 +3252,65 @@ class RelayRunner:
         """Update presentation state; delivery safety is kept in the pair journal."""
         self.state["updated_at"] = time.time()
 
+    def _persist_queued_operator_message(self, key, value):
+        """Durably record (or clear) a queued operator message in the journal.
+
+        Presentation state alone is in-memory only: without this, a queued
+        manual prompt vanishes on dashboard restart or Stop+Start.
+        """
+        journal = self._read_pair_journal()
+        journal[key] = value
+        self._write_pair_journal(journal)
+
+    def _restore_queued_operator_messages(self, journal=None):
+        """Reload queued operator messages from the journal into state.
+
+        An entry stamped with an operation_id that already became the
+        pending/uncertain operation (or a confirmed delivery) was already
+        consumed by the loop before a crash; dropping it here prevents a
+        duplicate send after restore.
+        """
+        try:
+            journal = journal if journal is not None else self._read_pair_journal()
+        except Exception:
+            return
+        if not isinstance(journal, dict):
+            return
+        uncertain = journal.get("uncertain") or {}
+        confirmed_ids = {
+            (c.get("operation") or {}).get("operation_id")
+            for c in (journal.get("confirmed_deliveries") or []) if isinstance(c, dict)}
+        for key in ("queued_operator_planner_message", "queued_operator_worker_message"):
+            value = journal.get(key)
+            if not (isinstance(value, dict) and value.get("text")):
+                self.state[key] = None
+                continue
+            op_id = value.get("operation_id")
+            if op_id and (op_id == uncertain.get("operation_id") or op_id in confirmed_ids):
+                self.state[key] = None
+                try:
+                    self._persist_queued_operator_message(key, None)
+                except Exception:
+                    pass
+                continue
+            self.state[key] = dict(value)
+
+    def _begin_queued_operator_operation(self, queued, key, operation):
+        """Consume a queued operator message exactly once.
+
+        The operation_id is stamped into the journal queue entry BEFORE
+        the operation is begun, and the entry is cleared only after the
+        operation is journaled as pending — so a crash at any point
+        either restores the queue entry for a first send or restores it
+        with a matching operation_id that restore drops as consumed.
+        """
+        with self.lock:
+            queued["operation_id"] = operation.get("operation_id")
+            self.state[key] = None
+            self._persist_queued_operator_message(key, queued)
+            self._begin_operation(operation)
+            self._persist_queued_operator_message(key, None)
+
     def _unresolved_state_path(self):
         return self.runtime / "unresolved_state.json"
 
@@ -3332,6 +3393,7 @@ class RelayRunner:
             if not restore:
                 self._supersede_stale_start_blockers()
             self.state = _empty_state(self.planner_url, self.worker_session)
+            self._restore_queued_operator_messages()
             self.master_approved_stop = False
             self.master_stop_authorized = False
             self.manual_stop_requested = False
@@ -3441,6 +3503,7 @@ class RelayRunner:
                     raise RuntimeError("Planner and Worker are both active; refusing to guess turn order")
                 preflight_rows = list(self.state.get("activity", [])) if heal else []
                 self.state = _empty_state(self.planner_url, self.worker_session)
+                self._restore_queued_operator_messages()
                 self.master_approved_stop = False
                 self.master_stop_authorized = False
                 self.manual_stop_requested = False
@@ -3556,6 +3619,7 @@ class RelayRunner:
             if not self.running:
                 self.planner_url, self.worker_session = planner_url, worker_session
                 self.state = _empty_state(self.planner_url, self.worker_session)
+                self._restore_queued_operator_messages()
                 recovery = self._read_pair_journal().get("prompt_recovery") or {}
                 self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
                 self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
@@ -3734,6 +3798,7 @@ class RelayRunner:
                 return False
             self._lock_fd = lock_fd
             self.state = _empty_state(self.planner_url, self.worker_session)
+            self._restore_queued_operator_messages(journal)
             recovery = journal.get("prompt_recovery") or {}
             self.state["prompt_recovery_attempted"] = bool(recovery.get("attempted"))
             self.state["prompt_recovery_exhausted"] = bool(recovery.get("exhausted"))
@@ -3894,12 +3959,18 @@ class RelayRunner:
                 "message": "Duplicate override recorded; the suppressed prompt will be dispatched on the next Planner turn"}
 
     def send_operator_planner_message(self, text, template_id=None):
-        """Queue one operator message for the Planner-seat endpoint.
+        """Durably queue one operator message for the Planner-seat endpoint.
 
-        The running loop (single writer) submits it at the next Planner
-        boundary through the normal receipt-verified Planner pipeline;
-        this method never submits from the dashboard thread and refuses
-        while a delivery is pending or unresolved.
+        The message is journaled first, then held in state; the running
+        loop (single writer) submits it at the next Planner boundary
+        through the normal receipt-verified Planner pipeline (the loop
+        itself only consumes it when nothing is pending/unresolved).
+        This method never submits from the dashboard thread and never
+        refuses merely because the slot is stopped/paused or a delivery
+        is pending — the queue is the safe place for the text, and it
+        survives restart and Stop+Start. A second message while one is
+        already queued is refused so the queued text is never silently
+        overwritten.
         """
         text = str(text or "").strip()
         if not text:
@@ -3907,21 +3978,25 @@ class RelayRunner:
         if len(text) > 4000:
             raise ValueError("Planner message is too long (4000 characters maximum)")
         with self.lock:
-            if self.state.get("pending") or self.state.get("unresolved"):
+            if self._shutting_down:
+                raise RuntimeError("Engine is shutting down")
+            if self.state.get("queued_operator_planner_message"):
                 raise RuntimeError(
-                    "Finish or reconcile the current delivery before sending a custom Planner message")
-            thread = getattr(self, "thread", None)
-            if thread is None or not thread.is_alive() or not self.running:
-                raise RuntimeError(
-                    "Start this slot first; custom Planner messages are sent by the running relay")
-            self.state["queued_operator_planner_message"] = {
+                    "An operator Planner message is already queued; it will be sent at the next Planner boundary")
+            entry = {
                 "text": text,
                 "template_id": str(template_id or "")[:64] or None,
                 "queued_at": time.time()}
+            self._persist_queued_operator_message("queued_operator_planner_message", entry)
+            self.state["queued_operator_planner_message"] = entry
             self._event("extract", "Operator custom message queued for Planner")
             self._save()
+        thread = getattr(self, "thread", None)
+        running = bool(self.running and thread is not None and thread.is_alive())
         return {"ok": True, "queued": True, "template_id": template_id,
-                "message": "Custom message queued for Planner; the relay will send it at the next Planner boundary"}
+                "message": ("Custom message queued for Planner; the relay will send it at the next Planner boundary"
+                            if running else
+                            "Custom message queued for Planner; it will be sent at the next Planner boundary after this slot is started")}
 
     def answer_pending_worker_question(self, answers=None, option_label=None, form_id=None):
         """Answer the Worker's pending question-tool form mid-run.
@@ -3980,12 +4055,23 @@ class RelayRunner:
     def send_operator_worker_message(self, text, template_id=None):
         """Operator-to-Worker direct message (Worker flow-node Prompts menu).
 
-        While the relay is running the message queues and the loop
-        submits it at the next Worker boundary through the normal
-        receipt-verified Worker pipeline. While stopped the operator's
-        explicit submittal runs one receipt-verified attempt on a thread
-        (same discipline as manual pending-payload delivery) and leaves
-        the pair paused. Refuses while a delivery is pending or fenced.
+        The text is always either durably queued or handed to one
+        receipt-verified attempt — never refused into the air:
+
+        - Relay running: journaled queue; the loop submits it at the
+          next Worker boundary through the normal receipt-verified
+          Worker pipeline.
+        - Stopped/paused with nothing pending/fenced and no manual
+          delivery in flight: one receipt-verified attempt on a thread
+          (same discipline as manual pending-payload delivery), leaving
+          the pair paused.
+        - Stopped/paused while a delivery is pending/fenced (or a
+          manual delivery is in flight): journaled queue; the loop
+          submits it at the next Worker boundary after Start/Resume
+          once the fence has cleared. Survives restart and Stop+Start.
+
+        A second message while one is already queued is refused so the
+        queued text is never silently overwritten.
         """
         text = str(text or "").strip()
         if not text:
@@ -3996,22 +4082,27 @@ class RelayRunner:
         with self.lock:
             if self._shutting_down:
                 raise RuntimeError("Engine is shutting down")
-            if self.state.get("pending") or self.state.get("unresolved") or self._unsafe_operation():
-                raise RuntimeError(
-                    "Finish or reconcile the current delivery before sending a custom Worker message")
             if self.state.get("queued_operator_worker_message"):
                 raise RuntimeError("An operator Worker message is already queued")
+            entry = {"text": text, "template_id": template_id, "queued_at": time.time()}
             thread = getattr(self, "thread", None)
             if self.running and thread is not None and thread.is_alive():
-                self.state["queued_operator_worker_message"] = {
-                    "text": text, "template_id": template_id, "queued_at": time.time()}
+                self._persist_queued_operator_message("queued_operator_worker_message", entry)
+                self.state["queued_operator_worker_message"] = entry
                 self._event("worker", "Operator custom message queued for Worker")
                 self._save()
                 return {"ok": True, "queued": True, "template_id": template_id,
                         "message": "Custom message queued for Worker; the relay will send it at the next Worker boundary"}
+            blocked = (self.state.get("pending") or self.state.get("unresolved")
+                       or self._unsafe_operation())
             delivery_thread = getattr(self, "_manual_delivery_thread", None)
-            if delivery_thread is not None and delivery_thread.is_alive():
-                raise RuntimeError("A manual delivery attempt is already in progress")
+            if blocked or (delivery_thread is not None and delivery_thread.is_alive()):
+                self._persist_queued_operator_message("queued_operator_worker_message", entry)
+                self.state["queued_operator_worker_message"] = entry
+                self._event("worker", "Operator custom message queued for Worker (delivery pending; sends after Start)")
+                self._save()
+                return {"ok": True, "queued": True, "template_id": template_id,
+                        "message": "Custom message queued for Worker; it will be sent at the next Worker boundary after this slot is started"}
         thread = threading.Thread(
             target=self._send_operator_worker_attempt, args=(text, template_id),
             daemon=True, name="relayx-operator-worker-message")
@@ -4131,7 +4222,6 @@ class RelayRunner:
                     if (queued_worker and not self.state.get("pending")
                             and not self.state.get("unresolved")
                             and self.state.get("expected_speaker") == "worker"):
-                        self.state["queued_operator_worker_message"] = None
                         operation = self._new_operation(
                             "planner_to_worker",
                             f"operator-{int(time.time() * 1000)}",
@@ -4140,13 +4230,13 @@ class RelayRunner:
                         if queued_worker.get("template_id"):
                             operation["operator_template_id"] = queued_worker["template_id"]
                         self._event("worker", "Sending operator custom message to Worker")
-                        self._begin_operation(operation)
+                        self._begin_queued_operator_operation(
+                            queued_worker, "queued_operator_worker_message", operation)
                         self._submit_and_confirm_worker(operation)
                     queued_custom = self.state.get("queued_operator_planner_message")
                     if (queued_custom and not self.state.get("pending")
                             and not self.state.get("unresolved")
                             and self.state.get("expected_speaker") == "planner"):
-                        self.state["queued_operator_planner_message"] = None
                         operation = self._new_operation(
                             "terminalbot_to_planner",
                             f"operator-{int(time.time() * 1000)}",
@@ -4155,7 +4245,8 @@ class RelayRunner:
                         if queued_custom.get("template_id"):
                             operation["operator_template_id"] = queued_custom["template_id"]
                         self._event("extract", "Sending operator custom message to Planner")
-                        self._begin_operation(operation)
+                        self._begin_queued_operator_operation(
+                            queued_custom, "queued_operator_planner_message", operation)
                         self._submit_and_confirm_planner(operation)
                     elif self.state["expected_speaker"] == "planner": self._planner_turn()
                     else: self._worker_turn()

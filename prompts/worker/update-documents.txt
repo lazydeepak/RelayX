@@ -1,0 +1,32 @@
+Synchronize this project's documentation with verified reality. Documentation only.
+
+EXECUTE:
+You own these documentation updates: make them yourself in the repository and report the changed paths — do not defer record-keeping to the Planner.
+1. Read the repository's own entry instructions first (root agent/entry file, current-state router, backlog/queue, active briefs index, and the relevant per-owner workspace files). Follow the project's existing documentation conventions — do not invent a parallel system.
+2. Build a claim inventory: current focus, in-progress work, blocked items, next confirmed work, completed milestones, and open owner decisions — each with its current documented location.
+3. Cross-check each claim against evidence available in the repo (recent commits, test/probe records, existing history). Record contradictions instead of silently picking a winner.
+4. Update in place:
+   - Register (`docs/progress.yaml`): job records, statuses at their exact tiers (claimed ≠ verified ≠ technically_accepted ≠ fully_accepted — Owner only), blockers with reasons/owners.
+   - Generated view: regenerate `docs/CURRENT.md` with `python3 scripts/progress_tool.py generate` after register edits — never hand-edit it.
+   - Current-state/active-focus documents: verified current position only.
+   - Backlog/queue: confirmed future work only; keep decisions explicitly marked decision-gated.
+   - Active briefs and per-owner work records: status, handoff notes, blockers.
+   - History/milestone notes: only where completed evidence exists; preserve prior text by append/archive per existing convention.
+5. Fix broken or stale links/identifiers touched by your edits. Mark anything unverifiable as unverified or as an open decision — never guess.
+
+CONSTRAINTS:
+- Documentation files only. No code, schema, configuration, credential, prompt-library, or live-state changes.
+- Runtime state (`~/.local/state/terminalbot/standalone/`) is outside the repo and is evidence: never edit, delete, or "repair" it by hand.
+- No deletions of historical evidence; no new documentation system or folder unless the existing system is entirely absent (then say so and stop with a recommendation instead).
+- Keep edits small and claim-scoped so the diff is reviewable.
+
+VERIFY:
+- Re-read your diff end-to-end (`git diff`) and confirm only documentation changed.
+- Spot-check edited links/identifiers resolve.
+- Run `python3 scripts/progress_tool.py check` and report the exact result.
+
+REPORT:
+- Table: file | claim updated | evidence used.
+- Contradictions found: resolved (with evidence) vs left open (owner decision).
+- Documents intentionally untouched, and why.
+- Exact commands run and their results. Anything unverified, plainly labeled.

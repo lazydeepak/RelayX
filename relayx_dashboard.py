@@ -3238,7 +3238,8 @@ class App:
             # cancels the queued work.
             if action not in ("stop", "emergency_stop", "pause",
                               "cancel_transport_waiter", "retire_transport_owner",
-                              "clear_termination_fence") and (
+                              "clear_termination_fence",
+                              "send_planner_message", "send_worker_message") and (
                     pair_key in self._busy_pairs or project_id in self._busy_projects):
                 # Record the rejection for per-pair/project attribution:
                 # a repeated click while an operation is in flight must

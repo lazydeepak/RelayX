@@ -1,0 +1,19 @@
+Create a user-acceptance test plan for the current change, written from a real user's perspective.
+
+ASSUME:
+- The tester is the RelayX operator, not its developer. They know the dashboard workflow (projects/slots, cockpit, queues), not internal file names or APIs.
+
+FOR EACH SCENARIO PROVIDE:
+1. Goal in plain user language ("As an operator, I want to …").
+2. Starting state (what the user sees before beginning).
+3. Steps in the order a user would actually perform them (tap/click/type words, not API calls).
+4. Expected result at each step, in what the user sees.
+5. Failure look: what wrong behavior would look like, so a tester recognizes it.
+
+COVERAGE RULES:
+- Include at least: one happy path, one empty/error state, one interrupted-or-repeated attempt, and one narrow-mobile-viewport pass.
+- For RelayX changes, cover the operator recovery surface where relevant: unresolved delivery/fence handling, transport queue overrides, paused-session resume vs fresh Start.
+- Mark any step you cannot specify from evidence as "NEEDS PRODUCT DECISION" instead of inventing behavior.
+- Do not write implementation instructions; this is a test plan for a human or browser-driven tester.
+
+OUTPUT: numbered scenarios, each independently executable, ending with a pass/fail checklist summary.

@@ -1,1 +1,15 @@
 Please continue with the highest-priority queued job that needs no new owner authorization. If none exists, say so explicitly.
+
+DECISION RULES:
+- Base the choice on the register (`docs/progress.yaml` + generated `docs/CURRENT.md`) and job history evidence, not memory. Nothing is fully accepted until the Owner accepts it.
+- Consider dependency order, active blockers, and whether the job's evidence already exists.
+- User-set priorities outrank documented order. A job is promotable only when authorized and its dependencies reached their recorded level: independent jobs may be promoted around Owner-acceptance waits, dependent jobs must wait.
+- Prefer completing an in-flight job over starting a new one.
+- Skip anything requiring owner approval, live mutation, credentials, or restart; name what you skipped and why.
+
+OUTPUT:
+1. The job you selected and why it outranks the alternatives (evidence: queue/register state).
+2. The complete Worker prompt for it, in NEXT/TASK/OBJECTIVE/INSTRUCTIONS/CONSTRAINTS/VERIFICATION/REPORT format, in exactly one writing block.
+3. If no job qualifies without new authorization, say so explicitly and list the exact owner decisions needed.
+
+Do not execute the job yourself; only select it and write its prompt.

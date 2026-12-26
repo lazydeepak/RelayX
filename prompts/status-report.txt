@@ -1,1 +1,14 @@
-Please report the current status: what is done, what is in flight, what is blocked, and the next step you recommend.
+Please report the current status of this project from its records (register, job history, recent commits). This is the project-level picture, not a single worker session.
+
+STRUCTURE:
+1. Done — completed outcomes with evidence (commits, verified results). No claim without evidence.
+2. In flight — work actively underway, current checkpoint, and what is being verified right now.
+3. Blocked — each blocker with its exact unblocking condition and who owns it.
+4. Next — the single next step you recommend, and why it outranks alternatives.
+
+RULES:
+- Separate executed verification from source inspection; never present inspection as a test result.
+- Distinguish progress tiers exactly as the register does: claimed (Worker report) ≠ verified (host measures) ≠ technically_accepted (provisional) ≠ fully_accepted (Owner only). Never collapse them into "done".
+- Quote exact identifiers (job ids, commits, counts) instead of approximations.
+- If evidence is missing for a claim, mark it "unverified" instead of guessing.
+- Do not report a worker's session-internal state you cannot observe in records; mark it not reported.

@@ -3021,12 +3021,59 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIsNone(runner._read_pair_journal().get("uncertain"))
         self.assertEqual(runner.state["phase"], "paused")
 
-    def test_operator_worker_message_refused_while_fenced(self):
+    def test_operator_worker_message_queues_while_fenced(self):
         adapters = FakeAdapters()
         runner, _operation = self._fenced_runner(adapters)
         runner.stop()
+        submits_before = len(adapters.sent_worker)
+        result = runner.send_operator_worker_message("queued while fenced")
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["queued"], result)
+        self.assertEqual(len(adapters.sent_worker), submits_before)
+        entry = runner._read_pair_journal().get("queued_operator_worker_message")
+        self.assertEqual(entry["text"], "queued while fenced")
+        self.assertEqual(runner.state["queued_operator_worker_message"]["text"], "queued while fenced")
+
+    def test_operator_planner_message_queues_while_stopped_and_survives_restore(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        result = runner.send_operator_planner_message("hello planner", "status")
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["queued"], result)
+        self.assertEqual(adapters.sent_planner, [])
+        entry = runner._read_pair_journal().get("queued_operator_planner_message")
+        self.assertEqual(entry["text"], "hello planner")
         with self.assertRaises(RuntimeError):
-            runner.send_operator_worker_message("should not send")
+            runner.send_operator_planner_message("second message")
+        # A fresh engine over the same runtime (restart) restores the queue.
+        restored = self.make(adapters)
+        self.assertEqual(restored.state["queued_operator_planner_message"]["text"], "hello planner")
+        # Consumption stamps the operation id, begins, and clears the
+        # journal entry; a further restore must not resurrect it.
+        operation = restored._new_operation(
+            "terminalbot_to_planner", "operator-1", "hello planner")
+        operation["stage"] = "operator_message"
+        restored._begin_queued_operator_operation(
+            restored.state["queued_operator_planner_message"],
+            "queued_operator_planner_message", operation)
+        journal = restored._read_pair_journal()
+        self.assertIsNone(journal.get("queued_operator_planner_message"))
+        self.assertEqual((journal.get("uncertain") or {}).get("operation_id"), operation["operation_id"])
+        again = self.make(adapters)
+        self.assertIsNone(again.state.get("queued_operator_planner_message"))
+
+    def test_operator_planner_message_queues_behind_pending_delivery(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        operation = runner._new_operation("planner_to_worker", "planner-1", "prompt-1")
+        runner._begin_operation(operation)
+        result = runner.send_operator_planner_message("queued behind pending")
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["queued"], result)
+        self.assertEqual(adapters.sent_planner, [])
+        self.assertEqual(
+            runner._read_pair_journal()["queued_operator_planner_message"]["text"],
+            "queued behind pending")
 
     def test_journal_copies_omit_original_text(self):
         runner = self.make(FakeAdapters())

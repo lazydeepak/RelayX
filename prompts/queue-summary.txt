@@ -1,1 +1,16 @@
-Please summarize the current job queue, priorities, and any decision still waiting on the owner.
+Please summarize the current job queue, priorities, and any decision still waiting on the owner. Snapshot only — do not propose new work here (use Remaining work for that).
+
+READ FIRST:
+- The progress register (`docs/progress.yaml`, Relay Beacon format v1), its generated view (`docs/CURRENT.md`), and any active job history. Base every claim on those records, not memory. Remember: nothing is fully accepted until the Owner accepts it — report claimed/verified/technically_accepted work at its exact tier, never as done.
+
+OUTPUT (table) — one row per active or pending job:
+| Priority | Job | Status | Blocker / dependency | Next action |
+Plus a short section before the table:
+- Current assignment and its phase.
+- Decisions still waiting on the owner (exact wording of each decision).
+- Jobs you intentionally did NOT list and why (superseded/duplicate/closed), with evidence.
+
+Rules:
+- Do not invent jobs, priorities, or statuses.
+- Distinguish "ready now" from "blocked" clearly.
+- End with the single recommended next job and the evidence that makes it next.

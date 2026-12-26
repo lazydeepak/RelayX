@@ -1,1 +1,14 @@
-Please list the remaining work you see for this project, in priority order, marking anything that needs owner authorization.
+Please list the remaining work you see for this project, in priority order, marking anything that needs owner authorization. Unlike a queue snapshot, this list may propose new items — each still needs a traceable source.
+
+FOR EACH ITEM PROVIDE:
+- Title and affected area (files/components), based on repository evidence.
+- Why it is needed (user impact, defect, or dependency it unblocks).
+- Authorization needed: none / owner decision (state the exact decision).
+- Rough scope: small (one round), medium (one bounded assignment), or large (needs decomposition first).
+
+RULES:
+- Order by dependency first, then impact; explain the ordering logic in one paragraph.
+- Mark anything that needs owner authorization distinctly — never bury it in the list.
+- Every proposed item needs a traceable source (queue entry, defect, TODO with evidence, or acceptance gap); label proposals without one as "new proposal" explicitly.
+- Never invent scope that is not in the records.
+- End with: "Recommended first item" and the evidence that makes it first.

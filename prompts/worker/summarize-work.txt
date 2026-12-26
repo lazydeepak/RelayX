@@ -1,1 +1,13 @@
-Summarize the work completed so far in this session, including changed files and verification results.
+Summarize the work completed so far in this session. This is a retrospective, not a status snapshot.
+
+INCLUDE:
+- Changed files, grouped by purpose (one line each: what changed and why).
+- Verification actually executed: exact commands and their results (pass counts, exit codes). Separate "executed" from "inspected only".
+- Commits made (hashes) or state plainly that nothing was committed.
+- Decisions made and their rationale, especially scope boundaries you respected and alternatives you rejected.
+- Known limitations and anything left unverified — be explicit, do not soften.
+
+RULES:
+- Evidence over narrative: a claim without a command, count, or file reference should be marked unverified.
+- Do not claim live behavior you only read in source.
+- Do not re-report the current in-flight step as completed work.
