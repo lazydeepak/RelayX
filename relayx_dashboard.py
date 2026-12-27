@@ -3263,13 +3263,8 @@ class App:
 
     def worker_models(self, project_id=None, pair_id=None):
         """Installed Worker models plus the selected pair's current override."""
-        models = []
-        fn = getattr(self.adapters, "list_worker_models", None)
-        if callable(fn):
-            try:
-                models = [str(m).strip() for m in (fn() or []) if str(m).strip()]
-            except Exception:
-                models = []
+        models = self._cached_worker_models()
+        current = None
         current = None
         if project_id:
             try:
@@ -3287,6 +3282,26 @@ class App:
                 current = None
         return {"models": models, "current": current,
                 "allowlist": list(self.model_allowlist or [])}
+
+    def _cached_worker_models(self):
+        """Installed Worker models, cached 30s per runtime.
+
+        `opencode models` shells out per call; the Agents tab renders once
+        per slot row and per selected slot, so uncached calls multiplied.
+        """
+        fn = getattr(self.adapters, "list_worker_models", None)
+        if not callable(fn):
+            return []
+        now = time.time()
+        cache = getattr(self, "_worker_model_cache", None)
+        if cache is not None and now - cache[0] < 30.0:
+            return list(cache[1])
+        try:
+            models = [str(m).strip() for m in (fn() or []) if str(m).strip()]
+        except Exception:
+            models = []
+        self._worker_model_cache = (now, models)
+        return list(models)
 
     def mutate(self, action, data=None):
         # Every mutating dashboard action targets one explicit project

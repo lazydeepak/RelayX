@@ -216,6 +216,8 @@ class FakeAdapters:
         return list(self.available_worker_models)
 
     def session_model(self, session):
+        if getattr(self, "session_model_exception", None):
+            raise self.session_model_exception
         return self.session_model_value
 
     def set_session_model(self, session, model):
@@ -890,6 +892,21 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(engine.interval, 7.0)
         self.assertEqual(engine.planner_wait_timeout, 600.0)
         self.assertEqual(engine.early_diagnosis_seconds, 30.0)
+
+    def test_worker_model_list_parse_skips_non_model_lines(self):
+        from relayx_runner import LiveAdapters
+        out = LiveAdapters.parse_opencode_models(
+            "openai/gpt-5\nanthropic/claude-x\nbanner with spaces\n/leading/slash\ndouble/slash/x\nopenai/gpt-5\n")
+        self.assertEqual(out, ["openai/gpt-5", "anthropic/claude-x"])
+
+    def test_worker_model_list_cache_answers_within_ttl(self):
+        app = self.app()
+        app.adapters.available_worker_models = ["openai/gpt-5"]
+        app._worker_model_cache = None
+        first = app._cached_worker_models()
+        self.assertEqual(first, ["openai/gpt-5"])
+        app.adapters.available_worker_models = ["openai/gpt-5", "anthropic/claude-x"]
+        self.assertEqual(app._cached_worker_models(), ["openai/gpt-5"])
 
     def test_background_method_setting_persists_and_applies(self):
         app = self.app()

@@ -1720,10 +1720,19 @@ class LiveAdapters:
             return []
         if getattr(result, "returncode", 1):
             return []
+        return self.parse_opencode_models(getattr(result, "stdout", "") or "")
+
+    @staticmethod
+    def parse_opencode_models(stdout):
+        """provider/model ids only: one slash, no spaces, non-empty tail."""
         models = []
-        for line in (getattr(result, "stdout", "") or "").splitlines():
+        seen = set()
+        for line in (stdout or "").splitlines():
             entry = line.strip()
-            if entry and "/" in entry and not any(ch.isspace() for ch in entry):
+            if (entry and "/" in entry and not any(ch.isspace() for ch in entry)
+                    and not entry.startswith("/") and entry.count("/") == 1
+                    and entry.split("/", 1)[1].strip() and entry not in seen):
+                seen.add(entry)
                 models.append(entry)
         return models
 
@@ -7605,15 +7614,19 @@ Based on priorities and queue, prompt please."""
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "error": f"Could not read pair journal: {exc}"}
             default_ref = journal.get("worker_model_default")
+            capture_warning = None
             if model and not previous and not default_ref:
                 getter = getattr(self.adapters, "session_model", None)
+                captured = None
                 if callable(getter):
                     try:
                         captured = getter(self.worker_session)
-                    except Exception:  # noqa: BLE001 - default capture is best effort
-                        captured = None
-                    if captured:
-                        default_ref = str(captured)
+                    except Exception as exc:  # noqa: BLE001 - surface missing default
+                        capture_warning = f"Session default model could not be captured ({str(exc)[:80]}); clearing the override later cannot restore it"
+                if captured:
+                    default_ref = str(captured)
+                elif not capture_warning:
+                    capture_warning = "Session default model unavailable; clearing the override later cannot restore it"
             target = model or default_ref
             setter = getattr(self.adapters, "set_session_model", None)
             if callable(setter) and target and target != previous:
@@ -7635,7 +7648,10 @@ Based on priorities and queue, prompt please."""
             self._save()
         self._event("worker_model",
                     f"Operator changed Worker model to {model or 'session default'} (applies to subsequent deliveries)")
-        return {"ok": True, "model": self.worker_model}
+        result = {"ok": True, "model": self.worker_model}
+        if capture_warning:
+            result["warning"] = capture_warning
+        return result
 
     def dismiss_recovery(self, issue_id, note=None):
         """Operator acknowledgement only: no delivery state, fence, or verification changes."""

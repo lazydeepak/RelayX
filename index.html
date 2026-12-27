@@ -286,7 +286,7 @@
             <div class="config-grid">
         <section id="cfg-agents" class="subpanel" aria-labelledby="agents-title">
           <h3 class="subpanel-title" id="agents-title">Agents</h3>
-          <div class="sub">Selected slot's Worker model (validated against the approved allowlist in Compliance; applies to subsequent deliveries), slot bindings, and operator prompt files.</div>
+          <div class="sub">Selected slot's Worker model (operator choice, any provider/model; the Compliance allowlist guides Recovery auto-switch, not this picker; applies to subsequent deliveries), slot bindings, and operator prompt files.</div>
           <div id="agent_model_row"></div>
           <div id="agent_binding_list"></div>
           <div class="sub" id="agent_status_line" role="status" aria-live="polite"></div>
@@ -2099,7 +2099,7 @@ function renderAgentControls(locked) {
           const slot = {};
           const result = await post('/api/change_worker_model', payload, null, true, slot);
           if (line) line.textContent = result && result.ok
-            ? `Worker model changed to ${result.model || 'session default'} (applies to subsequent deliveries).`
+            ? `Worker model changed to ${result.model || 'session default'} (applies to subsequent deliveries).${result.warning ? ' Warning: ' + result.warning : ''}`
             : `Change model failed: ${slot.error || lastPostError || 'unknown error'}`;
           if (typeof refresh === 'function') await refresh();
         };
@@ -2109,7 +2109,12 @@ function renderAgentControls(locked) {
             const qs = new URLSearchParams();
             qs.set('project_id', project.id);
             if (pair.id) qs.set('pair_id', pair.id);
-            fetch(`/api/worker_models?${qs.toString()}`, { cache: 'no-store' })
+            const fetchKey = `wm:${qs.toString()}`;
+            const burst = window.__workerModelsFetchKey === fetchKey
+              && Date.now() - (window.__workerModelsFetchedAt || 0) < 2000;
+            window.__workerModelsFetchKey = fetchKey;
+            window.__workerModelsFetchedAt = burst ? window.__workerModelsFetchedAt : Date.now();
+            if (!burst) fetch(`/api/worker_models?${qs.toString()}`, { cache: 'no-store' })
               .then((r) => (r && r.ok ? r.json() : null))
               .then((data) => {
                 if (!data || !Array.isArray(data.models) || !data.models.length) return;
@@ -2117,6 +2122,7 @@ function renderAgentControls(locked) {
                 fillModels(data.models.filter((m) => typeof m === 'string' && /^[^\s/]+\/[^\s]+$/.test(m)));
                 const cur = data.current || currentModel;
                 if (cur) select.value = [...select.options].some((o) => o.value === cur) ? cur : select.value;
+                window.__workerModelsFetchedAt = Date.now();
               })
               .catch(() => {});
           }

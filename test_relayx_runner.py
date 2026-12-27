@@ -2996,6 +2996,19 @@ class RelayRunnerTests(unittest.TestCase):
         # Clearing restores the session model captured before the override.
         self.assertIn(("ses_one", "prev/raw-default"), adapters.session_model_calls)
 
+    def test_set_worker_model_warns_when_session_default_capture_fails(self):
+        adapters = FakeAdapters()
+        adapters.session_model_exception = RuntimeError("boom")
+        runner = self.make(adapters)
+        changed = runner.set_worker_model("openai/gpt-5")
+        self.assertTrue(changed["ok"], changed)
+        self.assertIn("cannot restore it", changed.get("warning") or "")
+        # Without a capture failure there is no warning.
+        plain = self.make(FakeAdapters())
+        ok = plain.set_worker_model("openai/gpt-5")
+        self.assertTrue(ok["ok"], ok)
+        self.assertFalse(ok.get("warning"))
+
     def test_worker_delivery_uses_model_override(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)

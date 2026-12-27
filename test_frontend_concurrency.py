@@ -2095,6 +2095,7 @@ class ConfigurationRedesignTests(unittest.TestCase):
         source = HTML.read_text(encoding="utf8")
         self.assertIn("function selectConfigTab(key, persist = false)", source)
         self.assertIn("localStorage.getItem('tb-ui03-cfgtab')", source)
+        self.assertIn("result.warning ? ' Warning: ' + result.warning : ''", source)
         self.assertIn("document.querySelectorAll('[data-config-go]')", source)
         self.assertIn("if (target === 'add-project') { startAddProject(); return; }", source)
 
