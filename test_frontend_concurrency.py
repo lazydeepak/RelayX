@@ -1706,13 +1706,34 @@ class MultiSlotFrontendTests(unittest.TestCase):
         self.assertIn('id="agent_binding_list"', html)
         self.assertIn('id="agent_planner_prompts"', html)
         self.assertIn('id="agent_worker_prompts"', html)
+        self.assertIn('id="model_ranking_search"', html)
+        self.assertIn('id="model_ranking_list"', html)
+        self.assertNotIn('id="model_ranking_search_results"', html)
+        self.assertNotIn('id="model_ranking_add"', html)
+        self.assertNotIn('id="model_ranking_input"', html)
         self.assertIn("function renderAgentControls(locked)", source)
+        self.assertIn("function renderModelSearchResults(locked)", source)
         self.assertIn("fetch(`/api/worker_models?${qs.toString()}`", source)
         self.assertIn("post('/api/change_worker_model', payload, null, true, slot)", source)
         self.assertIn(r"/^[^\s/]+\/(?:[^\s/]+\/)*[^\s/]+$/", source)
         self.assertIn("fetch('/api/prompts', { cache: 'no-store' })", source)
         self.assertIn("void openBindingDrawer(project.id, slotPair.id || '', rotateBtn)", source)
         self.assertIn("void selectSidebarPair(project.id, slotPair.id || '', 'overview')", source)
+
+    def test_model_search_filters_only_the_synced_list(self):
+        funcs = extract_functions(module_source(), ["syncedModelSearchResults"])
+        script = r'''
+''' + funcs["syncedModelSearchResults"] + r'''
+import assert from "node:assert/strict";
+const models = ["openai/gpt-6-luna", "openrouter/aion-labs/aion-3.0", "ollama/qwen3.8-max"];
+assert.deepEqual(syncedModelSearchResults(models, "OPENROUTER"), ["openrouter/aion-labs/aion-3.0"]);
+assert.deepEqual(syncedModelSearchResults(models, "missing"), []);
+assert.deepEqual(syncedModelSearchResults(models, "open", 1), ["openai/gpt-6-luna"]);
+assert.deepEqual(syncedModelSearchResults(models, ""), []);
+assert.deepEqual(syncedModelSearchResults(models, "gpt"), ["openai/gpt-6-luna"]);
+console.log("synced model search filters results");
+'''
+        self.assertIn("synced model search filters results", run_node(script))
 
     def test_projects_slot_rows_carry_endpoint_summary_and_pinning(self):
         # The Endpoints page is gone: its per-slot rows (summary line +

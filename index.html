@@ -330,11 +330,11 @@
             </div>
           </section>
           <section class="config-group" id="cfg-group-models" role="tabpanel" aria-labelledby="cfg-tab-models" hidden>
-            <p class="sub config-group-purpose">Rank preferred Worker models for fallback when a higher-ranked model runs out of tokens. Kept off until you enable it.</p>
+            <p class="sub config-group-purpose">Sync lists available models. Enable and rank only the models RelayX may use for fallback rotation. Rotation stays off until enabled.</p>
             <div class="config-grid">
         <section id="cfg-agents" class="subpanel subpanel-wide" aria-labelledby="agents-title">
           <h3 class="subpanel-title" id="agents-title">Model ranking &amp; fallback</h3>
-          <div class="sub">Order models from highest priority (#1) to lowest. When enabled, RelayX can fall back down this list when a higher-ranked model hits token scarcity—similar to Bot. Leave this off to switch models manually whenever you want.</div>
+          <div class="sub">Sync merges the raw catalog into this list. Enabled models stay ranked first; disabled synced models appear below them. Only enabled models are approved for fallback rotation.</div>
           <div class="form">
             <div class="span-full project-row">
               <button type="button" class="toggle" id="model_fallback_toggle" role="switch" aria-checked="false" aria-labelledby="model_fallback_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
@@ -345,17 +345,24 @@
           <div class="model-rank-add">
             <select id="model_test_session_select" aria-label="Choose OpenCode session for testing"><option value="">Select RelayX / OpenCode session…</option></select>
             <button type="button" class="btn small-btn ghost" id="load_test_sessions">Load sessions</button>
-            <input id="model_test_session" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Dedicated OpenCode test session ID (ses_…)" aria-label="Dedicated test session ID">
+            <input id="model_test_session" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Test session ID (ses_…)" aria-label="Dedicated OpenCode test session ID">
           </div>
           <div class="form-actions">
             <button type="button" class="btn small-btn ghost" id="sync_opencode_models">Sync from OpenCode</button>
             <button type="button" class="btn small-btn ghost" id="enable_free_models">Enable free models</button>
             <button type="button" class="btn small-btn" id="save_model_ranking">Save ranking</button>
           </div>
+          <div class="model-bulk-actions">
+            <label for="model_disable_rank_range">Disable enabled ranks
+              <input id="model_disable_rank_range" type="text" inputmode="numeric" autocomplete="off" placeholder="e.g. 10-25" aria-label="Inclusive ranked model range to disable">
+            </label>
+            <button type="button" class="btn small-btn ghost" id="disable_model_rank_range">Disable range</button>
+          </div>
           <div class="sub" id="agent_status_line" role="status" aria-live="polite"></div>
           <div class="model-rank-add">
-            <input id="model_ranking_input" type="text" list="model_ranking_datalist" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="provider/model (e.g. openai/gpt-4o)" aria-label="Add model to ranking">
-            <datalist id="model_ranking_datalist"></datalist>
+            <div class="model-search-wrap">
+              <input id="model_ranking_search" type="search" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Filter synced OpenCode models…" aria-label="Filter synced OpenCode models">
+            </div>
             <datalist id="model_variant_datalist">
               <option value="low"></option>
               <option value="medium"></option>
@@ -364,7 +371,6 @@
               <option value="minimal"></option>
               <option value="max"></option>
             </datalist>
-            <button type="button" class="btn small-btn ghost" id="model_ranking_add">Add model</button>
           </div>
           <div id="model_ranking_list" class="model-rank-list" aria-label="Ranked models"></div>
           <details class="agent-optional-details">

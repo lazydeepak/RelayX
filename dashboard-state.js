@@ -123,6 +123,10 @@ let modelRanking = [];
 
 let modelRankingDirty = false;
 
+let modelFallbackDirty = false;
+
+let modelTestSessionDirty = false;
+
 let availableOpencodeModels = [];
 
 let modelSyncBusy = false;
@@ -584,11 +588,15 @@ function render(data) {
     if ($('history_retention_days')) $('history_retention_days').value = data.history_retention_days == null ? '' : data.history_retention_days;
     if (data.runtime_tuning) renderTimingFields(data.runtime_tuning);
   }
-  if (!modelRankingDirty && data.settings) {
-    modelFallbackEnabled = !!data.model_fallback_enabled;
-    modelRanking = Array.isArray(data.model_allowlist) ? data.model_allowlist.map((s) => String(s).trim()).filter(Boolean) : [];
+  if (data.settings) {
+    if (!modelFallbackDirty) modelFallbackEnabled = !!data.model_fallback_enabled;
+    if (!modelRankingDirty) {
+      modelRanking = Array.isArray(data.model_allowlist) ? data.model_allowlist.map((s) => String(s).trim()).filter(Boolean) : [];
+    }
     const testSessionEl = $('model_test_session');
-    if (testSessionEl && document.activeElement !== testSessionEl) testSessionEl.value = data.model_test_session || '';
+    if (!modelTestSessionDirty && testSessionEl && document.activeElement !== testSessionEl) {
+      testSessionEl.value = data.model_test_session || '';
+    }
     if (typeof renderTestSessionOptions === 'function') renderTestSessionOptions();
     if (typeof renderModelRanking === 'function') renderModelRanking(locked);
   }
@@ -722,7 +730,6 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
         }
       }
     }
-    if (path === '/api/settings' && result.ok) dirty = false;
     return result.ok ? result : null;
   } catch (error) {
     lastPostError = error instanceof TypeError

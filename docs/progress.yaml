@@ -911,6 +911,304 @@ jobs:
     derived_from: []
   extensions:
     migration: null
+- id: RELAYX-MODEL-RANKING-SEARCH
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Search synced models for ranking
+  objective: Replace arbitrary manual model entry with search results drawn only from the raw synced OpenCode catalog; each result exposes its enable state
+  status: active
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on:
+  - id: RELAYX-NESTED-MODEL-IDS
+    min_level: claimed
+  authorization:
+    ref: null
+    text: 'Owner request 2026-12-27 - "search should search from the synced list and show/take to the model. remove add model button"'
+    scope_in:
+    - index.html replace free-text Add model UI with synced-model search/results
+    - dashboard-config.js filter synced models and expose explicit enable/disable actions
+    - dashboard.css unified catalog and ranked-list styles
+    - test_frontend_concurrency.py search and markup coverage
+    - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
+    scope_out:
+    - allowing manual IDs that are absent from the synced list
+    - changing backend fallback behavior
+  acceptance:
+    criteria:
+    - Add model button and arbitrary text entry are removed
+    - Search results are filtered only from availableOpencodeModels
+    - Search results show whether each raw catalog model is enabled
+    - Selecting an exact search result can toggle its enabled state
+    - Search supports keyboard Enter for an exact match and Escape to clear
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q -k model_search
+  - python3 -m pytest test_frontend_concurrency.py -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'The search field filters synced OpenCode entries in the unified model list; exact-match Enter applies the row Enable/Disable action and Escape clears the filter.'
+  - 'Added frontend helper coverage and markup assertions; pytest has not been run.'
+  next_action: Run targeted frontend coverage before marking verified; explicit enablement is tracked in RELAYX-MODEL-EXPLICIT-ENABLEMENT.
+  provenance:
+    derived_from:
+    - RELAYX-NESTED-MODEL-IDS
+  extensions:
+    migration: null
+- id: RELAYX-MODEL-RANKING-SYNC-PERSIST
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Persist model ranking on sync
+  objective: Persist the merged model ranking automatically after a successful non-empty OpenCode sync while retaining existing rank order and appending newly discovered models
+  status: deferred
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on:
+  - id: RELAYX-MODEL-RANKING-SEARCH
+    min_level: claimed
+  authorization:
+    ref: null
+    text: 'Owner request 2026-12-27 - "i think we need rank persistence on syncs. otherwise user needs to adjust rank after every sync."'
+    scope_in:
+    - dashboard-config.js successful OpenCode sync persists model_allowlist only
+    - dashboard-state.js separates ranking, fallback and test-session dirty state so sync does not save unrelated edits
+    - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
+    scope_out:
+    - changing fallback enablement or test-session settings during sync
+    - changing the saved order of already-ranked models
+    - live Worker model changes or dashboard restart
+  acceptance:
+    criteria:
+    - Successful non-empty sync saves merged model_allowlist without requiring Save ranking
+    - Existing ranked order and variants are preserved; new models append in OpenCode order
+    - Sync does not persist unrelated unsaved fallback or test-session edits
+    - Failed persistence leaves the in-memory ranking available and offers Save ranking retry
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Sync now saves the merged model_allowlist with a quiet /api/settings post; existing entries remain in order, additions follow OpenCode order, and unrelated model settings retain separate dirty flags.'
+  - 'On persistence failure, the merged ranking remains visible and the status line directs the user to Save ranking to retry. Tests have not been run.'
+  next_action: 'Superseded by RELAYX-MODEL-EXPLICIT-ENABLEMENT: sync now refreshes raw availability without adding catalog entries to the approved ranking.'
+  provenance:
+    derived_from:
+    - RELAYX-MODEL-RANKING-SEARCH
+  extensions:
+    migration: null
+- id: RELAYX-MODEL-EXPLICIT-ENABLEMENT
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Merge synced catalog into ranked model list
+  objective: Keep OpenCode sync as raw availability while showing every synced model in the same list as explicitly enabled, ranked models used by fallback rotation
+  status: active
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on:
+  - id: RELAYX-MODEL-RANKING-SEARCH
+    min_level: claimed
+  authorization:
+    ref: null
+    text: 'Owner requests 2026-12-27 - keep synced models as a raw catalog separate from enabled state, but merge them into the same list; show enabled/disabled state and per-row Enable/Disable actions; use the enabled ranked list for fallback rotation.'
+    scope_in:
+    - dashboard-config.js sync updates raw catalog only; synced models never auto-enter model_allowlist
+    - dashboard-config.js merges every synced model into the ranked list with enabled/disabled state, in-place filtering and per-row Enable/Disable actions
+    - index.html and dashboard.css present raw availability and enabled state in one scrollable list
+    - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
+    scope_out:
+    - changing provider availability or OpenCode model discovery
+    - changing backend fallback rotation policy beyond its existing approved_worker_models allowlist
+    - live Worker model changes or dashboard restart
+  acceptance:
+    criteria:
+    - Successful sync refreshes the raw catalog without adding or removing approved models
+    - After sync, all catalog entries appear in the same scrollable model list even when the filter is empty
+    - Search results visibly distinguish enabled and disabled models and offer an Enable or Disable action
+    - Only the saved model_allowlist is supplied as approved_worker_models for fallback rotation
+    - Disabling a ranked model removes it from the enabled list while preserving the relative order of remaining models
+    - Enabling a model appends it to the enabled ranking and Save ranking persists the allowlist
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'OpenCode sync refreshes availableOpencodeModels and merges every raw catalog item into model_ranking_list: enabled entries remain first in saved rank order and disabled synced entries follow. Each row shows state and an Enable/Disable action; the ranked allowlist remains the backend approved_worker_models source for rotation.'
+  - 'Tests have not been run; no live Worker model or dashboard process was changed.'
+  next_action: Run frontend and dashboard tests before marking verified; do not restart the live dashboard as part of this source change.
+  provenance:
+    derived_from:
+    - RELAYX-MODEL-RANKING-SEARCH
+    - RELAYX-MODEL-RANKING-SYNC-PERSIST
+  extensions:
+    migration: null
+- id: RELAYX-MODEL-FREE-ONLY
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Enable only synced free models
+  objective: Ensure the Enable free models action adds only synced free IDs and never enables paid catalog entries
+  status: active
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on:
+  - id: RELAYX-MODEL-EXPLICIT-ENABLEMENT
+    min_level: claimed
+  authorization:
+    ref: null
+    text: 'Owner correction 2026-12-27 - "but it enabled all 480 models why?" after explaining the Enable free models action; correct the all-catalog append behavior.'
+    scope_in:
+    - dashboard-config.js Enable free models adds synced IDs only when isFreeModelId matches
+    - keep existing enabled models and place enabled free models before enabled paid models
+    - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
+    scope_out:
+    - changing the free-model ID matching policy
+    - automatically enabling paid models from the synced catalog
+    - live Worker model changes or dashboard restart
+  acceptance:
+    criteria:
+    - The action adds only synced model IDs classified free
+    - Existing enabled paid models stay enabled below free models
+    - Synced paid models absent from the enabled list remain disabled
+    - Save ranking persists the resulting enabled order
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Enable free models now appends only synced IDs matching isFreeModelId, then orders enabled free models ahead of the existing enabled paid models; it no longer appends the entire synced catalog.'
+  - 'Tests have not been run; no live Worker model or dashboard process was changed.'
+  next_action: Run the targeted frontend test before marking verified; leave the live dashboard untouched.
+  provenance:
+    derived_from:
+    - RELAYX-MODEL-EXPLICIT-ENABLEMENT
+  extensions:
+    migration: null
+- id: RELAYX-MODEL-RANK-RANGE-DISABLE
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Bulk disable an inclusive model rank range
+  objective: Let the Owner disable a chosen inclusive rank range from the enabled model list with one action
+  status: active
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on:
+  - id: RELAYX-MODEL-EXPLICIT-ENABLEMENT
+    min_level: claimed
+  authorization:
+    ref: null
+    text: 'Owner request 2026-12-27 - "add a bulk disable button and let user select range n-n"'
+    scope_in:
+    - index.html range entry and bulk disable action
+    - dashboard-config.js inclusive rank range validation and model removal
+    - dashboard.css compact range control layout
+    - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
+    scope_out:
+    - changing model enable policy or fallback runtime behavior
+    - automatic persistence without Save ranking
+    - live Worker model changes or dashboard restart
+  acceptance:
+    criteria:
+    - Owner can enter an inclusive range such as 10-25 and disable every enabled ranked model in that range
+    - Invalid, reversed, or out-of-bounds ranges leave the ranking unchanged and show valid range guidance
+    - Remaining enabled models retain their relative rank order
+    - Save ranking persists the changed enabled list
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Added an inclusive rank range input and Disable range button. The handler validates 1-based bounds, removes that slice from the enabled ranking, preserves the remaining order, and asks the user to Save ranking.'
+  - 'Tests have not been run; no live model settings or dashboard process were changed.'
+  next_action: Run the targeted frontend test before marking verified; leave the live dashboard untouched.
+  provenance:
+    derived_from:
+    - RELAYX-MODEL-EXPLICIT-ENABLEMENT
+  extensions:
+    migration: null
+- id: RELAYX-AI-MODEL-RESPONSIVE
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Adapt AI Models tab to screen sizes
+  objective: Make AI model controls and the unified enabled/disabled model list usable across desktop, tablet, and phone widths
+  status: active
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on:
+  - id: RELAYX-MODEL-RANK-RANGE-DISABLE
+    min_level: claimed
+  authorization:
+    ref: null
+    text: 'Owner request 2026-12-27 - "plan and make ai model tab view to adapt to different screen sizes"'
+    scope_in:
+    - dashboard.css responsive layout for AI Models tab controls and unified model list
+    - allow the unified model list to flow vertically with the page instead of using a fixed-height inner scroll area
+    - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
+    scope_out:
+    - changing model ranking or fallback behavior
+    - live dashboard restart or setting changes
+  acceptance:
+    criteria:
+    - Desktop layout keeps the existing dense model controls readable
+    - Tablet and phone layouts wrap or stack controls without page-level horizontal overflow
+    - Model names, rank/variant controls, and Enable/Disable actions remain reachable
+    - Unified model list has no fixed vertical cap or nested scrollbar
+    - Narrow screens keep model actions visible and reveal the variant field when the model name is tapped; only one row expands at once
+    - Narrow screens reduce nested row boxes while retaining clear row separation
+    - The controls above the list use compact mobile rows and the model list uses less horizontal inset
+    - Keyboard focus remains visible
+  verify_commands:
+  - manual responsive inspection at desktop, tablet, and phone widths
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Responsive AI Models CSS wraps controls at tablet widths; phone controls compact session, sync/save and rank-range actions. The AI Models panel has reduced phone padding; model rows and the count line add no extra horizontal inset, aligning rank numbers with the filter. Phone rows keep actions visible, use separators, and reveal the variant on model-name tap, with one row expanded at a time. The list flows vertically with the page without a fixed-height inner scroll region.'
+  - 'Owner-provided phone screenshots exposed the 52px rank input overflowing a 36px grid column and the variant field being constrained to that narrow column. The rank column is now 56px; variant and action controls use full-width rows on phones. The test-session placeholder is shortened for narrow screens. Two external evaluation attempts failed because the provider required more usage credits.'
+  - 'No tests or live dashboard operations were run.'
+  next_action: Inspect desktop, tablet, and narrow-phone layouts in a browser before marking verified.
+  provenance:
+    derived_from:
+    - RELAYX-MODEL-EXPLICIT-ENABLEMENT
+    - RELAYX-MODEL-RANK-RANGE-DISABLE
+  extensions:
+    migration: null
 - id: RELAYX-GLOBAL-RULES-5-7
   milestone: null
   title: Cross-engine restart checks, desktop-UI secondary inspection, full message/job reconciliation

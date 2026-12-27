@@ -436,14 +436,53 @@ function moveModelToRank(fromIdx, rawRank) {
   modelRankingDirty = true;
 }
 
-function updateModelDatalist() {
-  const dl = $('model_ranking_datalist');
-  if (!dl || typeof dl.replaceChildren !== 'function') return;
-  dl.replaceChildren(...availableOpencodeModels.map((modelId) => {
-    const opt = document.createElement('option');
-    opt.value = modelId;
-    return opt;
-  }));
+function syncedModelSearchResults(models, query, limit = Number.POSITIVE_INFINITY) {
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) return [];
+  const matches = [];
+  const seen = new Set();
+  for (const item of (models || [])) {
+    const modelId = String(item || '').trim();
+    const key = modelId.toLowerCase();
+    if (!modelId || seen.has(key) || !key.includes(needle)) continue;
+    seen.add(key);
+    matches.push(modelId);
+    if (matches.length >= limit) break;
+  }
+  return matches;
+}
+
+function toggleSyncedModel(modelId, locked) {
+  const existing = modelRanking.some((entry) => splitModelRef(entry).base === modelId);
+  if (!existing) {
+    modelRanking = modelRanking.concat(modelId);
+    modelRankingDirty = true;
+  } else {
+    modelRanking = modelRanking.filter((entry) => splitModelRef(entry).base !== modelId);
+    modelRankingDirty = true;
+  }
+  renderModelRanking(locked);
+  const line = $('agent_status_line');
+  if (line) line.textContent = `${existing ? 'Disabled' : 'Enabled'} ${modelId}. Save ranking to apply this approved model list.`;
+}
+
+function toggleModelRowActions(row, control) {
+  const list = $('model_ranking_list');
+  const opening = !row.classList.contains('is-expanded');
+  if (opening && list) {
+    for (const other of list.querySelectorAll('.model-rank-row.is-expanded')) {
+      if (other === row) continue;
+      other.classList.remove('is-expanded');
+      const otherControl = other.querySelector('.model-row-expander');
+      if (otherControl) otherControl.setAttribute('aria-expanded', 'false');
+    }
+  }
+  row.classList.toggle('is-expanded', opening);
+  control.setAttribute('aria-expanded', opening ? 'true' : 'false');
+}
+
+function renderModelSearchResults(locked) {
+  renderModelRanking(locked);
 }
 
 async function fetchAllOpencodeModels(forceRefresh) {
@@ -457,7 +496,6 @@ async function fetchAllOpencodeModels(forceRefresh) {
     if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
     const list = Array.isArray(data.models) ? data.models.map((s) => String(s).trim()).filter(Boolean) : [];
     availableOpencodeModels = Array.from(new Set(list));
-    updateModelDatalist();
     return availableOpencodeModels;
   } catch (err) {
     if (line) line.textContent = `Could not sync OpenCode models: ${err.message || err}`;
@@ -523,7 +561,7 @@ function renderModelRanking(locked) {
     if (!toggle.onclick) {
       toggle.onclick = () => {
         modelFallbackEnabled = !modelFallbackEnabled;
-        modelRankingDirty = true;
+        modelFallbackDirty = true;
         renderModelRanking(locked);
       };
     }
@@ -533,29 +571,65 @@ function renderModelRanking(locked) {
     fbStatus.textContent = modelFallbackEnabled
       ? (modelRanking.length
           ? `Fallback preference saved as On (${modelRanking.length} ranked). Automation switches down this rank order on quota, rate-limit, or token-limit errors.`
-          : 'Fallback is On, but no models are ranked yet. Add or sync models below.')
+          : 'Fallback is On, but no models are ranked yet. Search or sync models below.')
       : 'Fallback is off — RelayX will not impose a model order from here yet.';
   }
   const list = $('model_ranking_list');
   if (list && typeof list.replaceChildren === 'function') {
+    const query = String(($('model_ranking_search') || {}).value || '').trim().toLowerCase();
+    const enabledBases = new Set(modelRanking.map((entry) => splitModelRef(entry).base));
+    const enabledRows = modelRanking.map((modelId, idx) => ({ modelId, enabled: true, idx }));
+    const disabledRows = availableOpencodeModels
+      .filter((modelId) => !enabledBases.has(modelId))
+      .map((modelId) => ({ modelId, enabled: false, idx: -1 }));
+    const displayRows = enabledRows.concat(disabledRows)
+      .filter((entry) => !query || splitModelRef(entry.modelId).base.toLowerCase().includes(query));
     const testSig = modelRanking.map((m) => {
       const r = modelTestResults[m];
       return r ? `${r.status}:${r.latency_ms}` : '';
     }).join(',');
-    const sig = `${modelRanking.join('\n')}|busy:${requestBusy || modelSyncBusy ? 1 : 0}|t:${testSig}`;
+    const sig = `${modelRanking.join('\n')}|catalog:${availableOpencodeModels.join('\n')}|q:${query}|busy:${requestBusy || modelSyncBusy ? 1 : 0}|t:${testSig}`;
     if (!list.dataset) list.dataset = {};
     if (list.dataset.signature !== sig) {
       list.dataset.signature = sig;
-      if (!modelRanking.length) {
+      const enabledCount = enabledRows.length;
+      const summary = Object.assign(document.createElement('div'), {
+        className: 'model-list-summary',
+        textContent: query
+          ? `${displayRows.length} matching · ${displayRows.filter((entry) => entry.enabled).length} enabled`
+          : `${availableOpencodeModels.length} synced · ${enabledCount} enabled`,
+      });
+      if (!displayRows.length) {
         list.replaceChildren(Object.assign(document.createElement('div'), {
-          className: 'sub',
-          textContent: 'No ranked models yet. Click "Sync from OpenCode" or add provider/model entries below.',
+          className: 'sub', textContent: query
+            ? 'No synced models match this filter.'
+            : 'No models synced yet. Click "Sync from OpenCode" to load the catalog.',
         }));
       } else {
-        list.replaceChildren(...modelRanking.map((modelId, idx) => {
+        const rows = displayRows.map(({ modelId, enabled, idx }) => {
           const { base, variant } = splitModelRef(modelId);
           const row = document.createElement('div');
-          row.className = 'model-rank-row';
+          row.className = enabled ? 'model-rank-row' : 'model-rank-row model-catalog-disabled';
+          row.dataset.modelId = modelId;
+          row.dataset.modelBase = base;
+          if (!enabled) {
+            const name = document.createElement('span');
+            name.className = 'model-rank-name';
+            name.textContent = base;
+            name.title = modelId;
+            const state = document.createElement('span');
+            state.className = 'model-search-result-action';
+            state.textContent = 'Disabled';
+            const enableBtn = document.createElement('button');
+            enableBtn.type = 'button';
+            enableBtn.className = 'btn small-btn ghost model-catalog-toggle';
+            enableBtn.textContent = 'Enable';
+            enableBtn.setAttribute('aria-label', `Enable ${modelId}`);
+            enableBtn.disabled = !!requestBusy || !!modelSyncBusy;
+            enableBtn.onclick = () => toggleSyncedModel(base, locked);
+            row.append(name, state, enableBtn);
+            return row;
+          }
           const rankInput = document.createElement('input');
           rankInput.type = 'number';
           rankInput.className = 'model-rank-input';
@@ -580,10 +654,13 @@ function renderModelRanking(locked) {
               commitRank();
             }
           };
-          const name = document.createElement('span');
-          name.className = 'model-rank-name';
+          const name = document.createElement('button');
+          name.type = 'button';
+          name.className = 'model-rank-name model-row-expander';
           name.textContent = base;
           name.title = modelId;
+          name.setAttribute('aria-expanded', 'false');
+          name.onclick = () => toggleModelRowActions(row, name);
           const variantInput = document.createElement('input');
           variantInput.type = 'text';
           variantInput.className = 'model-variant-input';
@@ -665,44 +742,45 @@ function renderModelRanking(locked) {
           const rmBtn = document.createElement('button');
           rmBtn.type = 'button';
           rmBtn.className = 'btn small-btn ghost';
-          rmBtn.textContent = '×';
-          rmBtn.title = 'Remove';
-          rmBtn.setAttribute('aria-label', `Remove ${modelId}`);
+          rmBtn.textContent = 'Disable';
+          rmBtn.classList.add('model-catalog-toggle');
+          rmBtn.title = 'Disable this model for fallback rotation';
+          rmBtn.setAttribute('aria-label', `Disable ${modelId}`);
           rmBtn.disabled = !!requestBusy || !!modelSyncBusy;
           rmBtn.onclick = () => {
-            modelRanking = modelRanking.filter((_, i) => i !== idx);
-            modelRankingDirty = true;
-            renderModelRanking(locked);
+            toggleSyncedModel(base, locked);
           };
           actions.append(testBtn, upBtn, downBtn, rmBtn);
           row.append(rankInput, name, variantInput, actions);
           return row;
-        }));
+        });
+        list.replaceChildren(summary, ...rows);
       }
     }
   }
-  const addInput = $('model_ranking_input');
-  const addBtn = $('model_ranking_add');
-  if (addBtn && !addBtn.onclick) {
-    const doAdd = () => {
-      const raw = addInput && typeof addInput.value === 'string' ? addInput.value.trim() : '';
-      if (!raw) return;
-      if (!modelRanking.includes(raw)) {
-        modelRanking = modelRanking.concat(raw);
-        modelRankingDirty = true;
-      }
-      if (addInput) addInput.value = '';
-      renderModelRanking(locked);
-    };
-    addBtn.onclick = doAdd;
-    if (addInput && !addInput.onkeydown) {
-      addInput.onkeydown = (event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          doAdd();
+  const searchInput = $('model_ranking_search');
+  if (searchInput && !searchInput.oninput) {
+    searchInput.oninput = () => renderModelSearchResults(locked);
+    searchInput.onkeydown = (event) => {
+      if (event.key === 'Escape') {
+        searchInput.value = '';
+        renderModelSearchResults(locked);
+      } else if (event.key === 'Enter') {
+        const query = String(searchInput.value || '').trim().toLowerCase();
+        const exact = syncedModelSearchResults(availableOpencodeModels, query)
+          .find((modelId) => modelId.toLowerCase() === query);
+        if (exact) {
+          const list = $('model_ranking_list');
+          const row = list && [...list.querySelectorAll('.model-rank-row')]
+            .find((item) => item.dataset.modelBase === exact);
+          const toggle = row && row.querySelector('.model-catalog-toggle');
+          if (toggle && !toggle.disabled) {
+            event.preventDefault();
+            toggle.click();
+          }
         }
-      };
-    }
+      }
+    };
   }
   const syncBtn = $('sync_opencode_models');
   if (syncBtn) {
@@ -713,37 +791,9 @@ function renderModelRanking(locked) {
         const fetched = await fetchAllOpencodeModels(true);
         const line = $('agent_status_line');
         if (fetched !== null) {
-          if (!fetched.length) {
-            if (line) line.textContent = 'OpenCode returned no models; existing list kept unchanged.';
-          } else {
-            const availSet = new Set(fetched);
-            const kept = [];
-            const keptBases = new Set();
-            let removed = 0;
-            for (const entry of modelRanking) {
-              const { base } = splitModelRef(entry);
-              if (availSet.has(base)) {
-                kept.push(entry);
-                keptBases.add(base);
-              } else {
-                removed += 1;
-              }
-            }
-            let added = 0;
-            for (const m of fetched) {
-              if (!keptBases.has(m)) {
-                keptBases.add(m);
-                kept.push(m);
-                added += 1;
-              }
-            }
-            if (added > 0 || removed > 0) {
-              modelRanking = kept;
-              modelRankingDirty = true;
-            }
-            const freeCount = fetched.filter(isFreeModelId).length;
-            if (line) line.textContent = `Synced ${fetched.length} OpenCode models (${added} added, ${removed} removed, ${freeCount} free). Save ranking to persist.`;
-          }
+          if (line) line.textContent = fetched.length
+            ? `Synced ${fetched.length} OpenCode models into the list. Enabled ranking is unchanged.`
+            : 'OpenCode returned no models; the synced catalog is empty and the approved ranking is unchanged.';
         }
         renderModelRanking(locked);
       };
@@ -766,8 +816,12 @@ function renderModelRanking(locked) {
           const { base } = splitModelRef(entry);
           if (!seenBases.has(base)) { seenBases.add(base); combined.push(entry); }
         }
+        let addedFree = 0;
         for (const m of pool) {
-          if (!seenBases.has(m)) { seenBases.add(m); combined.push(m); }
+          if (!isFreeModelId(m) || seenBases.has(m)) continue;
+          seenBases.add(m);
+          combined.push(m);
+          addedFree += 1;
         }
         const freeOnes = combined.filter(isFreeModelId);
         const paidOnes = combined.filter((m) => !isFreeModelId(m));
@@ -778,8 +832,40 @@ function renderModelRanking(locked) {
         }
         modelRanking = freeOnes.concat(paidOnes);
         modelRankingDirty = true;
-        if (line) line.textContent = `Enabled ${freeOnes.length} free model(s) at top of ranking. Save ranking to persist.`;
+        if (line) line.textContent = addedFree
+          ? `Enabled ${addedFree} synced free model(s); existing enabled models remain below them. Save ranking to persist.`
+          : `No new synced free models were added; enabled free models are above enabled paid models. Save ranking to persist.`;
         renderModelRanking(locked);
+      };
+    }
+  }
+  const disableRangeBtn = $('disable_model_rank_range');
+  const disableRangeInput = $('model_disable_rank_range');
+  if (disableRangeBtn) {
+    disableRangeBtn.disabled = !!requestBusy || !!modelSyncBusy || !modelRanking.length;
+    if (!disableRangeBtn.onclick) {
+      disableRangeBtn.onclick = () => {
+        const line = $('agent_status_line');
+        const raw = String(disableRangeInput && disableRangeInput.value || '').trim();
+        const match = raw.match(/^(\d+)\s*-\s*(\d+)$/);
+        if (!match) {
+          if (line) line.textContent = 'Enter an inclusive rank range such as 10-25.';
+          if (disableRangeInput && typeof disableRangeInput.focus === 'function') disableRangeInput.focus();
+          return;
+        }
+        const first = Number(match[1]);
+        const last = Number(match[2]);
+        if (first < 1 || last < first || last > modelRanking.length) {
+          if (line) line.textContent = `Range must be within ranks 1-${modelRanking.length}, with the first rank no greater than the last.`;
+          if (disableRangeInput && typeof disableRangeInput.focus === 'function') disableRangeInput.focus();
+          return;
+        }
+        const count = last - first + 1;
+        modelRanking = modelRanking.slice(0, first - 1).concat(modelRanking.slice(last));
+        modelRankingDirty = true;
+        if (disableRangeInput) disableRangeInput.value = '';
+        renderModelRanking(locked);
+        if (line) line.textContent = `Disabled ${count} ranked model(s), ranks ${first}-${last}. Save ranking to persist.`;
       };
     }
   }
@@ -792,10 +878,14 @@ function renderModelRanking(locked) {
         const input = $('model_test_session');
         if (sid && input) {
           input.value = sid;
-          modelRankingDirty = true;
+          modelTestSessionDirty = true;
         }
       };
     }
+  }
+  const testSessionInput = $('model_test_session');
+  if (testSessionInput && !testSessionInput.oninput) {
+    testSessionInput.oninput = () => { modelTestSessionDirty = true; };
   }
   const loadSessBtn = $('load_test_sessions');
   if (loadSessBtn) {
@@ -818,6 +908,8 @@ function renderModelRanking(locked) {
         }, line);
         if (result && result.ok) {
           modelRankingDirty = false;
+          modelFallbackDirty = false;
+          modelTestSessionDirty = false;
           if (line) line.textContent = modelFallbackEnabled
             ? 'Saved model ranking (fallback preference On; auto-switch not yet enforced).'
             : 'Saved model ranking (fallback stays Off).';
