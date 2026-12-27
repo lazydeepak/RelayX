@@ -4013,10 +4013,15 @@ class Handler(BaseHTTPRequestHandler):
                                                                qs.get("pair_id") or None,
                                                                refresh=refresh))
             if path == "/": path = "/index.html"
-            if path in ("/index.html", "/dashboard.css", "/dashboard.js"):
+            dashboard_scripts = (
+                "/dashboard.js", "/dashboard-state.js", "/dashboard-nav.js",
+                "/dashboard-transport.js", "/dashboard-config.js",
+                "/dashboard-cockpit.js", "/dashboard-app.js",
+            )
+            if path in ("/index.html", "/dashboard.css", *dashboard_scripts):
                 content_type = (
                     "text/css; charset=utf-8" if path == "/dashboard.css"
-                    else "application/javascript; charset=utf-8" if path == "/dashboard.js"
+                    else "application/javascript; charset=utf-8" if path in dashboard_scripts
                     else "text/html; charset=utf-8"
                 )
                 body = (ROOT / path.lstrip("/")).read_bytes(); self.send_response(200)

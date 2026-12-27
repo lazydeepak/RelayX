@@ -1,0 +1,842 @@
+// Dashboard event wiring and polling bootstrap. Runs after domain scripts.
+
+
+if (bindingDrawerCloseBtn) bindingDrawerCloseBtn.onclick = () => closeBindingDrawer();
+
+if (bindingDrawerOverlayEl && typeof bindingDrawerOverlayEl.addEventListener === 'function') {
+  bindingDrawerOverlayEl.addEventListener('click', (event) => {
+    if (event.target === bindingDrawerOverlayEl) closeBindingDrawer();
+  });
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('keydown', (event) => {
+    const overlay = $('binding_drawer_overlay');
+    if (!overlay || overlay.hidden) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeBindingDrawer();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const drawer = $('binding_drawer');
+    if (!drawer || typeof drawer.querySelectorAll !== 'function') return;
+    const focusables = [...drawer.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.disabled && typeof el.getClientRects === 'function' && el.getClientRects().length > 0);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+}
+
+for (const [index, tabName] of activityTabOrder.entries()) {
+  const tabId = `${tabName}_tab`;
+  $(tabId).addEventListener('click', () => selectActivityTab(tabName, true));
+  $(tabId).addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? activityTabOrder.length - 1 : Math.max(0, Math.min(activityTabOrder.length - 1, index + (event.key === 'ArrowLeft' ? -1 : 1)));
+    const next = activityTabOrder[nextIndex];
+    selectActivityTab(next, true);
+    $(`${next}_tab`).focus();
+  });
+}
+
+$('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value }, $('master_status'));
+
+if (startupQueueBtn) startupQueueBtn.onclick = () => openTransportQueueOverlay();
+
+if (opsRefreshBtn) opsRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
+
+if (opsStopAllBtn) opsStopAllBtn.onclick = () => {
+  const titlebarStopAll = $('stop_all_projects');
+  if (titlebarStopAll && typeof titlebarStopAll.click === 'function') titlebarStopAll.click();
+};
+
+if (opsEmergencyBtn) opsEmergencyBtn.onclick = async () => {
+  if (!opsEmergencyBtn.dataset) opsEmergencyBtn.dataset = {};
+  const armed = Number(opsEmergencyBtn.dataset.armUntil || 0) > Date.now();
+  if (!armed) {
+    opsEmergencyBtn.dataset.armUntil = String(Date.now() + 10000);
+    opsEmergencyBtn.textContent = 'Confirm emergency stop';
+    return;
+  }
+  opsEmergencyBtn.dataset.armUntil = '0';
+  opsEmergencyBtn.textContent = 'Emergency stop selected slot';
+  const { project, pair } = typeof selectedSlotForOps === 'function' ? selectedSlotForOps() : {};
+  if (!project) return;
+  const payload = { project_id: project.id };
+  if (pair && pair.id) payload.pair_id = pair.id;
+  const slot = {};
+  const result = await post('/api/emergency_stop', payload, null, true, slot);
+  const line = $('operations_status_line');
+  if (line) line.textContent = result && result.ok
+    ? 'Emergency stop applied to the selected slot (journal hold set).'
+    : `Emergency stop failed: ${slot.error || lastPostError || 'unknown error'}`;
+  if (typeof refresh === 'function') await refresh();
+};
+
+if (opsReleaseBtn) opsReleaseBtn.onclick = async () => {
+  const { project, pair } = typeof selectedSlotForOps === 'function' ? selectedSlotForOps() : {};
+  if (!project) return;
+  const payload = { project_id: project.id };
+  if (pair && pair.id) payload.pair_id = pair.id;
+  opsReleaseBtn.disabled = true;
+  const slot = {};
+  const result = await post('/api/release_emergency_stop', payload, null, true, slot);
+  const line = $('operations_status_line');
+  if (line) line.textContent = result && result.ok
+    ? 'Emergency hold released after destination checks; slot stays stopped until Start.'
+    : `Release failed: ${slot.error || lastPostError || 'unknown error'}`;
+  if (typeof refresh === 'function') await refresh();
+};
+
+if (backgroundSubmissionToggle) backgroundSubmissionToggle.onclick = async () => {
+  const result = await toggleBackgroundSubmission(backgroundSubmissionToggle, post);
+  const status = $('background_submission_status');
+  if (status && !result.ok) status.textContent = `Save failed: ${lastPostError || 'unknown error'}`;
+};
+
+if (backgroundMethodSelect) backgroundMethodSelect.onchange = () => {
+  void post('/api/settings', { background_method: backgroundMethodSelect.value }, $('background_method_status'));
+};
+
+if ($('database_init_btn')) $('database_init_btn').onclick = () => { void databaseAction('/api/database/init', {}, 'Database initialized.'); };
+
+if ($('database_repair_btn')) $('database_repair_btn').onclick = () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Stage a repair? At the next dashboard start the current database is preserved under backups/ and re-initialized from any frozen JSON files. Journal rows written after the JSON migration survive only in the preserved file.')) return;
+  void databaseAction('/api/database/repair', {}, 'Repair staged for the next dashboard start.');
+};
+
+if ($('database_verify_btn')) $('database_verify_btn').onclick = async () => {
+  const slot = {};
+  const result = await post('/api/database/verify', {}, null, true, slot);
+  const line = $('database_result');
+  if (line) line.textContent = result && result.integrity
+    ? (result.integrity.ok ? 'Integrity check passed.'
+      : `Integrity check FAILED: ${(result.integrity.messages || []).join('; ')}`)
+    : `Verify failed: ${slot.error || lastPostError || 'unknown error'}`;
+  await refreshDatabasePanel();
+};
+
+if ($('database_vacuum_btn')) $('database_vacuum_btn').onclick = () => { void databaseAction('/api/database/vacuum', {}, 'VACUUM complete; all rows preserved.'); };
+
+if ($('database_backup_btn')) $('database_backup_btn').onclick = () => { void databaseAction('/api/database/backup', {}, 'Backup created under runtime backups/.'); };
+
+if ($('database_import_btn')) $('database_import_btn').onclick = () => {
+  const input = $('database_import_file');
+  void stageDatabaseImportFile(input && input.files ? input.files[0] : null);
+};
+
+$('save_compliance').onclick = () => post('/api/settings', { history_retention_days: $('history_retention_days').value }, $('compliance_status'));
+
+document.querySelectorAll('[data-config-tab]').forEach((button, index, all) => {
+  button.onclick = () => selectConfigTab(button.dataset.configTab, true);
+  button.onkeydown = (event) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const next = all[(index + (event.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
+    next.focus();
+    selectConfigTab(next.dataset.configTab, true);
+  };
+});
+
+selectConfigTab((() => { try { return localStorage.getItem('tb-ui03-cfgtab') || 'runtime'; } catch (e) { return 'runtime'; } })());
+
+document.querySelectorAll('[data-config-go]').forEach((button) => {
+  button.onclick = () => {
+    const target = button.dataset.configGo;
+    if (target === 'add-project') { startAddProject(); return; }
+    pageView = target;
+    persistUi03('tb-ui03-page', pageView);
+    if (target === 'projects' && navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+    renderProjectNav(); renderActiveOverview();
+    if (window.scrollTo) window.scrollTo({ top: 0 });
+  };
+});
+
+$('save_timing').onclick = () => post('/api/settings', { runtime_tuning: readTimingFields() }, $('timing_status'));
+
+$('reset_timing').onclick = () => post('/api/settings', { runtime_tuning: {} }, $('timing_status'));
+
+if ($('template_add_btn')) {
+  $('template_add_btn').onclick = () => {
+    const nameInput = $('template_new_name');
+    const seatSelect = $('template_new_seat');
+    const rawName = nameInput && typeof nameInput.value === 'string' ? nameInput.value.trim() : '';
+    const seat = seatSelect && seatSelect.value === 'worker' ? 'worker' : 'planner';
+    if (!rawName) {
+      const status = $('templates_status');
+      if (status) status.textContent = 'Enter a template name first.';
+      if (nameInput && typeof nameInput.focus === 'function') nameInput.focus();
+      return;
+    }
+    const clean = rawName.replace(/\.txt$/i, '');
+    openTemplateEditor(
+      { id: clean, name: clean, path: `${seat === 'worker' ? 'worker/' : ''}${clean}.txt`, text: '' },
+      null,
+      seat === 'worker',
+      'create'
+    );
+  };
+}
+
+if ($('template_new_name')) {
+  $('template_new_name').onkeydown = (event) => {
+    if (event.key === 'Enter' && $('template_add_btn')) {
+      event.preventDefault();
+      $('template_add_btn').click();
+    }
+  };
+}
+
+if ($('template_editor_text')) {
+  $('template_editor_text').oninput = () => { templateDirty = true; templateArmed = false; };
+}
+
+if ($('template_editor_copy')) {
+  $('template_editor_copy').onclick = () => {
+    const textarea = $('template_editor_text');
+    const label = templateFile ? templateFile.path : 'template';
+    void copyTemplateText(textarea ? textarea.value : '', label, $('template_editor_status'));
+  };
+}
+
+if ($('template_close_x')) $('template_close_x').onclick = () => closeTemplateEditor(false);
+
+$('template_cancel').onclick = () => closeTemplateEditor(false);
+
+if ($('cfg-template-editor')) {
+  $('cfg-template-editor').onclick = (event) => {
+    if (event.target === $('cfg-template-editor')) closeTemplateEditor(false);
+  };
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('keydown', (event) => {
+    const editor = $('cfg-template-editor');
+    if (event.key === 'Escape' && editor && !editor.hidden) {
+      closeTemplateEditor(false);
+    }
+  });
+}
+
+$('template_save').onclick = async () => {
+  const textarea = $('template_editor_text');
+  if (!templateFile || !textarea) return;
+  if (!templateArmed) {
+    templateArmed = true;
+    const status = $('template_editor_status');
+    if (status) status.textContent = 'Click Save template again to confirm.';
+    setTimeout(() => {
+      templateArmed = false;
+      if (status && status.textContent === 'Click Save template again to confirm.') status.textContent = '';
+    }, 4000);
+    return;
+  }
+  const isCreate = templateMode === 'create';
+  const payload = isCreate
+    ? { seat: templateFile.seat || 'planner', name: templateFile.name || templateFile.path, text: textarea.value }
+    : { path: templateFile.path, text: textarea.value };
+  const slot = {};
+  const result = isCreate
+    ? await post('/api/prompts/create', payload, null, true, slot)
+    : await post('/api/prompts/save', payload, null, true, slot);
+  const status = $('template_editor_status');
+  templateArmed = false;
+  if (result && result.ok) {
+    if (status) status.textContent = `Saved prompts/${templateFile.path}.`;
+    templateMode = 'edit';
+    templateDirty = false;
+    templatePromptsLoaded = false;
+    agentPromptsLoaded = false;
+    if (isCreate && $('template_new_name')) $('template_new_name').value = '';
+    loadTemplates();
+    if (result.prompts) {
+      renderTemplateList($('templates_planner_list'), result.prompts.prompts, false);
+      renderTemplateList($('templates_worker_list'), result.prompts.worker_prompts, true);
+      renderAgentPromptList('agent_planner_prompts', result.prompts.prompts);
+      renderAgentPromptList('agent_worker_prompts', result.prompts.worker_prompts);
+    }
+  } else if (status) {
+    status.textContent = `Save failed: ${slot.error || lastPostError || 'unknown error'}`;
+  }
+};
+
+$('approve_stop').onclick = () => {
+  if (!selectedProjectId) {
+    const status = $('master_status');
+    if (status) status.textContent = 'Select a project before approving a stop.';
+    return;
+  }
+  void post('/api/approve_stop', { project_id: selectedProjectId }, $('master_status'));
+};
+
+if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
+
+if ($('projects_add_project')) $('projects_add_project').onclick = () => startAddProject();
+
+if ($('first_run_add')) $('first_run_add').onclick = () => startAddProject();
+
+if (sidebarSearchInput) sidebarSearchInput.oninput = () => {
+  sidebarQuery = sidebarSearchInput.value || '';
+  renderProjectNav();
+};
+
+if (sidebarHiddenBtn) sidebarHiddenBtn.onclick = () => {
+  sidebarQuery = '';
+  if (sidebarSearchInput) sidebarSearchInput.value = '';
+  if (selectedProjectId) delete sidebarCollapsedGroups[selectedProjectId];
+  renderProjectNav();
+};
+
+if (mobilePairSelect) mobilePairSelect.onchange = () => {
+  const [projectId, pairId] = String(mobilePairSelect.value || '').split(':');
+  if (projectId) void selectSidebarPair(projectId, pairId || '');
+};
+
+if (cockpitStartBtn) cockpitStartBtn.onclick = () => {
+  if (selectedProjectId) startProject(selectedProjectId, cockpitPairIdForSelected());
+};
+
+if (cockpitStopBtn) cockpitStopBtn.onclick = () => {
+  if (selectedProjectId) stopProject(selectedProjectId, cockpitPairIdForSelected());
+};
+
+if (cockpitPauseBtn) cockpitPauseBtn.onclick = () => {
+  const id = selectedProjectId;
+  if (!id) return;
+  const pairId = cockpitPairIdForSelected();
+  const eng = engineForPairByIds(id, pairId) || {};
+  // In the stuck (fenced) state this button is the Resume affordance:
+  // it runs the guided revive process instead of a plain pause/resume.
+  if (eng.unresolved && typeof reviveUnresolvedTurn === 'function') {
+    void reviveUnresolvedTurn(cockpitPauseBtn);
+  } else if (isPairPaused(eng)) resumeProject(id, pairId);
+  else if (eng.status === 'running') pauseProject(id, pairId);
+};
+
+if (cockpitConfigureBtn) cockpitConfigureBtn.onclick = () => {
+  const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId);
+  if (project) void openBindingDrawer(project.id, cockpitPairIdForSelected() || project.active_pair_id || '', cockpitConfigureBtn);
+};
+
+if (cockpitRefreshBtn) cockpitRefreshBtn.onclick = () => {
+  if (selectedProjectId) connectionAction('refresh_planner', selectedProjectId, 'Planner tab refreshed', cockpitPairIdForSelected());
+};
+
+if (cockpitOpenBtn) cockpitOpenBtn.onclick = () => {
+  if (selectedProjectId) connectionAction('open_planner', selectedProjectId, 'Planner tab opened', cockpitPairIdForSelected());
+};
+
+if (cockpitQueueBtn) cockpitQueueBtn.onclick = () => openTransportQueueOverlay();
+
+if (transportQueueCloseBtn) transportQueueCloseBtn.onclick = () => closeTransportQueueOverlay();
+
+if (transportQueueModalEl) transportQueueModalEl.onclick = (event) => {
+  if (event.target && event.target.id === 'transport_queue_modal') closeTransportQueueOverlay();
+}
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const modal = $('transport_queue_modal');
+    if (modal && !modal.hidden) closeTransportQueueOverlay();
+  });
+}
+
+if (cockpitVerifyBtn) cockpitVerifyBtn.onclick = () => {
+  if (selectedProjectId) connectionAction('verify', selectedProjectId, 'Verified', cockpitPairIdForSelected());
+};
+
+if (cockpitCopyUrlBtn) cockpitCopyUrlBtn.onclick = () => {
+  const url = selectedPlannerUrl();
+  if (url && typeof copyBindingText === 'function') void copyBindingText(url, cockpitCopyUrlBtn);
+};
+
+if (cockpitViewLastBtn) cockpitViewLastBtn.onclick = () => { openLastMessageViewer(); };
+
+if (cockpitFlowEl && typeof cockpitFlowEl.addEventListener === 'function') {
+  const flowNodeFromEvent = (event) => {
+    const target = event.target;
+    return target && typeof target.closest === 'function'
+      ? target.closest('[data-flow-seat]') : null;
+  };
+  const openFromFlowNode = (event) => {
+    const node = flowNodeFromEvent(event);
+    if (!node || typeof node.getAttribute !== 'function') return;
+    const seat = node.getAttribute('data-flow-seat') || 'planner';
+    const index = Number(node.getAttribute('data-flow-index') || 0);
+    openFlowNodeMenu(seat, index, node);
+  };
+  cockpitFlowEl.addEventListener('click', (event) => {
+    if (!flowNodeFromEvent(event)) return;
+    event.stopPropagation();
+    openFromFlowNode(event);
+  });
+  cockpitFlowEl.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!flowNodeFromEvent(event)) return;
+    event.preventDefault();
+    openFromFlowNode(event);
+  });
+}
+
+if (cockpitFlowMenuEl && typeof document.addEventListener === 'function') {
+  document.addEventListener('click', (event) => {
+    const menu = $('cockpit_flow_menu');
+    const flow = $('cockpit_flow');
+    if (!menu || menu.hidden) return;
+    // A click whose handler re-rendered the menu (Change model submenu)
+    // arrives here detached; not an outside click.
+    if (event.target && event.target.isConnected === false) return;
+    if (typeof menu.contains === 'function' && menu.contains(event.target)) return;
+    if (flow && typeof flow.contains === 'function' && flow.contains(event.target)) return;
+    closeFlowNodeMenu(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeFlowNodeMenu(true);
+  });
+}
+
+if (typeof document.querySelectorAll === 'function') {
+  document.querySelectorAll('[data-nav-view]').forEach((btn) => {
+    btn.onclick = () => {
+      navView = btn.dataset.navView;
+      persistUi03('tb-ui03-nav', navView);
+      if (!btn.dataset.pageView) { pageView = 'projects'; persistUi03('tb-ui03-page', pageView); }
+      closeSidebarMobile();
+      renderProjectNav();
+      renderActiveOverview();
+    };
+  });
+}
+
+if (sidebarFoldBtn) sidebarFoldBtn.onclick = () => {
+  sidebarCollapsed = !sidebarCollapsed;
+  persistUi03('tb-ui03-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
+  renderProjectNav();
+};
+
+if (pairRailToggleBtn) pairRailToggleBtn.onclick = () => {
+  if (isPairDrawerOverlayViewport()) {
+    pairDrawerOverlayOpen = !pairDrawerOverlayOpen;
+  } else {
+    pairDrawerCollapsed = !pairDrawerCollapsed;
+    persistUi03('tb-ui03-pair-drawer', pairDrawerCollapsed ? '1' : '0');
+  }
+  applyPairDrawerState();
+};
+
+applyPairDrawerState();
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('resize', applyPairDrawerState);
+}
+
+if (mobileNavToggle) mobileNavToggle.onclick = (event) => {
+  const sidebarEl = $('console_sidebar');
+  if (!sidebarEl || !sidebarEl.classList) return;
+  const open = sidebarEl.classList.toggle('is-mobile-open');
+  mobileNavToggle.setAttribute('aria-expanded', String(!!open));
+  const hint = $('mobile_nav_hint');
+  if (hint) hint.textContent = open ? 'Close menu' : 'Menu';
+  const scrim = $('sidebar_scrim');
+  if (scrim) scrim.hidden = !open;
+  if (open && event && event.detail === 0) {
+    const firstBtn = sidebarEl.querySelector ? sidebarEl.querySelector('[data-nav-view], .sidebar-nav-btn') : null;
+    if (firstBtn && typeof firstBtn.focus === 'function') firstBtn.focus();
+  }
+};
+
+if (sidebarScrim) sidebarScrim.onclick = () => closeSidebarMobile();
+
+if (consoleSidebarEl) consoleSidebarEl.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  closeSidebarMobile();
+  const toggle = $('mobile_nav_toggle');
+  if (toggle && typeof toggle.focus === 'function') toggle.focus();
+});
+
+if (typeof document.querySelectorAll === 'function') {
+  document.querySelectorAll('[data-page-view]').forEach((btn) => {
+    btn.onclick = () => {
+      pageView = btn.dataset.pageView;
+      persistUi03('tb-ui03-page', pageView);
+      if (btn.dataset.navView) { navView = btn.dataset.navView; persistUi03('tb-ui03-nav', navView); }
+      closeSidebarMobile();
+      renderProjectNav();
+      renderActiveOverview();
+      if (pageView === 'configuration' && typeof refreshDatabasePanel === 'function') void refreshDatabasePanel();
+    };
+  });
+}
+
+setInterval(updateSnapshotAge, 1000);
+
+setInterval(tickFlowTimer, 1000);
+
+if (sidebarConfigBtn) sidebarConfigBtn.onclick = () => {
+  closeSidebarMobile();
+  pageView = 'configuration'; persistUi03('tb-ui03-page', pageView);
+  selectActivityTab('configuration', true);
+  renderProjectNav();
+  if (typeof refreshDatabasePanel === 'function') void refreshDatabasePanel();
+  const panel = $('configuration_section');
+  if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'start' });
+};
+
+if (titlebarHome) titlebarHome.onclick = () => {
+  pageView = 'overview'; persistUi03('tb-ui03-page', pageView);
+  renderProjectNav(); renderActiveOverview();
+  if (window.scrollTo) window.scrollTo({ top: 0 });
+};
+
+if (sidebarReload) sidebarReload.onclick = () => location.reload();
+
+if (statusPillBtn) statusPillBtn.onclick = () => {
+  pageView = 'projects'; persistUi03('tb-ui03-page', pageView);
+  navView = 'all'; persistUi03('tb-ui03-nav', navView);
+  renderProjectNav(); renderActiveOverview();
+};
+
+if (titlebarAttention) titlebarAttention.onclick = () => {
+  pageView = 'attention'; persistUi03('tb-ui03-page', pageView);
+  renderProjectNav(); renderActiveOverview();
+};
+
+if (topbarSearchInput) {
+  topbarSearchInput.oninput = () => { topbarSearchIndex = 0; renderTopbarSearch(); };
+  topbarSearchInput.onkeydown = (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!topbarSearchShown.length) return;
+      event.preventDefault();
+      const count = topbarSearchShown.length;
+      topbarSearchIndex = (topbarSearchIndex + (event.key === 'ArrowDown' ? 1 : count - 1)) % count;
+      renderTopbarSearch();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      activateTopbarSearchItem(topbarSearchShown[Math.max(topbarSearchIndex, 0)] || null);
+    } else if (event.key === 'Escape') {
+      closeTopbarSearch(true);
+      topbarSearchInput.blur();
+    }
+  };
+  topbarSearchInput.onblur = () => closeTopbarSearch(false);
+}
+
+document.addEventListener('keydown', (event) => {
+  if (!event || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+  const t = event.target;
+  if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
+  const drawerOverlay = $('binding_drawer_overlay');
+  if (drawerOverlay && !drawerOverlay.hidden) return;
+  const addModal = $('add_project_modal');
+  if (addModal && !addModal.hidden) return;
+  if (!topbarSearchInput) return;
+  event.preventDefault();
+  topbarSearchInput.focus();
+  topbarSearchInput.select();
+});
+
+document.addEventListener('mousedown', (event) => {
+  const wrap = $('topbar_search_wrap');
+  if (wrap && event.target && !wrap.contains(event.target)) closeTopbarSearch(false);
+});
+
+if (historyRefreshBtn) historyRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
+
+if (configOverviewBtn) configOverviewBtn.onclick = () => {
+  pageView = 'overview'; persistUi03('tb-ui03-page', pageView);
+  renderProjectNav(); renderActiveOverview();
+  if (window.scrollTo) window.scrollTo({ top: 0 });
+};
+
+if (typeof document.addEventListener === 'function') {
+  document.addEventListener('click', (event) => {
+    const menu = $('cockpit_now_receipt_menu');
+    if (!menu || menu.hidden) return;
+    const t = event ? event.target : null;
+    if (t && t.isConnected === false) return;
+    if (t && typeof t.closest === 'function'
+        && (t.closest('#cockpit_now_receipt') || t.closest('#cockpit_now_receipt_menu'))) return;
+    if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event && event.key === 'Escape' && typeof closeReceiptMenu === 'function') closeReceiptMenu();
+  });
+  // Documented P/S shortcuts (see How to use): P pauses/resumes and S
+  // stops the selected slot via the cockpit buttons. Never fires while
+  // typing in a field or while a drawer/modal is open.
+  document.addEventListener('keydown', (event) => {
+    if (!event || event.metaKey || event.ctrlKey || event.altKey) return;
+    const t = event.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
+    const drawerOverlay = $('binding_drawer_overlay');
+    if (drawerOverlay && !drawerOverlay.hidden) return;
+    const addModal = $('add_project_modal');
+    if (addModal && !addModal.hidden) return;
+    const key = String(event.key || '').toLowerCase();
+    if (key !== 'p' && key !== 's') return;
+    const btn = $(key === 'p' ? 'cockpit_pause' : 'cockpit_stop');
+    if (btn && !btn.disabled && typeof btn.click === 'function') {
+      event.preventDefault();
+      btn.click();
+    }
+  });
+}
+
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  const narrowMq = window.matchMedia('(max-width: 760px)');
+  const syncNarrowChrome = () => {
+    if (typeof renderProjectNav === 'function') renderProjectNav();
+    const search = $('topbar_search');
+    if (search) search.placeholder = narrowMq.matches ? 'Search…' : 'Search projects, slots, views';
+  };
+  syncNarrowChrome();
+  if (typeof narrowMq.addEventListener === 'function') narrowMq.addEventListener('change', syncNarrowChrome);
+  else if (typeof narrowMq.addListener === 'function') narrowMq.addListener(syncNarrowChrome);
+}
+
+if ($('stop_all_projects')) {
+  const stopAllBtn = $('stop_all_projects');
+  let stopAllArmed = false;
+  let stopAllTimer = null;
+  const disarmStopAll = () => {
+    stopAllArmed = false;
+    if (stopAllTimer) { clearTimeout(stopAllTimer); stopAllTimer = null; }
+    stopAllBtn.textContent = 'Stop all';
+    if (stopAllBtn.dataset) delete stopAllBtn.dataset.armed;
+    updateStopAllButton();
+  };
+  stopAllBtn.onblur = disarmStopAll;
+  stopAllBtn.onclick = async () => {
+    const ids = (previewProjects || [])
+      .filter((project) => Object.values(projectPairEngines(project)).some((eng) =>
+        ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)))
+      .map((project) => project.id);
+    const activePairCount = (previewProjects || []).reduce((sum, project) =>
+      sum + Object.values(projectPairEngines(project)).filter((eng) =>
+        ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)).length, 0);
+    if (!activePairCount || stopAllBusy || projectDraft) return;
+    if (!stopAllArmed) {
+      // First click only arms: a destructive fleet-wide stop needs a
+      // deliberate second click (auto-disarms after 3 s or on blur).
+      stopAllArmed = true;
+      if (stopAllBtn.dataset) stopAllBtn.dataset.armed = 'true';
+      stopAllBtn.textContent = `Confirm stop ${activePairCount}`;
+      stopAllBtn.title = `Click again to stop ${activePairCount} active pair(s)`;
+      stopAllTimer = setTimeout(disarmStopAll, 3000);
+      return;
+    }
+    disarmStopAll();
+    stopAllBusy = true;
+    updateStopAllButton();
+    const slot = {};
+    const result = await post('/api/stop_all', {}, null, true, slot);
+    stopAllBusy = false;
+    if (result) {
+      for (const id of ids) {
+        if (!(result.failed || []).some((entry) => entry.project_id === id)) projectNotes[id] = 'Stopped.';
+      }
+    }
+    updateStopAllButton();
+    renderActiveOverview();
+  };
+}
+
+if ($('add_project_close')) $('add_project_close').onclick = () => closeAddProjectModal();
+
+if ($('add_project_modal')) $('add_project_modal').addEventListener('click', (event) => {
+  if (event.target && event.target.id === 'add_project_modal') closeAddProjectModal();
+});
+
+if ($('add_project_modal')) $('add_project_modal').addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab') return;
+  const modalCard = $('add_project_modal').querySelector('.modal-card') || $('add_project_modal');
+  const focusable = [...modalCard.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
+    .filter((node) => node.offsetParent !== null || node === document.activeElement);
+  if (!focusable.length) { event.preventDefault(); return; }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && projectDraft) closeAddProjectModal();
+});
+
+if ($('project_search')) $('project_search').addEventListener('input', (event) => { searchText = event.target.value; renderActiveOverview(); });
+
+if ($('project_sort')) $('project_sort').addEventListener('change', (event) => { sortMode = event.target.value; persistUi03('tb-ui03-sort', sortMode); renderActiveOverview(); });
+
+document.querySelectorAll('[data-display-mode]').forEach((btn) => {
+  btn.onclick = () => {
+    displayMode = btn.dataset.displayMode;
+    persistUi03('tb-ui03-mode', displayMode);
+    renderProjectNav();
+    renderActiveOverview();
+  };
+});
+
+if ($('expand_all_projects')) $('expand_all_projects').onclick = () => bulkFoldProjects(true);
+
+if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProjects(false);
+
+(async () => {
+  try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; }
+  catch (error) { $('errors').textContent = String(error); }
+  loadDevProjects().then(() => renderProjects());
+  let failures = 0;
+  let delay = 2000;
+  const poll = async () => {
+    // Skip the fetch while hidden (as before); the visibility handler
+    // refreshes immediately on return.
+    if (!document.hidden) {
+      await refresh();
+      const healthy = $('health_state').textContent !== 'Error';
+      failures = healthy ? 0 : failures + 1;
+      // Back off while the server is unreachable instead of hammering it
+      // every 2 s; the error banner already shows the retry delay.
+      delay = healthy ? 2000 : Math.min(30000, 2000 * Math.pow(2, Math.min(failures, 4)));
+      if (!healthy) $('errors').textContent += ` · Retrying in ${Math.round(delay / 1000)}s.`;
+    }
+    setTimeout(poll, delay);
+  };
+  await poll();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+})();
+
+(function () {
+  var seg = document.getElementById('theme_seg');
+  if (!seg) return;
+  var apply = function (mode) {
+    try { window.localStorage.setItem('tb-theme', mode); } catch (e) {}
+    document.documentElement.dataset.theme = mode;
+    seg.querySelectorAll('button').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(button.dataset.theme === mode));
+    });
+  };
+  seg.addEventListener('click', function (event) {
+    var button = event.target.closest('button');
+    if (!button) return;
+    event.preventDefault();
+    apply(button.dataset.theme);
+  });
+  apply(document.documentElement.dataset.theme || 'auto');
+})();
+
+(function () {
+  /* Mirror the hero's computed display phase in the status pill. */
+  var pill = document.getElementById('status-pill');
+  var pillText = document.getElementById('status-pill-text');
+  var pillPhase = document.getElementById('status-pill-phase');
+  if (!pill || !pillText || !pillPhase || typeof render !== 'function') return;
+  var strip = document.getElementById('errors_strip');
+  var originalRender = render;
+  window.render = function (data) {
+    originalRender(data);
+    // Drive the pill from server state, not rendered operator text, so a
+    // mid-update render failure cannot leave pill and body disagreeing.
+    var engineMap = (data && data.engines) || {};
+    var pairMap = (data && data.pair_engines && Object.keys(data.pair_engines).length) ? data.pair_engines : null;
+    var runningCount = 0, pausedCount = 0, attentionCount = 0;
+    Object.values(pairMap || engineMap).forEach(function (eng) {
+      if (eng && eng.status === 'running') runningCount += 1;
+      else if (eng && (eng.status === 'paused' || eng.phase === 'paused' || (eng.counters && eng.counters.paused))) pausedCount += 1;
+      if (eng && (eng.error || eng.unresolved || (eng.recovery_open || 0) > 0)) attentionCount += 1;
+    });
+    var modeText = attentionCount ? 'Attention required'
+      : runningCount ? 'Running'
+      : pausedCount ? 'Paused'
+      : 'Stopped';
+    pill.classList.toggle('running', modeText === 'Running');
+    pill.classList.toggle('starting', modeText === 'Starting…');
+    pill.classList.toggle('paused', modeText === 'Paused');
+    pill.classList.toggle('idle', modeText === 'Stopped');
+    // Attention outranks the runtime tone: an amber pill is the warning.
+    pill.classList.toggle('attention', attentionCount > 0);
+    // Fleet summary is the visible pill text; the exact primary-pair phase
+    // stays in the phase span and the hover title.
+    var fleet = [];
+    if (runningCount) fleet.push(runningCount + ' running');
+    if (pausedCount) fleet.push(pausedCount + ' paused');
+    if (attentionCount) fleet.push(attentionCount + ' attention');
+    var fleetText = fleet.length ? fleet.join(' · ') : 'Idle';
+    pillText.textContent = fleetText;
+    pillText.title = fleetText;
+    var pillAbbr = document.getElementById('status-pill-abbr');
+    if (pillAbbr) {
+      var abbrParts = [];
+      if (runningCount) abbrParts.push(runningCount + ' run');
+      if (pausedCount) abbrParts.push(pausedCount + ' paused');
+      if (attentionCount) abbrParts.push(attentionCount + ' attn');
+      var abbrText = abbrParts.length ? abbrParts.join(' · ') : 'Idle';
+      pillAbbr.textContent = abbrText;
+      pillAbbr.title = fleetText;
+    }
+    // Phone titlebar compresses the fleet summary to lettered counts:
+    // R (accent) running, A (warn) attention. Full summary stays in the
+    // accessible name and the desktop text.
+    var runChip = document.getElementById('pill_running_chip');
+    var runCount = document.getElementById('pill_running_count');
+    var attChip = document.getElementById('pill_attention_chip');
+    var attCount = document.getElementById('pill_attention_count');
+    if (runChip && runCount) { runChip.hidden = !runningCount; runCount.textContent = runningCount; }
+    if (attChip && attCount) { attChip.hidden = !attentionCount; attCount.textContent = attentionCount; }
+    pill.setAttribute('aria-label', fleetText + ' — open Projects view');
+    var primaryProject = null;
+    var primaryEngine = null;
+    var primaryLabel = '';
+    var projectsById = {};
+    ((data && data.projects) || []).forEach(function (project) { projectsById[project.id] = project; });
+    var ranked = Object.keys(engineMap).map(function (id) { return { id: id, eng: engineMap[id] }; })
+      .filter(function (entry) { return entry.eng; })
+      .sort(function (a, b) {
+        var rank = function (entry) {
+          if (entry.id === (data && data.selected_project_id) && entry.eng.status === 'running') return 0;
+          if (entry.eng.status === 'running') return 1;
+          if (entry.eng.status === 'starting') return 2;
+          if (entry.eng.status === 'paused') return 3;
+          if (entry.eng.error || entry.eng.unresolved || (entry.eng.recovery_open || 0) > 0) return 4;
+          return 5;
+        };
+        return rank(a) - rank(b);
+      });
+    if (ranked.length && ((data && data.selected_project_id && ranked[0].eng.status === 'running')
+        || ranked[0].eng.status === 'running' || ranked[0].eng.status === 'starting'
+        || ranked[0].eng.status === 'paused' || ranked[0].eng.error || ranked[0].eng.unresolved
+        || (ranked[0].eng.recovery_open || 0) > 0)) {
+      primaryEngine = ranked[0].eng;
+      primaryProject = projectsById[ranked[0].id] || null;
+    }
+    if (primaryEngine) {
+      var rawPair = primaryProject ? ((primaryProject.pairs || []).find(function (pair) {
+        return pair.id === primaryProject.active_pair_id;
+      }) || (primaryProject.pairs || [])[0] || {}) : {};
+      var rawLabel = (rawPair && (rawPair.name || rawPair.title)) || '';
+      primaryLabel = primaryProject
+        ? (rawLabel ? `${primaryProject.name || 'Project'} · ${rawLabel}` : (primaryProject.name || 'Project'))
+        : '';
+      pillPhase.textContent = typeof phaseLabel === 'function'
+        ? phaseLabel(primaryEngine.phase || primaryEngine.status || '')
+        : (primaryEngine.phase || primaryEngine.status || '');
+      pillPhase.title = `${primaryLabel} · ${runningCount} running · ${pausedCount} paused`;
+    } else {
+      pillPhase.textContent = (runningCount || pausedCount)
+        ? `${runningCount} running · ${pausedCount} paused` : 'Idle';
+      pillPhase.title = 'Aggregate across all projects';
+    }
+    if (strip) strip.dataset.clear = (!data || !data.error || data.error === 'None reported') ? 'true' : 'false';
+  };
+})();

@@ -13,6 +13,17 @@ from relayx_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch
 from relayx_runner import LiveAdapters, PlannerNotReady, RelayRunner, _BrowserTransport
 
 
+DASHBOARD_SOURCE_FILES = (
+    "dashboard-state.js", "dashboard-nav.js", "dashboard-transport.js",
+    "dashboard-config.js", "dashboard-cockpit.js", "dashboard-app.js",
+)
+
+
+def dashboard_source():
+    return "\n".join((ROOT / name).read_text(encoding="utf8")
+                     for name in DASHBOARD_SOURCE_FILES)
+
+
 class FakeAdapters:
     def __init__(self, session="ses_one"):
         self.session = session
@@ -429,7 +440,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_direction_identifier_is_preserved_with_relayx_display(self):
         from relayx_dashboard import ROOT
-        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
+        source = dashboard_source()
         self.assertIn("terminalbot_to_planner", source)
         self.assertIn("'RelayX → Planner'", source)
 
@@ -1922,7 +1933,7 @@ class DashboardTests(unittest.TestCase):
             app.mutate("stop", {"project_id": app.selected_project_id})
 
     def test_live_state_presentation_wiring(self):
-        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
+        source = dashboard_source()
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         for marker in ("relay_notifications_freshness", "function backendOperationLabel",
                        "function transportStateForProject", "function liveStateDetail",
@@ -1938,7 +1949,7 @@ class DashboardTests(unittest.TestCase):
         # every tab must have a matching button and panel in the DOM.
         import re
         html = (ROOT / "index.html").read_text(encoding="utf8")
-        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
+        source = dashboard_source()
         ids = set(re.findall(r'id="([^"]+)"', html))
         order = re.search(r"activityTabOrder = \[(.*?)\];", source, re.S).group(1)
         order_names = re.findall(r"'([^']+)'", order)
@@ -1961,7 +1972,7 @@ class DashboardTests(unittest.TestCase):
         # mounted inside project workspaces; the old global project list
         # panel is gone.
         html = (ROOT / "index.html").read_text(encoding="utf8")
-        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
+        source = dashboard_source()
         self.assertEqual(source.count("function buildFunnel"), 1)
         self.assertIn("data-config-mount", html)
         self.assertNotIn('id="project_list"', html)
@@ -2421,11 +2432,16 @@ class MultiProjectHttpTests(unittest.TestCase):
                 self.assertTrue(response.headers["Content-Type"].startswith(
                     "application/javascript;"))
                 self.assertEqual(response.read(), (ROOT / "dashboard.js").read_bytes())
+            for filename in DASHBOARD_SOURCE_FILES:
+                with urlopen(base + "/" + filename, timeout=30) as response:
+                    self.assertTrue(response.headers["Content-Type"].startswith(
+                        "application/javascript;"))
+                    self.assertEqual(response.read(), (ROOT / filename).read_bytes())
         finally:
             server.shutdown(); thread.join(); server.server_close()
 
     def test_ui_wiring_for_independent_controls(self):
-        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
+        source = dashboard_source()
         html = (ROOT / "index.html").read_text(encoding="utf8")
         # Batch-start surface exists and is separate from selection.
         for present in ('cardBusy', 'selectSeq', 'data-project-id'):

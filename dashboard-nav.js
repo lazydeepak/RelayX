@@ -1,0 +1,1053 @@
+// Project navigation, search, page visibility and sidebar.
+
+
+function visibleProjectsForNav(projects, engines, view) {
+  const list = projects || [];
+  if (view && view.startsWith('project:')) {
+    const id = view.slice('project:'.length);
+    return list.filter((project) => project.id === id);
+  }
+  if (view === 'inactive') {
+    return list.filter((project) => {
+      const eng = (engines || {})[project.id];
+      return !eng || !['running', 'paused', 'starting'].includes(eng.status);
+    });
+  }
+  if (view === 'attention') {
+    return list.filter((project) => projectAttention((engines || {})[project.id]));
+  }
+  if (view === 'all') return list.slice();
+  return list.filter((project) => {
+    const eng = (engines || {})[project.id];
+    return eng && ['running', 'starting'].includes(eng.status);
+  });
+}
+
+function sortProjectsForDisplay(list, engines, mode, pinned) {
+  return (list || []).slice().sort((a, b) => {
+    const pa = pinned && pinned[a.id] ? 0 : 1;
+    const pb = pinned && pinned[b.id] ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    const ea = (engines || {})[a.id] || {};
+    const eb = (engines || {})[b.id] || {};
+    if (mode === 'attention') {
+      const aa = projectAttention(ea); const ab = projectAttention(eb);
+      if (aa !== ab) return aa ? -1 : 1;
+    }
+    if (mode === 'name') return displayName(a, list).localeCompare(displayName(b, list));
+    const rank = projectLifecycleRank(ea.status) - projectLifecycleRank(eb.status);
+    if (rank) return rank;
+    return displayName(a, list).localeCompare(displayName(b, list));
+  });
+}
+
+function applyProjectSearch(list, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return (list || []).slice();
+  return (list || []).filter((project) => {
+    const pairHaystack = (project.pairs_raw || []).map((pair) => [
+      pair.name, pair.slot, pair.title, pair.conversation_title,
+      pair.planner_url, pair.worker_title, pair.worker_session,
+    ].filter(Boolean).join(' ')).join(' ');
+    const haystack = `${project.name || ''} ${project.pair_name || ''} ${project.pairTitle || ''} ${project.planner || ''} ${project.worker || ''} ${pairHaystack}`.toLowerCase();
+    return haystack.includes(q);
+  });
+}
+
+function topbarSearchItems(projects, query) {
+  const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return [];
+  const matches = (text) => tokens.every((token) => text.toLowerCase().includes(token));
+  const views = [
+    { view: 'overview', label: 'Overview' },
+    { view: 'attention', label: 'Attention' },
+    { view: 'projects', label: 'Projects' },
+    { view: 'configuration', label: 'Configuration' },
+  ];
+  const items = [];
+  for (const entry of views) {
+    if (matches(`${entry.label} page view`)) {
+      items.push({ key: `view:${entry.view}`, label: entry.label, sub: 'Page', view: entry.view });
+    }
+  }
+  for (const project of (projects || [])) {
+    const name = String(project.name || 'Project');
+    const projectText = [name, project.pair_name, project.pairTitle, 'project'].filter(Boolean).join(' ');
+    if (matches(projectText)) {
+      items.push({ key: `project:${project.id}`, label: name, sub: 'Project',
+        projectId: project.id, pairId: project.active_pair_id || '', dest: 'overview' });
+    }
+    for (const pair of (project.pairs_raw || [])) {
+      if (!pair || !pair.id) continue;
+      const slot = formatSlotName(pair);
+      const text = [name, slot, pair.name, pair.slot, pair.title, pair.conversation_title, pair.worker_session]
+        .filter(Boolean).join(' ');
+      if (!matches(text)) continue;
+      items.push({ key: `pair:${project.id}:${pair.id}`, label: `${name} · ${slot}`,
+        sub: pair.title || pair.conversation_title || 'Slot',
+        projectId: project.id, pairId: pair.id, dest: 'overview' });
+    }
+  }
+  return items.slice(0, 12);
+}
+
+function closeTopbarSearch(clear = false) {
+  const input = $('topbar_search');
+  const list = $('topbar_search_results');
+  if (clear && input) input.value = '';
+  topbarSearchIndex = -1;
+  topbarSearchShown = [];
+  if (list) { list.textContent = ''; list.hidden = true; }
+  if (input) {
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+}
+
+function renderTopbarSearch() {
+  const input = $('topbar_search');
+  const list = $('topbar_search_results');
+  if (!input || !list) return;
+  const query = input.value || '';
+  if (!query.trim()) { closeTopbarSearch(false); return; }
+  topbarSearchShown = topbarSearchItems(previewProjects, query);
+  if (topbarSearchShown.length) {
+    topbarSearchIndex = Math.min(Math.max(topbarSearchIndex, 0), topbarSearchShown.length - 1);
+  } else {
+    topbarSearchIndex = -1;
+  }
+  list.textContent = '';
+  if (!topbarSearchShown.length) {
+    const empty = document.createElement('li');
+    empty.className = 'topbar-search-empty';
+    empty.setAttribute('role', 'presentation');
+    empty.textContent = 'No matching project, slot or view';
+    list.append(empty);
+  }
+  topbarSearchShown.forEach((item, i) => {
+    const option = document.createElement('li');
+    option.id = `topbar_opt_${i}`;
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', i === topbarSearchIndex ? 'true' : 'false');
+    const label = document.createElement('span');
+    label.textContent = item.label;
+    const sub = document.createElement('span');
+    sub.className = 'topbar-search-sub';
+    sub.textContent = item.sub;
+    option.append(label, sub);
+    option.onmousedown = (event) => event.preventDefault();
+    option.onclick = () => activateTopbarSearchItem(item);
+    list.append(option);
+  });
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  if (topbarSearchIndex >= 0) input.setAttribute('aria-activedescendant', `topbar_opt_${topbarSearchIndex}`);
+  else input.removeAttribute('aria-activedescendant');
+}
+
+function activateTopbarSearchItem(item) {
+  closeTopbarSearch(true);
+  const input = $('topbar_search');
+  if (input) input.blur();
+  if (!item) return;
+  if (item.view) {
+    pageView = item.view;
+    persistUi03('tb-ui03-page', pageView);
+    if (item.view === 'projects' && navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+    renderProjectNav(); renderActiveOverview();
+    return;
+  }
+  void selectSidebarPair(item.projectId, item.pairId || '', item.dest || 'overview');
+}
+
+function dynamicProjectTabs(projects, engines, currentNav) {
+  const dyn = (projects || []).filter((project) => {
+    const eng = (engines || {})[project.id];
+    return eng && ['running', 'paused'].includes(eng.status);
+  });
+  if (currentNav && currentNav.startsWith('project:')) {
+    const id = currentNav.slice('project:'.length);
+    const current = (projects || []).find((project) => project.id === id);
+    if (current && !dyn.some((project) => project.id === id)) dyn.push(current);
+  }
+  return dyn;
+}
+
+function applyPageVisibility() {
+  const overviewSection = $('overview_section');
+  if (overviewSection) overviewSection.hidden = pageView !== 'projects';
+  const secondary = $('secondary_grid');
+  if (secondary) secondary.hidden = pageView !== 'configuration';
+  // Landing directly on Configuration (saved page) must unhide its
+  // panel: the section starts hidden in markup and only the sidebar
+  // click used to reveal it, leaving a blank page otherwise.
+  if (pageView === 'configuration' && typeof selectActivityTab === 'function') {
+    selectActivityTab('configuration');
+  }
+  for (const [id, page] of [['page_attention', 'attention']]) {
+    const el = $(id);
+    if (el) el.hidden = pageView !== page;
+  }
+}
+
+async function openSlotConfiguration(projectId, pairId) {
+  closeSidebarMobile();
+  delete draftEdits[projectId];
+  delete configMounts[projectId];
+  delete configMountStamps[projectId];
+  cardExpandedPrefs[projectId] = true;
+  persistUi03('tb-ui03-expanded-v2', cardExpandedPrefs);
+  cardSubtabPrefs[projectId] = 'configuration';
+  persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+  pageView = 'projects';
+  persistUi03('tb-ui03-page', pageView);
+  if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+  if (selectedProjectId !== projectId) await selectProject(projectId);
+  // Assign after selectProject: a successful selection clears
+  // editingPairId, which would otherwise drop the slot target and
+  // retarget the save to the project's active (development) pair.
+  editingPairId = pairId || null;
+  renderProjectNav();
+  renderActiveOverview();
+  const row = typeof document.querySelector === 'function'
+    ? document.querySelector(`#active_overview_list [data-project-id="${projectId}"]`) : null;
+  if (row && row.scrollIntoView) row.scrollIntoView({ block: 'start' });
+}
+
+function updateAttentionPage() {
+  const wrap = $('attention_list');
+  const countEl = $('attention_page_count');
+  if (!wrap || typeof wrap.replaceChildren !== 'function') return;
+  const items = [];
+  for (const project of previewProjects || []) {
+    const pname = displayName(project, previewProjects);
+    const pairEngines = projectPairEngines(project);
+    for (const [pairId, eng] of Object.entries(pairEngines)) {
+      const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
+      const slotLabel = formatSlotName(pair);
+      const titlePrefix = formatSlotIdentity(project, pair);
+      if (eng.unresolved) {
+        const ud = eng.unresolved_detail || {};
+        const dirText = ud.direction === 'worker_to_planner' ? 'Worker report to Planner'
+          : ud.direction === 'planner_to_worker' ? 'Planner prompt to Worker' : '';
+        const baseDetail = ud.reason || eng.extraction || 'Reconciliation required.';
+        const detailParts = [baseDetail];
+        if (dirText) detailParts.push(dirText);
+        if (ud.stage) detailParts.push(`stage ${ud.stage}`);
+        detailParts.push(ud.operation_id
+          ? 'Payload preserved — Start fresh begins a new session; it is never resent.'
+          : 'Start fresh begins a new session.');
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', unresolved: true,
+          operationId: ud.operation_id || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.operation_id : undefined),
+          payloadText: typeof ud.text === 'string' && ud.text ? ud.text : null,
+          payloadBytes: typeof ud.payload_bytes === 'number' ? ud.payload_bytes : null,
+          payloadSha: typeof ud.payload_sha256 === 'string' ? ud.payload_sha256 : null,
+          title: `${titlePrefix} — Delivery unresolved`,
+          detail: detailParts.join(' · ') });
+      }
+      const recoveryRequests = (eng.recovery_requests && eng.recovery_requests.length
+        ? eng.recovery_requests : (eng.recovery_history || []).filter((req) => req.status === 'open'));
+      for (const req of recoveryRequests) {
+        if (req.status && req.status !== 'open') continue;
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'warning', recoveryId: req.id,
+          title: `${titlePrefix} — ${phaseLabel(req.phase || '') || 'Recovery needed'}`,
+          detail: `${req.issue || ''} · ${req.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged'}`.trim() });
+      }
+      if (eng.error) {
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', retryable: true,
+          title: `${titlePrefix} — ${eng.error}`, detail: 'Runtime error on this slot.' });
+      }
+    }
+  }
+  if (countEl) {
+    const pairCount = new Set(items.map((item) => `${item.projectId}:${item.pairId || ''}`)).size;
+    countEl.textContent = `${items.length} open item${items.length === 1 ? '' : 's'} across ${pairCount} slot${pairCount === 1 ? '' : 's'}`;
+  }
+  if (!items.length) {
+    const empty = document.createElement('div');
+    const emptyText = document.createElement('div');
+    emptyText.className = 'sub';
+    emptyText.textContent = 'No operator attention items.';
+    const emptyActions = document.createElement('div');
+    emptyActions.className = 'attention-item-actions';
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = 'btn ghost small-btn';
+    allBtn.textContent = 'View all projects';
+    allBtn.onclick = () => {
+      pageView = 'projects';
+      navView = 'all';
+      if (typeof persistUi03 === 'function') { persistUi03('tb-ui03-page', pageView); persistUi03('tb-ui03-nav', navView); }
+      if (typeof renderProjectNav === 'function') renderProjectNav();
+      if (typeof renderActiveOverview === 'function') renderActiveOverview();
+    };
+    emptyActions.append(allBtn);
+    empty.append(emptyText, emptyActions);
+    wrap.replaceChildren(empty);
+    return;
+  }
+  wrap.replaceChildren(...items.map((item) => {
+    const row = document.createElement('div');
+    row.className = `attention-item${item.tone === 'error' ? ' tone-error' : ''}`;
+    const title = document.createElement('div');
+    title.className = 'attention-item-title';
+    title.textContent = item.title;
+    const detail = document.createElement('div');
+    detail.className = 'attention-item-detail';
+    detail.textContent = item.detail;
+    const actions = document.createElement('div');
+    actions.className = 'attention-item-actions';
+    if (item.unresolved) {
+      // An unresolved delivery dead-ended here with only "Open project".
+      // Deliver pending payload is the operator override to send the
+      // preserved payload now (two-step confirm; backend receipt-checks
+      // first); Start fresh discards the attempt (evidence kept, payload
+      // never resent). Both lifecycle calls pin this item's slot.
+      let deliverArmed = false;
+      let deliverTimer = null;
+      const deliverBtn = item.operationId ? document.createElement('button') : null;
+      if (deliverBtn) {
+      deliverBtn.type = 'button';
+      deliverBtn.className = 'btn small-btn danger';
+      deliverBtn.textContent = 'Deliver pending payload';
+      deliverBtn.title = 'Operator override: deliver the preserved unconfirmed payload now. If the original already arrived without a confirmed receipt, this can duplicate the delivery. RelayX first checks read-only for a receipt and will not resend if one is proven.';
+      deliverBtn.onclick = async (event) => {
+        event.stopPropagation();
+        if (!deliverArmed) {
+          deliverArmed = true;
+          deliverBtn.textContent = 'Confirm delivery — may duplicate';
+          if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Confirm delivery of pending payload — may duplicate if the original already arrived');
+          if (typeof setTimeout === 'function') {
+            deliverTimer = setTimeout(() => {
+              deliverArmed = false;
+              deliverBtn.textContent = 'Deliver pending payload';
+              if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Deliver pending payload');
+            }, 5000);
+          }
+          return;
+        }
+        if (deliverTimer && typeof clearTimeout === 'function') clearTimeout(deliverTimer);
+        deliverArmed = false;
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        if (item.operationId) payload.id = item.operationId;
+        const slot = {};
+        const result = await post('/api/deliver_unresolved', payload, null, true, slot);
+        projectNotes[item.projectId] = result
+          ? 'Manual delivery of the pending payload started — watch Current Activity.'
+          : `Deliver pending payload failed: ${slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(deliverBtn);
+      const verifyBtn = document.createElement('button');
+      verifyBtn.type = 'button';
+      verifyBtn.className = 'btn ghost small-btn';
+      verifyBtn.textContent = 'Verify receipt';
+      verifyBtn.title = 'Read-only check of the destination for the pending receipt. Confirms the delivery if found — never resends, dispatches, or starts the pair.';
+      verifyBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        if (item.operationId) payload.id = item.operationId;
+        const slot = {};
+        const result = await post('/api/verify_receipt', payload, null, true, slot);
+        projectNotes[item.projectId] = result && result.ok
+          ? 'Pending receipt verified — delivery confirmed without resending.'
+          : `Receipt not confirmed — fence unchanged: ${(result && (result.reason || result.error)) || slot.error || lastPostError || 'no receipt observed'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(verifyBtn);
+      }
+      if (!deliverBtn) {
+        // Awaiting-worker fence (no payload operation): the break-in is
+        // discarding the awaiting record, evidence retained.
+        let discardArmed = false;
+        let discardTimer = null;
+        const discardBtn = document.createElement('button');
+        discardBtn.type = 'button';
+        discardBtn.className = 'btn small-btn danger';
+        discardBtn.textContent = 'Discard awaiting report';
+        discardBtn.title = 'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.';
+        discardBtn.onclick = async (event) => {
+          event.stopPropagation();
+          if (!discardArmed) {
+            discardArmed = true;
+            discardBtn.textContent = 'Confirm discard awaiting';
+            if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Confirm discard awaiting Worker report');
+            if (typeof setTimeout === 'function') {
+              discardTimer = setTimeout(() => {
+                discardArmed = false;
+                discardBtn.textContent = 'Discard awaiting report';
+                if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Discard awaiting report');
+              }, 5000);
+            }
+            return;
+          }
+          if (discardTimer && typeof clearTimeout === 'function') clearTimeout(discardTimer);
+          discardArmed = false;
+          const payload = { project_id: item.projectId };
+          if (item.pairId) payload.pair_id = item.pairId;
+          const slot = {};
+          const result = await post('/api/clear_awaiting_worker', payload, null, true, slot);
+          projectNotes[item.projectId] = result && result.ok
+            ? 'Awaiting Worker report discarded — pair paused at the Planner boundary.'
+            : `Discard awaiting failed: ${slot.error || lastPostError || 'unknown error'}`;
+          renderActiveOverview();
+          if (typeof updateAttentionPage === 'function') updateAttentionPage();
+        };
+        actions.append(discardBtn);
+      }
+      const startBtn = document.createElement('button');
+      startBtn.type = 'button';
+      startBtn.className = 'btn small-btn primary';
+      startBtn.textContent = 'Start fresh';
+      startBtn.title = 'Start a new session with a fresh Planner kickoff. The unconfirmed payload is kept in the journal as evidence and is never resent.';
+      startBtn.onclick = (event) => {
+        event.stopPropagation();
+        if (typeof startProject === 'function') startProject(item.projectId, item.pairId || null);
+      };
+      actions.append(startBtn);
+      const plannerBtn = document.createElement('button');
+      plannerBtn.type = 'button';
+      plannerBtn.className = 'btn ghost small-btn';
+      plannerBtn.textContent = 'Open Planner';
+      plannerBtn.title = 'Open the Planner conversation to inspect the connection before deciding.';
+      plannerBtn.onclick = (event) => {
+        event.stopPropagation();
+        if (typeof connectionAction === 'function') connectionAction('open_planner', item.projectId, 'Planner tab opened', item.pairId || null);
+      };
+      actions.append(plannerBtn);
+    }
+    if (item.retryable) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn small-btn';
+      retryBtn.textContent = 'Retry now';
+      retryBtn.title = 'Break in and retry the current step immediately: clears automatic waits/backoffs while running, or resumes the paused turn while paused.';
+      retryBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        const slot = {};
+        const result = await post('/api/retry_now', payload, null, true, slot);
+        projectNotes[item.projectId] = result && result.ok
+          ? 'Retry requested — the current step resumes now.'
+          : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(retryBtn);
+    }
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'btn ghost small-btn';
+    openBtn.textContent = 'Open project';
+    openBtn.onclick = (event) => {
+      event.stopPropagation();
+      void selectSidebarPair(item.projectId, item.pairId || '', 'projects');
+    };
+    actions.append(openBtn);
+    if (item.recoveryId) {
+      const handleBtn = document.createElement('button');
+      handleBtn.type = 'button';
+      handleBtn.className = 'btn small-btn';
+      handleBtn.textContent = 'Mark handled';
+      handleBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const slot = {};
+        const dismissPayload = { id: item.recoveryId, project_id: item.projectId };
+        if (item.pairId) dismissPayload.pair_id = item.pairId;
+        const result = await post('/api/recovery_dismiss', dismissPayload, null, true, slot);
+        projectNotes[item.projectId] = result ? 'Recovery request marked handled.'
+          : `Recovery dismiss failed: ${slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+      };
+      actions.append(handleBtn);
+    }
+    row.append(title, detail, actions);
+    if (item.unresolved && item.payloadText) {
+      const payloadDetails = document.createElement('details');
+      payloadDetails.className = 'cockpit-now-payload attention-payload';
+      const payloadSummary = document.createElement('summary');
+      payloadSummary.textContent = `Pending payload — exact text to deliver (${item.payloadBytes ?? item.payloadText.length} bytes${item.payloadSha ? ` · sha256 ${String(item.payloadSha).slice(0, 12)}` : ''})`;
+      const payloadPre = document.createElement('pre');
+      payloadPre.className = 'payload-view';
+      payloadPre.textContent = item.payloadText;
+      const copyPayloadBtn = document.createElement('button');
+      copyPayloadBtn.type = 'button';
+      copyPayloadBtn.className = 'btn small-btn ghost payload-copy-btn';
+      copyPayloadBtn.textContent = 'Copy payload';
+      copyPayloadBtn.onclick = () => {
+        if (typeof copyBindingText === 'function') void copyBindingText(item.payloadText, copyPayloadBtn);
+      };
+      payloadDetails.append(payloadSummary, payloadPre, copyPayloadBtn);
+      row.append(payloadDetails);
+    }
+    return row;
+  }));
+}
+
+function updateSnapshotAge() {
+  const snapshotEl = $('sidebar_snapshot_age');
+  if (!snapshotEl) return;
+  const ageMs = Date.now() - lastStatusAt;
+  snapshotEl.textContent = relativeTime(lastStatusAt);
+  if (snapshotEl.classList) snapshotEl.classList.toggle('stale', ageMs > 6000);
+  snapshotEl.title = ageMs > 6000 ? 'Status snapshot is stale — last successful poll was over 6s ago' : 'Last successful status poll';
+}
+
+function closeSidebarMobile() {
+  const sidebar = $('console_sidebar');
+  if (sidebar && sidebar.classList) sidebar.classList.remove('is-mobile-open');
+  const toggle = $('mobile_nav_toggle');
+  if (toggle) toggle.setAttribute('aria-expanded', 'false');
+  const hint = $('mobile_nav_hint');
+  if (hint) hint.textContent = 'Menu';
+  pairDrawerOverlayOpen = false;
+  const rail = $('pair_rail');
+  if (rail && rail.classList) rail.classList.remove('is-overlay-open');
+  const scrim = $('sidebar_scrim');
+  if (scrim) scrim.hidden = true;
+}
+
+async function selectSidebarPair(projectId, pairId, dest = 'overview') {
+  closeSidebarMobile();
+  delete draftEdits[projectId];
+  delete configMounts[projectId];
+  delete configMountStamps[projectId];
+  cardExpandedPrefs[projectId] = true;
+  persistUi03('tb-ui03-expanded-v2', cardExpandedPrefs);
+  pageView = dest;
+  persistUi03('tb-ui03-page', pageView);
+  if (dest === 'projects') {
+    cardSubtabPrefs[projectId] = 'overview';
+    persistUi03('tb-ui03-subtabs', cardSubtabPrefs);
+    if (navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+  }
+  if (selectedProjectId !== projectId) await selectProject(projectId);
+  // Assign after selectProject (see openSlotConfiguration): a successful
+  // selection clears editingPairId/cockpitPairId.
+  editingPairId = pairId || null;
+  if (pairId && dest === 'overview') {
+    cockpitPairId = pairId;
+    cockpitPairPrefs[projectId] = pairId;
+    persistUi03('tb-ui03-cockpit-pairs', cockpitPairPrefs);
+  }
+  renderProjectNav();
+  renderActiveOverview();
+  const selector = dest === 'overview' ? '#cockpit_panel'
+    : `#active_overview_list [data-project-id="${projectId}"]`;
+  const row = typeof document.querySelector === 'function' ? document.querySelector(selector) : null;
+  if (row && row.scrollIntoView) row.scrollIntoView({ block: 'start' });
+}
+
+function updateMobilePairSelector() {
+  const selectorEl = $('mobile_pair_selector');
+  if (selectorEl && selectorEl.classList) {
+    selectorEl.classList.toggle('is-hidden-by-page', !['overview', 'projects'].includes(pageView));
+  }
+  const select = $('mobile_pair_select');
+  const tabsWrap = $('mobile_pair_tabs');
+  const note = $('mobile_pair_note');
+  if (!select || !tabsWrap) return;
+  const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
+  const sel = (previewProjects || []).find((project) => project.id === selectedProjectId);
+  // One selected slot, not every pair of the selected project: the native
+  // select and the tab row must agree with the cockpit's current pair.
+  const currentPairId = sel
+    ? ((sel.pairs_raw || []).some((pair) => pair.id === cockpitPairId)
+      ? cockpitPairId : (sel.active_pair_id || ''))
+    : '';
+  if (typeof select.replaceChildren === 'function') {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Choose a slot…';
+    placeholder.disabled = true;
+    const parts = [placeholder];
+    for (const project of previewProjects || []) {
+      const pairs = (project.pairs_raw && project.pairs_raw.length ? project.pairs_raw
+        : [{ id: project.active_pair_id || '', slot: project.active_slot || 'development',
+             name: project.pair_name || 'Development', title: project.pairTitle,
+             conversation_title: project.pairTitle, planner_url: project.planner,
+             worker_session: project.worker }]);
+      if (!pairs.length) continue;
+      const group = document.createElement('optgroup');
+      group.setAttribute('label', project.name || 'Project');
+      for (const pair of pairs) {
+        const opt = document.createElement('option');
+        opt.value = `${project.id}:${pair.id}`;
+        const label = formatSlotName(pair);
+        const rawTitle = String(pair.title || '').replace(/\s+/g, ' ').trim();
+        const shortTitle = rawTitle.length > 36 ? `${rawTitle.slice(0, 35).trimEnd()}…` : rawTitle;
+        const suffix = shortTitle ? ` · ${shortTitle}` : (pairConfigured(pair) ? '' : ' · not configured');
+        opt.textContent = `${label}${suffix}`;
+        if (rawTitle) opt.title = `${label} · ${rawTitle}`;
+        group.append(opt);
+      }
+      parts.push(group);
+    }
+    select.replaceChildren(...parts);
+    select.value = sel ? `${sel.id}:${currentPairId}` : '';
+  }
+  const tabs = [];
+  if (snapshotCurrent) {
+    for (const project of previewProjects || []) {
+      for (const [pairId, eng] of Object.entries(projectPairEngines(project))) {
+        // One tone per tab, worst first: unresolved delivery and engine
+        // error outrank recovery attention, which outranks an intentional
+        // pause, which outranks healthy running/starting.
+        let tone = null;
+        if (eng.unresolved) tone = 'held';
+        else if (eng.error) tone = 'error';
+        else if (projectAttention(eng)) tone = 'attention';
+        else if (eng.status === 'paused' || isPairPaused(eng)) tone = 'paused';
+        else if (eng.status === 'running' || eng.status === 'starting') tone = 'live';
+        if (!tone) continue;
+        const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
+        tabs.push({ project, pair, tone, eng });
+      }
+    }
+    tabs.sort((a, b) => {
+      const rank = { held: 0, error: 1, attention: 2, paused: 3, live: 4 };
+      return (rank[a.tone] - rank[b.tone])
+        || String(a.project.name || '').localeCompare(String(b.project.name || ''));
+    });
+  }
+  if (typeof tabsWrap.replaceChildren === 'function') {
+    tabsWrap.replaceChildren(...tabs.map(({ project, pair, tone, eng }) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isCurrent = project.id === selectedProjectId && pair.id === currentPairId;
+      const isStarting = tone === 'live' && eng.status === 'starting';
+      btn.className = `coord-mobile-tab is-${tone}` + (isStarting ? ' is-starting' : '')
+        + (isCurrent ? ' is-selected' : '');
+      btn.setAttribute('aria-pressed', String(isCurrent));
+      btn.setAttribute('data-tone', tone);
+      // Color is never the only signal: name the state (and any open
+      // recovery actions) in words for assistive tech and the dot tooltip.
+      const toneLabel = tone === 'held' ? 'unresolved delivery'
+        : tone === 'error' ? 'error'
+        : tone === 'attention' ? 'needs attention'
+        : tone === 'paused' ? 'paused'
+        : isStarting ? 'starting' : 'running';
+      const recoveryCount = Number(eng.recovery_open || 0);
+      const stateText = `${formatSlotIdentity(project, pair)} · ${toneLabel}`
+        + (recoveryCount > 0
+          ? ` · ${recoveryCount} recovery action${recoveryCount === 1 ? '' : 's'} open` : '');
+      btn.setAttribute('aria-label', stateText);
+      const dot = document.createElement('span');
+      dot.className = `project-dot tone-${tone}`;
+      dot.setAttribute('aria-hidden', 'true');
+      dot.title = stateText;
+      const text = document.createElement('span');
+      text.className = 'mobile-tab-text';
+      const projLabel = document.createElement('span');
+      projLabel.className = 'mobile-tab-project';
+      projLabel.textContent = project.name || 'Project';
+      const slotLabel = document.createElement('span');
+      slotLabel.className = 'mobile-tab-slot';
+      slotLabel.textContent = formatSlotName(pair);
+      text.append(projLabel, slotLabel);
+      btn.append(dot, text);
+      btn.onclick = (event) => { event.stopPropagation(); void selectSidebarPair(project.id, pair.id || '', 'overview'); };
+      return btn;
+    }));
+  }
+  if (note) note.hidden = snapshotCurrent;
+  tabsWrap.hidden = !snapshotCurrent || tabs.length === 0;
+}
+
+function renderProjectNav() {
+  const navScrollEl = $('workspace_navigation');
+  const navScrollTop = navScrollEl ? navScrollEl.scrollTop : 0;
+  const counts = Object.keys(pairEngineState).length
+    ? aggregateProjectCounts(pairEngineState) : aggregateProjectCounts(engineState);
+  const sidebar = $('console_sidebar');
+  if (sidebar && sidebar.classList) sidebar.classList.toggle('is-collapsed', sidebarCollapsed);
+  // The project/slot drawer belongs to Overview only: every other tab
+  // gets the full width (UI-05).
+  const pairRailEl = $('pair_rail');
+  if (pairRailEl && pairRailEl.dataset) {
+    pairRailEl.dataset.railHidden = pageView !== 'overview' ? 'true' : 'false';
+  }
+  if (typeof applyPairDrawerState === 'function') applyPairDrawerState();
+  const foldBtn = $('sidebar_fold_toggle');
+  if (foldBtn) {
+    foldBtn.setAttribute('aria-expanded', String(!sidebarCollapsed));
+    const foldLabel = $('sidebar_fold_label');
+    if (foldLabel) foldLabel.textContent = sidebarCollapsed ? 'Expand navigation' : 'Fold navigation';
+  }
+  if (typeof document.querySelectorAll === 'function') {
+    document.querySelectorAll('[data-nav-view], [data-page-view]').forEach((btn) => {
+      const active = btn.dataset.pageView
+        ? (btn.dataset.pageView === pageView && (!btn.dataset.navView || btn.dataset.navView === navView))
+        : btn.dataset.navView === navView;
+      if (active) btn.setAttribute('aria-current', 'page');
+      else if (btn.removeAttribute) btn.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('[data-display-mode]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.displayMode === displayMode));
+    });
+  }
+  const attentionCount = counts.attention || 0;
+  for (const badgeId of ['sidebar_attention_badge', 'attention_badge']) {
+    const badge = $(badgeId);
+    if (badge) { badge.textContent = attentionCount || ''; badge.hidden = !attentionCount; }
+  }
+  const titlebarAttention = $('titlebar_attention');
+  if (titlebarAttention) {
+    titlebarAttention.setAttribute('data-tone', attentionCount ? 'attention' : '');
+  }
+  const runningProjects = (previewProjects || []).filter((project) =>
+    Object.values(projectPairEngines(project)).some((eng) =>
+      ['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng)));
+  for (const badgeId of ['sidebar_running_badge']) {
+    const badge = $(badgeId);
+    if (badge) { badge.textContent = runningProjects.length || ''; badge.hidden = !runningProjects.length; }
+  }
+  const runningCountEl = $('sidebar_running_count');
+  if (runningCountEl) runningCountEl.textContent = `${counts.running || 0} / ${(previewProjects || []).length}`;
+  updateSnapshotAge();
+  const selectedProject = (previewProjects || []).find((project) => project.id === selectedProjectId) || null;
+  // Top-bar responsiveness: abbreviated view prefixes on narrow screens,
+  // full words on wide ones (slot identity itself is already short).
+  const narrowCrumb = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 760px)').matches;
+  const crumbViewLabel = (view) => (narrowCrumb
+    ? ({ all: 'Proj', running: 'Run', inactive: 'Inactive' }[view] || null)
+    : ({ all: 'Projects', running: 'Running', inactive: 'Inactive' }[view] || null));
+  const crumb = $('titlebar_crumb');
+  if (crumb && !['overview', 'projects'].includes(pageView)) {
+    crumb.textContent = { attention: 'Attention', configuration: 'Configuration' }[pageView] || 'Overview';
+  } else if (crumb) {
+    if (navView && navView.startsWith('project:')) {
+      const byId = (previewProjects || []).find((project) => project.id === navView.slice('project:'.length));
+      crumb.textContent = byId ? displayName(byId, previewProjects) : 'Overview';
+    } else if (selectedProject) {
+      const viewedPair = (selectedProject.pairs_raw || []).find((pair) => pair.id === cockpitPairId) || null;
+      const identity = formatSlotIdentity(selectedProject, viewedPair);
+      const viewLabel = pageView === 'projects' ? crumbViewLabel(navView) : null;
+      crumb.textContent = viewLabel ? `${viewLabel} · ${identity}` : identity;
+    } else {
+      crumb.textContent = { all: 'Overview', running: crumbViewLabel('running') || 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview';
+    }
+  }
+  const mobileCurrent = $('mobile_nav_current');
+  if (mobileCurrent) {
+    const mobileCurrentPair = selectedProject
+      ? ((selectedProject.pairs_raw || []).find((pair) => pair.id === cockpitPairId)
+        || (selectedProject.pairs_raw || []).find((pair) => pair.id === selectedProject.active_pair_id)
+        || null)
+      : null;
+    const mobileIdentity = selectedProject ? formatSlotIdentity(selectedProject, mobileCurrentPair) : 'Overview';
+    mobileCurrent.textContent = pageView !== 'projects'
+      ? ({ overview: mobileIdentity, attention: 'Attention', configuration: 'Configuration' }[pageView] || 'Overview')
+      : (selectedProject && navView === 'all' ? `${crumbViewLabel('all') || 'Projects'} · ${mobileIdentity}`
+        : ({ all: 'Overview', running: crumbViewLabel('running') || 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
+  }
+  const wrap = $('sidebar_projects');
+  const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
+  if (wrap && typeof wrap.replaceChildren === 'function') {
+    const needle = sidebarQuery.trim().toLowerCase();
+    let groups = (previewProjects || []).map((project) => {
+      const eng = engineState[project.id] || {};
+      const pairs = (project.pairs_raw && project.pairs_raw.length ? project.pairs_raw
+        : [{ id: project.active_pair_id || '', slot: project.active_slot || 'development',
+             name: project.pair_name || 'Development', title: project.pairTitle,
+             conversation_title: project.pairTitle, planner_url: project.planner,
+             worker_session: project.worker }]);
+      const matches = !needle || String(project.name || '').toLowerCase().includes(needle)
+        || pairs.some((pair) => [pair.name, pair.slot, pair.title, pair.conversation_title,
+             pair.planner_url, pair.worker_title, pair.worker_session]
+            .filter(Boolean).join(' ').toLowerCase().includes(needle));
+      const pairEngines = {};
+      for (const pair of pairs) {
+        const peng = pairEngFor(project, pair);
+        if (peng) pairEngines[pair.id] = peng;
+      }
+      const runningPairs = Object.values(pairEngines)
+        .filter((peng) => peng.status === 'running' || peng.status === 'starting').length;
+      const pausedPairs = Object.values(pairEngines)
+        .filter((peng) => isPairPaused(peng)).length;
+      return { project, eng, pairs, matches, pairEngines,
+               collapsed: !!sidebarCollapsedGroups[project.id],
+               running: runningPairs || ((eng.status === 'running' || eng.status === 'starting') ? 1 : 0),
+               paused: pausedPairs || (isPairPaused(eng) && !Object.keys(pairEngines).length ? 1 : 0),
+               configured: pairs.filter((pair) => pairConfigured(pair)).length,
+               attention: Object.values(pairEngines).filter((peng) => projectAttention(peng)).length
+                 || (projectAttention(eng) && !Object.keys(pairEngines).length ? 1 : 0) };
+    }).filter((group) => group.matches);
+    groups.sort((a, b) => {
+      const rank = (group) => group.attention ? 0 : group.running ? 1 : 2;
+      return rank(a) - rank(b) || String(a.project.name || '').localeCompare(String(b.project.name || ''));
+    });
+    const totalPairs = groups.reduce((sum, group) => sum + group.pairs.length, 0);
+    const runningTotal = groups.reduce((sum, group) => sum + group.running, 0);
+    const countEl = $('sidebar_pairs_count');
+    if (countEl) countEl.textContent = snapshotCurrent
+      ? `${runningTotal} running · ${totalPairs} total` : `${totalPairs} configured`;
+    const selectedProject = (previewProjects || []).find((project) => project.id === selectedProjectId) || null;
+    const selectedVisible = !!(selectedProject && groups.some((group) => group.project.id === selectedProject.id
+      && !group.collapsed && group.pairs.some((pair) => pair.id === selectedProject.active_pair_id)));
+    const hiddenBtn = $('sidebar_selected_hidden');
+    if (hiddenBtn) {
+      const show = !!selectedProject && !selectedVisible;
+      hiddenBtn.hidden = !show;
+      hiddenBtn.textContent = show ? `Selected: ${displayName(selectedProject, previewProjects)} — show` : '';
+    }
+    const signature = JSON.stringify(groups.map((group) => [
+      group.project.id, group.project.name, group.collapsed, group.running, group.paused, group.attention,
+      group.eng.status, group.eng.phase, group.eng.error, group.eng.unresolved, group.eng.recovery_open,
+      group.pairs.map((pair) => [pair.id, pair.name, pair.slot, pair.title, pair.conversation_title,
+        pair.planner_url, pair.worker_title, pair.worker_session,
+        pair.activity && pair.activity.exchanges, pair.activity && pair.activity.last_confirmed_at,
+        (group.pairEngines[pair.id] || {}).status, (group.pairEngines[pair.id] || {}).phase]),
+    ])) + '|' + snapshotCurrent + '|' + selectedProjectId + '|' + needle;
+    if (!wrap.dataset) wrap.dataset = {};
+    if (wrap.dataset.signature === signature) {
+      groups = null;
+    }
+    if (groups === null) {
+      // Unchanged since last render: keep existing DOM (hover/focus stable).
+    } else if (!groups.length) {
+      wrap.dataset.signature = signature;
+      const empty = document.createElement('div');
+      empty.className = 'sub sidebar-empty';
+      empty.textContent = needle ? 'No projects or slots match this search.' : 'No project slots configured.';
+      wrap.replaceChildren(empty);
+    } else {
+      wrap.dataset.signature = signature;
+      wrap.replaceChildren(...groups.map((group) => {
+        const project = group.project;
+        const eng = group.eng;
+        const section = document.createElement('section');
+        section.className = 'sidebar-pair-group';
+        section.setAttribute('aria-label', `Project ${project.name || 'project'}`);
+        const head = document.createElement('button');
+        head.type = 'button';
+        head.className = 'sidebar-group-head';
+        head.setAttribute('aria-expanded', String(!group.collapsed));
+        const titleRow = document.createElement('span');
+        titleRow.className = 'sidebar-group-title';
+        const chevron = document.createElement('span');
+        chevron.className = 'sidebar-group-chevron';
+        chevron.textContent = group.collapsed ? '+' : '−';
+        chevron.setAttribute('aria-hidden', 'true');
+        const groupName = document.createElement('span');
+        groupName.className = 'nav-label';
+        groupName.textContent = project.name || 'Project';
+        const statusChip = document.createElement('span');
+        const groupStatusLabel = group.attention ? 'Attention'
+          : group.running ? 'Running'
+          : group.paused ? 'Paused'
+          : 'Idle';
+        const groupStatusTone = group.attention ? 'bad'
+          : group.running ? 'live'
+          : group.paused ? 'warn'
+          : '';
+        statusChip.className = 'chip sidebar-group-status nav-label' + (groupStatusTone ? ` ${groupStatusTone}` : '');
+        statusChip.textContent = groupStatusLabel;
+        titleRow.append(chevron, groupName, statusChip);
+        const countRow = document.createElement('span');
+        countRow.className = 'sidebar-group-count nav-label';
+        countRow.textContent = `${group.running} running · ${group.configured}/${group.pairs.length}${group.attention ? ` · ${group.attention} attention` : ''}`;
+        head.append(titleRow, countRow);
+        head.onclick = (event) => {
+          event.stopPropagation();
+          sidebarCollapsedGroups[project.id] = !group.collapsed;
+          persistUi03('tb-ui03-sidebar-groups', sidebarCollapsedGroups);
+          renderProjectNav();
+        };
+        section.append(head);
+        if (!group.collapsed) {
+          const pairsWrap = document.createElement('div');
+          pairsWrap.className = 'sidebar-group-pairs';
+          // Highlight the slot the cockpit is viewing, not only the
+          // project's active pair (viewing never makes a slot current).
+          const viewedPairId = project.id === selectedProjectId
+            ? (group.pairs.some((entry) => entry.id === cockpitPairId) ? cockpitPairId : project.active_pair_id)
+            : null;
+          for (const pair of group.pairs) {
+            const configured = pairConfigured(pair);
+            const isCurrent = pair.id === project.active_pair_id;
+            const peng = group.pairEngines[pair.id] || (isCurrent ? eng : null);
+            let tone = 'stopped';
+            let statusLabel = 'Stopped';
+            let liveLabel = false;
+            // Runtime and attention are orthogonal: the dot/label show the
+            // runtime state; attention gets its own badge below.
+            const needsAttention = snapshotCurrent && peng && projectAttention(peng);
+            if (!snapshotCurrent) { tone = 'unverified'; statusLabel = 'Unverified'; }
+            else if (peng && isPairPaused(peng)) { tone = 'paused'; statusLabel = 'Paused'; liveLabel = true; }
+            else if (peng && (peng.status === 'running' || peng.status === 'starting')) {
+              tone = 'live'; liveLabel = true;
+              const phase = phaseLabel(peng.phase || peng.status || '');
+              const next = peng.expected_speaker
+                ? ` · Next: ${String(peng.expected_speaker).charAt(0).toUpperCase()}${String(peng.expected_speaker).slice(1)}` : '';
+              const up = peng.counters && peng.counters.run_elapsed_seconds != null
+                ? ` · up ${formatDurationHMS(peng.counters.run_elapsed_seconds)}` : '';
+              statusLabel = `${phase}${next}${up}`;
+            } else if (isCurrent) { tone = 'stopped'; statusLabel = 'Stopped'; }
+            // Uniform exchange count for every configured slot, including
+            // zero ("0 exchanges"), so rows are comparable at a glance.
+            const exchanges = configured && pair.activity
+              && pair.activity.exchanges != null ? pair.activity.exchanges : null;
+            if (liveLabel) {
+              if (exchanges !== null) statusLabel += ` · ${exchanges} exchanges`;
+            } else if (exchanges !== null) {
+              statusLabel = `Stopped · ${exchanges} exchanges`;
+              if (!peng) tone = 'standby';
+            }
+            else if (configured && !liveLabel && !snapshotCurrent) { /* unverified above */ }
+            else if (configured && !peng) { tone = 'standby'; statusLabel = 'Standby'; }
+            else if (configured && isCurrent) { tone = 'stopped'; statusLabel = 'Stopped'; }
+            else if (configured) { tone = 'standby'; }
+            else { tone = 'stopped'; statusLabel = 'Not configured'; }
+            const selectedContext = pair.id === viewedPairId;
+            const slotName = formatSlotName(pair);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'sidebar-pair-card'
+              + (tone === 'live' ? ' is-running' : tone === 'paused' ? ' is-paused' : '')
+              + (needsAttention ? ' is-attention' : '')
+              + (selectedContext ? ' is-selected' : '');
+            btn.setAttribute('data-project-id', project.id);
+            if (pair.id) btn.setAttribute('data-pair-id', pair.id);
+            if (selectedContext) btn.setAttribute('aria-current', 'true');
+            btn.setAttribute('aria-label', `${project.name || 'Project'} · ${slotName}${pair.title ? ` — ${pair.title}` : ''}, ${statusLabel}`);
+            btn.title = `${project.name || ''} · ${slotName}${pair.title ? ` · ${pair.title}` : ''}${pair.planner_url ? ` · ${pair.planner_url}` : ''}`;
+            const top = document.createElement('span');
+            top.className = 'sidebar-pair-top';
+            const dot = document.createElement('span');
+            dot.className = `project-dot tone-${tone}`;
+            dot.setAttribute('aria-hidden', 'true');
+            // The dot is the only visible mark in the collapsed rail: give
+            // it the full identity as a hover tooltip.
+            dot.title = `${project.name || 'Project'} · ${slotName} · ${statusLabel}`;
+            const slotEl = document.createElement('span');
+            slotEl.className = 'nav-label sidebar-pair-slot';
+            slotEl.textContent = slotName;
+            top.append(dot, slotEl);
+            const convTitle = pair.title || pair.conversation_title || '';
+            if (convTitle) {
+              const convEl = document.createElement('span');
+              convEl.className = 'nav-label sidebar-pair-conv';
+              convEl.textContent = convTitle;
+              top.append(convEl);
+            }
+            const statusRow = document.createElement('span');
+            statusRow.className = 'sidebar-pair-status';
+            const statusText = document.createElement('span');
+            statusText.className = `tone-${tone}`;
+            statusText.textContent = statusLabel;
+            statusRow.append(statusText);
+            if (needsAttention) {
+              const att = document.createElement('span');
+              att.className = 'sidebar-pair-attention';
+              att.textContent = 'Attention';
+              statusRow.append(att);
+            }
+            if (selectedContext) {
+              const arrow = document.createElement('span');
+              arrow.textContent = '→';
+              arrow.setAttribute('aria-hidden', 'true');
+              statusRow.append(arrow);
+            }
+            btn.append(top, statusRow);
+            btn.onclick = (event) => {
+              event.stopPropagation();
+              if (configured) {
+                // In-place Overview scope switch; never mutates `current`.
+                void selectSidebarPair(project.id, pair.id || '', 'overview');
+              } else {
+                // Unconfigured: initial-setup drawer over Overview (UI-04A).
+                void openBindingDrawer(project.id, pair.id || '', btn);
+              }
+            };
+            pairsWrap.append(btn);
+          }
+          const addSlotBtn = document.createElement('button');
+          addSlotBtn.type = 'button';
+          addSlotBtn.className = 'sidebar-pair-card sidebar-add-slot-btn';
+          addSlotBtn.setAttribute('aria-label', `Add slot to ${project.name || 'project'}`);
+          addSlotBtn.textContent = '+ Add slot';
+          addSlotBtn.onclick = async (event) => {
+            event.stopPropagation();
+            const rawName = typeof window.prompt === 'function'
+              ? window.prompt(`New slot name for ${project.name || 'project'}:`)
+              : '';
+            const slotName = String(rawName || '').trim();
+            if (!slotName) return;
+            addSlotBtn.disabled = true;
+            try {
+              const res = await post('/api/projects/slot/add', { project_id: project.id, name: slotName });
+              if (!res || !res.ok) return;
+              const newPairId = res.pair && res.pair.id ? res.pair.id : '';
+              await refresh();
+              if (newPairId) {
+                void openBindingDrawer(project.id, newPairId, addSlotBtn);
+              }
+            } finally {
+              addSlotBtn.disabled = false;
+            }
+          };
+          pairsWrap.append(addSlotBtn);
+          section.append(pairsWrap);
+        }
+        return section;
+      }));
+    }
+  }
+  updateMobilePairSelector();
+  applyPageVisibility();
+  updateAttentionPage();
+  if (navScrollEl) navScrollEl.scrollTop = navScrollTop;
+  const sortSel = $('project_sort');
+  if (sortSel) sortSel.value = sortMode;
+}
+
+function selectActivityTab(tab, userSelected = false) {
+  const tabs = [['configuration', 'configuration_tab', 'configuration_section']];
+  const selected = tabs.some(([name]) => name === tab) ? tab : 'configuration';
+  for (const [name, tabId, panelId] of tabs) {
+    const isSelected = name === selected;
+    $(tabId).setAttribute('aria-selected', String(isSelected));
+    $(tabId).tabIndex = isSelected ? 0 : -1;
+    $(panelId).hidden = !isSelected;
+  }
+  activityTab = selected;
+  if (userSelected) {
+    activityTabInitialized = true;
+    try { window.localStorage.setItem(activityTabStorageKey, selected); } catch (error) {}
+  }
+}
+
+function isPairDrawerOverlayViewport() {
+  return typeof window !== 'undefined' && window.matchMedia
+    && window.matchMedia('(min-width: 1021px) and (max-width: 1280px)').matches;
+}
+
+function applyPairDrawerState() {
+  const rail = $('pair_rail');
+  const overlayMode = isPairDrawerOverlayViewport();
+  if (!overlayMode) pairDrawerOverlayOpen = false;
+  if (rail && rail.classList) {
+    rail.classList.toggle('is-collapsed', !overlayMode && pairDrawerCollapsed);
+    rail.classList.toggle('is-overlay-open', overlayMode && pairDrawerOverlayOpen);
+  }
+  const scrim = $('sidebar_scrim');
+  const sidebar = $('console_sidebar');
+  const mobileSidebarOpen = !!(sidebar && sidebar.classList && sidebar.classList.contains('is-mobile-open'));
+  if (scrim && !mobileSidebarOpen) scrim.hidden = !(overlayMode && pairDrawerOverlayOpen);
+  const toggle = $('pair_rail_toggle');
+  if (toggle) {
+    const effectivelyCollapsed = overlayMode ? !pairDrawerOverlayOpen : pairDrawerCollapsed;
+    toggle.setAttribute('aria-expanded', String(!effectivelyCollapsed));
+    toggle.textContent = effectivelyCollapsed ? '«' : '»';
+    toggle.title = effectivelyCollapsed
+      ? (overlayMode ? 'Open project drawer' : 'Expand project drawer')
+      : (overlayMode ? 'Close project drawer' : 'Collapse project drawer');
+  }
+}

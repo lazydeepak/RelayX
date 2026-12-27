@@ -752,7 +752,7 @@ jobs:
 - id: RELAYX-DASHBOARD-JS-EXTRACT
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Mechanical dashboard JavaScript extraction
-  objective: Move the dashboard behavior from the main inline script in index.html to dashboard.js without changing logic, then update serving and frontend test seams
+  objective: Move the dashboard behavior from the main inline script in index.html to the shipped dashboard script boundary without changing logic, then update serving and frontend test seams
   status: verified
   priority:
     value: null
@@ -765,8 +765,8 @@ jobs:
     text: 'Owner instruction 2026-12-27 - "follow the recommended steps" for the dashboard.js extraction'
     scope_in:
     - index.html replace the main inline behavior script with dashboard.js
-    - dashboard.js exact mechanical copy of the removed script bodies
-    - relayx_dashboard.py serve dashboard.js with application/javascript
+    - initial mechanical copy of the removed script bodies, subsequently partitioned into ordered dashboard domain scripts
+    - dashboard.js entry and relayx_dashboard.py JavaScript serving
     - test_dashboard.py, test_frontend_concurrency.py, test_integration_transport_ui.py and test_parallel_integration.py update source-reading seams
     - README.md and docs/relay-beacon-watch.md frontend file-boundary documentation
     - docs/progress.yaml and docs/CURRENT.md evidence
@@ -776,9 +776,9 @@ jobs:
     - dashboard restart without separate Owner authorization
   acceptance:
     criteria:
-    - dashboard.js exactly matches the two removed main-script bodies
+    - initial behavior extraction exactly matches the two removed main-script bodies
     - index.html loads dashboard.js and the server serves it with JavaScript MIME type
-    - frontend tests read behavior from dashboard.js and markup from index.html
+    - frontend tests read behavior from the ordered dashboard scripts and markup from index.html
     - full check-chain passes without behavior changes
     technical:
       mode: planner_required
@@ -799,12 +799,69 @@ jobs:
   conversation: null
   blockers: []
   evidence:
-  - 'Mechanical extraction: dashboard.js SHA-256 c15f5e2e6beb527405b2f6d80f261a03b4f6fc14b4e80f3da1c4eb783f13752c matches the exact concatenated main-script bodies removed from index.html.'
+  - 'Initial mechanical extraction: dashboard-core.js SHA-256 c15f5e2e6beb527405b2f6d80f261a03b4f6fc14b4e80f3da1c4eb783f13752c matched the exact concatenated main-script bodies removed from index.html; the authorized follow-up split it into domain scripts.'
   - 'Targeted frontend tests: test_frontend_concurrency.py and test_integration_transport_ui.py passed 66 tests; dashboard route and UI wiring tests passed.'
   - 'Full check-chain: ruff, lint:js, typecheck and pytest passed; 778 tests passed with one existing thread-exception warning.'
   next_action: Verification recorded; Owner acceptance pending.
   provenance:
     derived_from: []
+  extensions:
+    migration: null
+- id: RELAYX-DASHBOARD-MODULE-BOUNDARY
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Dashboard domain script split
+  objective: Split dashboard behavior into ordered shared-state, navigation, transport, configuration, cockpit and app-wiring scripts behind the dashboard entrypoint while preserving existing runtime behavior
+  status: active
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on:
+  - id: RELAYX-DASHBOARD-JS-EXTRACT
+    min_level: claimed
+  authorization:
+    ref: null
+    text: 'Owner continuation instruction 2026-12-27 - "can u continue" after the safe dashboard entry/core split investigation'
+    scope_in:
+    - dashboard.js ordered loader for the dashboard domain scripts
+    - dashboard-state.js, dashboard-nav.js, dashboard-transport.js, dashboard-config.js, dashboard-cockpit.js and dashboard-app.js
+    - source-reading seams and route coverage for the entrypoint and domain scripts
+    - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
+    scope_out:
+    - behavior changes or shared-state redesign
+    - any live pair lifecycle action or dashboard restart
+  acceptance:
+    criteria:
+    - dashboard domain scripts load in documented order with shared global bindings available
+    - index.html loads dashboard.js and the server serves every referenced script as JavaScript
+    - frontend and integration tests inspect the combined domain-script source
+    - full check-chain passes without changing dashboard behavior
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py test_integration_transport_ui.py test_parallel_integration.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'The Owner authorized the follow-up domain split on 2026-12-27. The monolith is partitioned into shared state, navigation, transport, configuration, cockpit and app-wiring scripts; dashboard.js loads them in that order.'
+  - 'Frontend source-reading seams now concatenate the shipped scripts; the existing HTTP asset test checks every loaded script route and JavaScript MIME type.'
+  - 'node --check passes for dashboard.js and all six loaded scripts; git diff --check passes. The pytest and full check-chain were not rerun for this follow-up.'
+  next_action: Run the targeted and full verification commands before marking verified; Owner acceptance remains pending.
+  provenance:
+    derived_from:
+    - RELAYX-DASHBOARD-JS-EXTRACT
   extensions:
     migration: null
 - id: RELAYX-GLOBAL-RULES-5-7

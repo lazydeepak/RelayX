@@ -5,7 +5,8 @@ the Bot project (`/Users/lazydeepak/dev/Bot/apps/web`). Relay Beacon's overview
 is actively evolving; before changing TerminalBot UI, compare against the
 latest Bot revision and record the outcome here. Never copy Relay Beacon
 backend/React code wholesale — TerminalBot is a vanilla no-build dashboard
-(HTML markup in `index.html`, behavior in `dashboard.js`, styles in
+(HTML markup in `index.html`, ordered shared-state/navigation/transport/
+configuration/cockpit/app scripts loaded by `dashboard.js`, styles in
 `dashboard.css`) and does not use Relay Beacon's authority service. Adopt
 design patterns only.
 

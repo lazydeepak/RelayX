@@ -1,9 +1,9 @@
-"""MP-02E-CLOSE-01 frontend verification: shipped dashboard.js logic under node.
+"""MP-02E-CLOSE-01 frontend verification: shipped dashboard modules logic under node.
 
 No browser is available, so browser rendering and live-tab behavior are NOT
 TESTED here. What IS executed: the actual shipped functions extracted from
-dashboard.js (brace-balanced top-level extraction, last definition wins for
-duplicates) driven with deterministic fixtures and DOM/network stubs.
+the dashboard ES modules (brace-balanced top-level extraction, last definition
+wins for duplicates) driven with deterministic fixtures and DOM/network stubs.
 
 Covers: bounded Start Selected fan-out (max in-flight count, order,
 mixed outcomes, no rollback of successes), per-call error attribution in
@@ -17,7 +17,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-HTML = ROOT / "dashboard.js"
+MODULES = (
+    "dashboard-state.js", "dashboard-nav.js", "dashboard-transport.js",
+    "dashboard-config.js", "dashboard-cockpit.js", "dashboard-app.js",
+)
 INDEX = ROOT / "index.html"
 
 
@@ -34,7 +37,7 @@ def extract_functions(source, names, last_only=True):
         pattern = re.compile(
             r"^(?:async\s+)?function\s+" + re.escape(name) + r"\s*\(")
         starts = [i for i, line in enumerate(lines) if pattern.match(line)]
-        assert starts, f"function {name} not found in index.html"
+        assert starts, f"function {name} not found in dashboard modules"
         blocks = []
         for start in starts:
             depth = 0
@@ -59,7 +62,7 @@ def extract_const(source, name):
     pattern = re.compile(r"^const\s+" + re.escape(name) + r"\s*=\s*(.+?);\s*$",
                          re.MULTILINE)
     matches = pattern.findall(source)
-    assert matches, f"const {name} not found in index.html"
+    assert matches, f"const {name} not found in dashboard modules"
     return f"const {name} = {matches[-1]};"
 
 
@@ -69,6 +72,11 @@ def run_node(script):
                             timeout=30)
     assert result.returncode == 0, result.stderr or result.stdout
     return result.stdout
+
+
+def module_source():
+    """Return the source across the ordered dashboard domain scripts."""
+    return "\n".join((ROOT / name).read_text(encoding="utf8") for name in MODULES)
 
 
 STUB_PRELUDE = r'''
@@ -121,7 +129,7 @@ globalThis.fetch = async () => { throw new Error("fetch not stubbed"); };
 class FrontendConcurrencyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = HTML.read_text(encoding="utf8")
+        cls.source = module_source()
         cls.html = INDEX.read_text(encoding="utf8")
 
     def test_start_selected_batch_ui_is_retired(self):
@@ -267,7 +275,7 @@ class FrontendOverviewTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.source = HTML.read_text(encoding="utf8")
+        cls.source = module_source()
         cls.html = INDEX.read_text(encoding="utf8")
 
     def test_transport_helpers_against_corpus(self):
@@ -632,10 +640,10 @@ class DraftFunnelTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.source = HTML.read_text(encoding="utf8")
+        cls.source = module_source()
 
     def test_worker_row_click_remounts_funnel_and_manual_echo_updates(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         # Row clicks must repaint picked state via a funnel remount (the
         # preserved node otherwise keeps stale rows/echo indefinitely).
         self.assertGreaterEqual(source.count("mountDraftConfig()"), 3)
@@ -694,7 +702,7 @@ console.log("draft funnel builds without throwing");
 
 class AddProjectModalTests(unittest.TestCase):
     def test_close_modal_clears_draft_state(self):
-        funcs = extract_functions(HTML.read_text(encoding="utf8"), ["closeAddProjectModal"])
+        funcs = extract_functions(module_source(), ["closeAddProjectModal"])
         script = r'''
 const els = {
   add_project_modal: { hidden: false, replaceChildren() {} },
@@ -723,7 +731,7 @@ console.log("modal close clears draft");
         self.assertIn("modal close clears draft", run_node(script))
 
     def test_modal_markup_present_and_list_draft_removed(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         self.assertIn('id="add_project_modal"', html)
         self.assertIn('id="add_project_mount"', html)
@@ -732,7 +740,7 @@ console.log("modal close clears draft");
         self.assertIn("closeAddProjectModal", source)
 
     def test_post_surfaces_specific_field_errors(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["post"])
         script = r"""
 let lastPostError = null, requestBusy = false, projectDraft = true;
@@ -762,14 +770,14 @@ console.log("specific field errors surfaced");
         self.assertIn("specific field errors surfaced", run_node(script))
 
     def test_verified_planner_title_is_carried_into_save_payload(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         self.assertIn("payload.conversation_title = edit.planner_title", source)
         # Verification state is now endpoint-scoped (shared verifier).
         self.assertIn("edit[`${role}_title_url`] = kind === 'chatgpt' ? url : sessionId", source)
         self.assertIn("verifiedTitle", source)
 
     def test_commit_project_surfaces_errors_visibly(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, [
             "funnelErrorElement", "showFunnelError", "commitProject",
             "duplicateBindingMessage", "pairConfigured",
@@ -811,7 +819,7 @@ console.log("save errors surfaced visibly");
 
 class PairNamingTests(unittest.TestCase):
     def test_display_name_distinguishes_parallel_pairs(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["shortId", "pairLabel", "displayName", "applyProjectSearch"])
         script = r'''
 ''' + "\n".join(funcs.values()) + r'''
@@ -841,7 +849,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("parallel pair names distinct", run_node(script))
 
     def test_slice1_shell_patches(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Two-rail shell: the horizontal strip is gone (sidebar + drawer only).
         self.assertNotIn('id="desktop_tabbar"', source)
@@ -859,7 +867,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("fleet.join(' · ')", source)
 
     def test_slice33_compact_running_cards(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Header: title + badges on one flex row.
@@ -895,7 +903,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("#active_overview_list .pair-slot-row.current > .active-row-actions > *:not(.slot-binding-btn) { display: none; }", css)
 
     def test_ui05_overview_only_pair_rail(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Rail belongs to Overview only.
         self.assertIn("pageView !== 'overview' ? 'true' : 'false'", source)
@@ -922,7 +930,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".tab-panel-heading .sub { flex-basis: 100%; }", css)
 
     def test_slice32_flat_chrome_and_compact_header(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Passive chrome flattened: hairline, muted label, no accent gutter.
         self.assertIn(".relay-notifications { border-left: var(--border-width) solid var(--hairline);", css)
@@ -938,7 +946,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("`Expected next · ${expected} · ${detail}`", source)
 
     def test_slice2_navigation_and_surface(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Project/slot drawer hidden on non-project pages, scoped by pageView.
         self.assertIn("pageView !== 'overview'", source)
@@ -959,7 +967,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".skip-link:focus-visible { top: 8px; }", css)
 
     def test_two_rail_shell_with_collapsible_pair_drawer(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         for present in ('id="pair_rail"', 'id="pair_rail_toggle"', 'id="pair_rail_body"',
                         'id="sidebar_projects"', 'id="sidebar_search"', 'id="nav_add_project"',
@@ -984,14 +992,14 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn('.console-body .console-sidebar .sidebar-pair-card { justify-items: stretch; }', css)
 
     def test_phone_relay_notifications_are_clamped(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         self.assertIn("row.title = line;", source)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".relay-notifications { max-height: 30vh; overflow-y: auto; align-items: flex-start; }", css)
         self.assertIn("-webkit-line-clamp: 4", css)
 
     def test_notifications_hidden_on_configuration_and_help(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         self.assertIn("const hideForPage = typeof pageView !== 'undefined'", source)
         self.assertIn("pageView === 'configuration' || pageView === 'projects'", source)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
@@ -1015,7 +1023,7 @@ console.log("parallel pair names distinct and searchable");
         # The cockpit action row is intentionally just Start/Stop/Queue/
         # Verify; the remaining actions live on the SVG flow-node menus,
         # so no ⋯ overflow menu is rendered for them here.
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         self.assertNotIn('id="cockpit_more"', source)
         self.assertNotIn("cockpitMore", source)
@@ -1023,7 +1031,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn('id="transport_queue_modal"', html)
 
     def test_focus_capture_restore_round_trip(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["focusSignature", "captureListFocus", "restoreListFocus"])
         script = r"""
 class FakeNode {
@@ -1063,7 +1071,7 @@ console.log("focus restored after rebuild");
         self.assertIn("focus restored after rebuild", run_node(script))
 
     def test_background_submission_toggle_view_and_failed_save(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["backgroundSubmissionView", "toggleBackgroundSubmission",
                                            "backgroundMethodView"])
         script = r"""
@@ -1101,7 +1109,7 @@ console.log('background toggle behavior passed');
         self.assertIn("background toggle behavior passed", run_node(script))
 
     def test_relay_notifications_dedupe_and_phase_label(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, [
             "shortId", "shortPlanner", "pairLabel", "displayName", "phaseLabel",
             "stageLabel", "formatDurationHMS", "plannerCooldownText", "updateRelayNotifications",
@@ -1145,7 +1153,7 @@ console.log("relay notifications deduped and labelled");
         self.assertIn("relay notifications deduped and labelled", run_node(script))
 
     def test_update_cockpit_start_stop_states_without_scope_errors(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "backendOperationLabel", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor"])
         script = r"""
 const elements = {};
@@ -1256,7 +1264,7 @@ console.log("cockpit start/stop states ok");
         self.assertIn("After Stop there is nothing to resume: use Start fresh.", html)
 
     def test_cockpit_activity_precedes_flow_and_details_collapse(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         # Desktop DOM order: Current Activity above the animation, with
         # technical fields inside a Relay Details disclosure that starts
@@ -1324,7 +1332,7 @@ console.log("flow timer ticks and freezes");
         self.assertIn(".cockpit-flow-menu-item.is-danger", css)
 
     def test_relay_flow_svg_states_and_edges(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["projectFlowStates", "plannerObservationView", "pendingDirectionTarget", "buildRelayFlowSvg", "formatDurationHMS"])
         script = r"""
 class SvgNode {
@@ -1422,7 +1430,7 @@ console.log("relay flow svg states ok");
         self.assertIn("relay flow svg states ok", run_node(script))
 
     def test_flow_node_menu_forwards_to_cockpit_actions(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, [
             "flowPairFor", "flowEndpointLabel", "flowTitleText",
             "closeFlowNodeMenu", "openFlowNodeMenu"])
@@ -1545,7 +1553,7 @@ console.log("flow node menu ok");
         self.assertIn("flow node menu ok", run_node(script))
 
     def test_database_panel_renders_status_and_gates_running_actions(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, [
             "formatDatabaseBytes", "databaseActionsState", "renderDatabasePanel"])
         script = r'''
@@ -1618,7 +1626,7 @@ console.log("database panel ok");
         self.assertIn("database panel ok", run_node(script))
 
     def test_cards_and_tabs_use_display_name(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         self.assertIn("name.textContent = project.name || '(unnamed project)'", source)
         self.assertIn("slotChip.className = 'chip slot-chip'", source)
@@ -1691,7 +1699,7 @@ class MultiSlotFrontendTests(unittest.TestCase):
         # Agents section on Configuration: selected-slot Worker model
         # (pinned change_worker_model via the worker_models list),
         # per-slot binding rows, and copyable operator prompt files.
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         self.assertIn('id="agents-title"', html)
         self.assertIn('id="agent_model_row"', html)
@@ -1708,7 +1716,7 @@ class MultiSlotFrontendTests(unittest.TestCase):
     def test_projects_slot_rows_carry_endpoint_summary_and_pinning(self):
         # The Endpoints page is gone: its per-slot rows (summary line +
         # pinned lifecycle buttons) now live on the Projects cards.
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         self.assertNotIn('id="page_endpoints"', source)
         self.assertNotIn("function updateEndpointsPage()", source)
         # Endpoint summary line folded into each Projects slot row.
@@ -1726,7 +1734,7 @@ class MultiSlotFrontendTests(unittest.TestCase):
     def test_mobile_slot_tabs_select_one_pair(self):
         # Regression: the mobile tab row highlighted every pair of the
         # selected project, so two OdareHub slots both looked selected.
-        funcs = extract_functions(HTML.read_text(encoding="utf8"), ["updateMobilePairSelector"])
+        funcs = extract_functions(module_source(), ["updateMobilePairSelector"])
         script = r'''
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
@@ -1781,7 +1789,7 @@ console.log("one mobile slot selected");
         # starting/running. The selected tab keeps its health tone class
         # (CSS keeps the tone bar under the accent selection border), and
         # the state is named in words, never color alone.
-        funcs = extract_functions(HTML.read_text(encoding="utf8"), ["updateMobilePairSelector"])
+        funcs = extract_functions(module_source(), ["updateMobilePairSelector"])
         script = r'''
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
@@ -1853,7 +1861,7 @@ console.log("mobile tab tones ranked by health");
         self.assertIn(".coord-mobile-tab.is-starting .project-dot { animation: none; }", css)
 
     def test_duplicate_binding_message_names_matched_slot(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["pairConfigured", "duplicateBindingMessage"])
         script = r'''
 let editingPairId = "pair-misc";
@@ -1893,7 +1901,7 @@ console.log("duplicate binding messages verified");
         self.assertIn("duplicate binding messages verified", run_node(script))
 
     def test_commit_project_blocks_duplicate_without_posting(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, [
             "pairConfigured", "duplicateBindingMessage", "funnelErrorElement",
             "showFunnelError", "commitProject",
@@ -1944,7 +1952,7 @@ console.log("commit duplicate block verified");
         self.assertIn("commit duplicate block verified", run_node(script))
 
     def test_ui04a_unified_binding_drawer(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # One shared slide-over drawer reached from all entry points
@@ -1992,13 +2000,13 @@ console.log("binding drawer attention reasons verified");
         self.assertIn("binding drawer attention reasons verified", run_node(script))
 
     def test_funnel_has_dedicated_slot_selector(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         self.assertIn("slotSelect.setAttribute('aria-label', 'Pair slot')", source)
         self.assertIn("Slot — Planner/Worker below edit this pair", source)
         self.assertIn("duplicateBindingMessage(isDraft ? null : projectId, values, null)", source)
 
     def test_resume_view_gates_on_reconciliation_and_restoration(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["resumeView"])
         script = r"""
 import assert from "node:assert/strict";
@@ -2026,7 +2034,7 @@ console.log('resume view passed');
 
 class TopbarSearchTests(unittest.TestCase):
     def test_topbar_search_helper_matches_projects_slots_and_views(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         funcs = extract_functions(source, ["formatSlotName", "topbarSearchItems"])
         script = r'''
 ''' + "\n".join(funcs.values()) + r'''
@@ -2064,7 +2072,7 @@ console.log("topbar search helper verified");
 
     def test_topbar_search_markup_keyboard_and_styles_are_wired(self):
         html = INDEX.read_text(encoding="utf8")
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         for fragment in ('id="topbar_search"', 'id="topbar_search_results"',
                         'aria-controls="topbar_search_results"', 'role="combobox"'):
@@ -2104,7 +2112,7 @@ class ConfigurationRedesignTests(unittest.TestCase):
             self.assertEqual(config.count(f'id="{anchor}"'), 1, anchor)
 
     def test_configuration_js_switches_tabs_and_shortcuts(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         self.assertIn("function selectConfigTab(key, persist = false)", source)
         self.assertIn("localStorage.getItem('tb-ui03-cfgtab')", source)
         self.assertIn("result.warning ? ' Warning: ' + result.warning : ''", source)
@@ -2112,7 +2120,7 @@ class ConfigurationRedesignTests(unittest.TestCase):
         self.assertIn("if (target === 'add-project') { startAddProject(); return; }", source)
 
     def test_engine_timing_posts_runtime_tuning_into_its_status_line(self):
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         html = INDEX.read_text(encoding="utf8")
         self.assertIn("}, $('timing_status'));", source)
         self.assertIn("post('/api/settings', { runtime_tuning: {} }, $('timing_status'))", source)
@@ -2122,7 +2130,7 @@ class ConfigurationRedesignTests(unittest.TestCase):
 
     def test_templates_tab_marks_up_editor_and_two_click_save(self):
         html = INDEX.read_text(encoding="utf8")
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         self.assertIn('id="cfg-tab-templates" role="tab" data-config-tab="templates"', html)
         self.assertIn('id="cfg-group-templates" role="tabpanel" aria-labelledby="cfg-tab-templates"', html)
         self.assertIn('id="template_editor_text"', html)
@@ -2135,7 +2143,7 @@ class ConfigurationRedesignTests(unittest.TestCase):
 
     def test_phone_controls_stay_visible_and_compact(self):
         html = INDEX.read_text(encoding="utf8")
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Phone cockpit actions wrap instead of hiding behind horizontal scroll.
         self.assertIn(".cockpit-actions { flex-wrap: wrap; overflow-x: visible; row-gap: 6px; }", css)
@@ -2154,7 +2162,7 @@ class ConfigurationRedesignTests(unittest.TestCase):
 
     def test_configuration_saves_report_into_their_own_status_lines(self):
         html = INDEX.read_text(encoding="utf8")
-        source = HTML.read_text(encoding="utf8")
+        source = module_source()
         self.assertIn("}, $('compliance_status'));", source)
         self.assertIn("}, $('master_status'));", source)
         self.assertIn("History retention (days) — recorded, not enforced", html)
