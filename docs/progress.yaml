@@ -690,7 +690,8 @@ jobs:
   - 'Runtime tab adds a Go to panel linking Overview, Attention, Projects and + Add project using the existing views and the add-project flow.'
   - 'Measured: test_dashboard.py new runtime-tuning test (engine built after save receives the saved timing) and frontend tests for tabs, shortcuts and timing wiring pass; browser check at 1280px and 390px: each tab shows one panel, no overflow, no page errors, no POST while browsing.'
   - 'Full suite: 770 passed, 1 time-sensitive runner test failed once (test_relayx_runner.py::test_retry_now_clears_waits_while_running) and passed on three isolated reruns; ruff, lint:js and typecheck clean.'
-  next_action: Dashboard restart needs explicit Owner authorization to load the new backend, database routes and timing; then Owner acceptance. Owner decision still needed on history retention (enforce via archive engine, or keep recorded-only).
+  - 'Flake fix (Owner "fix all" 2026-12-27): test_retry_now_clears_waits_while_running no longer starts the runner loop thread; it sets runner.running under the lock and writes state under the lock. Background loop could clear planner_tab_unresolved/browser_failure_backoff between setup and assertions. 20/20 isolated reruns pass, 263 runner tests pass.'
+  next_action: 'Live dashboard restarted 2026-12-27 (Owner: npm run dev), all pairs stopped; OdareHub stopped by Operator after Owner authorized it. Owner acceptance pending. Owner decision still needed on history retention (enforce via archive engine, or keep recorded-only).'
 
   provenance:
     derived_from: []

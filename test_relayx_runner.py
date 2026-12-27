@@ -2953,20 +2953,23 @@ class RelayRunnerTests(unittest.TestCase):
         runner.stop()
 
     def test_retry_now_clears_waits_while_running(self):
-        adapters = FakeAdapters()
-        runner = self.make(adapters)
-        runner.start()
-        try:
+        # No loop thread: a background loop could clear the parked-tab state
+        # between setup and the assertions. retry_now only checks the running
+        # flag, so set it directly and keep state changes under the lock.
+        runner = self.make(FakeAdapters())
+        with runner.lock:
+            runner.running = True
             runner.state["planner_tab_unresolved"] = True
             runner.state["planner_tab_next_check"] = time.time() + 600
             runner.state["browser_failure_backoff"] = 30.0
+        try:
             result = runner.retry_now()
             self.assertTrue(result["ok"], result)
             self.assertEqual(runner.state["planner_tab_next_check"], 0)
             self.assertIsNone(runner.state["browser_failure_backoff"])
             self.assertIn("parked Planner tab recheck", result["cleared"])
         finally:
-            runner.stop()
+            runner.running = False
 
     def test_retry_now_nothing_to_retry_when_stopped_without_position(self):
         runner = self.make(FakeAdapters())
