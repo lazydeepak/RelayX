@@ -1221,6 +1221,7 @@ class App:
         self.settings_path = self.runtime / "settings.json"
         self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
         self.lock = threading.RLock()
+        self._model_test_lock = threading.Lock()
         self.operation_busy = False
         self._shutting_down = False
         # Pair-keyed engine registry: every configured slot (pair) of a
@@ -1705,9 +1706,10 @@ class App:
                                  pair_id=key, slot=pair.get("slot"),
                                  planner_kind=settings["planner_kind"],
                                  planner_session=settings["planner_session"],
-                                 worker_kind=settings["worker_kind"],
-                                 worker_url=settings["worker_url"],
-                                 **dict(self.runtime_tuning))
+                                  worker_kind=settings["worker_kind"],
+                                  worker_url=settings["worker_url"],
+                                  model_test_callback=self.test_worker_model,
+                                  **dict(self.runtime_tuning))
             self.engines[key] = engine
             return engine
 
@@ -3012,16 +3014,19 @@ class App:
             return {"ok": True, "settings": self.settings}
 
 
-    def worker_sessions(self, directory=None):
+    def worker_sessions(self, directory=None, relayx_project=False):
         """Read-only session catalogue for the worker chooser.
 
-        Scoped to one working directory when given; newest first.
+        Scoped to one working directory when given, or to the RelayX
+        repository when requested; newest first.
         Never raises: failures surface as an error payload, not an exception.
         """
         try:
             listing = getattr(self.adapters, "list_worker_sessions", None)
             if not callable(listing):
                 return {"ok": True, "sessions": []}
+            if relayx_project:
+                directory = str(ROOT)
             sessions = listing(directory or None) or []
             rows = [row for row in sessions if isinstance(row, dict) and row.get("session_id")]
             rows.sort(key=lambda row: row.get("updated") or 0, reverse=True)
@@ -3455,18 +3460,46 @@ class App:
                 return {"ok": bool(res.get("ok")), "model": canonical,
                         "latency_ms": int(res.get("latency_ms") or 0),
                         "detail": str(res.get("detail") or ("OK" if res.get("ok") else "Failed"))[:300]}
+        with self._model_test_lock:
+            return self._run_model_test_session(canonical, base, variant, target_session)
+
+    def _run_model_test_session(self, canonical, base, variant, target_session):
+        """Serialize probes so every new test stops the previous test first."""
         opencode_bin = getattr(self.adapters, "opencode_bin", "opencode")
         runner = getattr(self.adapters, "runner", subprocess.run)
+        interrupt_command = [
+            opencode_bin, "api", "post",
+            f"/api/session/{target_session}/interrupt",
+        ]
+        try:
+            interrupted = runner(interrupt_command, capture_output=True, text=True,
+                                 timeout=10, env=os.environ.copy())
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "model": canonical, "latency_ms": 0,
+                    "detail": "Could not stop the previous model test within 10s; new test was not started."}
+        except Exception as exc:
+            return {"ok": False, "model": canonical, "latency_ms": 0,
+                    "detail": f"Could not stop the previous model test; new test was not started: {str(exc)[:220]}"}
+        if getattr(interrupted, "returncode", 1) != 0:
+            detail = (getattr(interrupted, "stderr", "") or getattr(interrupted, "stdout", "")
+                      or f"Exit {getattr(interrupted, 'returncode', 1)}").strip()
+            return {"ok": False, "model": canonical, "latency_ms": 0,
+                    "detail": f"Could not stop the previous model test; new test was not started: {detail[-220:]}"}
         command = [opencode_bin, "run", "--session", target_session, "--format", "json", "-m", base]
         if variant:
             command += ["--variant", variant]
         command.append("Reply with OK")
         started = time.monotonic()
         try:
-            result = runner(command, capture_output=True, text=True, timeout=25, env=os.environ.copy())
+            result = runner(command, capture_output=True, text=True, timeout=120, env=os.environ.copy())
         except subprocess.TimeoutExpired:
             elapsed_ms = int((time.monotonic() - started) * 1000)
-            return {"ok": False, "model": canonical, "latency_ms": elapsed_ms, "detail": "Timed out after 25s"}
+            try:
+                runner(interrupt_command, capture_output=True, text=True, timeout=10, env=os.environ.copy())
+            except Exception:
+                pass
+            return {"ok": False, "model": canonical, "latency_ms": elapsed_ms,
+                    "detail": "Timed out after 120s; the test session was interrupted."}
         except Exception as exc:
             elapsed_ms = int((time.monotonic() - started) * 1000)
             return {"ok": False, "model": canonical, "latency_ms": elapsed_ms, "detail": str(exc)[:300]}
@@ -3980,7 +4013,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/status": return self.json(200, self.app().status())
             if path == "/api/worker_sessions":
                 query = dict(parse_qsl(urlparse(self.path).query))
-                return self.json(200, self.app().worker_sessions(query.get("directory") or None))
+                return self.json(200, self.app().worker_sessions(
+                    query.get("directory") or None, relayx_project=query.get("scope") == "relayx"))
             if path.startswith("/api/projects/") and path.endswith("/activity"):
                 from urllib.parse import unquote
                 project_id = unquote(path[len("/api/projects/"):-len("/activity")])

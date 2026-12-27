@@ -2427,11 +2427,12 @@ class RelayRunner:
                  master_opencode_bin="opencode", master_runner=subprocess.run,
                  worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
                  model_fallback_enabled=False,
-                 planner_stall_timeout=1800.0, prompt_scan_window=30.0,
-                 idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
-                 project_id=None, master_token_hook=None, pair_id=None, slot=None,
-                 early_diagnosis_seconds=30.0, planner_kind=None, planner_session=None,
-                 worker_kind=None, worker_url=None, allow_opencode_dispatch=False):
+                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
+                  idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
+                  project_id=None, master_token_hook=None, pair_id=None, slot=None,
+                  early_diagnosis_seconds=30.0, planner_kind=None, planner_session=None,
+                  worker_kind=None, worker_url=None, allow_opencode_dispatch=False,
+                  model_test_callback=None):
         self.runtime = Path(runtime)
         # Per-pair lock file when the dashboard runs parallel slot
         # engines; defaults to the legacy global lock so standalone use
@@ -2470,6 +2471,7 @@ class RelayRunner:
         self.approved_worker_models = tuple(
             str(model).strip() for model in (approved_worker_models or ()) if str(model).strip())
         self.model_fallback_enabled = bool(model_fallback_enabled)
+        self.model_test_callback = model_test_callback
         # SQLite store (settings/journals/ledgers); falls back to the
         # legacy per-file JSON paths when unavailable.
         try:
@@ -7154,18 +7156,41 @@ class RelayRunner:
         next_model = self._next_ranked_model(current)
         if not next_model or next_model == current:
             return None
+        tester = getattr(self, "model_test_callback", None)
+        if not callable(tester):
+            self._event(
+                "worker_model_fallback_failed",
+                f"Auto-fallback to {next_model} was not applied ({reason}): "
+                "no model-test verifier is configured.", "error")
+            return None
+        try:
+            probe = tester(next_model)
+            if not isinstance(probe, dict) or not probe.get("ok"):
+                detail = str((probe or {}).get("detail") or "model-test probe failed") \
+                    if isinstance(probe, dict) else "model-test probe returned no result"
+                self._event(
+                    "worker_model_fallback_failed",
+                    f"Auto-fallback to {next_model} was not applied ({reason}): "
+                    f"model-test verification failed: {detail[:220]}", "error")
+                return None
+        except Exception as exc:
+            self._event(
+                "worker_model_fallback_failed",
+                f"Auto-fallback to {next_model} was not applied ({reason}): "
+                f"model-test verification errored: {str(exc)[:220]}", "error")
+            return None
         setter = getattr(self.adapters, "set_session_model", None)
         if not callable(setter):
             return None
         try:
             setter(target_session, next_model)
         except Exception as exc:
-            self._emit("worker_model_fallback_failed",
-                       f"Auto-fallback to {next_model} failed ({reason}): {exc}")
+            self._event("worker_model_fallback_failed",
+                        f"Auto-fallback to {next_model} failed ({reason}): {exc}", "error")
             return None
         self.worker_model = next_model
-        self._emit("worker_model_fallback",
-                   f"Auto-fallback switched Worker model to {next_model} ({reason}; previous: {current or 'default'}).")
+        self._event("worker_model_fallback",
+                    f"Auto-fallback switched Worker model to {next_model} ({reason}; previous: {current or 'default'}).")
         return next_model
 
     def _worker_prompt_message_id(self, operation, session=None):

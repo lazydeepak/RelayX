@@ -1719,9 +1719,37 @@ class MultiSlotFrontendTests(unittest.TestCase):
         self.assertIn("fetch(`/api/worker_models?${qs.toString()}`", source)
         self.assertIn("post('/api/change_worker_model', payload, null, true, slot)", source)
         self.assertIn(r"/^[^\s/]+\/(?:[^\s/]+\/)*[^\s/]+$/", source)
+        self.assertIn("persistModelTestSessionSelection(sid, input, testSessSel)", source)
         self.assertIn("fetch('/api/prompts', { cache: 'no-store' })", source)
         self.assertIn("void openBindingDrawer(project.id, slotPair.id || '', rotateBtn)", source)
         self.assertIn("void selectSidebarPair(project.id, slotPair.id || '', 'overview')", source)
+
+    def test_model_test_session_selection_persists_immediately(self):
+        funcs = extract_functions(module_source(), ["persistModelTestSessionSelection"])
+        script = r'''
+''' + funcs["persistModelTestSessionSelection"] + r'''
+import assert from "node:assert/strict";
+let modelTestSessionDirty = true;
+let requestBusy = false;
+let modelTestSessionsBusy = false;
+const calls = [];
+async function post(path, payload, target, quiet) {
+  calls.push({ path, payload, target, quiet });
+  return { ok: true };
+}
+const input = { value: "", disabled: false };
+const control = { disabled: false };
+assert.equal(await persistModelTestSessionSelection("ses_keep", input, control), true);
+assert.equal(input.value, "ses_keep");
+assert.equal(modelTestSessionDirty, false);
+assert.equal(input.disabled, false);
+assert.equal(control.disabled, false);
+assert.deepEqual(calls, [{
+  path: "/api/settings", payload: { model_test_session: "ses_keep" }, target: null, quiet: true,
+}]);
+console.log("model test session selection persists");
+'''
+        self.assertIn("model test session selection persists", run_node(script))
 
     def test_model_search_filters_only_the_synced_list(self):
         funcs = extract_functions(module_source(), ["syncedModelSearchResults"])
@@ -2138,6 +2166,72 @@ class ConfigurationRedesignTests(unittest.TestCase):
         self.assertNotIn('id="cfg-projects"', config)
         self.assertNotIn('id="project_admin_list"', config)
 
+    def test_chatgpt_submission_settings_are_nested_in_its_agent_card(self):
+        config = self.config_html()
+        source = module_source()
+        start = config.index('id="agent_catalog_grid"')
+        browser = config.index('id="cfg-browser"')
+        end = config.index("</div>", start)
+        self.assertLess(start, browser)
+        self.assertLess(browser, end)
+        self.assertIn("const browserSettings = $('cfg-browser');", source)
+        self.assertIn("if (agent.id === 'chatgpt' && browserSettings) {", source)
+        self.assertIn("card.append(browserSettings);", source)
+        self.assertNotIn("actionLabel: 'Submission settings'", source)
+
+    def test_recovery_agent_session_uses_worker_session_list_and_keeps_current(self):
+        html = self.config_html()
+        self.assertIn('id="master_worker_session" aria-label="Recovery Agent OpenCode session"', html)
+        self.assertNotIn('id="master_worker_session" autocomplete=', html)
+        funcs = extract_functions(module_source(), ["renderRecoverySessionOptions", "loadRecoveryAgentSessions"])
+        script = "\n".join([
+            funcs["renderRecoverySessionOptions"],
+            funcs["loadRecoveryAgentSessions"],
+            r'''
+import assert from "node:assert/strict";
+let recoveryAgentSession = "ses_saved_current";
+let recoverySessionDirty = false;
+let recoveryAgentSessions = [];
+let recoveryAgentSessionsLoaded = false;
+let recoveryAgentSessionsBusy = false;
+let recoveryAgentSessionsError = "";
+let requestedURL = "";
+const select = {
+  value: "",
+  children: [],
+  replaceChildren(...children) { this.children = children; },
+};
+const status = { textContent: "" };
+function $(id) {
+  if (id === "master_worker_session") return select;
+  if (id === "recovery_session_list_status") return status;
+  return null;
+}
+const document = { createElement() { return { value: "", textContent: "" }; } };
+async function fetch(url) {
+  requestedURL = url;
+  return { ok: true, json: async () => ({ ok: true, sessions: [
+    { session_id: "ses_recent", title: "RelayX Worker", busy: true },
+  ] }) };
+}
+await loadRecoveryAgentSessions();
+assert.equal(requestedURL, "/api/worker_sessions?scope=relayx");
+assert.equal(select.value, "ses_saved_current");
+assert.equal(select.children.length, 3);
+assert.match(select.children[1].textContent, /RelayX Worker · ses_recent · running/);
+assert.match(select.children[2].textContent, /ses_saved_current · current \(not in RelayX project list\)/);
+assert.match(status.textContent, /1 recent session\(s\) from the RelayX project/);
+select.value = "ses_recent";
+select.onchange();
+assert.equal(recoveryAgentSession, "ses_recent");
+assert.equal(recoverySessionDirty, true);
+renderRecoverySessionOptions();
+assert.equal(select.value, "ses_recent");
+console.log("recovery session chooser is scoped to RelayX Worker sessions");
+''',
+        ])
+        self.assertIn("recovery session chooser is scoped to RelayX Worker sessions", run_node(script))
+
     def test_configuration_js_switches_tabs_and_shortcuts(self):
         source = module_source()
         self.assertIn("function selectConfigTab(key, persist = false)", source)
@@ -2145,6 +2239,27 @@ class ConfigurationRedesignTests(unittest.TestCase):
         self.assertIn("result.warning ? ' Warning: ' + result.warning : ''", source)
         self.assertIn("document.querySelectorAll('[data-config-go]')", source)
         self.assertIn("if (target === 'add-project') { startAddProject(); return; }", source)
+
+    def test_narrow_model_actions_are_constrained_to_a_second_row(self):
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn(
+            "#cfg-agents .model-rank-row:not(.model-catalog-disabled).is-expanded {\n"
+            "    display: grid;\n"
+            "    grid-template-columns: 56px minmax(0, 1fr) auto;",
+            css,
+        )
+        self.assertIn(".is-expanded .model-variant-input {", css)
+        self.assertIn(".is-expanded .model-rank-actions {", css)
+        self.assertIn("grid-column: 1 / 3;", css[css.index(".is-expanded .model-variant-input {"):])
+        self.assertIn(".is-expanded .model-actions-menu-toggle {\n    grid-column: 3;\n    grid-row: 2;", css)
+
+    def test_phone_cockpit_flow_is_enlarged_without_horizontal_overflow(self):
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn(
+            ".cockpit-flow { overflow-x: clip; overflow-y: visible; padding-bottom: 14px; }",
+            css,
+        )
+        self.assertIn(".cockpit-flow .tb-flow-svg { transform: scale(1.15); }", css)
 
     def test_engine_timing_posts_runtime_tuning_into_its_status_line(self):
         source = module_source()

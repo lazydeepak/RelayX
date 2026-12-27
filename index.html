@@ -302,26 +302,28 @@
         <section id="cfg-agent-catalog" class="subpanel subpanel-wide" aria-labelledby="agent-catalog-title">
           <h3 class="subpanel-title" id="agent-catalog-title">Agent integrations</h3>
           <div class="sub">Active agents support live slot bindings and settings. Planned agents are listed here until their backend adapters are wired.</div>
-          <div id="agent_catalog_grid" class="agent-cards-grid"></div>
-        </section>
-        <section id="cfg-browser" class="subpanel" aria-labelledby="browser-title">
-          <h3 class="subpanel-title" id="browser-title">ChatGPT browser submission</h3>
-          <div class="form">
-            <div class="span-full project-row">
-              <button type="button" class="toggle" id="background_submission_toggle" role="switch" aria-checked="false" aria-labelledby="background_submission_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
-              <span class="sub" id="background_submission_label">Background submission</span>
-            </div>
+          <div id="agent_catalog_grid" class="agent-cards-grid">
+            <section id="cfg-browser" class="agent-card-settings" aria-labelledby="browser-title">
+              <h4 class="agent-card-settings-title" id="browser-title">Submission settings</h4>
+              <div class="form">
+                <div class="span-full project-row">
+                  <button type="button" class="toggle" id="background_submission_toggle" role="switch" aria-checked="false" aria-labelledby="background_submission_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
+                  <span class="sub" id="background_submission_label">Background submission</span>
+                </div>
+              </div>
+              <div class="sub">Send Planner prompts without bringing Chrome to the foreground.</div>
+              <div class="sub" id="background_submission_status" role="status" aria-live="polite">Effective mode: foreground</div>
+              <div class="form">
+                <label class="span-full">Submission method<select id="background_method" aria-describedby="background_method_status"><option value="enter">Enter</option><option value="dom-click">Send button click (recommended)</option></select></label>
+              </div>
+              <div class="sub" id="background_method_status" role="status" aria-live="polite">Effective method: Enter</div>
+            </section>
           </div>
-          <div class="sub">Send Planner prompts without bringing Chrome to the foreground.</div>
-          <div class="sub" id="background_submission_status" role="status" aria-live="polite">Effective mode: foreground</div>
-          <div class="form">
-            <label class="span-full">Submission method<select id="background_method" aria-describedby="background_method_status"><option value="enter">Enter</option><option value="dom-click">Send button click (recommended)</option></select></label>
-          </div>
-          <div class="sub" id="background_method_status" role="status" aria-live="polite">Effective method: Enter</div>
         </section>
         <section id="cfg-recovery" class="subpanel subpanel-wide" aria-labelledby="recovery-agent-title">
           <h3 class="subpanel-title" id="recovery-agent-title">Recovery Agent session</h3>
-          <div class="form"><label class="span-full">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
+          <div class="form"><label class="span-full">Recovery Agent session<select id="master_worker_session" aria-label="Recovery Agent OpenCode session"><option value="">Loading RelayX project sessions…</option></select></label></div>
+          <div class="sub" id="recovery_session_list_status" role="status" aria-live="polite">Session list loads when Agents and bindings is opened.</div>
           <div class="form-actions"><button class="btn small-btn" id="save_master" type="button">Save Recovery Agent</button><button class="btn small-btn" id="approve_stop" type="button">Stop after verified decision</button></div>
           <div class="sub" id="master_status">Recovery Agent not configured.</div>
           <div class="sub" id="master_issues">No Recovery Agent issues.</div>

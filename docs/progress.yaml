@@ -1174,13 +1174,16 @@ jobs:
     min_level: claimed
   authorization:
     ref: null
-    text: 'Owner request 2026-12-27 - "plan and make ai model tab view to adapt to different screen sizes"'
+    text: 'Owner requests 2026-12-27 (responsive AI Models) and 2026-12-28 (persist selected test session; stop previous test; enforce a two-minute timeout; verify fallback candidate with the model test before applying it; use the RelayX-project-filtered Worker session list for the Recovery Agent selector, defaulting to the current session)'
     scope_in:
     - dashboard.css responsive layout for AI Models tab controls and unified model list
     - allow the unified model list to flow vertically with the page instead of using a fixed-height inner scroll area
+    - persist the dedicated model-test session when selected or edited; serialize probes, interrupt the selected session before each test, and interrupt on the 120-second timeout
+    - verify an automatic fallback candidate with the dedicated model-test probe before changing the Worker session model; fail closed on missing or failed verification
+    - populate Recovery Agent session selection from the read-only Worker session list filtered to the RelayX repository directory, default to its configured session, and preserve a configured session absent from the recent list
     - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
     scope_out:
-    - changing model ranking or fallback behavior
+    - changing model ranking or general fallback selection policy
     - live dashboard restart or setting changes
   acceptance:
     criteria:
@@ -1201,11 +1204,16 @@ jobs:
   conversation: null
   blockers: []
   evidence:
-  - 'Responsive AI Models CSS wraps controls at tablet widths; phone controls compact session, sync/save and rank-range actions. The optional per-slot binding section now provides explicit Slot, Worker session, and Worker model controls, with pinned saves for the chosen pair. Configuration inputs and selects now share the button visual language: matching 36px desktop sizing, 15px horizontal inset, panel-strong fill, hairline-strong border, and control-radius corners; the configuration tab panel uses 10px top, 8px horizontal, and 16px bottom padding at <=740px; the AI Models panel then uses 6px vertical and 4px horizontal padding at <=600px. The disable-rank-range textbox and button share an aligned bottom edge, including the 44px compact phone controls. Model rows stay single-line with a compact ⋯ action trigger; the clicked row expands its variant/actions menu while other rows close. Prompt-template rows now use the same narrow-screen pattern: the template title stays on the row and Copy/Edit/Delete actions appear after clicking ⋯, with one row expanded at a time. Rows and the count line add no extra horizontal inset, aligning rank numbers with the filter. The list flows vertically with the page without a fixed-height inner scroll region. The cockpit relay flow is enlarged on phones by reclaiming the card’s horizontal inset, and its wide-screen cap increased to 900px.'
+  - 'Responsive AI Models CSS wraps controls at tablet widths; phone controls compact session, sync/save and rank-range actions. Selecting or editing the dedicated model-test session persists it immediately until changed. A model probe interrupts the prior execution on that exact session before starting, is capped at 120 seconds, and interrupts the session on timeout; tests never create new sessions. Automatic fallback candidates are now verified with this same probe before applying the model to the Worker session; missing, failed, or errored verification leaves the current model unchanged. The optional per-slot binding section now provides explicit Slot, Worker session, and Worker model controls, with pinned saves for the chosen pair. Configuration inputs and selects now share the button visual language: matching 36px desktop sizing, 15px horizontal inset, panel-strong fill, hairline-strong border, and control-radius corners; the configuration tab panel uses 10px top, 8px horizontal, and 16px bottom padding at <=740px; the AI Models panel then uses 6px vertical and 4px horizontal padding at <=600px. The disable-rank-range textbox and button share an aligned bottom edge, including the 44px compact phone controls. Model rows stay single-line with a compact ⋯ action trigger; the clicked row expands its variant/actions menu while other rows close. Prompt-template rows now use the same narrow-screen pattern: the template title stays on the row and Copy/Edit/Delete actions appear after clicking ⋯, with one row expanded at a time. Rows and the count line add no extra horizontal inset, aligning rank numbers with the filter. The list flows vertically with the page without a fixed-height inner scroll region. The cockpit relay flow is enlarged on phones by reclaiming the card’s horizontal inset, and its wide-screen cap increased to 900px.'
   - 'Owner requested removal of the Configuration > Projects rename section because renaming is not allowed. Removed the UI, its render helper and poll hook; project rename behavior elsewhere was not changed.'
   - 'Owner-provided phone screenshots exposed the 52px rank input overflowing a 36px grid column and the variant field being constrained to that narrow column. The rank column is now 56px; variant and action controls use full-width rows on phones. The test-session placeholder is shortened for narrow screens. Two external evaluation attempts failed because the provider required more usage credits.'
-  - 'No tests or live dashboard operations were run.'
-  next_action: Inspect desktop, tablet, and narrow-phone layouts in a browser before marking verified.
+  - 'The owner reported the narrow model-row action menu opening beyond the viewport horizontally. Expanded ranked-model rows now use a constrained three-column grid; variant and action controls span the full width on a dedicated second row.'
+  - 'Follow-up owner feedback: keep the ⋯ trigger beside the variant field in the expanded row. The expanded phone layout now places the variant in columns 1–2 and the ⋯ trigger in column 3 of the same second row; action buttons remain full-width below.'
+  - 'Owner feedback asked to enlarge the cockpit relay flow. Because it already spans the available phone-card width, the artwork is scaled 1.15x inside a horizontally clipped flow viewport; 14px extra bottom space protects the following content.'
+  - 'Owner asked to place ChatGPT browser submission controls in the main ChatGPT agent section. The controls now render inside the dynamic ChatGPT integration card, not as a separate peer panel; event IDs and settings behavior remain unchanged.'
+  - 'Owner requested the Recovery Agent session field become a Worker-session dropdown defaulting to the current session and then narrowed the list to RelayX project sessions. The selector calls `/api/worker_sessions?scope=relayx`, which filters by the server-side RelayX repository directory; it keeps the saved session selected even if absent from that listing, and persists a changed selection only when Save Recovery Agent is used.'
+  - 'Verification: the full Python suite, Ruff, JavaScript lint, typecheck, progress validation, and git diff checks pass. Browser inspection confirmed the ChatGPT submission settings render within the ChatGPT card and the Recovery Agent chooser is populated from the RelayX-project-scoped session list without horizontal overflow.'
+  next_action: Owner review and acceptance.
   provenance:
     derived_from:
     - RELAYX-MODEL-EXPLICIT-ENABLEMENT

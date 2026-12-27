@@ -216,6 +216,7 @@ function renderAgentPromptList(containerId, entries) {
 function renderAgentCatalog() {
   const grid = $('agent_catalog_grid');
   if (!grid || typeof grid.replaceChildren !== 'function') return;
+  const browserSettings = $('cfg-browser');
   const counts = {
     chatgpt: { planner: 0, worker: 0 },
     opencode: { planner: 0, worker: 0 },
@@ -301,6 +302,9 @@ function renderAgentCatalog() {
       }
       card.append(specs);
     }
+    if (agent.id === 'chatgpt' && browserSettings) {
+      card.append(browserSettings);
+    }
     if (agent.actionLabel) {
       const actions = document.createElement('div');
       actions.className = 'agent-card-actions';
@@ -346,6 +350,76 @@ function renderTestSessionOptions() {
   }
 }
 
+function renderRecoverySessionOptions() {
+  const select = $('master_worker_session');
+  if (!select || typeof select.replaceChildren !== 'function') return;
+  const selected = recoverySessionDirty ? String(select.value || '').trim() : String(recoveryAgentSession || '').trim();
+  const status = $('recovery_session_list_status');
+  if (status) {
+    status.textContent = recoveryAgentSessionsBusy
+      ? 'Loading sessions from the RelayX project…'
+      : recoveryAgentSessionsError
+        ? `Could not load RelayX project sessions: ${recoveryAgentSessionsError}`
+        : recoveryAgentSessionsLoaded
+          ? `${recoveryAgentSessions.length} recent session(s) from the RelayX project.`
+          : 'Session list loads when Agents and bindings is opened.';
+  }
+  const options = [
+    Object.assign(document.createElement('option'), {
+      value: '',
+      textContent: recoveryAgentSessionsLoaded
+        ? 'Select Recovery Agent session…'
+        : recoveryAgentSessionsBusy ? 'Loading RelayX project sessions…' : 'RelayX project sessions not loaded',
+    }),
+  ];
+  const seen = new Set();
+  for (const session of recoveryAgentSessions) {
+    const id = String(session.session_id || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const title = String(session.title || '').trim();
+    const state = session.busy ? ' · running' : '';
+    options.push(Object.assign(document.createElement('option'), {
+      value: id,
+      textContent: `${title ? `${title} · ` : ''}${id}${state}`,
+    }));
+  }
+  if (selected && !seen.has(selected)) {
+    options.push(Object.assign(document.createElement('option'), {
+      value: selected,
+      textContent: `${selected} · current (not in RelayX project list)`,
+    }));
+  }
+  select.replaceChildren(...options);
+  select.value = selected;
+  if (!select.onchange) {
+    select.onchange = () => {
+      recoveryAgentSession = String(select.value || '').trim();
+      recoverySessionDirty = true;
+    };
+  }
+}
+
+async function loadRecoveryAgentSessions(force = false) {
+  if (recoveryAgentSessionsBusy || (recoveryAgentSessionsLoaded && !force)) return;
+  recoveryAgentSessionsBusy = true;
+  recoveryAgentSessionsError = '';
+  renderRecoverySessionOptions();
+  try {
+    const resp = await fetch('/api/worker_sessions?scope=relayx', { cache: 'no-store' });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || data.ok === false) throw new Error(data.error || `HTTP ${resp.status}`);
+    recoveryAgentSessions = Array.isArray(data.sessions) ? data.sessions.slice() : [];
+    recoveryAgentSessions.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    recoveryAgentSessionsLoaded = true;
+  } catch (err) {
+    recoveryAgentSessionsError = err.message || String(err);
+  } finally {
+    recoveryAgentSessionsBusy = false;
+    renderRecoverySessionOptions();
+  }
+}
+
 async function loadModelTestSessions(force) {
   if (modelTestSessionsBusy || (modelTestSessionsLoaded && !force)) return;
   const line = $('agent_status_line');
@@ -360,6 +434,7 @@ async function loadModelTestSessions(force) {
     modelTestSessions = rows;
     modelTestSessionsLoaded = true;
     renderTestSessionOptions();
+    renderRecoverySessionOptions();
     if (line && force) line.textContent = `Loaded ${rows.length} OpenCode session${rows.length === 1 ? '' : 's'}.`;
   } catch (err) {
     if (line && force) line.textContent = `Could not load sessions: ${err.message || err}`;
@@ -514,6 +589,28 @@ async function testSingleModel(modelRef, locked) {
     if (line) line.textContent = `${modelRef} failed: ${msg}`;
   }
   renderModelRanking(locked);
+}
+
+async function persistModelTestSessionSelection(sessionId, input, control = null) {
+  if (!input) return false;
+  const session = String(sessionId || '').trim();
+  input.value = session;
+  const inputWasDisabled = !!input.disabled;
+  const controlWasDisabled = !!(control && control.disabled);
+  input.disabled = true;
+  if (control) control.disabled = true;
+  modelTestSessionDirty = true;
+  try {
+    const result = await post('/api/settings', { model_test_session: session }, null, true);
+    const saved = !!result && input.value.trim() === session;
+    if (saved) modelTestSessionDirty = false;
+    return saved;
+  } catch (error) {
+    return false;
+  } finally {
+    input.disabled = inputWasDisabled || !!requestBusy;
+    if (control) control.disabled = controlWasDisabled || !!requestBusy || !!modelTestSessionsBusy;
+  }
 }
 
 function renderModelRanking(locked) {
@@ -848,19 +945,30 @@ function renderModelRanking(locked) {
   if (testSessSel) {
     testSessSel.disabled = !!requestBusy || !!modelTestSessionsBusy;
     if (!testSessSel.onchange) {
-      testSessSel.onchange = () => {
+      testSessSel.onchange = async () => {
         const sid = testSessSel.value.trim();
         const input = $('model_test_session');
-        if (sid && input) {
-          input.value = sid;
-          modelTestSessionDirty = true;
-        }
+        if (!input) return;
+        const saved = await persistModelTestSessionSelection(sid, input, testSessSel);
+        const line = $('agent_status_line');
+        if (line) line.textContent = saved
+          ? 'Model test session saved and will stay selected until changed.'
+          : 'Could not save the model test session; use Save ranking to retry.';
       };
     }
   }
   const testSessionInput = $('model_test_session');
   if (testSessionInput && !testSessionInput.oninput) {
     testSessionInput.oninput = () => { modelTestSessionDirty = true; };
+  }
+  if (testSessionInput && !testSessionInput.onchange) {
+    testSessionInput.onchange = async () => {
+      const saved = await persistModelTestSessionSelection(testSessionInput.value, testSessionInput);
+      const line = $('agent_status_line');
+      if (line) line.textContent = saved
+        ? 'Model test session saved and will stay selected until changed.'
+        : 'Could not save the model test session; use Save ranking to retry.';
+    };
   }
   const loadSessBtn = $('load_test_sessions');
   if (loadSessBtn) {
@@ -3083,7 +3191,10 @@ async function stageDatabaseImportFile(file) {
 function selectConfigTab(key, persist = false) {
   const tab = CONFIG_TABS.includes(key) ? key : 'runtime';
   if (tab === 'templates' && typeof loadTemplates === 'function') loadTemplates();
-  if (tab === 'agents' && typeof renderAgentCatalog === 'function') renderAgentCatalog();
+  if (tab === 'agents') {
+    if (typeof renderAgentCatalog === 'function') renderAgentCatalog();
+    if (typeof loadRecoveryAgentSessions === 'function') void loadRecoveryAgentSessions(false);
+  }
   if (tab === 'models') {
     if (typeof renderModelRanking === 'function') renderModelRanking(typeof currentUiLocked === 'function' ? currentUiLocked() : false);
     if (typeof loadModelTestSessions === 'function') void loadModelTestSessions(false);

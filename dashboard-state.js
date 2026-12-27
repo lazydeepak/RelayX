@@ -109,7 +109,7 @@ let agentPromptsLoaded = false;
 let agentRuntimeInfo = null;
 
 const AGENT_CATALOG = [
-  { id: 'chatgpt', name: 'ChatGPT', status: 'active', summary: 'Browser automation via Chrome for Planner or Worker turns.', actionLabel: 'Submission settings', actionFocus: 'cfg-browser' },
+  { id: 'chatgpt', name: 'ChatGPT', status: 'active', summary: 'Browser automation via Chrome for Planner or Worker turns.' },
   { id: 'opencode', name: 'OpenCode', status: 'active', summary: 'Local CLI/server sessions with per-slot model overrides and Recovery Agent.', actionLabel: 'AI Models', actionTab: 'models' },
   { id: 'vscode', name: 'VS Code', status: 'planned', summary: 'IDE extension/session adapter not wired in backend yet.' },
   { id: 'claude', name: 'Claude', status: 'planned', summary: 'Direct Claude adapter not wired in backend yet. Use OpenCode model override for Claude models today.' },
@@ -138,6 +138,18 @@ let modelTestSessions = [];
 let modelTestSessionsLoaded = false;
 
 let modelTestSessionsBusy = false;
+
+let recoveryAgentSession = '';
+
+let recoverySessionDirty = false;
+
+let recoveryAgentSessions = [];
+
+let recoveryAgentSessionsLoaded = false;
+
+let recoveryAgentSessionsBusy = false;
+
+let recoveryAgentSessionsError = '';
 
 let devProjectNames = [];
 
@@ -527,9 +539,8 @@ function render(data) {
   $('health_state').className = `health-state ${data.error ? 'error' : healthAttention ? 'warn' : 'ok'}`;
   $('errors').textContent = data.error || 'No current runtime error';
   $('errors').className = 'value ' + (data.error ? 'error' : '');
-  if (!dirty) {
-    $('master_worker_session').value = data.master_worker_session || '';
-  }
+  if (!recoverySessionDirty) recoveryAgentSession = data.master_worker_session || '';
+  if (typeof renderRecoverySessionOptions === 'function') renderRecoverySessionOptions();
   $('master_status').textContent = data.master_worker_session
     ? `Recovery Agent (existing session): ${data.master_worker_session} · approved stop: ${data.master_approved_stop ? 'yes' : 'no'}`
     : 'Recovery Agent not configured.';

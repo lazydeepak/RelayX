@@ -50,7 +50,13 @@ for (const [index, tabName] of activityTabOrder.entries()) {
   });
 }
 
-$('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value }, $('master_status'));
+$('save_master').onclick = async () => {
+  const result = await post('/api/settings', { master_worker_session: $('master_worker_session').value }, $('master_status'));
+  if (result) {
+    recoveryAgentSession = String($('master_worker_session').value || '').trim();
+    recoverySessionDirty = false;
+  }
+};
 
 if (startupQueueBtn) startupQueueBtn.onclick = () => openTransportQueueOverlay();
 

@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import tarfile
 import tempfile
 import threading
@@ -1146,6 +1147,41 @@ class DashboardTests(unittest.TestCase):
         statuses = [v.get("worker_model") for v in (app.status().get("pair_engines") or {}).values()]
         self.assertIn("openrouter/aion-labs/aion-3.0", statuses)
 
+    def test_model_probe_interrupts_previous_run_and_has_two_minute_timeout(self):
+        app = self.app()
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, 0, stdout='{"interrupted":false}', stderr="")
+
+        app.adapters.opencode_bin = "opencode"
+        app.adapters.runner = runner
+        result = app.test_worker_model("openai/gpt-6-luna-fast", session_id="ses_model_test")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(calls[0][0], [
+            "opencode", "api", "post", "/api/session/ses_model_test/interrupt"])
+        self.assertEqual(calls[0][1]["timeout"], 10)
+        self.assertEqual(calls[1][0][:3], ["opencode", "run", "--session"])
+        self.assertEqual(calls[1][1]["timeout"], 120)
+
+    def test_model_probe_timeout_interrupts_the_session(self):
+        app = self.app()
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            if command[1] == "run":
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 0, stdout='{"interrupted":true}', stderr="")
+
+        app.adapters.opencode_bin = "opencode"
+        app.adapters.runner = runner
+        result = app.test_worker_model("openai/gpt-6-luna-fast", session_id="ses_model_test")
+        self.assertFalse(result["ok"])
+        self.assertIn("Timed out after 120s", result["detail"])
+        self.assertEqual([call[0][1] for call in calls], ["api", "run", "api"])
+
     def test_clear_awaiting_and_worker_models_require_pinned_project(self):
         app = self.app()
         with self.assertRaisesRegex(ValueError, "project_id is required for clear_awaiting_worker"):
@@ -1517,15 +1553,37 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("boom", result["error"])
 
+    def test_worker_sessions_relayx_scope_uses_repository_directory(self):
+        requested = []
+
+        class Scoped(FakeAdapters):
+            def list_worker_sessions(self, directory=None, limit=50):
+                requested.append(directory)
+                return super().list_worker_sessions(directory, limit)
+
+        app = App(self.tmp.name, adapters=Scoped(), dev_root=self.devroot)
+        result = app.worker_sessions(relayx_project=True)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(requested, [str(ROOT)])
+
     def test_worker_sessions_endpoint_serves_chooser(self):
-        app = self.app(); server = make_server(app, port=0)
+        requested = []
+
+        class Scoped(FakeAdapters):
+            def list_worker_sessions(self, directory=None, limit=50):
+                requested.append(directory)
+                return super().list_worker_sessions(directory, limit)
+
+        app = App(self.tmp.name, adapters=Scoped(), dev_root=self.devroot)
+        server = make_server(app, port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         try:
             base = f"http://127.0.0.1:{server.server_port}"
-            data = json.loads(urlopen(base + "/api/worker_sessions?directory=/tmp").read())
+            data = json.loads(urlopen(base + "/api/worker_sessions?scope=relayx").read())
             self.assertTrue(data["ok"])
             self.assertEqual(data["sessions"][0]["session_id"], "ses_listed_1")
             self.assertIn("title", data["sessions"][0])
+            self.assertEqual(requested, [str(ROOT)])
         finally:
             server.shutdown(); thread.join(); server.server_close()
 

@@ -75,6 +75,32 @@ class RelayRunnerTests(unittest.TestCase):
         return RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", session, adapters,
                            interval=.01, watermark=False, **kwargs)
 
+    def test_model_fallback_requires_successful_model_test_probe(self):
+        adapters = FakeAdapters()
+        probes = []
+        runner = self.make(
+            adapters, model_fallback_enabled=True,
+            approved_worker_models=("openai/current", "openai/fallback"),
+            model_test_callback=lambda model: probes.append(model) or {"ok": True, "detail": "OK"})
+        runner.worker_model = "openai/current"
+        self.assertEqual(runner.try_model_fallback(reason="provider_quota"), "openai/fallback")
+        self.assertEqual(probes, ["openai/fallback"])
+        self.assertEqual(adapters.session_model_calls, [("ses_one", "openai/fallback")])
+
+    def test_model_fallback_does_not_switch_when_probe_fails_or_is_missing(self):
+        for callback in (
+                lambda _model: {"ok": False, "detail": "provider rejected model"},
+                None):
+            adapters = FakeAdapters()
+            runner = self.make(
+                adapters, model_fallback_enabled=True,
+                approved_worker_models=("openai/current", "openai/fallback"),
+                model_test_callback=callback)
+            runner.worker_model = "openai/current"
+            self.assertIsNone(runner.try_model_fallback(reason="provider_quota"))
+            self.assertEqual(runner.worker_model, "openai/current")
+            self.assertEqual(adapters.session_model_calls, [])
+
     def complete_cycle(self, runner, tag):
         prompt = runner._new_operation("planner_to_worker", f"planner-{tag}", f"prompt-{tag}")
         runner._begin_operation(prompt)
