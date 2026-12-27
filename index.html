@@ -307,6 +307,28 @@
           <div class="sub" id="compliance_status" role="status" aria-live="polite">Saved immediately; applied at the next safe boundary.</div>
         </section>
 
+        <section class="subpanel subpanel-wide" aria-labelledby="database-title">
+          <h3 class="subpanel-title" id="database-title">Database</h3>
+          <div class="sub" id="database_status_line" role="status" aria-live="polite">Loading database status…</div>
+          <div id="database_fields"></div>
+          <div class="form-actions">
+            <button type="button" class="btn small-btn" id="database_init_btn" hidden>Initialize database</button>
+            <button type="button" class="btn small-btn danger" id="database_repair_btn" hidden>Repair (re-initialize on restart)</button>
+            <button type="button" class="btn small-btn" id="database_verify_btn">Verify integrity</button>
+            <button type="button" class="btn small-btn" id="database_vacuum_btn">VACUUM</button>
+            <button type="button" class="btn small-btn" id="database_backup_btn">Create backup</button>
+          </div>
+          <div class="form-actions">
+            <a class="btn small-btn" id="database_download_link" href="/api/database/download" download>Download database (.db)</a>
+            <a class="btn small-btn" id="database_export_link" href="/api/database/export" download>Export JSON</a>
+          </div>
+          <div class="sub"><strong>Server backups</strong> — snapshots stored under the runtime <span class="mono">backups/</span> folder. Contains all settings, journals, and ledgers; treat like the database itself.</div>
+          <div id="database_backups"></div>
+          <div class="form"><label class="span-full">Import database or export (.db / .json)<input type="file" id="database_import_file" accept=".db,.json,application/json"></label></div>
+          <div class="form-actions"><button type="button" class="btn small-btn danger" id="database_import_btn">Stage import (applies on restart)</button></div>
+          <div class="sub" id="database_result" role="status" aria-live="polite">Imports are validated first, staged, and applied at the next dashboard start after the current database is backed up. Management actions never delete journal evidence.</div>
+        </section>
+
         <section class="subpanel subpanel-wide" aria-labelledby="recovery-agent-title">
           <h3 class="subpanel-title" id="recovery-agent-title">Recovery Agent session</h3>
           <div class="form"><label class="span-full">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
@@ -6854,6 +6876,168 @@ const backgroundMethodSelect = $('background_method');
 if (backgroundMethodSelect) backgroundMethodSelect.onchange = () => {
   void post('/api/settings', { background_method: backgroundMethodSelect.value });
 };
+// Database management panel: setup, integrity, backup/download,
+// import/export (staged; applied at the next dashboard start), repair.
+// Mutating actions reuse post() (CSRF + same-origin); downloads are plain
+// same-origin GET anchors. Import/VACUUM/repair require no running pairs.
+function formatDatabaseBytes(value) {
+  const n = Number(value) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+function databaseActionsState(db) {
+  const initialized = !!(db && db.initialized);
+  const running = Number((db && db.running_count) || 0);
+  return {
+    initialized,
+    running,
+    canInit: !initialized,
+    canRepair: initialized && !running,
+    canVerify: initialized,
+    canVacuum: initialized && !running,
+    canBackup: initialized,
+    canDownload: initialized,
+    canImport: !running,
+  };
+}
+function renderDatabasePanel(db) {
+  if (typeof $ !== 'function') return;
+  const fields = $('database_fields');
+  if (!fields) return;
+  const state = databaseActionsState(db);
+  const counts = (db && db.counts) || {};
+  const line = $('database_status_line');
+  if (line) line.textContent = !state.initialized
+    ? 'Database not initialized — run setup to create it (existing JSON files migrate once).'
+    : `SQLite database · ${counts.journals || 0} journals · ${counts.ledgers || 0} ledgers · ${formatDatabaseBytes(db.size_bytes)}${(db && db.error) ? ` · error: ${db.error}` : ''}`;
+  const migrated = db && db.migrated_at ? new Date(db.migrated_at * 1000).toLocaleString() : '—';
+  const staged = (db && db.staged_import) || 'none';
+  const last = (db && db.last_staged_import) || null;
+  const rows = [
+    ['Path', (db && db.path) || '—'],
+    ['Status', state.initialized ? 'Initialized' : 'Not initialized'],
+    ['Size', `${formatDatabaseBytes(db && db.size_bytes)} (WAL ${formatDatabaseBytes(db && db.wal_bytes)}, SHM ${formatDatabaseBytes(db && db.shm_bytes)})`],
+    ['Journal mode', (db && db.journal_mode) || '—'],
+    ['Schema version', (db && db.schema_version) != null ? String(db.schema_version) : '—'],
+    ['Migrated from JSON', migrated],
+    ['Settings rows', counts.settings != null ? String(counts.settings) : '—'],
+    ['Staged import', staged],
+    ['Last staged apply', last ? (last.applied ? `applied (${last.kind || 'import'})` : `not applied${last.rejected ? `: ${last.rejected}` : ''}`) : '—'],
+    ['Running pairs', String(state.running)],
+  ];
+  if (typeof fields.replaceChildren === 'function') fields.replaceChildren();
+  else if (Array.isArray(fields.children)) fields.children = [];
+  for (const [label, value] of rows) {
+    const row = document.createElement('div');
+    row.className = 'sub';
+    row.textContent = `${label}: ${value}`;
+    fields.appendChild(row);
+  }
+  const setBtn = (id, mutate) => { const el = $(id); if (el) mutate(el); };
+  setBtn('database_init_btn', (el) => { el.hidden = !state.canInit; el.disabled = !state.canInit; });
+  setBtn('database_repair_btn', (el) => { el.hidden = !state.initialized; el.disabled = !state.canRepair; });
+  setBtn('database_verify_btn', (el) => { el.disabled = !state.canVerify; });
+  setBtn('database_vacuum_btn', (el) => { el.disabled = !state.canVacuum; el.title = state.initialized && state.running ? 'Stop all running pairs first' : ''; });
+  setBtn('database_backup_btn', (el) => { el.disabled = !state.canBackup; });
+  setBtn('database_download_link', (el) => { el.disabled = !state.canDownload; });
+  setBtn('database_export_link', (el) => { el.disabled = !state.canDownload; });
+  setBtn('database_import_btn', (el) => { el.disabled = !state.canImport; el.title = state.running ? 'Stop all running pairs first' : ''; });
+  const backups = $('database_backups');
+  if (backups) {
+    if (typeof backups.replaceChildren === 'function') backups.replaceChildren();
+    else if (Array.isArray(backups.children)) backups.children = [];
+    const list = (db && db.backups) || [];
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'sub';
+      empty.textContent = 'No server backups yet.';
+      backups.appendChild(empty);
+    }
+    for (const backup of list) {
+      const row = document.createElement('div');
+      row.className = 'sub';
+      const when = backup.modified_at ? new Date(backup.modified_at * 1000).toLocaleString() : '—';
+      row.textContent = `${backup.name} · ${formatDatabaseBytes(backup.size_bytes)} · ${when} `;
+      const download = document.createElement('a');
+      download.textContent = 'Download';
+      download.setAttribute('href', `/api/database/download?name=${encodeURIComponent(backup.name)}`);
+      download.setAttribute('download', backup.name);
+      row.appendChild(download);
+      row.appendChild(document.createTextNode(' · '));
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn small-btn danger';
+      del.textContent = 'Delete';
+      del.onclick = () => { void databaseAction('/api/database/backup_delete', { name: backup.name }, 'Backup deleted.'); };
+      row.appendChild(del);
+      backups.appendChild(row);
+    }
+  }
+}
+async function refreshDatabasePanel() {
+  if (typeof $ !== 'function' || !$('database_fields')) return;
+  try {
+    const response = await fetch('/api/database/status', { cache: 'no-store' });
+    const db = await response.json();
+    if (response.ok) renderDatabasePanel(db);
+  } catch (e) { /* panel keeps its last rendered state */ }
+}
+async function databaseAction(path, payload, successText) {
+  const slot = {};
+  const result = await post(path, payload || {}, null, true, slot);
+  const line = $('database_result');
+  if (line) line.textContent = result && result.ok && !slot.error
+    ? (result.message || successText)
+    : `Database action failed: ${slot.error || lastPostError || 'unknown error'}`;
+  await refreshDatabasePanel();
+  return result;
+}
+async function stageDatabaseImportFile(file) {
+  const line = typeof $ === 'function' ? $('database_result') : null;
+  if (!file) return;
+  const name = String(file.name || '').toLowerCase();
+  const kind = name.endsWith('.db') ? 'database' : 'export';
+  if (!name.endsWith('.db') && !name.endsWith('.json')) {
+    if (line) line.textContent = 'Import failed: choose a .db database or a .json export file.';
+    return;
+  }
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Stage this import? It is validated now and applied at the next dashboard start, after the current database is backed up.')) return;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + chunk));
+  }
+  const encoded = typeof btoa === 'function' ? btoa(binary) : '';
+  if (!encoded) { if (line) line.textContent = 'Import failed: could not encode the selected file.'; return; }
+  await databaseAction('/api/database/import',
+    { kind, filename: file.name, contents_b64: encoded },
+    'Import staged. Restart the dashboard to apply it.');
+}
+if ($('database_init_btn')) $('database_init_btn').onclick = () => { void databaseAction('/api/database/init', {}, 'Database initialized.'); };
+if ($('database_repair_btn')) $('database_repair_btn').onclick = () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Stage a repair? At the next dashboard start the current database is preserved under backups/ and re-initialized from any frozen JSON files. Journal rows written after the JSON migration survive only in the preserved file.')) return;
+  void databaseAction('/api/database/repair', {}, 'Repair staged for the next dashboard start.');
+};
+if ($('database_verify_btn')) $('database_verify_btn').onclick = async () => {
+  const slot = {};
+  const result = await post('/api/database/verify', {}, null, true, slot);
+  const line = $('database_result');
+  if (line) line.textContent = result && result.integrity
+    ? (result.integrity.ok ? 'Integrity check passed.'
+      : `Integrity check FAILED: ${(result.integrity.messages || []).join('; ')}`)
+    : `Verify failed: ${slot.error || lastPostError || 'unknown error'}`;
+  await refreshDatabasePanel();
+};
+if ($('database_vacuum_btn')) $('database_vacuum_btn').onclick = () => { void databaseAction('/api/database/vacuum', {}, 'VACUUM complete; all rows preserved.'); };
+if ($('database_backup_btn')) $('database_backup_btn').onclick = () => { void databaseAction('/api/database/backup', {}, 'Backup created under runtime backups/.'); };
+if ($('database_import_btn')) $('database_import_btn').onclick = () => {
+  const input = $('database_import_file');
+  void stageDatabaseImportFile(input && input.files ? input.files[0] : null);
+};
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
@@ -7100,6 +7284,7 @@ if (typeof document.querySelectorAll === 'function') {
       closeSidebarMobile();
       renderProjectNav();
       renderActiveOverview();
+      if (pageView === 'configuration' && typeof refreshDatabasePanel === 'function') void refreshDatabasePanel();
     };
   });
 }
@@ -7111,6 +7296,7 @@ if (sidebarConfigBtn) sidebarConfigBtn.onclick = () => {
   pageView = 'configuration'; persistUi03('tb-ui03-page', pageView);
   selectActivityTab('configuration', true);
   renderProjectNav();
+  if (typeof refreshDatabasePanel === 'function') void refreshDatabasePanel();
   const panel = $('configuration_section');
   if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'start' });
 };

@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 25 · fully_accepted: 0 · claimed: 8 · verified: 1 · technically_accepted: 11 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 26 · fully_accepted: 0 · claimed: 9 · verified: 1 · technically_accepted: 11 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -46,6 +46,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **TB-LIVE-20261213-COMPOSER** (claimed) — Planner composer-click timeout failures (Worker 2 report, mitigated)
 - **TB-MP-UI-OWN-01** (claimed) — Multi-project control ownership presentation concerns (screenshots 2026-12-13)
 - **RELAYX-REVIVE-FENCE-01** (claimed) — Revive fenced delivery without Stop (pause-at-fence → receipt-checked deliver → resume)
+- **RELAYX-DATABASE-MGMT-01** (claimed) — Database management interface, backup/download, import/export, and setup
 
 ## Milestones
 

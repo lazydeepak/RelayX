@@ -79,11 +79,18 @@ dependency). Automated CI runs the same four checks (`ruff check .`,
 
 ## Runtime state and live operations
 
-- Runtime dir: `~/.local/state/terminalbot/standalone`. `settings.json`
-  (schema 6) holds projects/slots/archived history. Pair journals are
-  `pair-<sha256(planner_url + NUL + worker_session)>.json`; cycle ledgers are
-  `planner-cycles-<sha256>.json`. These are evidence: never delete or hand-edit
-  them to "fix" state.
+- Runtime dir: `~/.local/state/terminalbot/standalone` (existing installs).
+  The primary store is SQLite `relayx.db` (WAL; `-wal`/`-shm` sidecars) via
+  `relayx_store.RelayxStore`: settings (schema 6), pair journals, and cycle
+  ledgers are rows there. `settings.json` is a dual-written mirror (newer
+  mtime wins load); `pair-<sha256>.json` and `planner-cycles-<sha256>.json`
+  files are the frozen pre-migration archive and fallback reads only. All of
+  these are evidence: never delete or hand-edit them (or `relayx.db*`) to
+  "fix" state. Database management lives in the Configuration page Database
+  panel and `python3 -m relayx_store …` (status/setup, verify, backup,
+  export, staged import applied at the next boot after a pre-import backup
+  under `backups/`, repair-on-restart, gated VACUUM); no management action
+  deletes journal rows.
 - The `adapters/` directory is **regenerated on every dashboard start** from
   this repo (`send_chatgpt.js`, `chatgpt_composer.mjs`) plus the pinned archive
   in `controller/releases/` (patched by `_patch_*` in

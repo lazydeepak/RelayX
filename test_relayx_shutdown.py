@@ -1,7 +1,6 @@
 """Isolated host-shutdown regression tests (temporary runtimes, fake adapters)."""
 import fcntl
 import hashlib
-import json
 import os
 import signal
 import subprocess

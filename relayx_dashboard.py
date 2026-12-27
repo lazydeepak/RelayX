@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import fcntl
 import hashlib
 import json
@@ -21,7 +22,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
 
-from relayx_store import RelayxStore
 from relayx_runner import (
     LiveAdapters,
     RelayRunner,
@@ -29,6 +29,15 @@ from relayx_runner import (
     _planner_cycle_key,
     browser_operation,
     pair_binding_key,
+)
+from relayx_store import (
+    RelayxStore,
+    apply_staged_import,
+    backups_dir,
+    list_backups,
+    request_repair,
+    stage_import,
+    staged_import_pending,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -1137,6 +1146,14 @@ class App:
         self.runtime = resolve_runtime_path(runtime)
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
         self._sweep_stale_journal_temps()
+        self._staged_import_result = None
+        try:
+            # A staged database import/repair applies here, before any store
+            # connection opens; invalid stages fail closed (see relayx_store).
+            self._staged_import_result = apply_staged_import(self.runtime)
+        except Exception as exc:
+            self._staged_import_result = {"applied": False, "kind": None,
+                                          "rejected": str(exc), "backup": None}
         try:
             self.store = RelayxStore(self.runtime)
         except Exception:
@@ -2041,6 +2058,7 @@ class App:
                                          if callable(getattr(self.adapters, "observation_metrics", None))
                                          else None),
                 "runtime": str(self.runtime),
+                "database": self._database_light(),
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
                 "history_retention_days": self.history_retention_days,
                 "background_submission": bool(getattr(self, "background_submission", False)),
@@ -3513,6 +3531,143 @@ class App:
     def _disable_selected_auto_resume(self):
         self._disable_project_auto_resume(self.selected_project_id)
 
+    # --- Database management (Configuration panel + CLI parity) -------
+    # The SQLite store is the primary state backend; settings.json remains
+    # its dual-written mirror and pre-migration JSON files are a frozen
+    # archive. Management actions never delete journal rows: imports are
+    # validated and staged for the next boot (current DB backed up first),
+    # and repair preserves the broken file under backups/ for rescue.
+    def _database_running_count(self):
+        return sum(1 for engine in getattr(self, "engines", {}).values()
+                   if getattr(engine, "running", False))
+
+    def _require_database_stopped(self, action):
+        if self._database_running_count():
+            raise RuntimeError(f"Stop all running pairs before {action}")
+
+    def _require_database_store(self):
+        store = getattr(self, "store", None)
+        if store is None:
+            raise RuntimeError("Database is not initialized; run database setup first")
+        return store
+
+    def _database_light(self):
+        store = getattr(self, "store", None)
+        db_path = self.runtime / "relayx.db"
+        light = {
+            "initialized": store is not None,
+            "path": str(db_path),
+            "size_bytes": db_path.stat().st_size if db_path.is_file() else 0,
+            "wal_bytes": 0,
+            "shm_bytes": 0,
+            "journal_mode": None,
+            "schema_version": None,
+            "migrated_at": None,
+            "counts": None,
+            "error": None,
+            "staged_import": staged_import_pending(self.runtime),
+            "last_staged_import": getattr(self, "_staged_import_result", None),
+            "running_count": self._database_running_count(),
+        }
+        if store is not None:
+            snapshot = store.status_snapshot()
+            for key in ("size_bytes", "wal_bytes", "shm_bytes", "journal_mode",
+                        "schema_version", "migrated_at", "counts", "error"):
+                light[key] = snapshot.get(key)
+        return light
+
+    def database_status(self):
+        result = self._database_light()
+        result["backups_dir"] = str(backups_dir(self.runtime))
+        result["backups"] = list_backups(self.runtime)
+        return result
+
+    def database_init(self):
+        if getattr(self, "store", None) is not None:
+            return {"ok": True, "already_initialized": True,
+                    "database": self._database_light()}
+        self.store = RelayxStore(self.runtime)
+        return {"ok": True, "already_initialized": False,
+                "database": self._database_light()}
+
+    def database_verify(self):
+        store = self._require_database_store()
+        result = store.integrity_check()
+        return {"ok": result["ok"], "integrity": result,
+                "database": self._database_light()}
+
+    def database_repair(self):
+        self._require_database_stopped("requesting a database repair")
+        request_repair(self.runtime)
+        return {"ok": True, "staged": "repair", "restart_required": True,
+                "message": "Repair staged: on the next dashboard start the "
+                           "current database is preserved under backups/ and "
+                           "re-initialized from any frozen JSON files. "
+                           "Journal rows written after the JSON migration "
+                           "survive only in the preserved database file.",
+                "database": self._database_light()}
+
+    def database_vacuum(self):
+        self._require_database_stopped("running VACUUM")
+        store = self._require_database_store()
+        store.vacuum()
+        return {"ok": True, "database": self._database_light()}
+
+    def database_backup(self):
+        store = self._require_database_store()
+        name = "relayx-%s.db" % time.strftime("%Y%m%d-%H%M%S")
+        info = store.backup_to(backups_dir(self.runtime) / name)
+        return {"ok": True, "name": name, "size_bytes": info["size_bytes"],
+                "database": self._database_light()}
+
+    def _backup_path(self, name):
+        name = str(name or "")
+        if not name or Path(name).name != name or not name.endswith(".db"):
+            raise ValueError("invalid backup name")
+        root = backups_dir(self.runtime).resolve()
+        path = (root / name).resolve()
+        if path.parent != root or not path.is_file():
+            raise ValueError("backup not found")
+        return path
+
+    def database_backup_delete(self, name):
+        self._backup_path(name).unlink()
+        return {"ok": True, "name": name, "database": self.database_status()}
+
+    def database_snapshot_path(self):
+        store = self._require_database_store()
+        fd, raw = tempfile.mkstemp(prefix=".snapshot-", suffix=".db", dir=self.runtime)
+        os.close(fd)
+        path = Path(raw)
+        try:
+            store.backup_to(path)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        return path
+
+    def database_export_bundle(self):
+        return self._require_database_store().export_bundle()
+
+    def database_import(self, data):
+        self._require_database_stopped("importing a database")
+        data = data or {}
+        kind = data.get("kind")
+        if kind not in ("database", "export"):
+            raise ValueError("import kind must be 'database' or 'export'")
+        try:
+            payload = base64.b64decode(str(data.get("contents_b64") or ""), validate=True)
+        except ValueError as exc:
+            raise ValueError("import contents are not valid base64") from exc
+        if not payload:
+            raise ValueError("import contents are required")
+        staged = stage_import(self.runtime, kind, payload)
+        return {"ok": True, "staged": staged, "restart_required": True,
+                "message": "Import staged and validated. Restart the dashboard "
+                           "to apply it; the current database is backed up first.",
+                "database": self._database_light()}
+
+
 class PairValidationError(ValueError):
     def __init__(self, errors): self.errors = errors; super().__init__("Pair validation failed")
 
@@ -3528,6 +3683,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         try: self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError): pass
+    def send_bytes(self, filename, content_type, body, cleanup=None):
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Length", str(len(body))); self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try: self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError): pass
+        finally:
+            if cleanup is not None:
+                try: Path(cleanup).unlink(missing_ok=True)
+                except OSError: pass
     def do_GET(self):
         path = urlparse(self.path).path
         try:
@@ -3544,6 +3712,21 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/dev_projects":
                 return self.json(200, self.app().dev_projects())
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
+            if path == "/api/database/status": return self.json(200, self.app().database_status())
+            if path == "/api/database/download":
+                query = dict(parse_qsl(urlparse(self.path).query))
+                name = query.get("name")
+                if name:
+                    return self.send_bytes(name, "application/x-sqlite3",
+                                           self.app()._backup_path(name).read_bytes())
+                snapshot = self.app().database_snapshot_path()
+                return self.send_bytes("relayx-backup.db", "application/x-sqlite3",
+                                       snapshot.read_bytes(), cleanup=snapshot)
+            if path == "/api/database/export":
+                bundle = self.app().database_export_bundle()
+                filename = "relayx-export-%s.json" % time.strftime("%Y%m%d-%H%M%S")
+                return self.send_bytes(filename, "application/json",
+                                       json.dumps(bundle).encode())
             if path == "/api/prompts": return self.json(200, self.app().prompts())
             if path == "/api/worker_models":
                 qs = dict(parse_qsl(urlparse(self.path).query))
@@ -3588,7 +3771,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("X-CSRF-Token") != self.app().csrf: return self.json(403, {"error": "CSRF token required"})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if size < 0 or size > self.MAX_POST_BYTES:
+            limit = (128 * 1024 * 1024 if urlparse(self.path).path == "/api/database/import"
+                     else self.MAX_POST_BYTES)
+            if size < 0 or size > limit:
                 return self.json(413, {"error": "request body too large"})
             data = json.loads(self.rfile.read(size) or b"{}")
             master_token = self.headers.get("X-RelayX-Master-Token")
@@ -3602,6 +3787,13 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/stop_all": result = self.app().stop_all()
+            elif path == "/api/database/init": result = self.app().database_init()
+            elif path == "/api/database/verify": result = self.app().database_verify()
+            elif path == "/api/database/repair": result = self.app().database_repair()
+            elif path == "/api/database/vacuum": result = self.app().database_vacuum()
+            elif path == "/api/database/backup": result = self.app().database_backup()
+            elif path == "/api/database/backup_delete": result = self.app().database_backup_delete(data.get("name"))
+            elif path == "/api/database/import": result = self.app().database_import(data)
             elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)

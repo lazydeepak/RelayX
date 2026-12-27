@@ -1082,6 +1082,64 @@ jobs:
     derived_from: []
   extensions:
     origin: operator-request-2026-12-26
+- id: RELAYX-DATABASE-MGMT-01
+  milestone: null
+  title: Database management interface, backup/download, import/export, and setup
+  objective: Manage the SQLite store (relayx.db) from the dashboard Configuration page and the relayx_store CLI — status/setup,
+    integrity verify, consistent backup/download, validated staged import/export, repair-on-restart, and VACUUM — without
+    ever deleting journal evidence or hand-editing the database.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-27-DATABASE-MGMT
+    text: Owner requested a DB management interface with download/backup, import/export, and DB setup in chat on 2026-12-27
+      and delegated the remaining design decisions.
+    scope_in:
+    - SQLite status/setup (initialize, schema version, counts, sizes, journal mode)
+    - Integrity verify and gated VACUUM
+    - Consistent backup creation/download and JSON export bundles
+    - Validated staged import (.db or export JSON) applied at the next dashboard boot after backing up the current database
+    - Repair-on-restart preserving the broken database under runtime backups/
+    scope_out:
+    - Journal/ledger row purge or retention deletion
+    - Live dashboard restart or any live database operation (separate Owner authorization)
+    - Hand-editing relayx.db, WAL/SHM files, journals, or backups
+  acceptance:
+    criteria:
+    - Database panel shows path, sizes (db/wal/shm), journal mode, schema version, row counts, JSON migration time, and staged-import state
+    - Verify reports the integrity_check result; VACUUM, repair, and import refuse while any pair is running
+    - Backup creation and download produce a valid portable SQLite snapshot; the JSON export bundle round-trips through import
+    - Imports validate before staging (integrity/schema for .db, bundle shape for JSON), apply at the next boot after a pre-import backup, and invalid stages are rejected fail-closed with the live DB untouched
+    - CLI parity via python3 -m relayx_store init|status|verify|vacuum|backup|export|import
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_store.py test_dashboard.py -q -k "database or store or staged or backup or import"
+  - python3 -m pytest test_frontend_concurrency.py -q -k database
+  - python3 scripts/progress_tool.py check
+  records:
+    record: README.md
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree (store management + CLI, dashboard API, Configuration panel, tests); full-suite
+    verification and Owner acceptance pending. Live rollout requires the normal authorized dashboard restart.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-27
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

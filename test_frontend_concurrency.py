@@ -1535,6 +1535,79 @@ console.log("flow node menu ok");
 '''
         self.assertIn("flow node menu ok", run_node(script))
 
+    def test_database_panel_renders_status_and_gates_running_actions(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, [
+            "formatDatabaseBytes", "databaseActionsState", "renderDatabasePanel"])
+        script = r'''
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
+    this.className = ""; this.attrs = {}; this.hidden = false; this.disabled = false;
+    this.type = ""; this.title = ""; this.onclick = null; }
+  appendChild(kid) { this.children.push(kid); return kid; }
+  replaceChildren(...kids) { this.children = kids; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  click() { if (this.onclick) this.onclick(); }
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
+const document = { createElement: (tag) => new El(tag),
+  createTextNode: (text) => ({ textContent: text }) };
+let databaseCalls = [];
+async function databaseAction(...args) { databaseCalls.push(args); return { ok: true }; }
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+assert.equal(formatDatabaseBytes(0), "0 B");
+assert.equal(formatDatabaseBytes(2048), "2.0 KB");
+assert.equal(formatDatabaseBytes(2 * 1024 * 1024), "2.0 MB");
+assert.deepEqual(databaseActionsState({ initialized: true, running_count: 2 }),
+  { initialized: true, running: 2, canInit: false, canRepair: false,
+    canVerify: true, canVacuum: false, canBackup: true, canDownload: true, canImport: false });
+assert.equal(databaseActionsState({ initialized: false, running_count: 0 }).canInit, true);
+assert.equal(databaseActionsState(null).canVerify, false);
+
+const db = { initialized: true, path: "/tmp/relayx.db", size_bytes: 4096, wal_bytes: 1024,
+  shm_bytes: 0, journal_mode: "wal", schema_version: 1, migrated_at: 1798341965,
+  counts: { settings: 1, journals: 7, ledgers: 3 }, staged_import: null,
+  last_staged_import: null, running_count: 0,
+  backups: [{ name: "relayx-20261227-120000.db", size_bytes: 2048, modified_at: 1798340000 }] };
+renderDatabasePanel(db);
+const fieldTexts = $("database_fields").children.map((row) => row.textContent);
+assert.ok(fieldTexts.includes("Status: Initialized"), fieldTexts.join("|"));
+assert.ok(fieldTexts.includes("Path: /tmp/relayx.db"), fieldTexts.join("|"));
+assert.ok(fieldTexts.includes("Journal mode: wal"), fieldTexts.join("|"));
+assert.ok(fieldTexts.includes("Settings rows: 1"), fieldTexts.join("|"));
+assert.match($("database_status_line").textContent, /7 journals/);
+assert.equal($("database_init_btn").hidden, true);
+assert.equal($("database_repair_btn").hidden, false);
+assert.equal($("database_repair_btn").disabled, false);
+assert.equal($("database_vacuum_btn").disabled, false);
+assert.equal($("database_import_btn").disabled, false);
+const backupRow = $("database_backups").children[0];
+assert.match(backupRow.textContent, /relayx-20261227-120000\.db/);
+const download = backupRow.children.find((kid) => kid.tag === "a");
+assert.equal(download.attrs.href, "/api/database/download?name=relayx-20261227-120000.db");
+const del = backupRow.children.find((kid) => kid.tag === "button");
+del.click();
+assert.deepEqual(databaseCalls,
+  [["/api/database/backup_delete", { name: "relayx-20261227-120000.db" }, "Backup deleted."]]);
+
+renderDatabasePanel({ ...db, running_count: 2 });
+assert.equal($("database_vacuum_btn").disabled, true);
+assert.equal($("database_import_btn").disabled, true);
+assert.equal($("database_repair_btn").disabled, true);
+assert.equal($("database_verify_btn").disabled, false);
+
+renderDatabasePanel({ initialized: false, running_count: 0, counts: null, backups: [] });
+assert.equal($("database_init_btn").hidden, false);
+assert.equal($("database_verify_btn").disabled, true);
+assert.equal($("database_backup_btn").disabled, true);
+assert.equal($("database_backups").children[0].textContent, "No server backups yet.");
+console.log("database panel ok");
+'''
+        self.assertIn("database panel ok", run_node(script))
+
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")
         self.assertIn("name.textContent = project.name || '(unnamed project)'", source)

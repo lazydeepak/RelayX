@@ -15,8 +15,6 @@ import signal
 import subprocess
 import tempfile
 import threading
-
-from relayx_store import RelayxStore
 import time
 import unicodedata
 import uuid
@@ -24,6 +22,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote, urlparse, urlunparse
+
+from relayx_store import RelayxStore
 
 
 class PlannerNotReady(RuntimeError):

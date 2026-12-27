@@ -933,7 +933,6 @@ class DashboardTests(unittest.TestCase):
         operation["destination_baseline_ids"] = []
         operation["submission_attempted"] = True
         app.relay._record_attempt(operation)
-        journal = app.relay._pair_journal_path()
         result = app.mutate("start", {"project_id": app.selected_project_id})
         self.assertTrue(result["ok"])
         data = app.relay._read_pair_journal()
@@ -1922,6 +1921,137 @@ class _BlockingVerifyAdapters(FakeAdapters):
             self.entered.set()
             assert self.gate.wait(timeout=30), "verify gate timed out"
         return super().verify(url, session)
+
+
+class DatabaseManagementTests(unittest.TestCase):
+    """RELAYX-DATABASE-MGMT-01: status/setup/verify/backup/import-export."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.adapters = FakeAdapters()
+        self.devroot = os.path.join(self.tmp.name, "dev")
+        os.makedirs(os.path.join(self.devroot, "OdareHub"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def app(self, **kwargs):
+        kwargs.setdefault("adapters", self.adapters)
+        kwargs.setdefault("dev_root", self.devroot)
+        return App(self.tmp.name, **kwargs)
+
+    def test_status_verify_and_backup_roundtrip(self):
+        from relayx_store import validate_database_file
+
+        app = self.app()
+        status = app.database_status()
+        self.assertTrue(status["initialized"])
+        self.assertEqual(status["schema_version"], 1)
+        self.assertEqual(status["backups"], [])
+        self.assertIn("database", app.status())
+        self.assertTrue(app.database_verify()["ok"])
+        app.store.write_journal("probe", {"uncertain": {"text": "evidence"}})
+        created = app.database_backup()
+        self.assertTrue(created["name"].endswith(".db"))
+        backup_path = Path(self.tmp.name) / "backups" / created["name"]
+        self.assertTrue(backup_path.is_file())
+        check = validate_database_file(backup_path)
+        self.assertTrue(check["ok"], check)
+        self.assertGreaterEqual(check["counts"]["journals"], 1)
+        names = [entry["name"] for entry in app.database_status()["backups"]]
+        self.assertIn(created["name"], names)
+        deleted = app.database_backup_delete(created["name"])
+        self.assertTrue(deleted["ok"])
+        self.assertFalse(backup_path.exists())
+
+    def test_backup_path_traversal_rejected(self):
+        app = self.app()
+        for bad in ("../relayx.db", "settings.json", "sub/relayx.db", ""):
+            with self.assertRaises(ValueError):
+                app._backup_path(bad)
+
+    def test_init_recreates_missing_store(self):
+        app = self.app()
+        app.store.close()
+        app.store = None
+        self.assertFalse(app.database_status()["initialized"])
+        result = app.database_init()
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["database"]["initialized"])
+        self.assertTrue(app.database_init()["already_initialized"])
+
+    def test_import_stages_validates_and_refuses_while_running(self):
+        import base64
+        from types import SimpleNamespace
+
+        from relayx_store import staged_import_pending
+
+        app = self.app()
+        app.store.write_journal("probe", {"uncertain": {"text": "evidence"}})
+        payload = base64.b64encode(
+            json.dumps(app.database_export_bundle()).encode()).decode()
+        app.engines["pair-running"] = SimpleNamespace(running=True)
+        try:
+            with self.assertRaises(RuntimeError):
+                app.database_import({"kind": "export", "contents_b64": payload})
+            with self.assertRaises(RuntimeError):
+                app.database_vacuum()
+            with self.assertRaises(RuntimeError):
+                app.database_repair()
+        finally:
+            del app.engines["pair-running"]
+        with self.assertRaises(ValueError):
+            app.database_import({"kind": "export", "contents_b64": "!!not-base64!!"})
+        result = app.database_import({"kind": "export", "contents_b64": payload})
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["restart_required"])
+        self.assertEqual(result["staged"]["kind"], "export")
+        self.assertEqual(staged_import_pending(self.tmp.name), "export")
+        self.assertEqual(app.database_status()["staged_import"], "export")
+
+    def test_staged_import_applies_on_new_app_boot(self):
+        import base64
+
+        app = self.app()
+        app.store.write_journal("imported-probe", {"uncertain": {"text": "from export"}})
+        payload = base64.b64encode(
+            json.dumps(app.database_export_bundle()).encode()).decode()
+        app.store.write_journal("imported-probe", {"uncertain": {"text": "stale"}})
+        staged = app.database_import({"kind": "export", "contents_b64": payload})
+        self.assertTrue(staged["ok"])
+        app.store.close()
+        rebooted = self.app()
+        self.assertTrue(rebooted._staged_import_result["applied"])
+        self.assertEqual(rebooted._staged_import_result["kind"], "export")
+        journal = rebooted.store.read_journal("imported-probe")
+        self.assertEqual(journal["uncertain"]["text"], "from export")
+
+    def test_http_database_status_verify_download_export(self):
+        app = self.app()
+        app.store.write_journal("http-probe", {"uncertain": {"text": "evidence"}})
+        server = make_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+            status = json.loads(urlopen(base + "/api/database/status").read())
+            self.assertTrue(status["initialized"])
+            self.assertGreaterEqual(status["counts"]["journals"], 1)
+            request = Request(base + "/api/database/verify", data=b"{}",
+                              method="POST", headers={
+                                  "Content-Type": "application/json",
+                                  "Origin": base, "X-CSRF-Token": csrf})
+            verified = json.loads(urlopen(request, timeout=30).read())
+            self.assertTrue(verified["ok"], verified)
+            exported = json.loads(urlopen(base + "/api/database/export").read())
+            self.assertEqual(exported["format"], "relayx-export-v1")
+            self.assertIn("http-probe", exported["journals"])
+            raw = urlopen(base + "/api/database/download", timeout=30).read()
+            self.assertTrue(raw.startswith(b"SQLite format 3"))
+        finally:
+            server.shutdown()
+            thread.join(timeout=10)
 
 
 class MultiProjectHttpTests(unittest.TestCase):

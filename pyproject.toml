@@ -17,3 +17,5 @@ select = ["F", "I", "S"]
 # S104: false positive — compares args.host to "0.0.0.0" for the display URL;
 # the default bind is 127.0.0.1 (see --host help in main()).
 "relayx_dashboard.py" = ["S104", "S110", "S112", "S607"]
+# S110: best-effort close/rollback suppression in the SQLite store.
+"relayx_store.py" = ["S110"]

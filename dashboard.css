@@ -722,6 +722,9 @@ body.relay-starting #runtime::before { background: var(--accent); opacity: 1; }
   border-radius: 8px; color: var(--text); font: var(--text-base) var(--font-mono);
 }
 .small-btn { height: 30px; padding: 0 var(--space-3); font-size: var(--text-base); }
+a.btn[disabled] { opacity: .45; pointer-events: none; }
+#database_fields .sub, #database_backups .sub { overflow-wrap: anywhere; }
+#database_backups { display: grid; gap: 4px; margin-top: 4px; }
 
 /* ---------- Recovery Agent chat ---------- */
 #master_chat { display: grid; gap: 0; max-height: 360px; overflow-y: auto; margin-top: 10px; border: var(--border-width) solid var(--hairline); border-radius: var(--radius-control); }
