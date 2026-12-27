@@ -2073,9 +2073,10 @@ class ConfigurationRedesignTests(unittest.TestCase):
 
     def test_configuration_groups_are_tabs_with_one_visible_panel(self):
         config = self.config_html()
-        tabs = re.findall(r'<button type="button" class="config-tab" id="cfg-tab-(\w+)" role="tab" data-config-tab="(\w+)" aria-controls="cfg-group-(\w+)">', config)
+        tabs = re.findall(r'<button type="button" class="config-tab" id="cfg-tab-(\w+)" role="tab" data-config-tab="(\w+)" aria-controls="cfg-group-(\w+)" aria-label="([^"]+)">', config)
         self.assertEqual([t[0] for t in tabs], ["runtime", "agents", "browser", "data"])
-        for tab_id, key, panel in tabs:
+        self.assertEqual([t[3] for t in tabs], ["Runtime", "Agents and bindings", "Browser and display", "Projects and data"])
+        for tab_id, key, panel, _label in tabs:
             self.assertEqual(key, tab_id)
             self.assertEqual(key, panel)
             self.assertIn(f'<section class="config-group" id="cfg-group-{key}" role="tabpanel" aria-labelledby="cfg-tab-{key}"', config)
@@ -2104,6 +2105,24 @@ class ConfigurationRedesignTests(unittest.TestCase):
         for key in ("interval", "planner_wait_timeout", "receipt_timeout", "early_diagnosis_seconds"):
             self.assertIn(f"id=\"timing_{key}\"", source)
         self.assertIn("if (data.runtime_tuning) renderTimingFields(data.runtime_tuning);", source)
+
+    def test_phone_controls_stay_visible_and_compact(self):
+        html = HTML.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        # Phone cockpit actions wrap instead of hiding behind horizontal scroll.
+        self.assertIn(".cockpit-actions { flex-wrap: wrap; overflow-x: visible; row-gap: 6px; }", css)
+        # Configuration tabs keep one row on phones with short visible labels.
+        self.assertIn("aria-label=\"Agents and bindings\"><span class=\"config-tab-full\">Agents and bindings</span><span class=\"config-tab-short\" aria-hidden=\"true\">Agents</span>", html)
+        self.assertIn('aria-label="Runtime"><span class="config-tab-full">Runtime</span><span class="config-tab-short" aria-hidden="true">Runtime</span>', html)
+        self.assertIn(".config-tab-full { display: none; }", css)
+        self.assertIn(".config-tab-short { display: inline; }", css)
+        # The topbar search placeholder shortens on phones; the narrow listener
+        # uses a defined callback on both addEventListener and legacy addListener.
+        self.assertIn("search.placeholder = narrowMq.matches ? 'Search…' : 'Search projects, slots, views'", html)
+        self.assertIn("narrowMq.addListener(syncNarrowChrome)", html)
+        self.assertNotIn("narrowMq.addListener(onMq)", html)
+        # A storage-blocked browser still loads the Configuration tabs.
+        self.assertIn("catch (e) { return 'runtime'; }", html)
 
     def test_configuration_saves_report_into_their_own_status_lines(self):
         html = HTML.read_text(encoding="utf8")

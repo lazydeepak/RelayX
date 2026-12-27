@@ -230,10 +230,10 @@
         <div class="config-notice" id="configuration_notice" role="status" aria-live="polite">Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
       <div class="config-layout">
         <div class="config-tabs" role="tablist" aria-label="Configuration groups">
-          <button type="button" class="config-tab" id="cfg-tab-runtime" role="tab" data-config-tab="runtime" aria-controls="cfg-group-runtime">Runtime</button>
-          <button type="button" class="config-tab" id="cfg-tab-agents" role="tab" data-config-tab="agents" aria-controls="cfg-group-agents">Agents and bindings</button>
-          <button type="button" class="config-tab" id="cfg-tab-browser" role="tab" data-config-tab="browser" aria-controls="cfg-group-browser">Browser and display</button>
-          <button type="button" class="config-tab" id="cfg-tab-data" role="tab" data-config-tab="data" aria-controls="cfg-group-data">Projects and data</button>
+          <button type="button" class="config-tab" id="cfg-tab-runtime" role="tab" data-config-tab="runtime" aria-controls="cfg-group-runtime" aria-label="Runtime"><span class="config-tab-full">Runtime</span><span class="config-tab-short" aria-hidden="true">Runtime</span></button>
+          <button type="button" class="config-tab" id="cfg-tab-agents" role="tab" data-config-tab="agents" aria-controls="cfg-group-agents" aria-label="Agents and bindings"><span class="config-tab-full">Agents and bindings</span><span class="config-tab-short" aria-hidden="true">Agents</span></button>
+          <button type="button" class="config-tab" id="cfg-tab-browser" role="tab" data-config-tab="browser" aria-controls="cfg-group-browser" aria-label="Browser and display"><span class="config-tab-full">Browser and display</span><span class="config-tab-short" aria-hidden="true">Browser</span></button>
+          <button type="button" class="config-tab" id="cfg-tab-data" role="tab" data-config-tab="data" aria-controls="cfg-group-data" aria-label="Projects and data"><span class="config-tab-full">Projects and data</span><span class="config-tab-short" aria-hidden="true">Data</span></button>
         </div>
         <div class="config-body">
           <section class="config-group" id="cfg-group-runtime" role="tabpanel" aria-labelledby="cfg-tab-runtime">
@@ -7103,7 +7103,7 @@ document.querySelectorAll('[data-config-tab]').forEach((button, index, all) => {
     selectConfigTab(next.dataset.configTab, true);
   };
 });
-selectConfigTab(localStorage.getItem('tb-ui03-cfgtab') || 'runtime');
+selectConfigTab((() => { try { return localStorage.getItem('tb-ui03-cfgtab') || 'runtime'; } catch (e) { return 'runtime'; } })());
 
 document.querySelectorAll('[data-config-go]').forEach((button) => {
   button.onclick = () => {
@@ -7495,9 +7495,14 @@ if (typeof document.addEventListener === 'function') {
 }
 if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
   const narrowMq = window.matchMedia('(max-width: 760px)');
-  const onNarrowChange = () => { if (typeof renderProjectNav === 'function') renderProjectNav(); };
-  if (typeof narrowMq.addEventListener === 'function') narrowMq.addEventListener('change', onNarrowChange);
-  else if (typeof narrowMq.addListener === 'function') narrowMq.addListener(onMq);
+  const syncNarrowChrome = () => {
+    if (typeof renderProjectNav === 'function') renderProjectNav();
+    const search = $('topbar_search');
+    if (search) search.placeholder = narrowMq.matches ? 'Search…' : 'Search projects, slots, views';
+  };
+  syncNarrowChrome();
+  if (typeof narrowMq.addEventListener === 'function') narrowMq.addEventListener('change', syncNarrowChrome);
+  else if (typeof narrowMq.addListener === 'function') narrowMq.addListener(syncNarrowChrome);
 }
 if ($('stop_all_projects')) {
   const stopAllBtn = $('stop_all_projects');

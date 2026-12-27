@@ -1251,7 +1251,8 @@ main, .active-overview-list { min-width: 0; }
 .cockpit-identity-line { margin: 2px 0 0; color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .cockpit-slot-select { margin-top: 4px; max-width: 100%; min-height: 30px; padding: 3px 8px; border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; font-size: var(--text-xs); }
 .cockpit-counters { display: block; margin-top: 2px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-/* Quick interventions stay a single scrolling row (never wrapped). */
+/* Quick interventions stay one scrolling row on wide screens; phones wrap
+   them so every action stays visible without hidden horizontal scroll. */
 .cockpit-actions { display: flex; flex-wrap: nowrap; gap: var(--space-2); align-items: center; min-width: 0; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
 .cockpit-actions .btn { flex: 0 0 auto; white-space: nowrap; }
 .cockpit-actions .btn.danger { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); }
@@ -1610,6 +1611,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-titlebar .theme-seg { flex: 1 1 auto; width: auto; min-width: 0; }
   .console-titlebar .theme-seg button { flex: 1 1 0; min-height: 40px; }
   .cockpit-actions .btn { min-height: 44px; height: auto; padding-block: 8px; }
+  .cockpit-actions { flex-wrap: wrap; overflow-x: visible; row-gap: 6px; }
   .tb-node-stage, .tb-step, .tb-edge-caption { display: none; }
   .tb-step-timer { display: block; }
   .tb-node-name { font-size: 17px; }
@@ -2010,8 +2012,13 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 .config-group[hidden] { display: none; }
 .config-group-purpose { margin: 0; }
 .config-shortcuts { flex-wrap: wrap; }
+.config-tab-short { display: none; }
 @media (max-width: 900px) {
   .config-tab { min-height: 40px; padding: 8px 10px; }
+}
+@media (max-width: 760px) {
+  .config-tab-full { display: none; }
+  .config-tab-short { display: inline; }
 }
 .config-grid .subpanel-wide { grid-column: 1 / -1; }
 .config-notice { border-left-color: var(--hairline-strong); background: var(--panel-soft); }
