@@ -1452,9 +1452,12 @@ function renderProjectNav() {
       }
       const runningPairs = Object.values(pairEngines)
         .filter((peng) => peng.status === 'running' || peng.status === 'starting').length;
+      const pausedPairs = Object.values(pairEngines)
+        .filter((peng) => isPairPaused(peng)).length;
       return { project, eng, pairs, matches, pairEngines,
                collapsed: !!sidebarCollapsedGroups[project.id],
                running: runningPairs || ((eng.status === 'running' || eng.status === 'starting') ? 1 : 0),
+               paused: pausedPairs || (isPairPaused(eng) && !Object.keys(pairEngines).length ? 1 : 0),
                configured: pairs.filter((pair) => pairConfigured(pair)).length,
                attention: Object.values(pairEngines).filter((peng) => projectAttention(peng)).length
                  || (projectAttention(eng) && !Object.keys(pairEngines).length ? 1 : 0) };
@@ -1478,7 +1481,7 @@ function renderProjectNav() {
       hiddenBtn.textContent = show ? `Selected: ${displayName(selectedProject, previewProjects)} — show` : '';
     }
     const signature = JSON.stringify(groups.map((group) => [
-      group.project.id, group.project.name, group.collapsed, group.running, group.attention,
+      group.project.id, group.project.name, group.collapsed, group.running, group.paused, group.attention,
       group.eng.status, group.eng.phase, group.eng.error, group.eng.unresolved, group.eng.recovery_open,
       group.pairs.map((pair) => [pair.id, pair.name, pair.slot, pair.title, pair.conversation_title,
         pair.planner_url, pair.worker_title, pair.worker_session,
@@ -1518,7 +1521,18 @@ function renderProjectNav() {
         const groupName = document.createElement('span');
         groupName.className = 'nav-label';
         groupName.textContent = project.name || 'Project';
-        titleRow.append(chevron, groupName);
+        const statusChip = document.createElement('span');
+        const groupStatusLabel = group.attention ? 'Attention'
+          : group.running ? 'Running'
+          : group.paused ? 'Paused'
+          : 'Idle';
+        const groupStatusTone = group.attention ? 'bad'
+          : group.running ? 'live'
+          : group.paused ? 'warn'
+          : '';
+        statusChip.className = 'chip sidebar-group-status nav-label' + (groupStatusTone ? ` ${groupStatusTone}` : '');
+        statusChip.textContent = groupStatusLabel;
+        titleRow.append(chevron, groupName, statusChip);
         const countRow = document.createElement('span');
         countRow.className = 'sidebar-group-count nav-label';
         countRow.textContent = `${group.running} running · ${group.configured}/${group.pairs.length}${group.attention ? ` · ${group.attention} attention` : ''}`;
