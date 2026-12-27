@@ -837,7 +837,7 @@ function openFlowNodeMenu(seat, index, trigger) {
             const menuNow = typeof $ === 'function' ? $('cockpit_flow_menu') : null;
             if (!menuNow || menuNow.hidden) return;
             if (titleEl && !String(titleEl.textContent || '').startsWith('Worker model')) return;
-            renderModelList(data.models.filter((m) => typeof m === 'string' && /^[^\s/]+\/[^\s]+$/.test(m)));
+            renderModelList(data.models.filter((m) => typeof m === 'string' && /^[^\s/]+\/(?:[^\s/]+\/)*[^\s/]+$/.test(m)));
           }).catch(() => {});
         }
       } catch (e) { /* fallback list already rendered */ }

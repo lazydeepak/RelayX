@@ -3440,8 +3440,8 @@ class App:
         base, _, variant = raw.partition("#")
         base = base.strip()
         variant = variant.strip()
-        if (not base or "/" not in base or any(ch.isspace() for ch in base)
-                or base.startswith("/") or base.count("/") != 1 or not base.split("/", 1)[1].strip()):
+        parts = base.split("/")
+        if len(parts) < 2 or not all(parts) or any(ch.isspace() for ch in base):
             return {"ok": False, "model": raw, "latency_ms": 0, "detail": "Expected provider/model[#variant]"}
         canonical = f"{base}#{variant}" if variant else base
         target_session = str(session_id if session_id not in (None, "") else getattr(self, "model_test_session", "") or "").strip()

@@ -1709,6 +1709,7 @@ class MultiSlotFrontendTests(unittest.TestCase):
         self.assertIn("function renderAgentControls(locked)", source)
         self.assertIn("fetch(`/api/worker_models?${qs.toString()}`", source)
         self.assertIn("post('/api/change_worker_model', payload, null, true, slot)", source)
+        self.assertIn(r"/^[^\s/]+\/(?:[^\s/]+\/)*[^\s/]+$/", source)
         self.assertIn("fetch('/api/prompts', { cache: 'no-store' })", source)
         self.assertIn("void openBindingDrawer(project.id, slotPair.id || '', rotateBtn)", source)
         self.assertIn("void selectSidebarPair(project.id, slotPair.id || '', 'overview')", source)

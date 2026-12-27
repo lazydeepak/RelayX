@@ -1724,14 +1724,14 @@ class LiveAdapters:
 
     @staticmethod
     def parse_opencode_models(stdout):
-        """provider/model ids only: one slash, no spaces, non-empty tail."""
+        """OpenCode provider/model paths, including nested model ids."""
         models = []
         seen = set()
         for line in (stdout or "").splitlines():
             entry = line.strip()
-            if (entry and "/" in entry and not any(ch.isspace() for ch in entry)
-                    and not entry.startswith("/") and entry.count("/") == 1
-                    and entry.split("/", 1)[1].strip() and entry not in seen):
+            parts = entry.split("/")
+            if (len(parts) >= 2 and all(parts)
+                    and not any(ch.isspace() for ch in entry) and entry not in seen):
                 seen.add(entry)
                 models.append(entry)
         return models
@@ -7670,7 +7670,7 @@ Based on priorities and queue, prompt please."""
         the session model captured before the first override, when known.
         """
         model = str(model or "").strip()
-        if model and not re.fullmatch(r"[^\s/]+/\S+", model):
+        if model and not re.fullmatch(r"[^\s/]+/(?:[^\s/]+/)*[^\s/]+", model):
             return {"ok": False, "error": "Model must use provider/model format"}
         with self.lock:
             previous = getattr(self, "worker_model", None)

@@ -864,6 +864,53 @@ jobs:
     - RELAYX-DASHBOARD-JS-EXTRACT
   extensions:
     migration: null
+- id: RELAYX-NESTED-MODEL-IDS
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Accept nested OpenCode model IDs
+  objective: Preserve and accept every valid provider/model path emitted by OpenCode, including nested model IDs, through model sync, testing and Worker model selection
+  status: active
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: 'Owner request 2026-12-27 - "upgrade to accept all ids" after identifying OpenCode model IDs omitted by RelayX sync'
+    scope_in:
+    - relayx_runner.py OpenCode model list parser and Worker model validation
+    - relayx_dashboard.py model test validation
+    - dashboard-config.js and dashboard-cockpit.js model selectors
+    - test_dashboard.py and test_frontend_concurrency.py coverage
+    - README.md, docs/relay-beacon-watch.md, docs/progress.yaml and docs/CURRENT.md evidence
+    scope_out:
+    - starting, stopping, binding or changing the model of a live pair
+    - changing OpenCode configuration or provider availability
+  acceptance:
+    criteria:
+    - All valid provider/model paths emitted by `opencode models`, including nested slash paths, are retained once
+    - Malformed empty path segments and whitespace are still rejected
+    - Nested IDs can be selected and pass Worker model test/change validation
+    - Existing model list, save and single-slash model behavior remains compatible
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Read-only comparison on 2026-12-27: `opencode models` emitted 480 unique IDs; the existing parser accepted 122 and excluded 358 nested paths, including OpenRouter IDs.'
+  - 'Parser, probe validation, direct Worker model validation and both UI selectors now accept one or more non-empty slash-separated path segments after the provider. Parser, model-change and frontend coverage were updated; pytest has not been run.'
+  - 'ruff, npm run lint:js, npm run typecheck, node --check on both changed frontend scripts, git diff --check and progress_tool check passed.'
+  next_action: Run targeted and full pytest checks before marking verified; no live Worker model was changed, and the running dashboard has not been restarted.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: null
 - id: RELAYX-GLOBAL-RULES-5-7
   milestone: null
   title: Cross-engine restart checks, desktop-UI secondary inspection, full message/job reconciliation

@@ -12,7 +12,6 @@ from relayx import DEFAULT_PORT, App, make_server, validate_settings
 from relayx_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch_extractor_source
 from relayx_runner import LiveAdapters, PlannerNotReady, RelayRunner, _BrowserTransport
 
-
 DASHBOARD_SOURCE_FILES = (
     "dashboard-state.js", "dashboard-nav.js", "dashboard-transport.js",
     "dashboard-config.js", "dashboard-cockpit.js", "dashboard-app.js",
@@ -439,7 +438,6 @@ class DashboardTests(unittest.TestCase):
             _patch_profile_source("no profile markers present")
 
     def test_direction_identifier_is_preserved_with_relayx_display(self):
-        from relayx_dashboard import ROOT
         source = dashboard_source()
         self.assertIn("terminalbot_to_planner", source)
         self.assertIn("'RelayX → Planner'", source)
@@ -907,8 +905,12 @@ class DashboardTests(unittest.TestCase):
     def test_worker_model_list_parse_skips_non_model_lines(self):
         from relayx_runner import LiveAdapters
         out = LiveAdapters.parse_opencode_models(
-            "openai/gpt-5\nanthropic/claude-x\nbanner with spaces\n/leading/slash\ndouble/slash/x\nopenai/gpt-5\n")
-        self.assertEqual(out, ["openai/gpt-5", "anthropic/claude-x"])
+            "openai/gpt-5\nanthropic/claude-x\nopenrouter/aion-labs/aion-3.0\n"
+            "openrouter/~openai/gpt-luna-latest\nbanner with spaces\n/leading/slash\n"
+            "openrouter//broken\nopenai/gpt-5\n")
+        self.assertEqual(out, ["openai/gpt-5", "anthropic/claude-x",
+                               "openrouter/aion-labs/aion-3.0",
+                               "openrouter/~openai/gpt-luna-latest"])
 
     def test_worker_model_list_cache_answers_within_ttl(self):
         app = self.app()
@@ -1130,8 +1132,19 @@ class DashboardTests(unittest.TestCase):
         changed = app.mutate("change_worker_model", {"project_id": app.selected_project_id, "model": "openai/gpt-5"})
         self.assertTrue(changed["ok"], changed)
         self.assertEqual(changed["model"], "openai/gpt-5")
+        nested = app.mutate("change_worker_model", {
+            "project_id": app.selected_project_id,
+            "model": "openrouter/aion-labs/aion-3.0",
+        })
+        self.assertTrue(nested["ok"], nested)
+        self.assertEqual(nested["model"], "openrouter/aion-labs/aion-3.0")
+        app.adapters.test_worker_model = lambda model: {
+            "ok": True, "model": model, "latency_ms": 1, "detail": "OK"}
+        tested = app.test_worker_model("openrouter/aion-labs/aion-3.0", session_id="ses_model_test")
+        self.assertTrue(tested["ok"], tested)
+        self.assertEqual(tested["model"], "openrouter/aion-labs/aion-3.0")
         statuses = [v.get("worker_model") for v in (app.status().get("pair_engines") or {}).values()]
-        self.assertIn("openai/gpt-5", statuses)
+        self.assertIn("openrouter/aion-labs/aion-3.0", statuses)
 
     def test_clear_awaiting_and_worker_models_require_pinned_project(self):
         app = self.app()

@@ -902,7 +902,7 @@ function renderAgentControls(locked) {
               .then((data) => {
                 if (!data || !Array.isArray(data.models) || !data.models.length) return;
                 if (modelRow.dataset.pairKey !== pairKey) return;
-                fillModels(data.models.filter((m) => typeof m === 'string' && /^[^\s/]+\/[^\s]+$/.test(m)));
+                fillModels(data.models.filter((m) => typeof m === 'string' && /^[^\s/]+\/(?:[^\s/]+\/)*[^\s/]+$/.test(m)));
                 const cur = data.current || currentModel;
                 if (cur) select.value = [...select.options].some((o) => o.value === cur) ? cur : select.value;
                 window.__workerModelsFetchedAt = Date.now();
