@@ -580,7 +580,6 @@ function render(data) {
   }
   if (typeof renderStartupControls === 'function') renderStartupControls(data, locked);
   if (typeof renderOperationsControls === 'function') renderOperationsControls();
-  if (typeof renderProjectAdminList === 'function') renderProjectAdminList(locked);
   if (data.agent_runtime) agentRuntimeInfo = data.agent_runtime;
   if (typeof renderAgentControls === 'function') renderAgentControls(locked);
   if (typeof loadTemplates === 'function') loadTemplates();

@@ -1680,6 +1680,8 @@ console.log("database panel ok");
         self.assertIn("height: calc(52px + env(safe-area-inset-bottom, 0px))", css)
         self.assertIn(".console-body .console-sidebar.is-mobile-open", css)
         self.assertIn("visibility: hidden; opacity: 0; pointer-events: none", css)
+        self.assertIn("position: fixed; top: auto; left: 0; right: 0; bottom: calc(52px + env(safe-area-inset-bottom, 0px));", css)
+        self.assertIn("gap: 8px; overflow: visible; flex: 0 0 auto; min-height: 0;", css)
         self.assertIn("min-height: 52px; justify-content: flex-start", css)
         self.assertIn("min-height: 56px; padding: 10px 12px", css)
         self.assertIn("flex-direction: row; flex-wrap: wrap; align-content: flex-start", css)
@@ -1703,6 +1705,7 @@ class MultiSlotFrontendTests(unittest.TestCase):
         html = INDEX.read_text(encoding="utf8")
         self.assertIn('id="agents-title"', html)
         self.assertIn('id="agent_model_row"', html)
+        self.assertIn('id="agent_binding_editor"', html)
         self.assertIn('id="agent_binding_list"', html)
         self.assertIn('id="agent_planner_prompts"', html)
         self.assertIn('id="agent_worker_prompts"', html)
@@ -2129,9 +2132,11 @@ class ConfigurationRedesignTests(unittest.TestCase):
     def test_every_existing_control_stays_in_a_tab_panel(self):
         config = self.config_html()
         for anchor in ("cfg-startup", "cfg-operations", "cfg-timing", "cfg-shortcuts", "cfg-agents",
-                       "cfg-recovery", "cfg-browser", "cfg-appearance", "cfg-projects",
+                       "cfg-recovery", "cfg-browser", "cfg-appearance",
                        "cfg-compliance", "cfg-database", "cfg-templates", "cfg-template-editor"):
             self.assertEqual(config.count(f'id="{anchor}"'), 1, anchor)
+        self.assertNotIn('id="cfg-projects"', config)
+        self.assertNotIn('id="project_admin_list"', config)
 
     def test_configuration_js_switches_tabs_and_shortcuts(self):
         source = module_source()

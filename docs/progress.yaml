@@ -490,6 +490,8 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
+  evidence:
+  - 'Owner-provided phone screenshot showed the open navigation sheet filling its height with blank space when navigation content was short. The mobile sheet now clears the inherited top anchor and its workspace navigation no longer flex-grows; the panel sizes to content and keeps scrolling within the existing height cap when content is long.'
   next_action: Adopted adapted. Verify tap targets/open-close on a real phone.
   provenance:
     derived_from: []
@@ -1186,7 +1188,7 @@ jobs:
     - Tablet and phone layouts wrap or stack controls without page-level horizontal overflow
     - Model names, rank/variant controls, and Enable/Disable actions remain reachable
     - Unified model list has no fixed vertical cap or nested scrollbar
-    - Narrow screens keep model actions visible and reveal the variant field when the model name is tapped; only one row expands at once
+    - Model rows stay on one line where possible; when actions would not fit, the compact actions menu trigger stays on the row and its actions appear only after a click; only one row expands at once
     - Narrow screens reduce nested row boxes while retaining clear row separation
     - The controls above the list use compact mobile rows and the model list uses less horizontal inset
     - Keyboard focus remains visible
@@ -1199,7 +1201,8 @@ jobs:
   conversation: null
   blockers: []
   evidence:
-  - 'Responsive AI Models CSS wraps controls at tablet widths; phone controls compact session, sync/save and rank-range actions. The AI Models panel has reduced phone padding; model rows and the count line add no extra horizontal inset, aligning rank numbers with the filter. Phone rows keep actions visible, use separators, and reveal the variant on model-name tap, with one row expanded at a time. The list flows vertically with the page without a fixed-height inner scroll region.'
+  - 'Responsive AI Models CSS wraps controls at tablet widths; phone controls compact session, sync/save and rank-range actions. The optional per-slot binding section now provides explicit Slot, Worker session, and Worker model controls, with pinned saves for the chosen pair. Configuration inputs and selects now share the button visual language: matching 36px desktop sizing, 15px horizontal inset, panel-strong fill, hairline-strong border, and control-radius corners; the configuration tab panel uses 10px top, 8px horizontal, and 16px bottom padding at <=740px; the AI Models panel then uses 6px vertical and 4px horizontal padding at <=600px. The disable-rank-range textbox and button share an aligned bottom edge, including the 44px compact phone controls. Model rows stay single-line with a compact ⋯ action trigger; the clicked row expands its variant/actions menu while other rows close. Prompt-template rows now use the same narrow-screen pattern: the template title stays on the row and Copy/Edit/Delete actions appear after clicking ⋯, with one row expanded at a time. Rows and the count line add no extra horizontal inset, aligning rank numbers with the filter. The list flows vertically with the page without a fixed-height inner scroll region. The cockpit relay flow is enlarged on phones by reclaiming the card’s horizontal inset, and its wide-screen cap increased to 900px.'
+  - 'Owner requested removal of the Configuration > Projects rename section because renaming is not allowed. Removed the UI, its render helper and poll hook; project rename behavior elsewhere was not changed.'
   - 'Owner-provided phone screenshots exposed the 52px rank input overflowing a 36px grid column and the variant field being constrained to that narrow column. The rank column is now 56px; variant and action controls use full-width rows on phones. The test-session placeholder is shortened for narrow screens. Two external evaluation attempts failed because the provider required more usage credits.'
   - 'No tests or live dashboard operations were run.'
   next_action: Inspect desktop, tablet, and narrow-phone layouts in a browser before marking verified.

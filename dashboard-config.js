@@ -189,43 +189,6 @@ function renderOperationsControls() {
   }
 }
 
-function renderProjectAdminList(locked) {
-  const list = $('project_admin_list');
-  if (!list || typeof list.replaceChildren !== 'function') return;
-  const signature = (previewProjects || [])
-    .map((project) => `${project.id}:${project.name || ''}`)
-    .join('|') + `|locked:${locked ? 1 : 0}|busy:${requestBusy ? 1 : 0}`;
-  if (!list.dataset) list.dataset = {};
-  if (list.dataset.signature === signature) return;
-  list.dataset.signature = signature;
-  list.replaceChildren(...(previewProjects || []).map((project) => {
-    const row = document.createElement('div');
-    row.className = 'project-row startup-auto-row project-admin-row';
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'project-name-input';
-    input.value = project.name || '';
-    input.disabled = !!locked || !!requestBusy;
-    input.setAttribute('aria-label', `Name for ${project.name || 'project'}`);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn small-btn';
-    btn.textContent = 'Rename';
-    btn.disabled = !!locked || !!requestBusy;
-    btn.title = `Rename ${project.name || 'project'} (pinned by id)`;
-    btn.onclick = async () => {
-      const name = input.value.trim();
-      if (!name || name === project.name) return;
-      btn.disabled = true;
-      input.disabled = true;
-      await post('/api/project_name', { id: project.id, name });
-      await refresh();
-    };
-    row.append(input, btn);
-    return row;
-  }));
-}
-
 function renderAgentPromptList(containerId, entries) {
   const wrap = $(containerId);
   if (!wrap || typeof wrap.replaceChildren !== 'function') return;
@@ -478,7 +441,9 @@ function toggleModelRowActions(row, control) {
     }
   }
   row.classList.toggle('is-expanded', opening);
-  control.setAttribute('aria-expanded', opening ? 'true' : 'false');
+  row.querySelectorAll('.model-row-expander, .model-actions-menu-toggle').forEach((toggle) => {
+    toggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
+  });
 }
 
 function renderModelSearchResults(locked) {
@@ -661,6 +626,15 @@ function renderModelRanking(locked) {
           name.title = modelId;
           name.setAttribute('aria-expanded', 'false');
           name.onclick = () => toggleModelRowActions(row, name);
+          const menuBtn = document.createElement('button');
+          menuBtn.type = 'button';
+          menuBtn.className = 'btn small-btn ghost model-actions-menu-toggle';
+          menuBtn.textContent = '⋯';
+          menuBtn.title = `Actions for ${modelId}`;
+          menuBtn.setAttribute('aria-label', `Open actions for ${modelId}`);
+          menuBtn.setAttribute('aria-haspopup', 'menu');
+          menuBtn.setAttribute('aria-expanded', 'false');
+          menuBtn.onclick = () => toggleModelRowActions(row, menuBtn);
           const variantInput = document.createElement('input');
           variantInput.type = 'text';
           variantInput.className = 'model-variant-input';
@@ -689,6 +663,7 @@ function renderModelRanking(locked) {
           };
           const actions = document.createElement('span');
           actions.className = 'model-rank-actions';
+          actions.setAttribute('role', 'menu');
           if (isFreeModelId(base)) {
             const freeTag = document.createElement('span');
             freeTag.className = 'model-free-tag';
@@ -751,7 +726,7 @@ function renderModelRanking(locked) {
             toggleSyncedModel(base, locked);
           };
           actions.append(testBtn, upBtn, downBtn, rmBtn);
-          row.append(rankInput, name, variantInput, actions);
+          row.append(rankInput, name, variantInput, menuBtn, actions);
           return row;
         });
         list.replaceChildren(summary, ...rows);
@@ -923,6 +898,156 @@ function renderAgentControls(locked) {
   if (typeof renderAgentCatalog === 'function') renderAgentCatalog();
   if (typeof renderModelRanking === 'function') renderModelRanking(locked);
   const { project, pair, eng } = typeof selectedSlotForOps === 'function' ? selectedSlotForOps() : {};
+  // --- Slot/session/model binding chooser ---
+  const bindingEditor = $('agent_binding_editor');
+  if (bindingEditor && typeof bindingEditor.replaceChildren === 'function') {
+    const signature = project
+      ? `${project.id}|${(project.pairs_raw || []).map((p) => `${p.id}:${p.worker_session || ''}`).join('|')}|${pair ? pair.id : ''}|models:${(modelRanking || []).join(',')}|catalog:${(availableOpencodeModels || []).join(',')}|locked:${locked ? 1 : 0}`
+      : 'none';
+    if (!bindingEditor.dataset) bindingEditor.dataset = {};
+    if (bindingEditor.dataset.signature !== signature) {
+      bindingEditor.dataset.signature = signature;
+      bindingEditor.replaceChildren();
+      if (!project) {
+        bindingEditor.append(Object.assign(document.createElement('div'), { className: 'sub', textContent: 'Select a project first.' }));
+      } else {
+        const slotLabel = document.createElement('label');
+        slotLabel.className = 'agent-binding-field';
+        slotLabel.textContent = 'Slot';
+        const slotSelect = document.createElement('select');
+        slotSelect.className = 'agent-binding-slot-select';
+        slotSelect.setAttribute('aria-label', 'Slot to bind');
+        for (const candidate of (project.pairs_raw || [])) {
+          const option = document.createElement('option');
+          option.value = candidate.id || '';
+          option.textContent = formatSlotName(candidate);
+          option.disabled = !candidate.id;
+          slotSelect.append(option);
+        }
+        slotSelect.value = pair && pair.id ? pair.id : '';
+        slotSelect.onchange = () => {
+          const next = (project.pairs_raw || []).find((candidate) => candidate.id === slotSelect.value);
+          if (!next) return;
+          if (typeof cockpitPairId !== 'undefined') cockpitPairId = next.id;
+          if (typeof cockpitPairPrefs !== 'undefined') {
+            cockpitPairPrefs[project.id] = next.id;
+            if (typeof persistUi03 === 'function') persistUi03('tb-ui03-cockpit-pairs', cockpitPairPrefs);
+          }
+          renderAgentControls(locked);
+        };
+        slotLabel.append(slotSelect);
+
+        const sessionLabel = document.createElement('label');
+        sessionLabel.className = 'agent-binding-field';
+        sessionLabel.textContent = 'Worker session';
+        const sessionSelect = document.createElement('select');
+        sessionSelect.className = 'agent-binding-session-select';
+        sessionSelect.setAttribute('aria-label', 'Worker session to bind');
+        const sessions = typeof modelTestSessions !== 'undefined' && Array.isArray(modelTestSessions) ? modelTestSessions : [];
+        const currentSession = pair && pair.worker_session ? pair.worker_session : '';
+        const sessionOptions = [Object.assign(document.createElement('option'), { value: '', textContent: sessions.length ? 'Select OpenCode session…' : 'Load sessions below…' })];
+        for (const session of sessions) {
+          const id = String(session.session_id || '').trim();
+          if (!id) continue;
+          const option = document.createElement('option');
+          option.value = id;
+          option.textContent = session.title ? `${session.title} · ${id.slice(0, 16)}…` : id;
+          sessionOptions.push(option);
+        }
+        sessionSelect.replaceChildren(...sessionOptions);
+        sessionSelect.value = currentSession;
+        sessionSelect.onchange = () => {
+          applySessionBtn.disabled = !!locked || !!requestBusy || !pair || !sessionSelect.value;
+        };
+        sessionLabel.append(sessionSelect);
+        const loadBtn = document.createElement('button');
+        loadBtn.type = 'button';
+        loadBtn.className = 'btn small-btn ghost';
+        loadBtn.textContent = 'Load sessions';
+        loadBtn.disabled = !!requestBusy;
+        loadBtn.onclick = async () => {
+          try {
+            const resp = await fetch('/api/worker_sessions', { cache: 'no-store' });
+            const data = await resp.json();
+            modelTestSessions = Array.isArray(data.sessions) ? data.sessions : [];
+            modelTestSessionsLoaded = true;
+            bindingEditor.dataset.signature = '';
+            renderAgentControls(locked);
+          } catch (error) {
+            const line = $('agent_status_line');
+            if (line) line.textContent = `Could not load sessions: ${error.message || error}`;
+          }
+        };
+        const applySessionBtn = document.createElement('button');
+        applySessionBtn.type = 'button';
+        applySessionBtn.className = 'btn small-btn';
+        applySessionBtn.textContent = 'Bind session';
+        applySessionBtn.disabled = !!locked || !!requestBusy || !pair || !currentSession;
+        applySessionBtn.onclick = async () => {
+          if (!pair || !sessionSelect.value) return;
+          const slot = {};
+          applySessionBtn.disabled = true;
+          const payload = { id: project.id, pair_id: pair.id, worker_kind: 'opencode', worker_session: sessionSelect.value,
+            planner_kind: pair.planner_kind || 'chatgpt', planner_url: pair.planner_url || '', planner_session: pair.planner_session || '',
+            worker: { kind: 'opencode', session: sessionSelect.value }, planner: pair.planner_kind === 'opencode'
+              ? { kind: 'opencode', session: pair.planner_session || '' } : { kind: 'chatgpt', url: pair.planner_url || '' },
+            name: project.name || '', auto_resume: !!project.auto_resume };
+          const result = await post('/api/projects/save', payload, null, true, slot);
+          const line = $('agent_status_line');
+          if (line) line.textContent = result ? `Worker session bound to ${formatSlotName(pair)}.` : `Worker session change failed: ${slot.error || lastPostError || 'unknown error'}`;
+          if (result && typeof refresh === 'function') await refresh();
+          applySessionBtn.disabled = !!locked || !!requestBusy || !sessionSelect.value;
+        };
+
+        const modelLabel = document.createElement('label');
+        modelLabel.className = 'agent-binding-field';
+        modelLabel.textContent = 'Worker model';
+        const modelSelect = document.createElement('select');
+        modelSelect.className = 'agent-binding-model-select';
+        modelSelect.setAttribute('aria-label', 'Worker model to bind');
+        const currentModel = (eng && eng.worker_model) || '';
+        const modelOptions = [];
+        const seenModels = new Set();
+        const addModelOption = (value, text) => {
+          if (seenModels.has(value)) return;
+          seenModels.add(value);
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = text;
+          modelOptions.push(option);
+        };
+        if (currentModel) addModelOption(currentModel, `${currentModel} (current)`);
+        addModelOption('', 'Session default (clear override)');
+        for (const model of (Array.isArray(modelRanking) ? modelRanking : [])) {
+          const value = String(model || '').trim();
+          if (value) addModelOption(value, value);
+        }
+        modelSelect.replaceChildren(...modelOptions);
+        modelSelect.value = currentModel;
+        const applyModelBtn = document.createElement('button');
+        applyModelBtn.type = 'button';
+        applyModelBtn.className = 'btn small-btn';
+        applyModelBtn.textContent = 'Bind model';
+        applyModelBtn.disabled = !!locked || !!requestBusy || !pair;
+        applyModelBtn.onclick = async () => {
+          if (!pair) return;
+          const slot = {};
+          applyModelBtn.disabled = true;
+          const result = await post('/api/change_worker_model', {
+            project_id: project.id, pair_id: pair.id, model: modelSelect.value || '',
+          }, null, true, slot);
+          const line = $('agent_status_line');
+          if (line) line.textContent = result && result.ok
+            ? `Worker model bound to ${formatSlotName(pair)}: ${result.model || 'session default'}.`
+            : `Model binding failed: ${slot.error || lastPostError || 'unknown error'}`;
+          if (typeof refresh === 'function') await refresh();
+          applyModelBtn.disabled = !!locked || !!requestBusy;
+        };
+        modelLabel.append(modelSelect);
+        bindingEditor.append(slotLabel, sessionLabel, loadBtn, applySessionBtn, modelLabel, applyModelBtn);
+      }
+    }
+  }
   // --- Worker model for the selected slot (pinned change) ---
   const modelRow = $('agent_model_row');
   if (modelRow && typeof modelRow.replaceChildren === 'function') {
@@ -3049,6 +3174,21 @@ function openTemplateEditor(file, listEl, worker, mode) {
   if (textarea && typeof textarea.focus === 'function') textarea.focus();
 }
 
+function toggleTemplateRowActions(row, control) {
+  const list = row && row.parentElement;
+  const opening = !row.classList.contains('is-expanded');
+  if (opening && list) {
+    for (const other of list.querySelectorAll('.template-row.is-expanded')) {
+      if (other === row) continue;
+      other.classList.remove('is-expanded');
+      const otherControl = other.querySelector('.template-actions-menu-toggle');
+      if (otherControl) otherControl.setAttribute('aria-expanded', 'false');
+    }
+  }
+  row.classList.toggle('is-expanded', opening);
+  control.setAttribute('aria-expanded', opening ? 'true' : 'false');
+}
+
 function renderTemplateList(listEl, entries, worker) {
   if (!listEl || typeof listEl.replaceChildren !== 'function') return;
   listEl.replaceChildren();
@@ -3071,10 +3211,22 @@ function renderTemplateList(listEl, entries, worker) {
     mainBtn.title = `View / edit prompts/${relPath}`;
     mainBtn.onclick = () => openTemplateEditor(file, listEl, worker, 'edit');
 
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'btn small-btn ghost template-actions-menu-toggle';
+    menuBtn.textContent = '⋯';
+    menuBtn.title = `Actions for ${file.label || file.id}`;
+    menuBtn.setAttribute('aria-label', `Open actions for ${file.label || file.id}`);
+    menuBtn.setAttribute('aria-haspopup', 'menu');
+    menuBtn.setAttribute('aria-expanded', 'false');
+    menuBtn.onclick = () => toggleTemplateRowActions(row, menuBtn);
+
     const actions = document.createElement('span');
     actions.className = 'template-row-actions';
+    actions.setAttribute('role', 'menu');
 
     const copyBtn = document.createElement('button');
+    copyBtn.setAttribute('role', 'menuitem');
     copyBtn.type = 'button';
     copyBtn.className = 'btn small-btn ghost';
     copyBtn.textContent = 'Copy';
@@ -3082,6 +3234,7 @@ function renderTemplateList(listEl, entries, worker) {
     copyBtn.onclick = () => { void copyTemplateText(file.text, file.label || file.id, $('templates_status')); };
 
     const editBtn = document.createElement('button');
+    editBtn.setAttribute('role', 'menuitem');
     editBtn.type = 'button';
     editBtn.className = 'btn small-btn ghost';
     editBtn.textContent = 'Edit';
@@ -3089,6 +3242,7 @@ function renderTemplateList(listEl, entries, worker) {
     editBtn.onclick = () => openTemplateEditor(file, listEl, worker, 'edit');
 
     const delBtn = document.createElement('button');
+    delBtn.setAttribute('role', 'menuitem');
     delBtn.type = 'button';
     delBtn.className = 'btn small-btn ghost';
     delBtn.textContent = templateDeleteArmed[relPath] ? 'Confirm?' : 'Delete';
@@ -3120,7 +3274,7 @@ function renderTemplateList(listEl, entries, worker) {
     };
 
     actions.append(copyBtn, editBtn, delBtn);
-    row.append(mainBtn, actions);
+    row.append(mainBtn, menuBtn, actions);
     listEl.append(row);
   }
 }

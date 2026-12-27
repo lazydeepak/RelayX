@@ -375,7 +375,8 @@
           <div id="model_ranking_list" class="model-rank-list" aria-label="Ranked models"></div>
           <details class="agent-optional-details">
             <summary class="sub">Per-slot model override &amp; bindings (optional)</summary>
-            <div class="sub">Applies only if you manually pick a model for the selected slot.</div>
+            <div class="sub">Choose a slot, its OpenCode Worker session, and the model override to bind together.</div>
+            <div id="agent_binding_editor" class="agent-binding-editor"></div>
             <div id="agent_model_row"></div>
             <div id="agent_binding_list"></div>
           </details>
@@ -385,11 +386,6 @@
           <section class="config-group" id="cfg-group-data" role="tabpanel" aria-labelledby="cfg-tab-data" hidden>
             <p class="sub config-group-purpose">Project names, history retention and database management.</p>
             <div class="config-grid">
-        <section id="cfg-projects" class="subpanel" aria-labelledby="project-admin-title">
-          <h3 class="subpanel-title" id="project-admin-title">Projects</h3>
-          <div class="sub">Rename projects by pinned id. Renames apply immediately and never retarget another project.</div>
-          <div id="project_admin_list"></div>
-        </section>
         <section id="cfg-compliance" class="subpanel" aria-labelledby="compliance-title">
           <h3 class="subpanel-title" id="compliance-title">Compliance</h3>
           <div class="form"><label>History retention (days) — recorded, not enforced<input id="history_retention_days" type="number" min="0" step="1" inputmode="numeric" placeholder="Not configured"></label></div>
