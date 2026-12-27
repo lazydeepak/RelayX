@@ -1,5 +1,5 @@
 schema: relay-beacon/progress@v1
-updated_at: '2026-12-25'
+updated_at: '2026-12-26'
 project:
   id: relayx
   name: RelayX
@@ -974,6 +974,58 @@ jobs:
     derived_from: []
   extensions:
     migration: drive-import-2026-12-25
+- id: RELAYX-REVIVE-FENCE-01
+  milestone: RELAYX-MULTISLOT
+  title: Revive fenced delivery without Stop (pause-at-fence → receipt-checked deliver → resume)
+  objective: A running pair parked at an unresolved fence can be revived in place — Pause exits the
+    loop at the fence (journal intent paused, fence preserved), Deliver pending payload receipt-checks
+    then sends once through the normal verified pipeline, and Resume continues the same turn. No
+    hand-editing of journal/state; watermarks/baselines are re-derived by the submit pipeline.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out: []
+  acceptance:
+    criteria: []
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py -q -k "pause_breaks_loop_at_fence or operator"
+  - python3 -m pytest test_frontend_concurrency.py test_dashboard.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: index.html
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Guided revive in working tree — loop Pause now breaks at a fence regardless of expected
+    speaker (pending None, fence journaled); cockpit unresolved card shows a stuck-state strip (parked
+    age, fence direction/stage/reason, expected, Worker state) and a chained Revive button
+    (pause -> poll paused -> receipt-checked deliver -> poll confirmed -> resume) aborting safely at
+    the current state on any step failure. The same revive chain is wired to the Resume affordance in
+    this state (cockpit Pause/Resume toggle becomes "Resume turn (revive)" while fenced; flow-node
+    retry slot delegates to it). Fence-pause lands in a genuine paused phase (paused_at set, no resume
+    record persisted over the fence) so the toggle stays visible as Resume; chain polls allow 120s
+    for the loop to exit and 600s for the delivery attempt. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: operator-request-2026-12-26
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

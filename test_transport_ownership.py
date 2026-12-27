@@ -414,6 +414,8 @@ class TransportContractTests(unittest.TestCase):
             self.assertTrue(pending["request_id"])
             self.assertNotIn("stage", pending)
             self.assertNotIn("deadline_at", pending)
+            self.assertGreater(pending["wait_deadline_at"], pending["enqueued_at"])
+            self.assertGreaterEqual(pending["wait_seconds"], 0)
         finally:
             adapters.release_transport()
             thread.join(timeout=30)
@@ -470,6 +472,107 @@ class TransportContractTests(unittest.TestCase):
         self.assertEqual(after["last_outcome"]["outcome"], "timeout")
         self.assertEqual(after["last_outcome"]["attempt_id"],
                          outcome["record"]["attempt_id"])
+
+    def test_wait_deadline_tightens_behind_short_owner(self):
+        adapters = self.adapters()
+        record = adapters.acquire_transport(
+            {"project_id": "proj-a", "operation": "submit"}, hold_timeout=30.0)
+        self.assertIsInstance(record, dict)
+        entered = threading.Event()
+        outcome = {}
+
+        def waiter():
+            entered.set()
+            got = adapters.acquire_transport(
+                {"project_id": "proj-b", "operation": "title",
+                 "operation_id": "op-title-1", "coalesce_key": "op-title-1"},
+                hold_timeout=60.0)
+            outcome["record"] = got
+            if isinstance(got, dict):
+                adapters.release_transport()
+
+        thread = threading.Thread(target=waiter, daemon=True)
+        try:
+            thread.start()
+            self.assertTrue(entered.wait(timeout=30))
+            self.assertTrue(wait_for(
+                lambda: len(adapters.transport_status()["pending"]) == 1, 15))
+            pending = adapters.transport_status()["pending"][0]
+            budget = pending["wait_deadline_at"] - pending["enqueued_at"]
+            # Dynamic bound: owner remaining (~30s) + grace (60s) + own hold
+            # (60s) ≈ 150s — tighter than the legacy max(300, 2*60)=300s,
+            # and never below the 120s floor.
+            self.assertGreaterEqual(budget, 120.0)
+            self.assertLess(budget, 200.0)
+        finally:
+            adapters.release_transport()
+            thread.join(timeout=30)
+            self.assertFalse(thread.is_alive())
+
+    def test_per_project_waiter_cap_rejects_excess(self):
+        adapters = self.adapters()
+        holder = adapters.acquire_transport(
+            {"project_id": "proj-holder", "operation": "submit"})
+        self.assertIsInstance(holder, dict)
+        threads = []
+        outcomes = {}
+
+        def make_waiter(index):
+            def waiter():
+                got = adapters.acquire_transport(
+                    {"project_id": "proj-flood", "operation": "readiness",
+                     "operation_id": f"op-flood-{index}",
+                     "coalesce_key": f"op-flood-{index}"})
+                outcomes[index] = got
+                if isinstance(got, dict):
+                    adapters.release_transport()
+            return waiter
+
+        try:
+            for index in range(6):
+                thread = threading.Thread(target=make_waiter(index), daemon=True)
+                thread.start()
+                threads.append(thread)
+            self.assertTrue(wait_for(
+                lambda: len(adapters.transport_status()["pending"]) == 6, 15))
+            # Seventh waiter for the same project is rejected immediately
+            # (from its own thread — the holder thread would be reentrant)
+            # instead of parking behind the cap.
+            rejected_outcome = {}
+
+            def excess():
+                rejected_outcome["record"] = adapters.acquire_transport(
+                    {"project_id": "proj-flood", "operation": "readiness",
+                     "operation_id": "op-flood-extra", "coalesce_key": "op-flood-extra"})
+
+            excess_thread = threading.Thread(target=excess, daemon=True)
+            excess_thread.start()
+            excess_thread.join(timeout=10)
+            self.assertFalse(excess_thread.is_alive())
+            self.assertIs(rejected_outcome.get("record"), False)
+            self.assertEqual(
+                adapters.transport_status()["metrics"]["fairness_rejected"], 1)
+            # A different project is unaffected by the cap.
+            other = {}
+
+            def other_waiter():
+                got = adapters.acquire_transport(
+                    {"project_id": "proj-other", "operation": "readiness",
+                     "operation_id": "op-other-1", "coalesce_key": "op-other-1"})
+                other["record"] = got
+                if isinstance(got, dict):
+                    adapters.release_transport()
+
+            other_thread = threading.Thread(target=other_waiter, daemon=True)
+            other_thread.start()
+            threads.append(other_thread)
+            self.assertTrue(wait_for(
+                lambda: len(adapters.transport_status()["pending"]) == 7, 15))
+        finally:
+            adapters.release_transport()
+            for thread in threads:
+                thread.join(timeout=30)
+                self.assertFalse(thread.is_alive())
 
     def test_outcome_recording_uses_attempt_identity(self):
         adapters = self.adapters()

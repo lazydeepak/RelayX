@@ -230,6 +230,11 @@ BROWSER_TERMINATION_GRACE = 5.0
 BROWSER_REAP_TIMEOUT = 10.0
 #: A queue wait beyond this is surfaced as excessive.
 BROWSER_EXCESSIVE_WAIT = 60.0
+#: Per-project queued-waiter cap: one project's slot loops plus dashboard
+#: actions may not monopolize the shared queue. Attempts beyond the cap
+#: return False immediately (callers read it as cancelled/coalesced and
+#: retry on their normal backoff cadence).
+BROWSER_MAX_WAITERS_PER_PROJECT = 6
 #: Grace after an owner's hold deadline before the watchdog escalates:
 #: the terminating owner is retired and any unverified termination
 #: process group is SIGKILLed, so one wedged thread cannot fence the
@@ -360,7 +365,7 @@ class _BrowserTransport:
         self._metrics = {"executed": {}, "coalesced": 0, "cancelled": 0,
                          "waited": 0, "wait_seconds_total": 0.0,
                          "expired": 0, "excessive_wait": 0, "termination_unverified": 0,
-                         "termination_recovered": 0}
+                         "termination_recovered": 0, "fairness_rejected": 0}
         self._termination_unverified = None
         self._termination_fence = None
         self._retired_idents = set()
@@ -414,15 +419,28 @@ class _BrowserTransport:
                 stored["binding_id"] = _binding_id(
                     stored.get("planner_url"), stored.get("worker_session"))
             enqueued_at = time.time()
+            own_hold = hold_timeout or TRANSPORT_HOLD_TIMEOUT
+            # Dynamic wait budget: grant must happen within the worst-case
+            # ahead-of-queue time (owner remaining + capped ahead holds)
+            # plus terminating grace and this attempt's own hold — but
+            # never looser than the legacy max(300, 2*own_hold) bound, and
+            # never tighter than 120s. A waiter must never park forever
+            # behind a wedged owner; expiry withdraws the attempt
+            # (callers read False as cancelled/coalesced and must not
+            # launch a second copy).
+            ahead = 0.0
+            if self._owner is not None:
+                owner_deadline = self._owner.get("deadline_at")
+                ahead += max(0.0, owner_deadline - enqueued_at) if owner_deadline else 300.0
+            for queued in self._waiters:
+                ahead += min(queued.get("hold_timeout") or TRANSPORT_HOLD_TIMEOUT, 300.0)
+            wait_budget = max(120.0, min(
+                max(300.0, 2.0 * own_hold),
+                ahead + BROWSER_TERMINATING_GRACE + own_hold))
             entry = {"owner": stored, "enqueued_at": enqueued_at,
                      "valid": valid, "hold_timeout": hold_timeout,
                      "granted": False,
-                     # Bounded queue wait: a waiter must never park
-                     # forever behind a wedged owner. Expiry withdraws
-                     # the attempt (callers read False as cancelled/
-                     # coalesced and must not launch a second copy).
-                     "wait_deadline_at": enqueued_at + max(
-                         300.0, 2.0 * (hold_timeout or TRANSPORT_HOLD_TIMEOUT))}
+                     "wait_deadline_at": enqueued_at + wait_budget}
             live = []
             if self._owner is not None:
                 live.append(self._owner)
@@ -432,6 +450,14 @@ class _BrowserTransport:
                 # instead of launching a duplicate.
                 self._metrics["coalesced"] += 1
                 return False
+            project_id = stored.get("project_id")
+            if project_id:
+                queued_for_project = sum(
+                    1 for w in self._waiters
+                    if (w.get("owner") or {}).get("project_id") == project_id)
+                if queued_for_project >= BROWSER_MAX_WAITERS_PER_PROJECT:
+                    self._metrics["fairness_rejected"] += 1
+                    return False
             self._waiters.append(entry)
         try:
             while True:
@@ -789,6 +815,8 @@ class _BrowserTransport:
                     "request_id": record.get("request_id"),
                     "coalesce_key": record.get("coalesce_key"),
                     "enqueued_at": entry["enqueued_at"],
+                    "wait_deadline_at": entry.get("wait_deadline_at"),
+                    "wait_seconds": round(max(0.0, now - entry["enqueued_at"]), 3),
                 })
             return {
                 "available": True,
@@ -814,6 +842,7 @@ class _BrowserTransport:
                     "excessive_wait": self._metrics["excessive_wait"],
                     "termination_unverified": self._metrics["termination_unverified"],
                     "termination_recovered": self._metrics["termination_recovered"],
+                    "fairness_rejected": self._metrics.get("fairness_rejected", 0),
                     "termination_fence": (dict(self._termination_fence)
                                           if self._termination_fence else None),
                     "termination_unverified_detail": self._termination_unverified,
@@ -4196,7 +4225,14 @@ class RelayRunner:
             while True:
                 if self.stop_event.is_set() and (self.manual_stop_requested or not self.master_worker_session or self.master_approved_stop):
                     break
-                if self.pause_requested and self.state.get("expected_speaker") == "planner" and not self.state.get("pending"):
+                if self.pause_requested and not self.state.get("pending") and (
+                        self.state.get("expected_speaker") == "planner"
+                        or self.state.get("unresolved")):
+                    # At a fence the loop is only parked in the unresolved
+                    # wait (no adapter operation in flight, pending None):
+                    # pausing there is a safe boundary — the fence stays
+                    # journaled for explicit Deliver/Resume, and intent was
+                    # already recorded as paused by graceful_pause.
                     break
                 try:
                     unsafe = self._unsafe_operation()
@@ -4320,6 +4356,18 @@ class RelayRunner:
                 self.stop_event.wait(self._idle_interval())
         finally:
             with self.lock:
+                if (self.pause_requested and not self.state.get("pending")
+                        and self.state.get("unresolved")):
+                    # Paused at a fence: land in a genuine paused phase so
+                    # status/UI offer Resume (revive), but do NOT persist a
+                    # resume record over the unresolved operation — the
+                    # deliver step persists resume only after confirmation.
+                    if self.state.get("phase") not in (None, "paused"):
+                        self.state.setdefault("resumable_phase", self.state.get("phase"))
+                    self.state["phase"] = "paused"
+                    self.state["paused_at"] = time.time()
+                    self.state["pause_completed_at"] = self.state["paused_at"]
+                    self._save()
                 if ((self.stop_event.is_set() or self.pause_requested) and not self.state.get("pending")
                         and not self.state.get("unresolved") and self.state.get("phase") not in
                         ("planner_timeout", "worker_prompt_unavailable")):
@@ -6702,10 +6750,10 @@ class RelayRunner:
                     probe_snapshot = snapshot
                     last_change = time.monotonic()
                 if readiness.get("ready") is True:
-                    # Hold shared browser transport ownership across the whole
-                    # delivery transaction: baseline, submit, bounded receipt
-                    # verification, confirmation. Readiness waits above stay
-                    # unlocked so generation never blocks other projects.
+                    # Owned phases below: Phase A baseline/pre-receipt under a
+                    # short receipt hold, Phase B submit+immediate under the
+                    # submit hold. Readiness waits above stay unlocked so
+                    # generation never blocks other projects.
                     frozen = {
                         "planner_url": self.planner_url,
                         "worker_session": self.worker_session,
@@ -6727,9 +6775,16 @@ class RelayRunner:
                         if self._master_epoch != frozen["epoch"]:
                             return False
                         return True
+                    # Phase A (short receipt hold): baseline + pre-receipt
+                    # check only, so other slots are not parked behind
+                    # baseline reads. This pair's loop is the single writer
+                    # to this conversation, so the captured baseline stays
+                    # valid across the phase gap; _transport_valid is
+                    # re-checked before the submit phase below.
                     transport_record = self.adapters.acquire_transport(
-                        self._transport_identity("submit", operation.get("operation_id")),
-                        _transport_valid)
+                        self._transport_identity("receipt", operation.get("operation_id")),
+                        _transport_valid,
+                        hold_timeout=BROWSER_HOLD_TIMEOUTS["receipt"])
                     if not transport_record:
                         # Invalidated while queued (stop / binding replacement /
                         # new run): never launch a stale submission. The loop
@@ -6751,6 +6806,22 @@ class RelayRunner:
                             self._clear_send_diagnosis()
                             self._note_transport_outcome("confirmed", "receipt_verified", transport_record)
                             return
+                    finally:
+                        self.adapters.release_transport()
+                    if not _transport_valid():
+                        if self.stop_event.wait(min(1.0, self.interval)):
+                            return
+                        continue
+                    # Phase B (submit hold): submit + immediate observation.
+                    transport_record = self.adapters.acquire_transport(
+                        self._transport_identity("submit", operation.get("operation_id")),
+                        _transport_valid,
+                        hold_timeout=BROWSER_HOLD_TIMEOUTS["submit"])
+                    if not transport_record:
+                        if self.stop_event.wait(min(1.0, self.interval)):
+                            return
+                        continue
+                    try:
                         operation["stage"] = "submitting"
                         # Once control enters the adapter submit boundary, an
                         # unclassified adapter failure must be held as an attempted

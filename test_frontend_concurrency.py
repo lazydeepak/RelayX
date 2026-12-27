@@ -873,6 +873,16 @@ console.log("parallel pair names distinct and searchable");
         self.assertNotIn("const liveState = liveStateDetail(project, eng);\n    const bodyKids", source)
         self.assertIn("Open in Overview", source)
         self.assertIn("(pageView === 'configuration' || pageView === 'projects')", source)
+        # Queue visibility: per-waiter deadlines + excessive-wait flag and
+        # the transport metrics line render from the snapshot.
+        self.assertIn('id="transport_metrics_line"', source)
+        self.assertIn("wait_deadline_at", source)
+        self.assertIn("excessive wait", source)
+        self.assertIn("expires in", source)
+        # Revive chain must not abort on a stale re-fence reason from an
+        # earlier manual delivery attempt.
+        self.assertIn("operator_redelivery_at", source)
+        self.assertIn("Resume turn (revive)", source)
         # Empty transport box compacted.
         self.assertIn("transportPanel.classList.toggle('is-empty'", source)
         # Sub-row buttons quieter; current slot's duplicate lifecycle hidden.
@@ -1226,7 +1236,11 @@ assert.equal(elements.cockpit_now_receipt.textContent, 'Unresolved');
 assert.equal(elements.cockpit_now_health_row.hidden, false);
 assert.match(elements.cockpit_now_health.textContent, /unresolved delivery/);
 assert.equal(elements.cockpit_now_action_row.hidden, false);
-assert.match(elements.cockpit_now_action.textContent, /Stop/);
+assert.match(elements.cockpit_now_action.textContent, /Pause at the fence/);
+assert.match(elements.cockpit_now_action.textContent, /Deliver pending payload/);
+assert.equal(elements.cockpit_now_stuck_row.hidden, false);
+assert.match(elements.cockpit_now_stuck.textContent, /loop parked at fence/);
+assert.match(elements.cockpit_now_stuck.textContent, /expected planner/);
 console.log("cockpit start/stop states ok");
 """
         self.assertIn("cockpit start/stop states ok", run_node(script))
@@ -1251,17 +1265,17 @@ console.log("cockpit start/stop states ok");
 import assert from "node:assert/strict";
 assert.equal(flowTitleText({ planner_url: "https://chatgpt.com/c/abcdef123456",
     title: "My Planner Conv", worker_session: "ses_1", worker_title: "Dev Session" }),
-  "My Planner Conv → Dev Session → My Planner Conv");
+  "My Planner Conv ↔ Dev Session");
 assert.equal(flowTitleText({ planner_kind: "opencode", planner_session: "ses_revAAAABBBB",
     title: "REV Review", worker_kind: "opencode", worker_session: "ses_devCCCCDDDD" }),
-  "REV Review → ses_devCCCCD… → REV Review");
+  "REV Review ↔ ses_devCCCCD…");
 assert.equal(flowTitleText({ planner_kind: "opencode", planner_session: "ses_revAAAABBBB",
     worker_kind: "chatgpt", worker_url: "https://chatgpt.com/c/xyz987654321" }),
-  "ses_revAAAAB… → c/xyz98765… → ses_revAAAAB…");
-assert.equal(flowTitleText({}), "Planner → Worker → Planner");
+  "ses_revAAAAB… ↔ c/xyz98765…");
+assert.equal(flowTitleText({}), "Planner ↔ Worker");
 assert.equal(flowTitleText({ planner_url: "https://chatgpt.com/c/abc123456789",
     title: "x".repeat(40), worker_session: "ses_1", worker_title: "y".repeat(40) }),
-  `${"x".repeat(27)}… → ${"y".repeat(27)}… → ${"x".repeat(27)}…`);
+  `${"x".repeat(27)}… ↔ ${"y".repeat(27)}…`);
 console.log("dynamic flow title");
 '''
         self.assertIn("dynamic flow title", run_node(flow_script))
@@ -1327,7 +1341,8 @@ assert.equal(svg.attrs.viewBox, '0 0 640 232');
 const all = flatten(svg);
 const texts = all.filter((n) => n.textContent).map((n) => n.textContent);
 assert.ok(texts.includes('Planner') && texts.includes('Worker'));
-assert.ok(texts.includes('PROMPT STAGE') && texts.includes('EXECUTION') && texts.includes('REVIEW STAGE'));
+assert.ok(texts.includes('PROMPT / VERDICT') && texts.includes('EXECUTION'));
+assert.equal(all.filter((n) => n.attrs['data-flow-seat']).length, 2);
 assert.ok(all.some((n) => String(n.attrs.class || '').includes('tb-flow-edge--active')));
 // Nodes are keyboard/click menu triggers, so the SVG is a group of
 // buttons rather than one flat image.
@@ -1383,7 +1398,7 @@ assert.ok(!titledAll.some((n) => n.textContent === 'Planner verdict'));
 // carry no number at all.
 const timedAll = flatten(buildRelayFlowSvg(project, { ...eng, phase_elapsed_seconds: 75 }));
 assert.ok(timedAll.some((n) => String(n.attrs.class || '').includes('tb-step-timer') && n.textContent === '00:01:15'));
-assert.ok(!timedAll.some((n) => n.textContent === '01' || n.textContent === '03'));
+assert.ok(!timedAll.some((n) => n.textContent === '01' || n.textContent === '02'));
 // Stopped: timer persists the last turn's runtime, not time-since-stop.
 const stoppedAll = flatten(buildRelayFlowSvg(project, { ...eng, status: 'stopped', phase: 'stopped',
   phase_elapsed_seconds: 999, counters: { turn_elapsed_seconds: 42 } }));
@@ -1392,7 +1407,7 @@ assert.ok(stoppedAll.some((n) => String(n.attrs.class || '').includes('tb-step-t
 const idleAll = flatten(buildRelayFlowSvg(project, { ...eng, status: 'stopped', phase: 'stopped',
   phase_elapsed_seconds: 999, counters: {} }));
 assert.ok(!idleAll.some((n) => String(n.attrs.class || '').includes('tb-step-timer')));
-assert.ok(!idleAll.some((n) => n.textContent === '01' || n.textContent === '02' || n.textContent === '03'));
+assert.ok(!idleAll.some((n) => n.textContent === '01' || n.textContent === '02'));
 console.log("relay flow svg states ok");
 """
         self.assertIn("relay flow svg states ok", run_node(script))
@@ -1492,8 +1507,8 @@ openFlowNodeMenu("worker", 1, trigger);
 const heldItems = $("cockpit_flow_menu_items").children;
 assert.deepEqual(heldItems.map((item) => item.textContent),
   ["Start fresh", "Pause after current turn", "Stop", "Configure slot", "Prompts…", "Change model…",
-   "Retry unavailable · unresolved delivery", "Review on Attention page"]);
-assert.equal(heldItems[6].disabled, true);
+   "Resume turn (revive)", "Review on Attention page"]);
+assert.equal(heldItems[6].disabled, false);
 // Change model swaps in the model choices (empty allowlist in this
 // harness) and Back restores the main menu.
 heldItems[5].click();
@@ -1502,7 +1517,7 @@ assert.deepEqual(modelItems.map((item) => item.textContent), ["Custom model…",
 modelItems[1].click();
 assert.deepEqual($("cockpit_flow_menu_items").children.map((item) => item.textContent),
   ["Start fresh", "Pause after current turn", "Stop", "Configure slot", "Prompts…", "Change model…",
-   "Retry unavailable · unresolved delivery", "Review on Attention page"]);
+   "Resume turn (revive)", "Review on Attention page"]);
 // Worker Prompts submenu swaps in the fallback prompt files; Back restores.
 $("cockpit_flow_menu_items").children.find((item) => item.textContent === "Prompts…").click();
 const workerPromptItems = $("cockpit_flow_menu_items").children;

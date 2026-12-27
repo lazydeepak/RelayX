@@ -109,6 +109,32 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["total_cycle_count"], 1)
         runner.stop()
 
+    def test_planner_submit_splits_receipt_and_submit_holds(self):
+        adapters = FakeAdapters()
+        acquires = []
+        original_acquire = adapters.acquire_transport
+
+        def acquire(owner, valid=None, hold_timeout=None):
+            acquires.append((owner.get("operation"), hold_timeout))
+            return original_acquire(owner, valid, hold_timeout)
+
+        adapters.acquire_transport = acquire
+        runner = self.make(adapters)
+        runner.start()
+        try:
+            adapters.planner = {"id": "planner-1", "text": "hello", "role": "assistant", "completed": True}
+            self.assertTrue(self.wait_for(lambda: runner.state["last_confirmed_turn"] is not None))
+            self.assertEqual(adapters.sent_planner[0][1], "reply:hello")
+        finally:
+            runner.stop()
+        receipt_phases = [i for i, (op, _t) in enumerate(acquires) if op == "receipt"]
+        submit_phases = [i for i, (op, _t) in enumerate(acquires) if op == "submit"]
+        self.assertTrue(receipt_phases, acquires)
+        self.assertTrue(submit_phases, acquires)
+        self.assertLess(receipt_phases[0], submit_phases[0])
+        self.assertEqual(acquires[receipt_phases[0]][1], 120.0)
+        self.assertEqual(acquires[submit_phases[0]][1], 240.0)
+
     def test_total_cycle_count_persists_per_planner_url_across_runners_and_workers(self):
         adapters = FakeAdapters()
         first = self.make(adapters, session="ses_one")
@@ -3033,6 +3059,27 @@ class RelayRunnerTests(unittest.TestCase):
         entry = runner._read_pair_journal().get("queued_operator_worker_message")
         self.assertEqual(entry["text"], "queued while fenced")
         self.assertEqual(runner.state["queued_operator_worker_message"]["text"], "queued while fenced")
+
+    def test_pause_breaks_loop_at_fence_regardless_of_expected(self):
+        adapters = FakeAdapters()
+        runner, _operation = self._fenced_runner(adapters)
+        self.assertTrue(runner.state.get("unresolved"))
+        # Simulate the planner_to_worker fence timing (expected=worker):
+        # Pause must still exit the parked loop to a paused boundary
+        # without Stop, leaving the journal fence untouched for the
+        # explicit Deliver -> Resume revive sequence.
+        runner.state["expected_speaker"] = "worker"
+        result = runner.graceful_pause()
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(self.wait_for(lambda: not runner.running, 5))
+        journal = runner._read_pair_journal()
+        self.assertEqual((journal.get("operator_intent") or {}).get("value"), "paused")
+        self.assertIsNotNone(journal.get("uncertain"))
+        self.assertTrue(runner.state.get("unresolved"))
+        # Paused phase is landed at the fence (deliver persists resume
+        # only after confirmation, never over the unresolved operation).
+        self.assertEqual(runner.state.get("phase"), "paused")
+        self.assertTrue(runner.state.get("paused_at"))
 
     def test_operator_planner_message_queues_while_stopped_and_survives_restore(self):
         adapters = FakeAdapters()

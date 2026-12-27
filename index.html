@@ -121,6 +121,7 @@
       <dl class="cockpit-now-facts">
         <div class="cockpit-now-fact" id="cockpit_now_health_row" hidden><dt>Health</dt><dd id="cockpit_now_health"></dd></div>
         <div class="cockpit-now-fact" id="cockpit_now_action_row" hidden><dt>Action</dt><dd id="cockpit_now_action"></dd></div>
+        <div class="cockpit-now-fact" id="cockpit_now_stuck_row" hidden><dt>Stuck</dt><dd id="cockpit_now_stuck"></dd></div>
         <div class="cockpit-now-fact"><dt>Next</dt><dd id="cockpit_now_next"></dd></div>
       </dl>
       <div class="cockpit-now-actions" id="cockpit_now_actions" hidden></div>
@@ -133,9 +134,10 @@
       <div class="transport-queue" id="transport_queue_list"><span class="sub">Transport status unknown.</span></div>
       <div class="sub" id="transport_outcome_line"></div>
       <div class="sub" id="transport_fence_line"></div>
+      <div class="sub" id="transport_metrics_line"></div>
     </div>
     <section class="cockpit-flow-section" aria-labelledby="cockpit_flow_title">
-      <h3 class="cockpit-flow-title" id="cockpit_flow_title">Planner → Worker → Planner</h3>
+      <h3 class="cockpit-flow-title" id="cockpit_flow_title">Planner ↔ Worker</h3>
       <div class="cockpit-flow" id="cockpit_flow" role="group" aria-label="Planner and Worker flow"></div>
       <div class="cockpit-flow-menu" id="cockpit_flow_menu" role="menu" aria-label="Flow node actions" hidden>
         <div class="cockpit-flow-menu-title" id="cockpit_flow_menu_title"></div>
@@ -313,7 +315,7 @@
       <details class="help-details">
         <summary>How to use RelayX</summary>
 
-      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent automatically; it never blocks Start. As an explicit operator override, Deliver pending payload on the unresolved card sends it once (duplicate risk if the original already arrived). 2b. Each project owns three fixed slots (Dev, Misc, Rev); every configured slot runs independently — several slots of one project (for example Dev and Misc) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Start each slot from its own card row — already-running counts as done, and one slot failing never rolls back the others. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent automatically). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; RelayX never re-sends it automatically. Deliver pending payload is the operator's explicit override to deliver it once. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
+      1. Verify connections first. 2. Start always begins fresh: a prior unconfirmed delivery is retained as evidence and is never re-sent automatically; it never blocks Start. As an explicit operator override, Deliver pending payload on the unresolved card sends it once (duplicate risk if the original already arrived), receipt-checked first. To revive a fenced turn without Start fresh: Revive turn — the Resume button in this state (cockpit toggle, flow-node menus, and the unresolved card) — shifts the pair safely through Pause-at-fence → receipt-checked Deliver → Resume, each step journal-first through the normal pinned paths, so watermarks and baselines are re-derived by the submit pipeline and never hand-edited; hand-editing journal/state to shift state manually is never required or safe. 2b. Each project owns three fixed slots (Dev, Misc, Rev); every configured slot runs independently — several slots of one project (for example Dev and Misc) can run at the same time, each with its own Start/Pause/Resume/Stop; the current slot is only the default the cockpit and legacy controls act on. A slot's binding (Planner URL + Worker session) can be rotated from its folded row; every worker has a unique Planner conversation. Each project is one card: select it to expand the setup funnel inside — folder first (picked from real /dev folders, never typed), then Planner conversation, then a Worker session picked title-first from recent OpenCode sessions scoped to that folder, then Save. Cards run independently: each card shows its engine state (Running/Paused/Stopped, busy, error) with its own Start and Stop; selecting a card never interrupts another project. Start each slot from its own card row — already-running counts as done, and one slot failing never rolls back the others. Replacing a connection — stopped or live — archives the previous binding as read-only history and re-baselines without resending anything; the new conversation starts at Cycle 0 · Total 0. The newest binding is the valid one; archived bindings are never restored, and their sessions may be reused. Replacements must stay inside the project's ChatGPT GPT. Start acts on the selected card (the top Start button names it). 2c. The operator chooses the worker per project: refresh the session list and pick by title (busy/idle and age shown, current binding pinned); manual session-ID entry stays as a fallback. Verify refreshes the stored working directory and provider identities. 3. Start and Resume are different: Start always begins a FRESH session — new Planner kickoff prompt, Cycle resets to 0 (Total stays per conversation), baselines re-captured, and a paused turn's remembered position is discarded (unconfirmed deliveries are kept as journal evidence and never re-sent automatically). Pause drains the current Worker turn to a safe boundary and remembers the exact turn position; Resume continues THAT remembered turn — no fresh kickstart, counters and position kept — after re-checking session identity and activity, and it refuses while a delivery is unresolved. After Stop there is nothing to resume: use Start fresh. 4. Stop ends relay transport; an already-running Worker may finish, but its report is not automatically forwarded. Stop disables Auto Resume for this project. 5. Evidence of an unconfirmed delivery stays in the slot journal for audit; RelayX never re-sends it automatically. Deliver pending payload is the operator's explicit override to deliver it once. Start is the operator's authority. 6. Recovery policy: Worker access retries immediately, then after 10 minutes, then Recovery Agent; delivery verification retries every 2 minutes; unverifiable Worker progress is investigated after 1 hour. 7. Counters: Cycle counts completed Planner → Worker → Planner round trips this run and resets on Start; Total counts completed round trips for this Planner conversation URL across restarts and worker sessions. A Planner rotation reminder appears in the cockpit counters at ~150 exchanges on the current conversation; rotation itself stays manual. Keyboard: Tab moves between fields; Enter submits the focused button; P pauses; S stops the selected project. Operator controls take precedence.
       </details>
       </section>
     </section>
@@ -1518,6 +1520,7 @@ function transportQueueRows(transport, projectsById) {
       ? Math.max(0, transport.snapshot_at - entry.enqueued_at) : null,
     request_id: entry.request_id, binding_id: entry.binding_id,
     planner_url: entry.planner_url, worker_session: entry.worker_session,
+    wait_deadline_at: entry.wait_deadline_at != null ? entry.wait_deadline_at : null,
   }));
   return { owner, pending };
 }
@@ -1696,6 +1699,93 @@ function selectedSlotForOps() {
   const eng = (pair && typeof pairEngFor === 'function' ? pairEngFor(project, pair) : null)
     || engineState[project.id] || {};
   return { project, pair, eng };
+}
+async function reviveUnresolvedTurn(triggerBtn) {
+  if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
+  if (triggerBtn) {
+    if (!triggerBtn.dataset) triggerBtn.dataset = {};
+    const armed = Number(triggerBtn.dataset.reviveArmUntil || 0) > Date.now();
+    if (!armed) {
+      triggerBtn.dataset.reviveArmUntil = String(Date.now() + 10000);
+      triggerBtn.dataset.reviveLabel = triggerBtn.textContent || '';
+      triggerBtn.textContent = 'Confirm revive — pause, deliver, resume';
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => {
+          if (triggerBtn.dataset) triggerBtn.dataset.reviveArmUntil = '0';
+          if (triggerBtn.dataset && triggerBtn.dataset.reviveLabel) triggerBtn.textContent = triggerBtn.dataset.reviveLabel;
+        }, 10000);
+      }
+      return;
+    }
+    triggerBtn.dataset.reviveArmUntil = '0';
+    if (triggerBtn.dataset.reviveLabel) triggerBtn.textContent = triggerBtn.dataset.reviveLabel;
+  }
+  const noteRevive = (msg) => {
+    if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+      projectNotes[selectedProjectId] = msg;
+    }
+    if (typeof renderActiveOverview === 'function') renderActiveOverview();
+  };
+  const revivePayload = (withId) => {
+    const p = typeof pairPayload === 'function'
+      ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+      : { project_id: selectedProjectId };
+    if (withId && typeof selectedSlotForOps === 'function') {
+      const nowEng = selectedSlotForOps().eng || {};
+      const opId = (nowEng.unresolved_detail && nowEng.unresolved_detail.operation_id)
+        || (nowEng.unresolved && typeof nowEng.unresolved === 'object' ? nowEng.unresolved.operation_id : null);
+      if (opId) p.id = opId;
+    }
+    return p;
+  };
+  const waitForEng = async (predicate, timeoutMs, stepMs) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (typeof refresh === 'function') await refresh();
+      const nowEng = typeof selectedSlotForOps === 'function' ? (selectedSlotForOps().eng || {}) : {};
+      if (predicate(nowEng)) return nowEng;
+      await new Promise((resolve) => setTimeout(resolve, stepMs));
+    }
+    return null;
+  };
+  try {
+    let slotNow = typeof selectedSlotForOps === 'function' ? (selectedSlotForOps().eng || {}) : {};
+    if (slotNow.status === 'running' || slotNow.status === 'starting') {
+      noteRevive('Revive: pausing at the fence…');
+      const pauseSlot = {};
+      const pauseResult = await post('/api/pause', revivePayload(false), null, true, pauseSlot);
+      if (!pauseResult) throw new Error(pauseSlot.error || lastPostError || 'pause failed');
+      const pausedEng = await waitForEng((eng) => eng.status !== 'running' && eng.status !== 'starting', 120000, 1000);
+      if (!pausedEng) throw new Error('loop did not pause at the fence; use Stop, then Deliver, then Resume');
+    }
+    noteRevive('Revive: delivering pending payload (receipt-checked)…');
+    const deliverStartedSec = Date.now() / 1000;
+    const deliverSlot = {};
+    const deliverResult = await post('/api/deliver_unresolved', revivePayload(true), null, true, deliverSlot);
+    if (!deliverResult || deliverResult.ok === false) {
+      throw new Error(deliverSlot.error || lastPostError || 'deliver failed');
+    }
+    const deliveredEng = await waitForEng((eng) => {
+      if (!eng.unresolved) return true;
+      const reason = String((eng.unresolved_detail && eng.unresolved_detail.reason) || '');
+      const refencedAt = eng.unresolved_detail && eng.unresolved_detail.operator_redelivery_at;
+      // Only abort on a re-fence stamped by THIS attempt; a stale
+      // "Manual redelivery failed" reason from an earlier attempt must
+      // not abort the chain while its own attempt is still running.
+      if (reason.startsWith('Manual redelivery failed')
+          && typeof refencedAt === 'number' && refencedAt >= deliverStartedSec - 2) throw new Error(reason);
+      return false;
+    }, 600000, 2000);
+    if (!deliveredEng) throw new Error('delivery still in progress after 600s; check Current Activity before resuming manually');
+    noteRevive('Revive: delivery confirmed — resuming turn…');
+    const resumeSlot = {};
+    const resumeResult = await post('/api/resume', revivePayload(false), null, true, resumeSlot);
+    if (!resumeResult) throw new Error(resumeSlot.error || lastPostError || 'resume failed');
+    noteRevive('Revive complete: turn resumed — target response expected next.');
+  } catch (err) {
+    noteRevive(`Revive stopped safely: ${err && err.message ? err.message : err}`);
+  }
+  if (typeof renderActiveOverview === 'function') renderActiveOverview();
 }
 function renderOperationsControls() {
   const { project, pair, eng } = selectedSlotForOps();
@@ -4127,11 +4217,24 @@ function buildRelayFlowSvg(project, eng) {
     if (text !== null) node.textContent = text;
     return node;
   };
-  const states = projectFlowStates(eng);
+  const threeStates = projectFlowStates(eng);
+  // Two agents, two nodes: only the Planner and the Worker work at a
+  // time, so the third "Planner verdict" step folds back onto the
+  // Planner node (its verdict/generating state) and direction lives
+  // on the two arcs between the nodes.
+  const pendingDir0 = (eng && eng.pending_detail) || null;
+  const plannerViewNow = typeof plannerObservationView === 'function' ? plannerObservationView(eng) : null;
+  const plannerBackActive = (pendingDir0 && pendingDir0.direction === 'worker_to_planner')
+    || (eng && eng.expected_speaker === 'planner'
+      && ((plannerViewNow && plannerViewNow.known) || threeStates[0].state === 'Idle'));
+  const states = [
+    { label: 'Planner', state: plannerBackActive ? threeStates[2].state : threeStates[0].state,
+      tone: plannerBackActive ? threeStates[2].tone : undefined },
+    { label: 'Worker', state: threeStates[1].state },
+  ];
   // Node icons follow each endpoint's Agent kind, not its seat: a
   // ChatGPT endpoint always gets the conversation bubble and an
-  // OpenCode endpoint the terminal, whichever role it fills. The
-  // third node mirrors the planner-seat endpoint it reports back to.
+  // OpenCode endpoint the terminal, whichever role it fills.
   const flowPair = flowPairFor(project);
   const plannerKind = flowPair.planner_kind === 'opencode' ? 'opencode' : 'chatgpt';
   const workerKind = flowPair.worker_kind === 'chatgpt' ? 'chatgpt' : 'opencode';
@@ -4164,19 +4267,21 @@ function buildRelayFlowSvg(project, eng) {
     el('stop', { offset: '100%', className: 'tb-stop-node-1' }));
   defs.append(halo, ring, nodeGrad);
   svg.append(defs);
-  const centers = [110, 320, 530];
+  const centers = [160, 480];
   const centerY = 106;
-  const stageNames = ['PROMPT STAGE', 'EXECUTION', 'REVIEW STAGE'];
-  const edgePath = (fromX, toX) => {
-    const startX = fromX + 58;
-    const endX = toX - 58;
+  const stageNames = ['PROMPT / VERDICT', 'EXECUTION'];
+  const edgePath = (fromX, toX, arc) => {
+    const forward = toX > fromX;
+    const startX = forward ? fromX + 58 : fromX - 58;
+    const endX = forward ? toX - 58 : toX + 58;
     const midX = (startX + endX) / 2;
-    return `M ${startX} ${centerY} C ${midX - 40} ${centerY - 34}, ${midX + 40} ${centerY - 34}, ${endX} ${centerY}`;
+    return `M ${startX} ${centerY} C ${midX - 40} ${centerY + arc}, ${midX + 40} ${centerY + arc}, ${endX} ${centerY}`;
   };
-  const drawEdge = (fromIndex, caption, active, held) => {
+  const drawEdge = (fromIndex, toIndex, caption, active, held, arc) => {
     const fromX = centers[fromIndex];
-    const toX = centers[fromIndex + 1];
-    const path = edgePath(fromX, toX);
+    const toX = centers[toIndex];
+    const forward = toX > fromX;
+    const path = edgePath(fromX, toX, arc);
     const midX = (fromX + toX) / 2;
     const tone = held ? 'held' : unresolved ? 'error' : active ? 'active' : 'idle';
     const group = el('g', { className: `tb-flow-edge tb-flow-edge--${tone}` });
@@ -4192,20 +4297,21 @@ function buildRelayFlowSvg(project, eng) {
         }
       }
     }
-    const arrowX = toX - 58;
-    group.append(el('path', { className: 'tb-flow-arrow', d: `M ${arrowX - 8} ${centerY - 6} L ${arrowX} ${centerY} L ${arrowX - 8} ${centerY + 6}` }));
-    group.append(el('text', { className: 'tb-edge-caption', x: String(midX), y: '150' }, caption));
+    const arrowX = forward ? toX - 58 : toX + 58;
+    group.append(el('path', { className: 'tb-flow-arrow', d: forward
+      ? `M ${arrowX - 8} ${centerY - 6} L ${arrowX} ${centerY} L ${arrowX - 8} ${centerY + 6}`
+      : `M ${arrowX + 8} ${centerY - 6} L ${arrowX} ${centerY} L ${arrowX + 8} ${centerY + 6}` }));
+    group.append(el('text', { className: 'tb-edge-caption', x: String(midX), y: arc < 0 ? '68' : '152' }, caption));
     return group;
   };
-  svg.append(drawEdge(0, 'Planner → Worker', pending && pending.direction === 'planner_to_worker', unresolved));
-  svg.append(drawEdge(1, 'Worker → Planner', pending && pending.direction === 'worker_to_planner', unresolved));
+  svg.append(drawEdge(0, 1, 'Planner → Worker', pending && pending.direction === 'planner_to_worker', unresolved, -34));
+  svg.append(drawEdge(1, 0, 'Worker → Planner', pending && pending.direction === 'worker_to_planner', unresolved, 34));
   // The active node's step number becomes its live timer (phase elapsed,
   // ticked in place by tickFlowTimer so polls don't restart animations);
   // inactive nodes carry no number. Falls back to the step number when
   // no elapsed value is available yet.
   const activeIndex = unresolved ? 0
-    : (pending && pending.direction === 'worker_to_planner' ? 2
-      : (eng && eng.expected_speaker === 'worker' ? 1 : 0));
+    : (eng && eng.expected_speaker === 'worker' ? 1 : 0);
   // While live, the timer shows the current phase duration ticking.
   // Once stopped/paused/fenced it persists the last turn's runtime
   // (backend freezes turn elapsed at pause/stop) instead of counting
@@ -4330,7 +4436,7 @@ function flowEndpointLabel(pair, seat) {
 function flowTitleText(pair) {
   const planner = flowEndpointLabel(pair, 'planner');
   const worker = flowEndpointLabel(pair, 'worker');
-  return `${planner} → ${worker} → ${planner}`;
+  return `${planner} ↔ ${worker}`;
 }
 function closeFlowNodeMenu(restoreFocus) {
   const menu = $('cockpit_flow_menu');
@@ -4667,8 +4773,8 @@ function openFlowNodeMenu(seat, index, trigger) {
   }
   if (inError) {
     if (eng.unresolved) {
-      items.push(makeItem('Retry unavailable · unresolved delivery', null, null, true, '',
-        'Unresolved deliveries are never re-sent automatically; reconcile first'));
+      items.push(makeItem('Resume turn (revive)', 'cockpit_pause', null, false, '',
+        'Guided revive: Pause at the fence, receipt-checked Deliver, then Resume this turn (two-click confirm)'));
     } else if (typeof isPairPaused === 'function' && isPairPaused(eng)) {
       items.push(makeItem('Retry · Resume turn flow', 'cockpit_pause'));
     } else if (eng.error && eng.status === 'stopped') {
@@ -4905,11 +5011,16 @@ function updateCockpit() {
   const pauseBtn = $('cockpit_pause');
   if (pauseBtn) {
     const paused = isPairPaused(eng);
-    pauseBtn.textContent = paused ? 'Resume turn flow'
+    const reviveArmed = !!(pauseBtn.dataset && Number(pauseBtn.dataset.reviveArmUntil || 0) > Date.now());
+    pauseBtn.textContent = reviveArmed ? 'Confirm revive — pause, deliver, resume'
+      : eng.unresolved && (eng.status === 'running' || paused) ? 'Resume turn (revive)'
+      : paused ? 'Resume turn flow'
       : eng.status === 'running' ? 'Pause after current turn' : 'Pause unavailable';
     pauseBtn.hidden = !(eng.status === 'running' || paused);
     pauseBtn.disabled = !(eng.status === 'running' || paused) || !!cardBusy[project.id] || !!requestBusy;
-    pauseBtn.title = paused ? 'Resume turn flow — continue the remembered paused turn, no fresh kickstart; refused while a delivery is unresolved'
+    pauseBtn.title = eng.unresolved && (eng.status === 'running' || paused)
+      ? 'Resume turn (revive) — Pause at the fence, receipt-checked Deliver, then Resume this exact turn; aborts safely at any failed step'
+      : paused ? 'Resume turn flow — continue the remembered paused turn, no fresh kickstart; refused while a delivery is unresolved'
       : eng.status === 'running' ? 'Pause after current turn — drains to a safe boundary, then Resume continues this exact turn'
       : 'LinkGuard becomes active when this relay is running';
   }
@@ -5258,6 +5369,10 @@ function updateCockpitNow(eng, pair) {
   if (action) action.textContent = model.action || '';
   const actionRow = $('cockpit_now_action_row');
   if (actionRow) actionRow.hidden = !model.action;
+  const stuckEl = $('cockpit_now_stuck');
+  if (stuckEl) stuckEl.textContent = model.stuck || '';
+  const stuckRow = $('cockpit_now_stuck_row');
+  if (stuckRow) stuckRow.hidden = !model.stuck;
   const next = $('cockpit_now_next');
   if (next) next.textContent = model.next || '';
   const actionsEl = $('cockpit_now_actions');
@@ -5279,7 +5394,7 @@ function updateCockpitNow(eng, pair) {
     const actionsKey = model.unconfigured
       ? `unconfigured|${configureDisabled}|${openDisabled}`
       : (model.unresolved
-        ? `unresolved|${model.operationId ? 'op' : 'no-op'}|${startDisabled}|${openDisabled}`
+        ? `unresolved|${model.operationId ? 'op' : 'no-op'}|${startDisabled}|${openDisabled}|${requestBusy}`
         : (model.startable ? `start|${startDisabled}`
           : (model.retryable ? `retry|${startDisabled}` : 'hidden')));
     if (actionsEl._actionsKey !== actionsKey) {
@@ -5444,8 +5559,16 @@ function updateCockpitNow(eng, pair) {
               })();
             }, startDisabled);
         }
+        // Guided manual shift for a fenced payload: the shared revive
+        // chain (also wired to the Resume button in this state).
+        let reviveBtn = null;
+        if (model.operationId) {
+          reviveBtn = makeActionButton('Revive turn (pause \u2192 deliver \u2192 resume)', 'btn small-btn primary',
+            'Guided revive: Pause at the fence (loop exits to a paused boundary; turn preserved), then Deliver pending payload (receipt-checked first, sent once), then Resume. Aborts safely at the paused/fenced state if any step fails.',
+            () => { if (typeof reviveUnresolvedTurn === 'function') void reviveUnresolvedTurn(reviveBtn); }, !!requestBusy);
+        }
         const actionButtons = model.operationId
-          ? [deliverBtn, verifyBtn, startFreshBtn, attentionBtn, openPlannerBtn]
+          ? [reviveBtn, deliverBtn, verifyBtn, startFreshBtn, attentionBtn, openPlannerBtn]
           : [feedBtn, discardBtn, startFreshBtn, attentionBtn, openPlannerBtn];
         if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(...actionButtons);
         else if (typeof actionsEl.append === 'function') actionButtons.forEach((btn) => actionsEl.append(btn));
@@ -5625,7 +5748,9 @@ function cockpitNowModel(eng, pair) {
     title = 'Delivery unresolved';
     summary = 'The last delivery could not be confirmed. The payload is preserved and will not be resent automatically.';
     receipt = { text: 'Unresolved', tone: 'bad' };
-    next = 'Start fresh → new session · Review on Attention → full history';
+    next = (e.status === 'running' || e.status === 'starting')
+      ? 'Pause at fence → Deliver pending payload → Resume → target responds'
+      : 'Deliver pending payload → Resume → target responds · Start fresh → new session';
   } else if (paused) {
     title = 'Paused at a safe boundary';
     summary = 'No delivery is in flight. Resume continues the remembered turn; Start fresh begins a new session.';
@@ -5684,17 +5809,32 @@ function cockpitNowModel(eng, pair) {
     summary = 'RelayX is waiting for the Worker to complete its turn.';
     next = 'Worker finishes → RelayX sends the report to Planner';
   }
+  let stuck = '';
+  if (unresolved) {
+    const stuckParts = [];
+    if (e.status === 'running' || e.status === 'starting') {
+      stuckParts.push(`loop parked at fence${e.phase_elapsed_seconds != null ? ` · ${formatDurationHMS(e.phase_elapsed_seconds)}` : ''}`);
+    }
+    if (payloadDetail.direction) stuckParts.push(payloadDetail.direction === 'planner_to_worker' ? 'Planner → Worker' : payloadDetail.direction === 'worker_to_planner' ? 'Worker → Planner' : String(payloadDetail.direction));
+    if (payloadDetail.stage) stuckParts.push(`stage ${payloadDetail.stage}`);
+    if (payloadDetail.reason) stuckParts.push(String(payloadDetail.reason).slice(0, 120));
+    stuckParts.push(`expected ${expected || 'unknown'}`);
+    stuckParts.push(`Worker ${obs.state || 'unknown'}`);
+    stuck = stuckParts.join(' · ');
+  }
   const healthParts = [];
   if (unresolved) healthParts.push('Attention: unresolved delivery');
   if (error) healthParts.push(`Error: ${error}`);
   if (recovery) healthParts.push(`${recovery} Recovery action${recovery === 1 ? '' : 's'} open`);
   const health = healthParts.join(' · ');
   let action = '';
-  if (unresolved) action = 'Start fresh to begin a new session — this payload stays in the journal as evidence and is never resent. Stop ends the run if it is still going; open the Planner to inspect first.';
+  if (unresolved) action = (e.status === 'running' || e.status === 'starting')
+    ? 'Revive without losing this turn: Pause at the fence (loop exits to a paused boundary; turn, watermarks, and baselines preserved), then Deliver pending payload (receipt-checked first, sent once), then Resume. Start fresh abandons the turn instead; the payload stays as journal evidence and is never resent.'
+    : 'Deliver pending payload (receipt-checked first; sent once only if not already landed), then Resume to continue this turn. Start fresh begins a new session instead; the payload stays in the journal as evidence and is never resent.';
   else if (error) action = 'Stop or Refresh Planner; check Relay Details for the exact error.';
   else if (paused) action = 'Resume to continue this turn, or Start fresh to begin a new session.';
   else if (recovery) action = 'Review the Recovery request on the Attention page.';
-  return { title, summary, receipt, health, action, next, unresolved, operationId: unresolvedOperationId,
+  return { title, summary, receipt, health, action, next, stuck, unresolved, operationId: unresolvedOperationId,
            retryable: paused || !!error,
            startable: e.status === 'stopped' && !unresolved && !paused && configured,
            unconfigured: !configured,
@@ -6234,6 +6374,8 @@ function renderTransportPanel() {
     if (staleOwnerActions) staleOwnerActions.replaceChildren();
     const staleFenceLine = $('transport_fence_line');
     if (staleFenceLine) staleFenceLine.textContent = '';
+    const staleMetricsLine = $('transport_metrics_line');
+    if (staleMetricsLine) staleMetricsLine.textContent = '';
     return;
   }
   const byId = {};
@@ -6303,7 +6445,7 @@ function renderTransportPanel() {
     transportPanel.classList.toggle('is-empty', !rows.owner && rows.pending.length === 0);
   }
   ownerLine.textContent = rows.owner
-    ? `Current owner: ${rows.owner.name} \u00b7 ${rows.owner.operationLabel} \u00b7 ${rows.owner.stageLabel} \u00b7 ${formatDurationHMS(rows.owner.elapsedSeconds)}`
+    ? `Current owner: ${rows.owner.name} \u00b7 ${rows.owner.operationLabel} \u00b7 ${rows.owner.stageLabel} \u00b7 ${formatDurationHMS(rows.owner.elapsedSeconds)}${rows.owner.deadline_at != null && t.snapshot_at != null ? (rows.owner.deadline_at >= t.snapshot_at ? ` \u00b7 deadline in ${formatDurationHMS(rows.owner.deadline_at - t.snapshot_at)}` : ` \u00b7 overdue ${formatDurationHMS(t.snapshot_at - rows.owner.deadline_at)}`) : ''}`
     : 'No current transport owner';
   const ownerActions = $('transport_owner_actions');
   if (ownerActions) {
@@ -6330,8 +6472,14 @@ function renderTransportPanel() {
   if (rows.pending.length) {
     queueList.replaceChildren(...rows.pending.map((entry) => {
       const line = document.createElement('div');
-      line.className = 'transport-queue-row';
-      line.textContent = `Position ${entry.position} \u2014 ${entry.name} \u00b7 ${entry.operationLabel} \u00b7 waiting ${formatDurationHMS(entry.waitSeconds)}`;
+      const excessive = entry.waitSeconds != null && entry.waitSeconds >= 60;
+      line.className = 'transport-queue-row' + (excessive ? ' is-excessive' : '');
+      let suffix = excessive ? ' \u00b7 excessive wait' : '';
+      if (entry.wait_deadline_at != null && t.snapshot_at != null) {
+        const remaining = entry.wait_deadline_at - t.snapshot_at;
+        suffix += remaining >= 0 ? ` \u00b7 expires in ${formatDurationHMS(remaining)}` : ' \u00b7 expired';
+      }
+      line.textContent = `Position ${entry.position} \u2014 ${entry.name} \u00b7 ${entry.operationLabel} \u00b7 waiting ${formatDurationHMS(entry.waitSeconds)}${suffix}`;
       line.append(overrideBtn('Cancel wait', 'Confirm cancel',
         'Operator override: cancel this queued transport wait',
         entry, '/api/cancel_transport_waiter', { request_id: entry.request_id || '' }));
@@ -6339,6 +6487,21 @@ function renderTransportPanel() {
     }));
   } else {
     queueList.replaceChildren(Object.assign(document.createElement('span'), { className: 'sub', textContent: 'No projects waiting for browser transport.' }));
+  }
+  const metricsLine = $('transport_metrics_line');
+  if (metricsLine) {
+    const m = t.metrics || {};
+    const executedTotal = m.executed && typeof m.executed === 'object'
+      ? Object.values(m.executed).reduce((sum, value) => sum + (Number(value) || 0), 0) : 0;
+    const metricParts = [];
+    if (executedTotal) metricParts.push(`Executed ${executedTotal}`);
+    if (m.coalesced) metricParts.push(`Coalesced ${m.coalesced}`);
+    if (m.cancelled) metricParts.push(`Cancelled ${m.cancelled}`);
+    if (m.expired) metricParts.push(`Expired ${m.expired}`);
+    if (m.excessive_wait) metricParts.push(`Excessive waits ${m.excessive_wait}`);
+    if (m.fairness_rejected) metricParts.push(`Fairness-rejected ${m.fairness_rejected}`);
+    if (m.oldest_wait_seconds != null) metricParts.push(`Oldest wait ${formatDurationHMS(m.oldest_wait_seconds)}`);
+    metricsLine.textContent = metricParts.join(' \u00b7 ');
   }
   if (outcomeLine) {
     const outcome = t.last_outcome;
@@ -6642,7 +6805,11 @@ if (cockpitPauseBtn) cockpitPauseBtn.onclick = () => {
   if (!id) return;
   const pairId = cockpitPairIdForSelected();
   const eng = engineForPairByIds(id, pairId) || {};
-  if (isPairPaused(eng)) resumeProject(id, pairId);
+  // In the stuck (fenced) state this button is the Resume affordance:
+  // it runs the guided revive process instead of a plain pause/resume.
+  if (eng.unresolved && typeof reviveUnresolvedTurn === 'function') {
+    void reviveUnresolvedTurn(cockpitPauseBtn);
+  } else if (isPairPaused(eng)) resumeProject(id, pairId);
   else if (eng.status === 'running') pauseProject(id, pairId);
 };
 const cockpitConfigureBtn = $('cockpit_configure');

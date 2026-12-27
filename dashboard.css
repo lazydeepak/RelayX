@@ -895,6 +895,7 @@ footer {
 .transport-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
 .transport-queue { display: grid; gap: 2px; }
 .transport-queue-row { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--text-sm); }
+.transport-queue-row.is-excessive { color: var(--bad); font-weight: 600; }
 .transport-queue-row .btn { margin-left: auto; flex: none; }
 .transport-head .btn { margin-left: 8px; }
 .hero-project-controls { margin-top: var(--space-2); font-weight: 700; }
