@@ -234,6 +234,7 @@
           <button type="button" class="config-tab" id="cfg-tab-agents" role="tab" data-config-tab="agents" aria-controls="cfg-group-agents" aria-label="Agents and bindings"><span class="config-tab-full">Agents and bindings</span><span class="config-tab-short" aria-hidden="true">Agents</span></button>
           <button type="button" class="config-tab" id="cfg-tab-browser" role="tab" data-config-tab="browser" aria-controls="cfg-group-browser" aria-label="Browser and display"><span class="config-tab-full">Browser and display</span><span class="config-tab-short" aria-hidden="true">Browser</span></button>
           <button type="button" class="config-tab" id="cfg-tab-data" role="tab" data-config-tab="data" aria-controls="cfg-group-data" aria-label="Projects and data"><span class="config-tab-full">Projects and data</span><span class="config-tab-short" aria-hidden="true">Data</span></button>
+          <button type="button" class="config-tab" id="cfg-tab-templates" role="tab" data-config-tab="templates" aria-controls="cfg-group-templates" aria-label="Prompt templates"><span class="config-tab-full">Prompt templates</span><span class="config-tab-short" aria-hidden="true">Templates</span></button>
         </div>
         <div class="config-body">
           <section class="config-group" id="cfg-group-runtime" role="tabpanel" aria-labelledby="cfg-tab-runtime">
@@ -374,6 +375,35 @@
           <div class="form"><label class="span-full">Import database or export (.db / .json)<input type="file" id="database_import_file" accept=".db,.json,application/json"></label></div>
           <div class="form-actions"><button type="button" class="btn small-btn danger" id="database_import_btn">Stage import (applies on restart)</button></div>
           <div class="sub" id="database_result" role="status" aria-live="polite">Imports are validated first, staged, and applied at the next dashboard start after the current database is backed up. Management actions never delete journal evidence.</div>
+        </section>
+            </div>
+          </section>
+          <section class="config-group" id="cfg-group-templates" role="tabpanel" aria-labelledby="cfg-tab-templates" hidden>
+            <p class="sub config-group-purpose">Operator prompt templates served to the Planner and Worker seats. Editing a file takes effect on the next delivery that reads it.</p>
+            <div class="config-grid">
+        <section id="cfg-templates" class="subpanel subpanel-wide" aria-labelledby="templates-title">
+          <h3 class="subpanel-title" id="templates-title">Prompt templates</h3>
+          <div class="templates-lanes">
+            <div class="templates-lane">
+              <div class="sub"><strong>To Planner</strong> — prompts/</div>
+              <div id="templates_planner_list"></div>
+            </div>
+            <div class="templates-lane">
+              <div class="sub"><strong>To Worker</strong> — prompts/worker/</div>
+              <div id="templates_worker_list"></div>
+            </div>
+          </div>
+          <div class="sub" id="templates_status" role="status" aria-live="polite">Select a template to edit.</div>
+        </section>
+        <section id="cfg-template-editor" class="subpanel subpanel-wide" aria-labelledby="template-editor-title" hidden>
+          <h3 class="subpanel-title" id="template-editor-title">Edit template</h3>
+          <div class="sub" id="template_editor_path"></div>
+          <textarea id="template_editor_text" rows="12" spellcheck="false" class="textarea-resizable"></textarea>
+          <div class="form-actions">
+            <button type="button" class="btn small-btn" id="template_save">Save template</button>
+            <button type="button" class="btn small-btn" id="template_cancel">Cancel</button>
+          </div>
+          <div class="sub" id="template_editor_status" role="status" aria-live="polite"></div>
         </section>
             </div>
           </section>
@@ -2310,6 +2340,7 @@ function render(data) {
   if (typeof renderOperationsControls === 'function') renderOperationsControls();
   if (typeof renderProjectAdminList === 'function') renderProjectAdminList(locked);
   if (typeof renderAgentControls === 'function') renderAgentControls(locked);
+  if (typeof loadTemplates === 'function') loadTemplates();
   if (!dirty && data.settings) {
     if ($('history_retention_days')) $('history_retention_days').value = data.history_retention_days == null ? '' : data.history_retention_days;
     if ($('model_allowlist')) $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\n') : '';
@@ -7087,17 +7118,17 @@ if ($('database_import_btn')) $('database_import_btn').onclick = () => {
 };
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value }, $('compliance_status'));
 
-const CONFIG_TABS = ['runtime', 'agents', 'browser', 'data'];
+const CONFIG_TABS = ['runtime', 'agents', 'browser', 'data', 'templates'];
 function selectConfigTab(key, persist = false) {
   const tab = CONFIG_TABS.includes(key) ? key : 'runtime';
+  if (tab === 'templates' && typeof loadTemplates === 'function') loadTemplates();
   document.querySelectorAll('[data-config-tab]').forEach((button) => {
     const on = button.dataset.configTab === tab;
     button.setAttribute('aria-selected', String(on));
     button.tabIndex = on ? 0 : -1;
     button.classList.toggle('active', on);
   });
-  CONFIG_TABS.forEach((name) => { const panel = $(`cfg-group-${name}`); if (panel) panel.hidden = name !== tab; });
-  if (persist) persistUi03('tb-ui03-cfgtab', tab);
+  CONFIG_TABS.forEach((name) => { const panel = $(`cfg-group-${name}`); if (panel) panel.hidden = name !== tab; });  if (persist) persistUi03('tb-ui03-cfgtab', tab);
 }
 document.querySelectorAll('[data-config-tab]').forEach((button, index, all) => {
   button.onclick = () => selectConfigTab(button.dataset.configTab, true);
@@ -7141,6 +7172,88 @@ function renderTimingFields(tuning) {
 }
 $('save_timing').onclick = () => post('/api/settings', { runtime_tuning: readTimingFields() }, $('timing_status'));
 $('reset_timing').onclick = () => post('/api/settings', { runtime_tuning: {} }, $('timing_status'));
+
+let templateDirty = false;
+let templateArmed = false;
+let templateFile = null;
+let templateText = '';
+function openTemplateEditor(file, listEl, worker) {
+  if (templateDirty && !confirm('Discard unsaved changes to this template?')) return;
+  templateFile = { path: file.path, worker };
+  templateText = file.text;
+  const pathEl = $('template_editor_path');
+  if (pathEl) pathEl.textContent = `${worker ? 'prompts/worker/' : 'prompts/'}${file.id}.txt`;
+  const textarea = $('template_editor_text');
+  if (textarea) { textarea.value = file.text; }
+  templateDirty = false;
+  const editor = $('cfg-template-editor');
+  if (editor) editor.hidden = false;
+  const status = $('template_editor_status');
+  if (status) status.textContent = '';
+  if (textarea && typeof textarea.focus === 'function') textarea.focus();
+}
+function renderTemplateList(listEl, entries, worker) {
+  if (!listEl || typeof listEl.replaceChildren !== 'function') return;
+  listEl.replaceChildren();
+  for (const file of entries || []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn small-btn template-file';
+    btn.textContent = file.label || file.id;
+    btn.title = file.id;
+    btn.onclick = () => openTemplateEditor(file, listEl, worker);
+    listEl.append(btn);
+  }
+}
+let templatePromptsLoaded = false;
+function loadTemplates() {
+  if (!templatePromptsLoaded && typeof fetch === 'function') {
+    templatePromptsLoaded = true;
+    fetch('/api/prompts', { cache: 'no-store' })
+      .then((r) => (r && r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        renderTemplateList($('templates_planner_list'), data.prompts, false);
+        renderTemplateList($('templates_worker_list'), data.worker_prompts, true);
+        const status = $('templates_status');
+        if (status) status.textContent = 'Select a template to edit.';
+      })
+      .catch(() => {});
+  }
+}
+if ($('template_editor_text')) {
+  $('template_editor_text').oninput = () => { templateDirty = true; templateArmed = false; };
+}
+$('template_cancel').onclick = () => {
+  if (templateDirty && !confirm('Discard unsaved changes?')) return;
+  const editor = $('cfg-template-editor');
+  if (editor) editor.hidden = true;
+  templateDirty = false; templateArmed = false;
+};
+$('template_save').onclick = async () => {
+  const textarea = $('template_editor_text');
+  if (!templateFile || !textarea) return;
+  if (!templateArmed) {
+    templateArmed = true;
+    const status = $('template_editor_status');
+    if (status) status.textContent = 'Click Save template again to confirm.';
+    setTimeout(() => { templateArmed = false; if (status && !templateDirty) status.textContent = ''; }, 4000);
+    return;
+  }
+  const payload = { path: templateFile.path, text: textarea.value };
+  const slot = {};
+  const result = await post('/api/prompts/save', payload, null, true, slot);
+  const status = $('template_editor_status');
+  if (status) status.textContent = result && result.ok
+    ? `Saved ${templateFile.path}.`
+    : `Save failed: ${slot.error || lastPostError || 'unknown error'}`;
+  templateArmed = false;
+  templateDirty = false;
+  if (result && result.ok) {
+    templatePromptsLoaded = false;
+    loadTemplates();
+  }
+};
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
 if ($('projects_add_project')) $('projects_add_project').onclick = () => startAddProject();

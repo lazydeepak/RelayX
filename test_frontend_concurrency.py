@@ -2074,21 +2074,21 @@ class ConfigurationRedesignTests(unittest.TestCase):
     def test_configuration_groups_are_tabs_with_one_visible_panel(self):
         config = self.config_html()
         tabs = re.findall(r'<button type="button" class="config-tab" id="cfg-tab-(\w+)" role="tab" data-config-tab="(\w+)" aria-controls="cfg-group-(\w+)" aria-label="([^"]+)">', config)
-        self.assertEqual([t[0] for t in tabs], ["runtime", "agents", "browser", "data"])
-        self.assertEqual([t[3] for t in tabs], ["Runtime", "Agents and bindings", "Browser and display", "Projects and data"])
+        self.assertEqual([t[0] for t in tabs], ["runtime", "agents", "browser", "data", "templates"])
+        self.assertEqual([t[3] for t in tabs], ["Runtime", "Agents and bindings", "Browser and display", "Projects and data", "Prompt templates"])
         for tab_id, key, panel, _label in tabs:
             self.assertEqual(key, tab_id)
             self.assertEqual(key, panel)
             self.assertIn(f'<section class="config-group" id="cfg-group-{key}" role="tabpanel" aria-labelledby="cfg-tab-{key}"', config)
         hidden = re.findall(r'id="cfg-group-(\w+)" role="tabpanel" aria-labelledby="cfg-tab-\w+"( hidden)?>', config)
         self.assertEqual([name for name, flag in hidden if not flag], ["runtime"])
-        self.assertEqual(len(hidden), 4)
+        self.assertEqual(len(hidden), 5)
 
     def test_every_existing_control_stays_in_a_tab_panel(self):
         config = self.config_html()
         for anchor in ("cfg-startup", "cfg-operations", "cfg-timing", "cfg-shortcuts", "cfg-agents",
                        "cfg-recovery", "cfg-browser", "cfg-appearance", "cfg-projects",
-                       "cfg-compliance", "cfg-database"):
+                       "cfg-compliance", "cfg-database", "cfg-templates", "cfg-template-editor"):
             self.assertEqual(config.count(f'id="{anchor}"'), 1, anchor)
 
     def test_configuration_js_switches_tabs_and_shortcuts(self):
@@ -2106,6 +2106,18 @@ class ConfigurationRedesignTests(unittest.TestCase):
         for key in ("interval", "planner_wait_timeout", "receipt_timeout", "early_diagnosis_seconds"):
             self.assertIn(f"id=\"timing_{key}\"", source)
         self.assertIn("if (data.runtime_tuning) renderTimingFields(data.runtime_tuning);", source)
+
+    def test_templates_tab_marks_up_editor_and_two_click_save(self):
+        html = HTML.read_text(encoding="utf8")
+        self.assertIn('id="cfg-tab-templates" role="tab" data-config-tab="templates"', html)
+        self.assertIn('id="cfg-group-templates" role="tabpanel" aria-labelledby="cfg-tab-templates"', html)
+        self.assertIn("CONFIG_TABS = ['runtime', 'agents', 'browser', 'data', 'templates']", html)
+        self.assertIn("if (tab === 'templates' && typeof loadTemplates === 'function') loadTemplates();", html)
+        self.assertIn("fetch('/api/prompts', { cache: 'no-store' })", html)
+        self.assertIn("post('/api/prompts/save', payload, null, true, slot)", html)
+        self.assertIn("Click Save template again to confirm.", html)
+        self.assertIn("Discard unsaved changes?", html)
+        self.assertIn('id="template_editor_text"', html)
 
     def test_phone_controls_stay_visible_and_compact(self):
         html = HTML.read_text(encoding="utf8")

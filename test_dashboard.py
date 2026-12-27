@@ -908,6 +908,30 @@ class DashboardTests(unittest.TestCase):
         app.adapters.available_worker_models = ["openai/gpt-5", "anthropic/claude-x"]
         self.assertEqual(app._cached_worker_models(), ["openai/gpt-5"])
 
+    def test_prompt_save_rejects_paths_outside_prompts_and_writes_templates(self):
+        app = self.app()
+        prompts = app.prompts()
+        self.assertTrue(prompts["prompts"], "planner templates expected")
+        sample = prompts["prompts"][0]
+        original = sample["text"]
+        target_file = ROOT / "prompts" / (sample["id"] + ".txt")
+        original_bytes = target_file.read_bytes()
+        with self.assertRaisesRegex(ValueError, "stay inside the prompts folder"):
+            app.prompt_save({"path": "../../etc/passwd", "text": "x"})
+        with self.assertRaisesRegex(ValueError, "stay inside the prompts folder"):
+            app.prompt_save({"path": "/etc/passwd", "text": "x"})
+        with self.assertRaisesRegex(ValueError, "only .txt template files"):
+            app.prompt_save({"path": sample["id"] + ".md", "text": "x"})
+        with self.assertRaisesRegex(ValueError, "template file not found"):
+            app.prompt_save({"path": "missing-template.txt", "text": "x"})
+        try:
+            changed = app.prompt_save({"path": sample["id"] + ".txt", "text": "edited by test"})
+            self.assertEqual(changed["prompts"][0]["text"], "edited by test")
+        finally:
+            target_file.write_bytes(original_bytes)
+        restored = app.prompts()
+        self.assertEqual(restored["prompts"][0]["text"], original)
+
     def test_background_method_setting_persists_and_applies(self):
         app = self.app()
         # DOM click is the recommended background method for fresh installs.

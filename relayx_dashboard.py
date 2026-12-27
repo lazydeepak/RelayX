@@ -3241,6 +3241,34 @@ class App:
 
         return {"prompts": load(""), "worker_prompts": load("worker")}
 
+    def prompt_save(self, data):
+        """Save one prompt template; path containment enforced inside prompts/."""
+        data = data or {}
+        rel = str(data.get("path") or "").strip()
+        text = data.get("text")
+        if not rel or text is None:
+            raise ValueError("path and text are required")
+        rel = rel.replace("\\", "/")
+        if rel.startswith("/") or ".." in rel.split("/"):
+            raise ValueError("path must stay inside the prompts folder")
+        folder = ROOT / "prompts"
+        target = (folder / rel).resolve()
+        prompts_root = folder.resolve()
+        worker_root = (folder / "worker").resolve()
+        allowed = target == prompts_root or prompts_root in target.parents
+        allowed_worker = worker_root in target.parents or target == worker_root
+        if not (allowed or allowed_worker):
+            raise ValueError("path must stay inside the prompts folder")
+        if target.suffix != ".txt" or not target.name:
+            raise ValueError("only .txt template files can be saved")
+        if not target.is_file():
+            raise ValueError("template file not found")
+        try:
+            target.write_text(text, encoding="utf8")
+        except OSError as exc:
+            raise ValueError(f"could not write template: {exc}") from exc
+        return self.prompts()
+
     def _sweep_stale_journal_temps(self):
         """Remove crashed-write .pair-journal-* temps older than an hour.
 
@@ -3885,6 +3913,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(403, {"error": "Master delegation token does not authorize this project"})
             path = urlparse(self.path).path
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
+            elif path == "/api/prompts/save": result = {"ok": True, "prompts": self.app().prompt_save(data)}
             elif path == "/api/projects/save": result = self.app().save_project(data)
             elif path == "/api/projects/select": result = self.app().select_project(data.get("id"))
             elif path == "/api/projects/pair/activate": result = self.app().activate_pair(data.get("project_id"), data.get("pair_id"))

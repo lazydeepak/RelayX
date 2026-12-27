@@ -693,10 +693,60 @@ jobs:
   - 'Flake fix (Owner "fix all" 2026-12-27): test_retry_now_clears_waits_while_running no longer starts the runner loop thread; it sets runner.running under the lock and writes state under the lock. Background loop could clear planner_tab_unresolved/browser_failure_backoff between setup and assertions. 20/20 isolated reruns pass, 263 runner tests pass.'
   - 'Phone polish (Owner "keep on making better" 2026-12-27): cockpit action row wraps on phones (no hidden horizontal scroll); Configuration tabs use short labels on phones (Runtime / Agents / Browser / Data) staying on one row; topbar search placeholder shortens to "Search…" on phones; fixed legacy media-query addListener typo (onMq undefined) and guarded Configuration tab localStorage read. Verified at 390px and 1280px with no errors or POSTs; frontend tests 57 passed.'
   - 'AI model surface fixes (Owner "fix issues you found" 2026-12-27): Agents copy corrected (operator choice, allowlist guides Recovery auto-switch not the picker); opencode models parse tightened to provider/model with single slash and non-empty tail; list cached 30s per runtime in App._cached_worker_models so per-slot renders stop shelling out; set_worker_model surfaces a warning when the session default model cannot be captured before first override; frontend shows result.warning in agent_status_line and skips duplicate /api/worker_models fetches within a 2s burst for the same pair.'
-  next_action: 'Live dashboard restarted 2026-12-27 (Owner: npm run dev), all pairs stopped; OdareHub stopped by Operator after Owner authorized it. Owner acceptance pending. Owner decision still needed on history retention (enforce via archive engine, or keep recorded-only). Note: OdareHub dev pair observed running (waiting_for_worker) during phone walkthrough; not started by Operator.'
-
+  next_action: 'Prompt templates tab (Owner request 2026-12-27 "create new tab for prompts templates"): implement tab, save route with path containment, tests, docs. Live dashboard restarted 2026-12-27 (Owner: npm run dev); OdareHub stopped by Operator after Owner authorized it. Owner acceptance pending. Owner decision still needed on history retention (enforce via archive engine, or keep recorded-only).'
+- id: RELAYX-PROMPT-TEMPLATES
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Prompt templates tab on Configuration
+  objective: New Configuration tab listing Planner and Worker prompt templates with per-file edit; saves write the file through a contained backend route; no lifecycle action on any live pair
+  status: verified
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: 'Owner request 2026-12-27 - "create new tab for prompts templates"'
+    scope_in:
+    - index.html new Configuration tab markup and JS (existing element ids kept)
+    - dashboard.css tab styles
+    - relayx_dashboard.py contained /api/prompts/save route writing prompts/*.txt and prompts/worker/*.txt only
+    - test_dashboard.py and test_frontend_concurrency.py coverage
+    - docs/progress.yaml, docs/CURRENT.md, docs/relay-beacon-watch.md evidence
+    scope_out:
+    - editing templates while a pair is running that reads them at delivery time
+    - deleting or renaming template files
+  acceptance:
+    criteria:
+    - Templates tab lists Planner and Worker prompt files with their current text
+    - Edit saves write only prompts/*.txt or prompts/worker/*.txt; anything else is rejected
+    - Unsaved edits warn before leaving; two-click confirm before save
+    - Full check-chain passes on the committed state
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Templates tab: fifth Configuration tab lists 10 Planner and 9 Worker prompt files in two lanes; clicking a file opens the editor with unsaved-change confirm, two-click save confirm and Cancel; save posts /api/prompts/save writing only prompts/*.txt or prompts/worker/*.txt with path containment (rejects .., absolute, non-.txt, missing files).'
+  - 'Measured: full suite 777 passed; ruff, lint:js, typecheck clean; browser check at 1280px and 390px: lanes fit without overflow, no errors, no POSTs while browsing; backend save test restores template bytes exactly (prompts/ clean after run).'
+  next_action: Verification recorded; Owner acceptance pending.
   provenance:
-    derived_from: []
+    derived_from:
+    - RELAYX-CONFIG-REDESIGN
   extensions:
     migration: null
 - id: RELAYX-GLOBAL-RULES-5-7

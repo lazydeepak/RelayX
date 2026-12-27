@@ -2013,6 +2013,8 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 .config-group-purpose { margin: 0; }
 .config-shortcuts { flex-wrap: wrap; }
 .config-tab-short { display: none; }
+.templates-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
+.template-file { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 900px) {
   .config-tab { min-height: 40px; padding: 8px 10px; }
 }
