@@ -429,9 +429,9 @@ class DashboardTests(unittest.TestCase):
 
     def test_direction_identifier_is_preserved_with_relayx_display(self):
         from relayx_dashboard import ROOT
-        html = (ROOT / "index.html").read_text(encoding="utf8")
-        self.assertIn("terminalbot_to_planner", html)
-        self.assertIn("'RelayX → Planner'", html)
+        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
+        self.assertIn("terminalbot_to_planner", source)
+        self.assertIn("'RelayX → Planner'", source)
 
     def test_runtime_dom_snapshot_accepts_node_level_assistant_identity(self):
         from relayx_dashboard import _patch_chatgpt_dom_source
@@ -1922,13 +1922,13 @@ class DashboardTests(unittest.TestCase):
             app.mutate("stop", {"project_id": app.selected_project_id})
 
     def test_live_state_presentation_wiring(self):
-        html = (ROOT / "index.html").read_text(encoding="utf8")
+        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         for marker in ("relay_notifications_freshness", "function backendOperationLabel",
                        "function transportStateForProject", "function liveStateDetail",
                        "phase_elapsed_seconds", "Backend operation", "Browser transport",
                        "Waiting reason", "Backend state identifier"):
-            self.assertIn(marker, html)
+            self.assertIn(marker, source)
         for marker in (".live-state-detail", ".live-state-row", ".live-state-value.mono"):
             self.assertIn(marker, css)
 
@@ -1938,10 +1938,11 @@ class DashboardTests(unittest.TestCase):
         # every tab must have a matching button and panel in the DOM.
         import re
         html = (ROOT / "index.html").read_text(encoding="utf8")
+        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
         ids = set(re.findall(r'id="([^"]+)"', html))
-        order = re.search(r"activityTabOrder = \[(.*?)\];", html, re.S).group(1)
+        order = re.search(r"activityTabOrder = \[(.*?)\];", source, re.S).group(1)
         order_names = re.findall(r"'([^']+)'", order)
-        registry = re.search(r"const tabs = \[(.*?)\];", html[html.index("function selectActivityTab"):], re.S).group(1)
+        registry = re.search(r"const tabs = \[(.*?)\];", source[source.index("function selectActivityTab"):], re.S).group(1)
         registry_names = re.findall(r"\['([^']+)'", registry)
         self.assertEqual(sorted(registry_names), sorted(order_names))
         for name in order_names:
@@ -1960,7 +1961,8 @@ class DashboardTests(unittest.TestCase):
         # mounted inside project workspaces; the old global project list
         # panel is gone.
         html = (ROOT / "index.html").read_text(encoding="utf8")
-        self.assertEqual(html.count("function buildFunnel"), 1)
+        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
+        self.assertEqual(source.count("function buildFunnel"), 1)
         self.assertIn("data-config-mount", html)
         self.assertNotIn('id="project_list"', html)
         self.assertNotIn('id="projects_section"', html)
@@ -2410,37 +2412,49 @@ class MultiProjectHttpTests(unittest.TestCase):
 
     # -- UI wiring: static contract checks ---------------------------------
 
+    def test_dashboard_js_is_served_with_javascript_mime(self):
+        app = self.app()
+        server, thread = self.serve(app)
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            with urlopen(base + "/dashboard.js", timeout=30) as response:
+                self.assertTrue(response.headers["Content-Type"].startswith(
+                    "application/javascript;"))
+                self.assertEqual(response.read(), (ROOT / "dashboard.js").read_bytes())
+        finally:
+            server.shutdown(); thread.join(); server.server_close()
+
     def test_ui_wiring_for_independent_controls(self):
+        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
         html = (ROOT / "index.html").read_text(encoding="utf8")
         # Batch-start surface exists and is separate from selection.
-        for present in ('cardBusy',
-                        'selectSeq', 'data-project-id'):
-            self.assertIn(present, html, f"missing UI wiring: {present}")
+        for present in ('cardBusy', 'selectSeq', 'data-project-id'):
+            self.assertIn(present, source, f"missing UI wiring: {present}")
         # Per-card controls are keyed by project + slot, not by selection.
         for present in ('stopProject(project.id, activePairId)', 'startProject(project.id, activePairId)',
                         'pauseProject(project.id, activePairId)', 'resumeProject(project.id, activePairId)',
                         'stopProject(project.id, pair.id)', 'startProject(project.id, pair.id)',
                         'data-error="', '[data-field='):
-            self.assertIn(present, html, f"missing per-card wiring: {present}")
+            self.assertIn(present, source, f"missing per-card wiring: {present}")
         # Every engine-mutating request carries an explicit project id;
         # selection-bound requests carry the explicit selection or pair id.
         for present in ('project_id: id', 'project_id: selectedProjectId',
                         'payload.project_id = projectId', 'connectionAction(',
                         "post('/api/projects/select', { id })", 'payload.id = projectId'):
-            self.assertIn(present, html, f"missing explicit-target wiring: {present}")
+            self.assertIn(present, source, f"missing explicit-target wiring: {present}")
         # Already-running maps to a no-op success instead of an error state.
-        self.assertIn('already running', html.lower())
+        self.assertIn('already running', source.lower())
         # UI-02B: the single-project hero and global lifecycle duplicates are
         # gone; project cards own every control with explicit targets.
-        self.assertNotIn('id="live-title"', html)
-        self.assertNotIn('id="start_selected"', html)
-        self.assertNotIn('project-check-box', html)
-        self.assertNotIn("$('start').onclick", html)
-        self.assertNotIn("event.key === 'p'", html)
+        self.assertNotIn('id="live-title"', source)
+        self.assertNotIn('id="start_selected"', source)
+        self.assertNotIn('project-check-box', source)
+        self.assertNotIn("$('start').onclick", source)
+        self.assertNotIn("event.key === 'p'", source)
         self.assertIn('id="active_overview_list"', html)
         self.assertIn('id="transport_panel"', html)
         # No global automation lock remains in the UI.
-        self.assertNotIn('currentLockReason', html)
+        self.assertNotIn('currentLockReason', source)
 
     def test_ui_backend_selection_guard_contract(self):
         import inspect

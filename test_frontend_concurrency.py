@@ -1,8 +1,8 @@
-"""MP-02E-CLOSE-01 frontend verification: shipped index.html logic under node.
+"""MP-02E-CLOSE-01 frontend verification: shipped dashboard.js logic under node.
 
 No browser is available, so browser rendering and live-tab behavior are NOT
 TESTED here. What IS executed: the actual shipped functions extracted from
-index.html (brace-balanced top-level extraction, last definition wins for
+dashboard.js (brace-balanced top-level extraction, last definition wins for
 duplicates) driven with deterministic fixtures and DOM/network stubs.
 
 Covers: bounded Start Selected fan-out (max in-flight count, order,
@@ -17,7 +17,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-HTML = ROOT / "index.html"
+HTML = ROOT / "dashboard.js"
+INDEX = ROOT / "index.html"
 
 
 def extract_functions(source, names, last_only=True):
@@ -121,6 +122,7 @@ class FrontendConcurrencyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = HTML.read_text(encoding="utf8")
+        cls.html = INDEX.read_text(encoding="utf8")
 
     def test_start_selected_batch_ui_is_retired(self):
         # Owner-directed cleanup (post UI-03 audit): batch selection was an
@@ -266,6 +268,7 @@ class FrontendOverviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = HTML.read_text(encoding="utf8")
+        cls.html = INDEX.read_text(encoding="utf8")
 
     def test_transport_helpers_against_corpus(self):
         funcs = extract_functions(self.source, [
@@ -547,8 +550,8 @@ console.log("overview + transport render verified");
         self.assertIn("overview + transport render verified", run_node(script))
 
     def test_no_ambiguous_single_project_labels_remain(self):
-        self.assertIn('id="active_overview_list"', self.source)
-        self.assertIn('id="transport_panel"', self.source)
+        self.assertIn('id="active_overview_list"', self.html)
+        self.assertIn('id="transport_panel"', self.html)
         self.assertIn("Not selected", self.source)
         self.assertNotIn("selected ? 'Selected' : 'Inactive'", self.source)
         # UI-02B consolidation: no hero, no global lifecycle duplicates,
@@ -721,9 +724,10 @@ console.log("modal close clears draft");
 
     def test_modal_markup_present_and_list_draft_removed(self):
         source = HTML.read_text(encoding="utf8")
-        self.assertIn('id="add_project_modal"', source)
-        self.assertIn('id="add_project_mount"', source)
-        self.assertIn('data-config-mount="__draft__"', source)
+        html = INDEX.read_text(encoding="utf8")
+        self.assertIn('id="add_project_modal"', html)
+        self.assertIn('id="add_project_mount"', html)
+        self.assertIn('data-config-mount="__draft__"', html)
         self.assertNotIn("draftRow", source)
         self.assertIn("closeAddProjectModal", source)
 
@@ -856,6 +860,7 @@ console.log("parallel pair names distinct and searchable");
 
     def test_slice33_compact_running_cards(self):
         source = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Header: title + badges on one flex row.
         self.assertIn(".active-row-main { display: flex; flex-wrap: wrap;", css)
@@ -866,7 +871,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".display-mode-seg button { border-color: transparent; background: transparent; }", css)
         self.assertIn("counts.attention ? `${counts.attention} attention` : null", source)
         # Helper line moved below the cards.
-        self.assertLess(source.index('id="active_overview_list"'), source.index('id="message"'))
+        self.assertLess(html.index('id="active_overview_list"'), html.index('id="message"'))
         # Projects cards link to Overview/Activity instead of duplicating
         # the live-state grid / raw-ID evidence views.
         self.assertNotIn("const isRaw = (line) => /^(Last Planner ID|Last Worker ID|Last receipt|Worker observation)/", source)
@@ -875,7 +880,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("(pageView === 'configuration' || pageView === 'projects')", source)
         # Queue visibility: per-waiter deadlines + excessive-wait flag and
         # the transport metrics line render from the snapshot.
-        self.assertIn('id="transport_metrics_line"', source)
+        self.assertIn('id="transport_metrics_line"', html)
         self.assertIn("wait_deadline_at", source)
         self.assertIn("excessive wait", source)
         self.assertIn("expires in", source)
@@ -947,18 +952,19 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".slot-chip { border-color: var(--hairline-strong); color: var(--muted); background: var(--panel-solid); }", css)
 
     def test_keyboard_skip_link_targets_main(self):
-        source = HTML.read_text(encoding="utf8")
-        self.assertIn('<a class="skip-link" href="#main_content">Skip to main content</a>', source)
-        self.assertIn('<main id="main_content" tabindex="-1">', source)
+        html = INDEX.read_text(encoding="utf8")
+        self.assertIn('<a class="skip-link" href="#main_content">Skip to main content</a>', html)
+        self.assertIn('<main id="main_content" tabindex="-1">', html)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".skip-link:focus-visible { top: 8px; }", css)
 
     def test_two_rail_shell_with_collapsible_pair_drawer(self):
         source = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
         for present in ('id="pair_rail"', 'id="pair_rail_toggle"', 'id="pair_rail_body"',
                         'id="sidebar_projects"', 'id="sidebar_search"', 'id="nav_add_project"',
                         'id="sidebar_pairs_count"'):
-            self.assertIn(present, source)
+            self.assertIn(present, html)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".pair-rail.is-collapsed { width: 34px; flex-basis: 34px;", css)
         self.assertIn("@media (max-width: 1020px) { .pair-rail { display: none; } }", css)
@@ -997,9 +1003,9 @@ console.log("parallel pair names distinct and searchable");
         # Setup entries use explicit click handlers; they still need
         # data-page-view so renderProjectNav marks the right item current.
         # (How to use is folded into Configuration; no separate nav entry.)
-        source = HTML.read_text(encoding="utf8")
-        self.assertIn('id="sidebar_configuration" data-page-view="configuration"', source)
-        self.assertNotIn('id="sidebar_help"', source)
+        html = INDEX.read_text(encoding="utf8")
+        self.assertIn('id="sidebar_configuration" data-page-view="configuration"', html)
+        self.assertNotIn('id="sidebar_help"', html)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Attention is amber in the pill and the overview summary.
         self.assertIn(".status-pill.attention { color: var(--warn);", css)
@@ -1010,10 +1016,11 @@ console.log("parallel pair names distinct and searchable");
         # Verify; the remaining actions live on the SVG flow-node menus,
         # so no ⋯ overflow menu is rendered for them here.
         source = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
         self.assertNotIn('id="cockpit_more"', source)
         self.assertNotIn("cockpitMore", source)
-        self.assertIn('id="cockpit_queue"', source)
-        self.assertIn('id="transport_queue_modal"', source)
+        self.assertIn('id="cockpit_queue"', html)
+        self.assertIn('id="transport_queue_modal"', html)
 
     def test_focus_capture_restore_round_trip(self):
         source = HTML.read_text(encoding="utf8")
@@ -1244,19 +1251,21 @@ assert.match(elements.cockpit_now_stuck.textContent, /expected planner/);
 console.log("cockpit start/stop states ok");
 """
         self.assertIn("cockpit start/stop states ok", run_node(script))
-        self.assertIn("Start and Resume are different", source)
-        self.assertIn("After Stop there is nothing to resume: use Start fresh.", source)
+        html = INDEX.read_text(encoding="utf8")
+        self.assertIn("Start and Resume are different", html)
+        self.assertIn("After Stop there is nothing to resume: use Start fresh.", html)
 
     def test_cockpit_activity_precedes_flow_and_details_collapse(self):
         source = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
         # Desktop DOM order: Current Activity above the animation, with
         # technical fields inside a Relay Details disclosure that starts
         # collapsed. On mobile/tablet the flow is lifted (CSS order only,
         # still inside the panel) to sit just below the slot tabs.
-        self.assertLess(source.index('id="mobile_pair_tabs"'), source.index('id="cockpit_flow"'))
-        self.assertLess(source.index('id="cockpit_now"'), source.index('id="cockpit_flow"'))
+        self.assertLess(html.index('id="mobile_pair_tabs"'), html.index('id="cockpit_flow"'))
+        self.assertLess(html.index('id="cockpit_now"'), html.index('id="cockpit_flow"'))
         # Visible flow title naming both ends, labelling the section.
-        self.assertLess(source.index('id="cockpit_flow_title"'), source.index('id="cockpit_flow"'))
+        self.assertLess(html.index('id="cockpit_flow_title"'), html.index('id="cockpit_flow"'))
         # The heading is dynamic endpoint text, not the static role words:
         # stored titles win, then short session/conversation ids, for any
         # binding combination (including two OpenCode sessions).
@@ -1281,7 +1290,7 @@ console.log("dynamic flow title");
         self.assertIn("dynamic flow title", run_node(flow_script))
         # Timer sits below the animation and ticks from the snapshot base
         # while running; a frozen (paused/stopped) snapshot never moves.
-        self.assertLess(source.index('id="cockpit_flow"'), source.index('id="cockpit_flow_timer"'))
+        self.assertLess(html.index('id="cockpit_flow"'), html.index('id="cockpit_flow_timer"'))
         tick_funcs = extract_functions(source, ["tickFlowTimer", "formatDurationHMS"])
         tick_script = r'''
 const timerEl = { hidden: false, textContent: "",
@@ -1303,9 +1312,9 @@ assert.equal(timerEl.textContent, "static");
 console.log("flow timer ticks and freezes");
 '''
         self.assertIn("flow timer ticks and freezes", run_node(tick_script))
-        self.assertIn('id="cockpit_details_disclosure"', source)
-        self.assertLess(source.index('id="cockpit_details_disclosure"'), source.index('id="cockpit_endpoints"'))
-        details_tag = re.search(r'<details class="cockpit-details-disclosure"[^>]*>', source).group(0)
+        self.assertIn('id="cockpit_details_disclosure"', html)
+        self.assertLess(html.index('id="cockpit_details_disclosure"'), html.index('id="cockpit_endpoints"'))
+        details_tag = re.search(r'<details class="cockpit-details-disclosure"[^>]*>', html).group(0)
         self.assertNotIn(' open', details_tag)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".cockpit-now {", css)
@@ -1610,54 +1619,55 @@ console.log("database panel ok");
 
     def test_cards_and_tabs_use_display_name(self):
         source = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
         self.assertIn("name.textContent = project.name || '(unnamed project)'", source)
         self.assertIn("slotChip.className = 'chip slot-chip'", source)
         self.assertIn("/${(project.pairs_raw || []).length} slots", source)
         self.assertIn("exchanges", source)
         self.assertIn("btn.setAttribute('aria-label', `${project.name || 'Project'} · ${slotName}", source)
-        self.assertIn("Project slots", source)
+        self.assertIn("Project slots", html)
         self.assertIn("/api/projects/pair/activate", source)
         self.assertIn("Make current", source)
         self.assertIn("restoreListFocus(list, focusCapture)", source)
-        self.assertIn('id="cockpit_counters"', source)
+        self.assertIn('id="cockpit_counters"', html)
         self.assertIn("counters.turn_elapsed_seconds", source)
         self.assertIn("aria-describedby', plannerErr.id", source)
         self.assertIn("add_project_modal').addEventListener('keydown'", source)
-        self.assertIn('id="binding_drawer"', source)
-        self.assertIn('aria-modal="true"', source)
+        self.assertIn('id="binding_drawer"', html)
+        self.assertIn('aria-modal="true"', html)
         self.assertIn("void openBindingDrawer(project.id, cockpitPairIdForSelected() || project.active_pair_id || '', cockpitConfigureBtn);", source)
-        self.assertIn('id="cockpit_configure"', source)
-        self.assertIn('id="cockpit_details"', source)
-        self.assertIn('id="stop_all_projects"', source)
-        self.assertNotIn('style="', source)
-        self.assertNotIn('.style.', source)
+        self.assertIn('id="cockpit_configure"', html)
+        self.assertIn('id="cockpit_details"', html)
+        self.assertIn('id="stop_all_projects"', html)
+        self.assertNotIn('style="', html)
+        self.assertNotIn('.style.', html)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn("@media (pointer: coarse)", css)
         self.assertIn(".active-row-body.is-collapsed", css)
         self.assertIn(".chat-row-body", css)
         self.assertIn(".console-titlebar { height: auto; min-height: 48px; }", css)
-        self.assertIn('id="cockpit_start"', source)
-        self.assertIn('id="cockpit_stop"', source)
+        self.assertIn('id="cockpit_start"', html)
+        self.assertIn('id="cockpit_stop"', html)
         self.assertIn("function updateSnapshotAge()", source)
         # Consolidated IA: Endpoints/Activity/Help/Running/Inactive are
         # gone as pages/nav; Projects is the only registry page.
-        self.assertNotIn('id="page_endpoints"', source)
-        self.assertNotIn('id="page_activity"', source)
-        self.assertNotIn('id="help_section"', source)
-        self.assertNotIn('data-nav-view="running"', source)
-        self.assertNotIn('data-nav-view="inactive"', source)
-        self.assertIn('id="page_attention"', source)
+        self.assertNotIn('id="page_endpoints"', html)
+        self.assertNotIn('id="page_activity"', html)
+        self.assertNotIn('id="help_section"', html)
+        self.assertNotIn('data-nav-view="running"', html)
+        self.assertNotIn('data-nav-view="inactive"', html)
+        self.assertIn('id="page_attention"', html)
         self.assertNotIn("function updateEndpointsPage()", source)
         self.assertNotIn("function updateActivityPage()", source)
         self.assertIn("/api/stop_all", source)
-        self.assertIn('id="sidebar_scrim"', source)
+        self.assertIn('id="sidebar_scrim"', html)
         self.assertIn("wrap.dataset.signature === signature", source)
         self.assertIn("is-hidden-by-page", source)
         # Small-screen menu follows Bot's bottom-bar sheet, not a side drawer:
         # 52px+safe-area bottom toggle, full-width panel anchored above it.
-        self.assertIn("viewport-fit=cover", source)
-        self.assertIn('id="mobile_nav_hint"', source)
-        self.assertIn("mobile-section-toggle__chevron", source)
+        self.assertIn("viewport-fit=cover", html)
+        self.assertIn('id="mobile_nav_hint"', html)
+        self.assertIn("mobile-section-toggle__chevron", html)
         self.assertIn("bottom: calc(52px + env(safe-area-inset-bottom, 0px));", css)
         self.assertIn("height: calc(52px + env(safe-area-inset-bottom, 0px))", css)
         self.assertIn(".console-body .console-sidebar.is-mobile-open", css)
@@ -1682,11 +1692,12 @@ class MultiSlotFrontendTests(unittest.TestCase):
         # (pinned change_worker_model via the worker_models list),
         # per-slot binding rows, and copyable operator prompt files.
         source = HTML.read_text(encoding="utf8")
-        self.assertIn('id="agents-title"', source)
-        self.assertIn('id="agent_model_row"', source)
-        self.assertIn('id="agent_binding_list"', source)
-        self.assertIn('id="agent_planner_prompts"', source)
-        self.assertIn('id="agent_worker_prompts"', source)
+        html = INDEX.read_text(encoding="utf8")
+        self.assertIn('id="agents-title"', html)
+        self.assertIn('id="agent_model_row"', html)
+        self.assertIn('id="agent_binding_list"', html)
+        self.assertIn('id="agent_planner_prompts"', html)
+        self.assertIn('id="agent_worker_prompts"', html)
         self.assertIn("function renderAgentControls(locked)", source)
         self.assertIn("fetch(`/api/worker_models?${qs.toString()}`", source)
         self.assertIn("post('/api/change_worker_model', payload, null, true, slot)", source)
@@ -1934,11 +1945,12 @@ console.log("commit duplicate block verified");
 
     def test_ui04a_unified_binding_drawer(self):
         source = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # One shared slide-over drawer reached from all entry points
         # (cockpit, Projects slot rows, pair rail — Endpoints page gone).
-        self.assertIn('id="binding_drawer_overlay"', source)
-        self.assertIn('id="binding_drawer" role="dialog" aria-modal="true"', source)
+        self.assertIn('id="binding_drawer_overlay"', html)
+        self.assertIn('id="binding_drawer" role="dialog" aria-modal="true"', html)
         self.assertIn("void openBindingDrawer(project.id, cockpitPairIdForSelected() || project.active_pair_id || '', cockpitConfigureBtn);", source)
         self.assertNotIn("void openBindingDrawer(project.id, pair.id || '', configureBtn);", source)
         self.assertIn("void openBindingDrawer(project.id, pair.id || '', bindingBtn);", source)
@@ -1949,9 +1961,9 @@ console.log("commit duplicate block verified");
         self.assertIn("'Technical details'", source)
         self.assertIn("'Project settings (temporary)'", source)
         self.assertIn("`Archived bindings (${archived.length})`", source)
-        self.assertIn("Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.", source)
-        self.assertIn("id=\"binding_drawer_verify\">Verify destinations<", source)
-        self.assertIn("id=\"binding_drawer_confirm\"", source)
+        self.assertIn("Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.", html)
+        self.assertIn("id=\"binding_drawer_verify\">Verify destinations<", html)
+        self.assertIn("id=\"binding_drawer_confirm\"", html)
         self.assertIn("Cycle resets to 0 for the new run. Total is per Planner conversation", source)
         self.assertIn("Current binding session selected — loading available sessions…", source)
         self.assertIn("loadSessionsFor(projectId, false, false)", source)
@@ -2051,15 +2063,15 @@ console.log("topbar search helper verified");
         self.assertIn("topbar search helper verified", run_node(script))
 
     def test_topbar_search_markup_keyboard_and_styles_are_wired(self):
-        html = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
+        source = HTML.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
-        for fragment in (
-            'id="topbar_search"', 'id="topbar_search_results"',
-            'aria-controls="topbar_search_results"', 'role="combobox"',
-            "event.key !== '/'", "document.addEventListener('mousedown'",
-            "if (event.key === 'Escape') ", "topbarSearchInput.onblur",
-        ):
+        for fragment in ('id="topbar_search"', 'id="topbar_search_results"',
+                        'aria-controls="topbar_search_results"', 'role="combobox"'):
             self.assertIn(fragment, html)
+        for fragment in ("event.key !== '/'", "document.addEventListener('mousedown'",
+                         "if (event.key === 'Escape') ", "topbarSearchInput.onblur"):
+            self.assertIn(fragment, source)
         header = html.split('<main id="main_content"', 1)[0]
         self.assertLess(header.index('id="topbar_search_wrap"'), header.index('class="statuscluster"'))
         self.assertIn(".topbar-search-results[hidden] { display: none; }", css)
@@ -2068,14 +2080,14 @@ console.log("topbar search helper verified");
 
 class ConfigurationRedesignTests(unittest.TestCase):
     def config_html(self):
-        html = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
         return html[html.index('id="configuration_section"'):html.index('<details class="help-details">')]
 
     def test_configuration_groups_are_tabs_with_one_visible_panel(self):
         config = self.config_html()
         tabs = re.findall(r'<button type="button" class="config-tab" id="cfg-tab-(\w+)" role="tab" data-config-tab="(\w+)" aria-controls="cfg-group-(\w+)" aria-label="([^"]+)">', config)
-        self.assertEqual([t[0] for t in tabs], ["runtime", "agents", "browser", "data", "templates"])
-        self.assertEqual([t[3] for t in tabs], ["Runtime", "Agents and bindings", "Browser and display", "Projects and data", "Prompt templates"])
+        self.assertEqual([t[0] for t in tabs], ["runtime", "agents", "models", "data", "templates"])
+        self.assertEqual([t[3] for t in tabs], ["Runtime", "Agents and bindings", "AI Models", "Projects and data", "Prompt templates"])
         for tab_id, key, panel, _label in tabs:
             self.assertEqual(key, tab_id)
             self.assertEqual(key, panel)
@@ -2101,26 +2113,29 @@ class ConfigurationRedesignTests(unittest.TestCase):
 
     def test_engine_timing_posts_runtime_tuning_into_its_status_line(self):
         source = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
         self.assertIn("}, $('timing_status'));", source)
         self.assertIn("post('/api/settings', { runtime_tuning: {} }, $('timing_status'))", source)
         for key in ("interval", "planner_wait_timeout", "receipt_timeout", "early_diagnosis_seconds"):
-            self.assertIn(f"id=\"timing_{key}\"", source)
+            self.assertIn(f"id=\"timing_{key}\"", html)
         self.assertIn("if (data.runtime_tuning) renderTimingFields(data.runtime_tuning);", source)
 
     def test_templates_tab_marks_up_editor_and_two_click_save(self):
-        html = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
+        source = HTML.read_text(encoding="utf8")
         self.assertIn('id="cfg-tab-templates" role="tab" data-config-tab="templates"', html)
         self.assertIn('id="cfg-group-templates" role="tabpanel" aria-labelledby="cfg-tab-templates"', html)
-        self.assertIn("CONFIG_TABS = ['runtime', 'agents', 'browser', 'data', 'templates']", html)
-        self.assertIn("if (tab === 'templates' && typeof loadTemplates === 'function') loadTemplates();", html)
-        self.assertIn("fetch('/api/prompts', { cache: 'no-store' })", html)
-        self.assertIn("post('/api/prompts/save', payload, null, true, slot)", html)
-        self.assertIn("Click Save template again to confirm.", html)
-        self.assertIn("Discard unsaved changes?", html)
         self.assertIn('id="template_editor_text"', html)
+        self.assertIn("CONFIG_TABS = ['runtime', 'agents', 'models', 'data', 'templates']", source)
+        self.assertIn("if (tab === 'templates' && typeof loadTemplates === 'function') loadTemplates();", source)
+        self.assertIn("fetch('/api/prompts', { cache: 'no-store' })", source)
+        self.assertIn("post('/api/prompts/save', payload, null, true, slot)", source)
+        self.assertIn("Click Save template again to confirm.", source)
+        self.assertIn("Discard unsaved changes?", source)
 
     def test_phone_controls_stay_visible_and_compact(self):
-        html = HTML.read_text(encoding="utf8")
+        html = INDEX.read_text(encoding="utf8")
+        source = HTML.read_text(encoding="utf8")
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         # Phone cockpit actions wrap instead of hiding behind horizontal scroll.
         self.assertIn(".cockpit-actions { flex-wrap: wrap; overflow-x: visible; row-gap: 6px; }", css)
@@ -2131,16 +2146,17 @@ class ConfigurationRedesignTests(unittest.TestCase):
         self.assertIn(".config-tab-short { display: inline; }", css)
         # The topbar search placeholder shortens on phones; the narrow listener
         # uses a defined callback on both addEventListener and legacy addListener.
-        self.assertIn("search.placeholder = narrowMq.matches ? 'Search…' : 'Search projects, slots, views'", html)
-        self.assertIn("narrowMq.addListener(syncNarrowChrome)", html)
-        self.assertNotIn("narrowMq.addListener(onMq)", html)
+        self.assertIn("search.placeholder = narrowMq.matches ? 'Search…' : 'Search projects, slots, views'", source)
+        self.assertIn("narrowMq.addListener(syncNarrowChrome)", source)
+        self.assertNotIn("narrowMq.addListener(onMq)", source)
         # A storage-blocked browser still loads the Configuration tabs.
-        self.assertIn("catch (e) { return 'runtime'; }", html)
+        self.assertIn("catch (e) { return 'runtime'; }", source)
 
     def test_configuration_saves_report_into_their_own_status_lines(self):
-        html = HTML.read_text(encoding="utf8")
-        self.assertIn("}, $('compliance_status'));", html)
-        self.assertIn("}, $('master_status'));", html)
+        html = INDEX.read_text(encoding="utf8")
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("}, $('compliance_status'));", source)
+        self.assertIn("}, $('master_status'));", source)
         self.assertIn("History retention (days) — recorded, not enforced", html)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".config-tabs { display: flex;", css)

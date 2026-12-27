@@ -535,12 +535,13 @@ class DashboardAttributionTests(unittest.TestCase):
     def test_start_selected_retired_from_workspaces(self):
         root = Path(__file__).resolve().parent
         html = (root / "index.html").read_text(encoding="utf8")
+        source = (root / "dashboard.js").read_text(encoding="utf8")
         # Batch-start selection was an old-list artifact: retired by owner
         # direction. Per-card Start (startOneProject) is the only start path.
-        self.assertNotIn("start_selected", html)
-        self.assertNotIn("mapLimit", html)
-        self.assertNotIn("project-check-box", html)
-        self.assertIn("function startOneProject", html)
+        self.assertNotIn("start_selected", source)
+        self.assertNotIn("mapLimit", source)
+        self.assertNotIn("project-check-box", source)
+        self.assertIn("function startOneProject", source)
         self.assertIn('id="active_overview_list"', html)
 
 

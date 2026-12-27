@@ -154,7 +154,7 @@ def _valid_session_id(value):
     return bool(value) and not any(c.isspace() for c in value)
 
 
-_GLOBAL_SETTINGS_FIELDS = ("model_allowlist", "history_retention_days", "auto_resume",
+_GLOBAL_SETTINGS_FIELDS = ("model_allowlist", "model_fallback_enabled", "model_test_session", "history_retention_days", "auto_resume",
                            "background_submission", "background_method", "runtime_tuning")
 # (minimum, maximum, default) in seconds; defaults match RelayRunner.
 RUNTIME_TUNING_LIMITS = {
@@ -1262,6 +1262,8 @@ class App:
         self.projects = []
         self.selected_project_id = None
         self.model_allowlist = []
+        self.model_fallback_enabled = False
+        self.model_test_session = ""
         self.history_retention_days = None
         # Global Planner interaction mode: background submission never brings
         # Chrome forward. Off by default for existing installations.
@@ -1293,6 +1295,8 @@ class App:
                 if saved.get("master_worker_session"):
                     self.master_worker_session = str(saved.get("master_worker_session")).strip()
                 self.model_allowlist = [str(item).strip() for item in (saved.get("model_allowlist") or []) if str(item).strip()]
+                self.model_fallback_enabled = bool(saved.get("model_fallback_enabled"))
+                self.model_test_session = str(saved.get("model_test_session") or "").strip()
                 retention = saved.get("history_retention_days")
                 self.history_retention_days = int(retention) if retention not in (None, "") else None
                 self.background_submission = bool(saved.get("background_submission"))
@@ -1584,6 +1588,8 @@ class App:
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
                    "model_allowlist": model_allowlist,
+                   "model_fallback_enabled": bool(getattr(self, "model_fallback_enabled", False)),
+                   "model_test_session": str(getattr(self, "model_test_session", "") or ""),
                    "history_retention_days": history_retention_days,
                    "background_submission": bool(background_submission),
                    "background_method": background_method,
@@ -1692,6 +1698,7 @@ class App:
                                  self.adapters, on_event=self._record_event,
                                  master_worker_session=self.master_worker_session,
                                  approved_worker_models=self.model_allowlist,
+                                 model_fallback_enabled=self.model_fallback_enabled,
                                  lock_path=self._pair_lock_path(project_id, key),
                                  project_id=project_id,
                                  master_token_hook=self._register_master_token,
@@ -2130,11 +2137,45 @@ class App:
                 "runtime": str(self.runtime),
                 "database": self._database_light(),
                 "settings": self.settings, "model_allowlist": self.model_allowlist,
+                "model_fallback_enabled": bool(getattr(self, "model_fallback_enabled", False)),
+                "model_test_session": str(getattr(self, "model_test_session", "") or ""),
                 "history_retention_days": self.history_retention_days,
                 "background_submission": bool(getattr(self, "background_submission", False)),
                 "background_method": getattr(self, "background_method", "enter"),
                 "runtime_tuning": dict(self.runtime_tuning),
+                "agent_runtime": self._agent_runtime_info(),
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
+
+    def _agent_runtime_info(self):
+        """Read-only adapter runtime facts for the Agents tab."""
+        try:
+            from relayx_runner import (
+                CDP_PORT,
+                LAUNCH_AGENT_CANONICAL_LABEL,
+                LAUNCH_AGENT_LEGACY_LABEL,
+                configured_chrome_profile,
+            )
+            cdp_port = CDP_PORT
+            profile = str(configured_chrome_profile())
+            launch_agent = LAUNCH_AGENT_CANONICAL_LABEL
+            legacy_launch_agent = LAUNCH_AGENT_LEGACY_LABEL
+        except Exception:
+            cdp_port = 9223
+            profile = "~/.terminalbot/chrome-profile"
+            launch_agent = "com.relayx.chrome"
+            legacy_launch_agent = "com.terminalbot.chrome"
+        return {
+            "chatgpt": {
+                "cdp_port": cdp_port,
+                "profile": profile,
+                "launch_agent": launch_agent,
+                "legacy_launch_agent": legacy_launch_agent,
+            },
+            "opencode": {
+                "bin": getattr(self.adapters, "opencode_bin", "opencode"),
+                "worker_delivery": getattr(self.adapters, "worker_delivery", "http_prompt"),
+            },
+        }
 
     def save(self, data):
         data = data or {}
@@ -2159,7 +2200,8 @@ class App:
                        and "model_allowlist" not in data and "history_retention_days" not in data
                        and "auto_resume" not in data and "background_submission" not in data
                        and "runtime_tuning" not in data)
-        global_only = (("model_allowlist" in data or "history_retention_days" in data
+        global_only = (("model_allowlist" in data or "model_fallback_enabled" in data or "model_test_session" in data
+                        or "history_retention_days" in data
                         or "auto_resume" in data or "background_submission" in data
                         or "background_method" in data or "runtime_tuning" in data)
                        and "planner_url" not in data and "worker_session" not in data)
@@ -2188,6 +2230,14 @@ class App:
                     self.model_allowlist = [line.strip() for line in value.splitlines() if line.strip()]
                 elif isinstance(value, list):
                     self.model_allowlist = [str(item).strip() for item in value if str(item).strip()]
+            if "model_fallback_enabled" in data:
+                self.model_fallback_enabled = bool(data.get("model_fallback_enabled"))
+            if "model_test_session" in data:
+                self.model_test_session = str(data.get("model_test_session") or "").strip()
+            if "model_allowlist" in data or "model_fallback_enabled" in data:
+                for _eng in (self.engines or {}).values():
+                    _eng.approved_worker_models = tuple(self.model_allowlist or ())
+                    _eng.model_fallback_enabled = bool(getattr(self, "model_fallback_enabled", False))
             if "history_retention_days" in data:
                 self.history_retention_days = retention
             if tuning is not None:
@@ -2227,6 +2277,8 @@ class App:
                            ("ON" if self.background_submission else "OFF")) if "background_submission" in data else (
                            f"Background submission method is now {self.background_method}") if "background_method" in data else "Settings saved"
                 return {"model_allowlist": self.model_allowlist,
+                        "model_fallback_enabled": bool(getattr(self, "model_fallback_enabled", False)),
+                        "model_test_session": str(getattr(self, "model_test_session", "") or ""),
                         "history_retention_days": self.history_retention_days,
                         "background_submission": self.background_submission,
                         "background_method": self.background_method,
@@ -3236,7 +3288,8 @@ class App:
                 stem = path.stem
                 label = stem.replace("-", " ").strip()
                 label = label[:1].upper() + label[1:] if label else stem
-                entries.append({"id": stem, "label": label, "text": text})
+                rel_path = f"{subdir}/{path.name}" if subdir else path.name
+                entries.append({"id": stem, "label": label, "path": rel_path, "text": text})
             return entries
 
         return {"prompts": load(""), "worker_prompts": load("worker")}
@@ -3269,6 +3322,57 @@ class App:
             raise ValueError(f"could not write template: {exc}") from exc
         return self.prompts()
 
+    def prompt_create(self, data):
+        """Create a new .txt prompt template inside prompts/ or prompts/worker/."""
+        data = data or {}
+        seat = str(data.get("seat") or "planner").strip().lower()
+        if seat not in ("planner", "worker"):
+            raise ValueError("seat must be planner or worker")
+        raw_name = str(data.get("name") or data.get("path") or "").strip()
+        text_body = data.get("text")
+        if text_body is None or not str(text_body).strip():
+            raise ValueError("template text is required")
+        if raw_name.endswith(".txt"):
+            raw_name = raw_name[:-4]
+        raw_name = raw_name.replace("\\", "/").split("/")[-1]
+        slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", raw_name).strip("-._").lower()
+        if not slug:
+            raise ValueError("valid template name is required")
+        folder = ROOT / "prompts" / "worker" if seat == "worker" else ROOT / "prompts"
+        folder.mkdir(parents=True, exist_ok=True)
+        target = (folder / f"{slug}.txt").resolve()
+        root_resolved = folder.resolve()
+        if root_resolved not in target.parents:
+            raise ValueError("path must stay inside the prompts folder")
+        if target.exists():
+            raise ValueError(f"template already exists: {slug}.txt")
+        try:
+            target.write_text(str(text_body), encoding="utf8")
+        except OSError as exc:
+            raise ValueError(f"could not create template: {exc}") from exc
+        return self.prompts()
+
+    def prompt_delete(self, data):
+        """Delete one .txt prompt template inside prompts/ or prompts/worker/."""
+        data = data or {}
+        rel = str(data.get("path") or "").strip().replace("\\", "/")
+        if not rel:
+            raise ValueError("path is required")
+        if rel.startswith("/") or ".." in rel.split("/"):
+            raise ValueError("path must stay inside the prompts folder")
+        folder = ROOT / "prompts"
+        target = (folder / rel).resolve()
+        prompts_root = folder.resolve()
+        if prompts_root not in target.parents:
+            raise ValueError("path must stay inside the prompts folder")
+        if target.suffix != ".txt" or not target.is_file():
+            raise ValueError("template file not found")
+        try:
+            target.unlink()
+        except OSError as exc:
+            raise ValueError(f"could not delete template: {exc}") from exc
+        return self.prompts()
+
     def _sweep_stale_journal_temps(self):
         """Remove crashed-write .pair-journal-* temps older than an hour.
 
@@ -3289,10 +3393,9 @@ class App:
             except OSError:
                 continue
 
-    def worker_models(self, project_id=None, pair_id=None):
+    def worker_models(self, project_id=None, pair_id=None, refresh=False):
         """Installed Worker models plus the selected pair's current override."""
-        models = self._cached_worker_models()
-        current = None
+        models = self._cached_worker_models(force=refresh)
         current = None
         if project_id:
             try:
@@ -3311,7 +3414,7 @@ class App:
         return {"models": models, "current": current,
                 "allowlist": list(self.model_allowlist or [])}
 
-    def _cached_worker_models(self):
+    def _cached_worker_models(self, force=False):
         """Installed Worker models, cached 30s per runtime.
 
         `opencode models` shells out per call; the Agents tab renders once
@@ -3322,7 +3425,7 @@ class App:
             return []
         now = time.time()
         cache = getattr(self, "_worker_model_cache", None)
-        if cache is not None and now - cache[0] < 30.0:
+        if not force and cache is not None and now - cache[0] < 30.0:
             return list(cache[1])
         try:
             models = [str(m).strip() for m in (fn() or []) if str(m).strip()]
@@ -3330,6 +3433,49 @@ class App:
             models = []
         self._worker_model_cache = (now, models)
         return list(models)
+
+    def test_worker_model(self, model, session_id=None):
+        """Probe one provider/model[#variant] using a dedicated OpenCode session."""
+        raw = str(model or "").strip()
+        base, _, variant = raw.partition("#")
+        base = base.strip()
+        variant = variant.strip()
+        if (not base or "/" not in base or any(ch.isspace() for ch in base)
+                or base.startswith("/") or base.count("/") != 1 or not base.split("/", 1)[1].strip()):
+            return {"ok": False, "model": raw, "latency_ms": 0, "detail": "Expected provider/model[#variant]"}
+        canonical = f"{base}#{variant}" if variant else base
+        target_session = str(session_id if session_id not in (None, "") else getattr(self, "model_test_session", "") or "").strip()
+        if not target_session:
+            return {"ok": False, "model": canonical, "latency_ms": 0,
+                    "detail": "Set a Test session ID before testing so OpenCode does not create new sessions."}
+        custom = getattr(self.adapters, "test_worker_model", None)
+        if callable(custom):
+            res = custom(canonical)
+            if isinstance(res, dict):
+                return {"ok": bool(res.get("ok")), "model": canonical,
+                        "latency_ms": int(res.get("latency_ms") or 0),
+                        "detail": str(res.get("detail") or ("OK" if res.get("ok") else "Failed"))[:300]}
+        opencode_bin = getattr(self.adapters, "opencode_bin", "opencode")
+        runner = getattr(self.adapters, "runner", subprocess.run)
+        command = [opencode_bin, "run", "--session", target_session, "--format", "json", "-m", base]
+        if variant:
+            command += ["--variant", variant]
+        command.append("Reply with OK")
+        started = time.monotonic()
+        try:
+            result = runner(command, capture_output=True, text=True, timeout=25, env=os.environ.copy())
+        except subprocess.TimeoutExpired:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            return {"ok": False, "model": canonical, "latency_ms": elapsed_ms, "detail": "Timed out after 25s"}
+        except Exception as exc:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            return {"ok": False, "model": canonical, "latency_ms": elapsed_ms, "detail": str(exc)[:300]}
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        rc = getattr(result, "returncode", 1)
+        if rc == 0:
+            return {"ok": True, "model": canonical, "latency_ms": elapsed_ms, "detail": "OK"}
+        detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or f"Exit {rc}").strip()
+        return {"ok": False, "model": canonical, "latency_ms": elapsed_ms, "detail": detail[-300:]}
 
     def mutate(self, action, data=None):
         # Every mutating dashboard action targets one explicit project
@@ -3862,11 +4008,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/prompts": return self.json(200, self.app().prompts())
             if path == "/api/worker_models":
                 qs = dict(parse_qsl(urlparse(self.path).query))
+                refresh = str(qs.get("refresh") or "").lower() in ("1", "true", "yes")
                 return self.json(200, self.app().worker_models(qs.get("project_id") or None,
-                                                               qs.get("pair_id") or None))
+                                                               qs.get("pair_id") or None,
+                                                               refresh=refresh))
             if path == "/": path = "/index.html"
-            if path == "/index.html" or path == "/dashboard.css":
-                content_type = "text/css; charset=utf-8" if path == "/dashboard.css" else "text/html; charset=utf-8"
+            if path in ("/index.html", "/dashboard.css", "/dashboard.js"):
+                content_type = (
+                    "text/css; charset=utf-8" if path == "/dashboard.css"
+                    else "application/javascript; charset=utf-8" if path == "/dashboard.js"
+                    else "text/html; charset=utf-8"
+                )
                 body = (ROOT / path.lstrip("/")).read_bytes(); self.send_response(200)
                 self.send_header("Content-Type", content_type); self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
@@ -3914,6 +4066,9 @@ class Handler(BaseHTTPRequestHandler):
             path = urlparse(self.path).path
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/prompts/save": result = {"ok": True, "prompts": self.app().prompt_save(data)}
+            elif path == "/api/prompts/create": result = {"ok": True, "prompts": self.app().prompt_create(data)}
+            elif path == "/api/prompts/delete": result = {"ok": True, "prompts": self.app().prompt_delete(data)}
+            elif path == "/api/test_worker_model": result = self.app().test_worker_model(data.get("model"), session_id=data.get("session_id"))
             elif path == "/api/projects/save": result = self.app().save_project(data)
             elif path == "/api/projects/select": result = self.app().select_project(data.get("id"))
             elif path == "/api/projects/pair/activate": result = self.app().activate_pair(data.get("project_id"), data.get("pair_id"))

@@ -749,6 +749,64 @@ jobs:
     - RELAYX-CONFIG-REDESIGN
   extensions:
     migration: null
+- id: RELAYX-DASHBOARD-JS-EXTRACT
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Mechanical dashboard JavaScript extraction
+  objective: Move the dashboard behavior from the main inline script in index.html to dashboard.js without changing logic, then update serving and frontend test seams
+  status: verified
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: 'Owner instruction 2026-12-27 - "follow the recommended steps" for the dashboard.js extraction'
+    scope_in:
+    - index.html replace the main inline behavior script with dashboard.js
+    - dashboard.js exact mechanical copy of the removed script bodies
+    - relayx_dashboard.py serve dashboard.js with application/javascript
+    - test_dashboard.py, test_frontend_concurrency.py, test_integration_transport_ui.py and test_parallel_integration.py update source-reading seams
+    - README.md and docs/relay-beacon-watch.md frontend file-boundary documentation
+    - docs/progress.yaml and docs/CURRENT.md evidence
+  scope_out:
+    - module splitting or behavior refactoring after the mechanical extraction
+    - any start, stop, bind, resume or message action on a live pair
+    - dashboard restart without separate Owner authorization
+  acceptance:
+    criteria:
+    - dashboard.js exactly matches the two removed main-script bodies
+    - index.html loads dashboard.js and the server serves it with JavaScript MIME type
+    - frontend tests read behavior from dashboard.js and markup from index.html
+    - full check-chain passes without behavior changes
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py test_integration_transport_ui.py -q
+  - python3 -m pytest test_dashboard.py -q -k 'dashboard_js_is_served or ui_wiring'
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Mechanical extraction: dashboard.js SHA-256 c15f5e2e6beb527405b2f6d80f261a03b4f6fc14b4e80f3da1c4eb783f13752c matches the exact concatenated main-script bodies removed from index.html.'
+  - 'Targeted frontend tests: test_frontend_concurrency.py and test_integration_transport_ui.py passed 66 tests; dashboard route and UI wiring tests passed.'
+  - 'Full check-chain: ruff, lint:js, typecheck and pytest passed; 778 tests passed with one existing thread-exception warning.'
+  next_action: Verification recorded; Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: null
 - id: RELAYX-GLOBAL-RULES-5-7
   milestone: null
   title: Cross-engine restart checks, desktop-UI secondary inspection, full message/job reconciliation

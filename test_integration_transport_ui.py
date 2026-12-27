@@ -1,6 +1,6 @@
 """TB-MP-INTEGRATION-01: backend/frontend contract over real HTTP.
 
-Producer (App.status /api/status) and consumer (shipped index.html
+Producer (App.status /api/status) and consumer (shipped dashboard.js
 helpers) are verified together: the actual HTTP transport snapshot is fed
 to the extracted JavaScript render helpers under node. Isolated temp
 runtimes with fake adapters only — no live providers, no browser, no
@@ -346,7 +346,7 @@ class ProducerConsumerBridgeTests(unittest.TestCase):
             "projects": [{"id": p["id"], "name": p["name"]} for p in payload["projects"]],
             "engines": payload["engines"],
         }), encoding="utf8")
-        source = (ROOT / "index.html").read_text(encoding="utf8")
+        source = (ROOT / "dashboard.js").read_text(encoding="utf8")
         funcs = extract_functions(source, ["transportLabel", "transportQueueRows"])
         consts = "\n".join([
             extract_const(source, "TRANSPORT_OP_LABELS"),

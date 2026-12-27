@@ -2426,6 +2426,7 @@ class RelayRunner:
                  planner_ready_poll_interval=5.0, *, master_worker_session=None,
                  master_opencode_bin="opencode", master_runner=subprocess.run,
                  worker_wait_timeout=3600.0, watermark=True, approved_worker_models=None,
+                 model_fallback_enabled=False,
                  planner_stall_timeout=1800.0, prompt_scan_window=30.0,
                  idle_ramp_after=120.0, idle_max_interval=120.0, lock_path=None,
                  project_id=None, master_token_hook=None, pair_id=None, slot=None,
@@ -2468,6 +2469,7 @@ class RelayRunner:
         self.master_worker_session = master_worker_session
         self.approved_worker_models = tuple(
             str(model).strip() for model in (approved_worker_models or ()) if str(model).strip())
+        self.model_fallback_enabled = bool(model_fallback_enabled)
         # SQLite store (settings/journals/ledgers); falls back to the
         # legacy per-file JSON paths when unavailable.
         try:
@@ -7118,6 +7120,54 @@ class RelayRunner:
             if self.stop_event.wait(min(max(0.05, poll), remaining)):
                 return False
 
+    def _next_ranked_model(self, current_model=None):
+        """Return the next lower-ranked model when fallback is enabled, else None."""
+        if not getattr(self, "model_fallback_enabled", False):
+            return None
+        ranked = [str(m).strip() for m in (getattr(self, "approved_worker_models", ()) or ()) if str(m).strip()]
+        if not ranked:
+            return None
+        cur = str(current_model or "").strip()
+        if not cur:
+            return ranked[0]
+        cur_base = cur.partition("#")[0].strip()
+        for idx, entry in enumerate(ranked):
+            if entry == cur or entry.partition("#")[0].strip() == cur_base:
+                return ranked[idx + 1] if idx + 1 < len(ranked) else None
+        return ranked[0]
+
+    def try_model_fallback(self, reason="provider_quota", session=None):
+        """Switch the Worker session to the next ranked model if fallback is on."""
+        if not getattr(self, "model_fallback_enabled", False):
+            return None
+        target_session = session or getattr(self, "worker_session", None)
+        if not target_session:
+            return None
+        current = getattr(self, "worker_model", None)
+        if not current:
+            getter = getattr(self.adapters, "session_model", None)
+            if callable(getter):
+                try:
+                    current = getter(target_session)
+                except Exception:
+                    current = None
+        next_model = self._next_ranked_model(current)
+        if not next_model or next_model == current:
+            return None
+        setter = getattr(self.adapters, "set_session_model", None)
+        if not callable(setter):
+            return None
+        try:
+            setter(target_session, next_model)
+        except Exception as exc:
+            self._emit("worker_model_fallback_failed",
+                       f"Auto-fallback to {next_model} failed ({reason}): {exc}")
+            return None
+        self.worker_model = next_model
+        self._emit("worker_model_fallback",
+                   f"Auto-fallback switched Worker model to {next_model} ({reason}; previous: {current or 'default'}).")
+        return next_model
+
     def _worker_prompt_message_id(self, operation, session=None):
         session = session or self.worker_session
         """Deterministic client message identity for idempotent HTTP submission.
@@ -7157,9 +7207,24 @@ class RelayRunner:
         delivery_kwargs = {}
         if seat == "worker" and getattr(self, "worker_model", None):
             delivery_kwargs["model"] = self.worker_model
-        acceptance = self.adapters.deliver_worker(session, operation["text"],
-                                                  message_id=operation["prompt_message_id"],
-                                                  **delivery_kwargs)
+        try:
+            acceptance = self.adapters.deliver_worker(session, operation["text"],
+                                                      message_id=operation["prompt_message_id"],
+                                                      **delivery_kwargs)
+        except Exception as exc:
+            if seat == "worker" and getattr(self, "model_fallback_enabled", False):
+                msg_low = str(exc).lower()
+                matched = next(
+                    (tag for tag, markers in (
+                        ("provider_quota", ("provider_quota", "usage_limit_reached", "quota", "usage limit")),
+                        ("provider_rate_limit", ("provider_rate_limit", "rate limit", "rate-limit", "429")),
+                        ("context_limit", ("context_limit", "context_length", "context length", "token limit")),
+                    ) if any(m in msg_low for m in markers)),
+                    None,
+                )
+                if matched:
+                    self.try_model_fallback(reason=matched, session=session)
+            raise
         if isinstance(acceptance, dict) and acceptance.get("accepted"):
             message_id = acceptance.get("destination_message_id")
             if not message_id:

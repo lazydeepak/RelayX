@@ -4,8 +4,9 @@ TerminalBot's dashboard UI shell is **inspired by** the Relay Beacon console in
 the Bot project (`/Users/lazydeepak/dev/Bot/apps/web`). Relay Beacon's overview
 is actively evolving; before changing TerminalBot UI, compare against the
 latest Bot revision and record the outcome here. Never copy Relay Beacon
-backend/React code wholesale — TerminalBot is a vanilla single-file dashboard
-with no build step and does not use Relay Beacon's authority service. Adopt
+backend/React code wholesale — TerminalBot is a vanilla no-build dashboard
+(HTML markup in `index.html`, behavior in `dashboard.js`, styles in
+`dashboard.css`) and does not use Relay Beacon's authority service. Adopt
 design patterns only.
 
 ## Last reviewed
