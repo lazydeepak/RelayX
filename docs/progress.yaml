@@ -641,14 +641,16 @@ jobs:
   depends_on: []
   authorization:
     ref: null
-    text: Owner instruction 2026-12-27 - "redesign configuration page, add missing backend wiring"
+    text: 'Owner instruction 2026-12-27 - "redesign configuration page, add missing backend wiring"; follow-up 2026-12-27 - "more compact interface: fold related contents into tabs; link to more controls and setup from this page; ability to change runtime or behaviours"'
     scope_in:
-    - index.html Configuration page markup, section navigation and copy (existing element ids kept)
-    - dashboard.css Configuration layout styles
-    - relayx_dashboard.py App.save validation for /api/settings (retention value, unknown fields)
+    - index.html Configuration page markup as tabs, shortcut links to existing views, Engine timing controls (existing element ids kept)
+    - dashboard.css Configuration tab styles
+    - relayx_dashboard.py App.save validation for /api/settings, persisted runtime_tuning (poll interval, planner wait, receipt timeout, early diagnosis) applied when an engine is built
+    - relayx_runner.py no behaviour change; timing parameters already accepted by RelayRunner
     - test_dashboard.py and test_frontend_concurrency.py coverage for the above
     - docs/progress.yaml, docs/CURRENT.md, docs/relay-beacon-watch.md evidence
     scope_out:
+    - runtime timing never changes a running engine; it applies when an engine is next built
     - history retention enforcement or any automatic deletion of journal or ledger evidence (pending Owner decision)
     - start, stop, bind, resume or message actions on live pairs
     - dashboard restart without separate Owner authorization
@@ -683,7 +685,13 @@ jobs:
   - 'Frontend: nine subpanels grouped into four purpose groups with section navigation; every nav link resolves; configuration browsing sent no POST requests; no page errors at 1280px and 390px.'
   - 'Retention is labelled "recorded, not enforced" and the Compliance and Recovery Agent saves now report into their own status lines.'
   - 'Live dashboard is still the pre-4c676e3 process: /api/database/* returns 404 until restart, so the Database card shows "Loading database status…". The backend change is not live until restart.'
-  next_action: Owner decision needed on history retention (enforce archive engine vs keep recorded-only). Dashboard restart needs explicit Owner authorization to load the new backend and the database routes; then Owner acceptance.
+  - 'Follow-up (tabs and runtime tuning): Configuration groups are now four tabs (Runtime, Agents and bindings, Browser and display, Projects and data); one panel shows at a time; arrow keys switch tabs; the chosen tab is remembered per browser. Element ids are unchanged.'
+  - 'Runtime tab adds Engine timing (poll interval, planner wait timeout, receipt timeout, early diagnosis) persisted in settings as runtime_tuning; validated to documented ranges, unknown keys fail closed, defaults match RelayRunner. Applied when a pair engine is built; a running engine keeps the timing it started with.'
+  - 'Runtime tab adds a Go to panel linking Overview, Attention, Projects and + Add project using the existing views and the add-project flow.'
+  - 'Measured: test_dashboard.py new runtime-tuning test (engine built after save receives the saved timing) and frontend tests for tabs, shortcuts and timing wiring pass; browser check at 1280px and 390px: each tab shows one panel, no overflow, no page errors, no POST while browsing.'
+  - 'Full suite: 770 passed, 1 time-sensitive runner test failed once (test_relayx_runner.py::test_retry_now_clears_waits_while_running) and passed on three isolated reruns; ruff, lint:js and typecheck clean.'
+  next_action: Dashboard restart needs explicit Owner authorization to load the new backend, database routes and timing; then Owner acceptance. Owner decision still needed on history retention (enforce via archive engine, or keep recorded-only).
+
   provenance:
     derived_from: []
   extensions:

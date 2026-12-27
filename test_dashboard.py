@@ -862,6 +862,35 @@ class DashboardTests(unittest.TestCase):
         app.save({"history_retention_days": ""})
         self.assertIsNone(app.history_retention_days)
 
+    def test_runtime_tuning_validates_persists_and_reaches_new_engines(self):
+        app = self.app()
+        self.assertEqual(app.status()["runtime_tuning"]["interval"], 5.0)
+        with self.assertRaisesRegex(ValueError, "Unknown runtime timing.*bogus"):
+            app.save({"runtime_tuning": {"bogus": 1}})
+        with self.assertRaisesRegex(ValueError, "interval must be between"):
+            app.save({"runtime_tuning": {"interval": 0.2}})
+        with self.assertRaisesRegex(ValueError, "must be a number"):
+            app.save({"runtime_tuning": {"receipt_timeout": True}})
+        self.assertEqual(app.runtime_tuning["interval"], 5.0)
+        app.save({"runtime_tuning": {"interval": "7", "planner_wait_timeout": 600}})
+        self.assertEqual(app.runtime_tuning["interval"], 7.0)
+        self.assertEqual(app.runtime_tuning["planner_wait_timeout"], 600.0)
+        self.assertEqual(app.runtime_tuning["receipt_timeout"], 600.0)
+        reloaded = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        try:
+            self.assertEqual(reloaded.runtime_tuning["interval"], 7.0)
+            self.assertEqual(reloaded.runtime_tuning["planner_wait_timeout"], 600.0)
+        finally:
+            for engine in list(reloaded.engines.values()):
+                try:
+                    engine.stop()
+                except Exception:
+                    pass
+        engine = app._engine_for_pair(app.selected_project_id, rebuild=True)
+        self.assertEqual(engine.interval, 7.0)
+        self.assertEqual(engine.planner_wait_timeout, 600.0)
+        self.assertEqual(engine.early_diagnosis_seconds, 30.0)
+
     def test_background_method_setting_persists_and_applies(self):
         app = self.app()
         # DOM click is the recommended background method for fresh installs.

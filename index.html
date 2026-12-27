@@ -229,27 +229,15 @@
         </div>
         <div class="config-notice" id="configuration_notice" role="status" aria-live="polite">Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
       <div class="config-layout">
-        <nav class="config-nav" aria-label="Configuration sections">
-          <div class="config-nav-group">Runtime</div>
-          <a href="#cfg-startup">Startup</a>
-          <a href="#cfg-operations">Operations</a>
-          <div class="config-nav-group">Agents and bindings</div>
-          <a href="#cfg-agents">Agents</a>
-          <a href="#cfg-recovery">Recovery Agent</a>
-          <div class="config-nav-group">Browser and display</div>
-          <a href="#cfg-browser">Browser</a>
-          <a href="#cfg-appearance">Appearance</a>
-          <div class="config-nav-group">Projects and data</div>
-          <a href="#cfg-projects">Projects</a>
-          <a href="#cfg-compliance">Compliance</a>
-          <a href="#cfg-database">Database</a>
-        </nav>
+        <div class="config-tabs" role="tablist" aria-label="Configuration groups">
+          <button type="button" class="config-tab" id="cfg-tab-runtime" role="tab" data-config-tab="runtime" aria-controls="cfg-group-runtime">Runtime</button>
+          <button type="button" class="config-tab" id="cfg-tab-agents" role="tab" data-config-tab="agents" aria-controls="cfg-group-agents">Agents and bindings</button>
+          <button type="button" class="config-tab" id="cfg-tab-browser" role="tab" data-config-tab="browser" aria-controls="cfg-group-browser">Browser and display</button>
+          <button type="button" class="config-tab" id="cfg-tab-data" role="tab" data-config-tab="data" aria-controls="cfg-group-data">Projects and data</button>
+        </div>
         <div class="config-body">
-          <section class="config-group" id="cfg-group-runtime" aria-labelledby="cfg-group-runtime-title">
-            <header class="config-group-head">
-              <h2 class="config-group-title" id="cfg-group-runtime-title">Runtime</h2>
-              <p class="config-group-purpose">Startup behaviour and operator controls. Auto-resume applies on the next dashboard start; Stop and Pause always win.</p>
-            </header>
+          <section class="config-group" id="cfg-group-runtime" role="tabpanel" aria-labelledby="cfg-tab-runtime">
+            <p class="sub config-group-purpose">Startup behaviour and operator controls. Auto-resume applies on the next dashboard start; Stop and Pause always win.</p>
             <div class="config-grid">
         <section id="cfg-startup" class="subpanel" aria-labelledby="startup-title">
           <h3 class="subpanel-title" id="startup-title">Startup</h3>
@@ -269,13 +257,32 @@
           </div>
           <div class="sub">Emergency stop sets a journal hold that startup respects until released here (destination identity is re-verified on release). Stop all uses the same two-click confirmation as the titlebar button.</div>
         </section>
+        <section id="cfg-timing" class="subpanel" aria-labelledby="timing-title">
+          <h3 class="subpanel-title" id="timing-title">Engine timing</h3>
+          <div class="sub">Seconds. Applies to pair engines built after you save; a running slot keeps the timing it started with. Blank restores the default.</div>
+          <div class="form">
+            <label>Poll interval<input id="timing_interval" type="number" min="1" max="300" step="any" inputmode="decimal" placeholder="5"></label>
+            <label>Planner wait timeout<input id="timing_planner_wait_timeout" type="number" min="30" max="3600" step="any" inputmode="decimal" placeholder="300"></label>
+            <label>Receipt timeout<input id="timing_receipt_timeout" type="number" min="60" max="3600" step="any" inputmode="decimal" placeholder="600"></label>
+            <label>Early diagnosis<input id="timing_early_diagnosis_seconds" type="number" min="0" max="600" step="any" inputmode="decimal" placeholder="30"></label>
+          </div>
+          <div class="form-actions"><button class="btn small-btn" id="save_timing" type="button">Save timing</button><button class="btn small-btn" id="reset_timing" type="button">Reset to defaults</button></div>
+          <div class="sub" id="timing_status" role="status" aria-live="polite">Saved values are used by engines built after the save.</div>
+        </section>
+        <section id="cfg-shortcuts" class="subpanel" aria-labelledby="shortcuts-title">
+          <h3 class="subpanel-title" id="shortcuts-title">Go to</h3>
+          <div class="sub">Other controls live in their own views; these open them.</div>
+          <div class="form-actions config-shortcuts">
+            <button type="button" class="btn small-btn" data-config-go="overview">Overview</button>
+            <button type="button" class="btn small-btn" data-config-go="attention">Attention</button>
+            <button type="button" class="btn small-btn" data-config-go="projects">Projects</button>
+            <button type="button" class="btn small-btn primary" id="config_add_project" data-config-go="add-project">+ Add project</button>
+          </div>
+        </section>
             </div>
           </section>
-          <section class="config-group" id="cfg-group-agents" aria-labelledby="cfg-group-agents-title">
-            <header class="config-group-head">
-              <h2 class="config-group-title" id="cfg-group-agents-title">Agents and bindings</h2>
-              <p class="config-group-purpose">Worker model, slot bindings, operator prompts and the Recovery Agent session.</p>
-            </header>
+          <section class="config-group" id="cfg-group-agents" role="tabpanel" aria-labelledby="cfg-tab-agents" hidden>
+            <p class="sub config-group-purpose">Worker model, slot bindings, operator prompts and the Recovery Agent session.</p>
             <div class="config-grid">
         <section id="cfg-agents" class="subpanel" aria-labelledby="agents-title">
           <h3 class="subpanel-title" id="agents-title">Agents</h3>
@@ -298,11 +305,8 @@
         </section>
             </div>
           </section>
-          <section class="config-group" id="cfg-group-browser" aria-labelledby="cfg-group-browser-title">
-            <header class="config-group-head">
-              <h2 class="config-group-title" id="cfg-group-browser-title">Browser and display</h2>
-              <p class="config-group-purpose">How Planner prompts are submitted, and how the dashboard looks in this browser.</p>
-            </header>
+          <section class="config-group" id="cfg-group-browser" role="tabpanel" aria-labelledby="cfg-tab-browser" hidden>
+            <p class="sub config-group-purpose">How Planner prompts are submitted, and how the dashboard looks in this browser.</p>
             <div class="config-grid">
         <section id="cfg-browser" class="subpanel" aria-labelledby="browser-title">
           <h3 class="subpanel-title" id="browser-title">Browser</h3>
@@ -335,11 +339,8 @@
         </section>
             </div>
           </section>
-          <section class="config-group" id="cfg-group-data" aria-labelledby="cfg-group-data-title">
-            <header class="config-group-head">
-              <h2 class="config-group-title" id="cfg-group-data-title">Projects and data</h2>
-              <p class="config-group-purpose">Project names, approved Worker models, history retention and database management.</p>
-            </header>
+          <section class="config-group" id="cfg-group-data" role="tabpanel" aria-labelledby="cfg-tab-data" hidden>
+            <p class="sub config-group-purpose">Project names, approved Worker models, history retention and database management.</p>
             <div class="config-grid">
         <section id="cfg-projects" class="subpanel" aria-labelledby="project-admin-title">
           <h3 class="subpanel-title" id="project-admin-title">Projects</h3>
@@ -2306,6 +2307,7 @@ function render(data) {
   if (!dirty && data.settings) {
     if ($('history_retention_days')) $('history_retention_days').value = data.history_retention_days == null ? '' : data.history_retention_days;
     if ($('model_allowlist')) $('model_allowlist').value = Array.isArray(data.model_allowlist) ? data.model_allowlist.join('\n') : '';
+    if (data.runtime_tuning) renderTimingFields(data.runtime_tuning);
   }
   $('clock').textContent = data.now || '';
   lastStatusNowText = data.now || '';
@@ -7078,6 +7080,61 @@ if ($('database_import_btn')) $('database_import_btn').onclick = () => {
   void stageDatabaseImportFile(input && input.files ? input.files[0] : null);
 };
 $('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value }, $('compliance_status'));
+
+const CONFIG_TABS = ['runtime', 'agents', 'browser', 'data'];
+function selectConfigTab(key, persist = false) {
+  const tab = CONFIG_TABS.includes(key) ? key : 'runtime';
+  document.querySelectorAll('[data-config-tab]').forEach((button) => {
+    const on = button.dataset.configTab === tab;
+    button.setAttribute('aria-selected', String(on));
+    button.tabIndex = on ? 0 : -1;
+    button.classList.toggle('active', on);
+  });
+  CONFIG_TABS.forEach((name) => { const panel = $(`cfg-group-${name}`); if (panel) panel.hidden = name !== tab; });
+  if (persist) persistUi03('tb-ui03-cfgtab', tab);
+}
+document.querySelectorAll('[data-config-tab]').forEach((button, index, all) => {
+  button.onclick = () => selectConfigTab(button.dataset.configTab, true);
+  button.onkeydown = (event) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const next = all[(index + (event.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
+    next.focus();
+    selectConfigTab(next.dataset.configTab, true);
+  };
+});
+selectConfigTab(localStorage.getItem('tb-ui03-cfgtab') || 'runtime');
+
+document.querySelectorAll('[data-config-go]').forEach((button) => {
+  button.onclick = () => {
+    const target = button.dataset.configGo;
+    if (target === 'add-project') { startAddProject(); return; }
+    pageView = target;
+    persistUi03('tb-ui03-page', pageView);
+    if (target === 'projects' && navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+    renderProjectNav(); renderActiveOverview();
+    if (window.scrollTo) window.scrollTo({ top: 0 });
+  };
+});
+
+const TIMING_FIELDS = ['interval', 'planner_wait_timeout', 'receipt_timeout', 'early_diagnosis_seconds'];
+function readTimingFields() {
+  const tuning = {};
+  for (const key of TIMING_FIELDS) {
+    const el = $(`timing_${key}`);
+    const value = el ? el.value.trim() : '';
+    tuning[key] = value === '' ? null : value;
+  }
+  return tuning;
+}
+function renderTimingFields(tuning) {
+  for (const key of TIMING_FIELDS) {
+    const el = $(`timing_${key}`);
+    if (el && document.activeElement !== el) el.value = tuning[key] ?? '';
+  }
+}
+$('save_timing').onclick = () => post('/api/settings', { runtime_tuning: readTimingFields() }, $('timing_status'));
+$('reset_timing').onclick = () => post('/api/settings', { runtime_tuning: {} }, $('timing_status'));
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
 if ($('projects_add_project')) $('projects_add_project').onclick = () => startAddProject();

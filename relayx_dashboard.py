@@ -155,7 +155,41 @@ def _valid_session_id(value):
 
 
 _GLOBAL_SETTINGS_FIELDS = ("model_allowlist", "history_retention_days", "auto_resume",
-                           "background_submission", "background_method")
+                           "background_submission", "background_method", "runtime_tuning")
+# (minimum, maximum, default) in seconds; defaults match RelayRunner.
+RUNTIME_TUNING_LIMITS = {
+    "interval": (1.0, 300.0, 5.0),
+    "planner_wait_timeout": (30.0, 3600.0, 300.0),
+    "receipt_timeout": (60.0, 3600.0, 600.0),
+    "early_diagnosis_seconds": (0.0, 600.0, 30.0),
+}
+
+
+def _validate_runtime_tuning(value):
+    """Complete timing dict; missing keys take their defaults, unknown keys fail."""
+    if value is None or value == "":
+        value = {}
+    if not isinstance(value, dict):
+        raise ValueError("Runtime timing must be an object of seconds")
+    unknown = sorted(str(key) for key in value if key not in RUNTIME_TUNING_LIMITS)
+    if unknown:
+        raise ValueError("Unknown runtime timing field(s): " + ", ".join(unknown))
+    result = {}
+    for key, (low, high, default) in RUNTIME_TUNING_LIMITS.items():
+        raw = value.get(key)
+        if raw in (None, ""):
+            result[key] = default
+            continue
+        if isinstance(raw, bool):
+            raise ValueError(f"{key} must be a number of seconds")
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} must be a number of seconds")
+        if not (low <= number <= high):
+            raise ValueError(f"{key} must be between {low:g} and {high:g} seconds")
+        result[key] = number
+    return result
 _ENDPOINT_SETTINGS_FIELDS = ("planner", "worker", "planner_url", "worker_url",
                              "planner_session", "worker_session")
 _SETTINGS_FIELDS = frozenset(("project_id", "pair_id", "master_worker_session",
@@ -1235,6 +1269,9 @@ class App:
         # Background submission method: 'enter' (default) or 'dom-click'
         # (experimental, only meaningful when background submission is on).
         self.background_method = "dom-click"
+        # Engine timing applied when a pair engine is next built. Running
+        # engines keep the timing they were built with.
+        self.runtime_tuning = _validate_runtime_tuning(None)
         settings_existed = self.settings_path.exists() or (
             getattr(self, "store", None) is not None and self.store.get_settings() is not None)
         try:
@@ -1261,6 +1298,10 @@ class App:
                 self.background_submission = bool(saved.get("background_submission"))
                 method = str(saved.get("background_method") or "dom-click")
                 self.background_method = method if method in ("enter", "dom-click") else "dom-click"
+                try:
+                    self.runtime_tuning = _validate_runtime_tuning(saved.get("runtime_tuning"))
+                except ValueError:
+                    self.runtime_tuning = _validate_runtime_tuning(None)
                 if isinstance(saved.get("projects"), list) and saved.get("projects"):
                     projects = [_coerce_project(entry) for entry in saved["projects"]]
                     selected = saved.get("selected_project_id")
@@ -1538,13 +1579,15 @@ class App:
             background_submission = getattr(self, "background_submission", False)
         if background_method is None:
             background_method = getattr(self, "background_method", "enter")
+        runtime_tuning = getattr(self, "runtime_tuning", None) or _validate_runtime_tuning(None)
         payload = {"schema": 6, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
                    "model_allowlist": model_allowlist,
                    "history_retention_days": history_retention_days,
                    "background_submission": bool(background_submission),
-                   "background_method": background_method}
+                   "background_method": background_method,
+                   "runtime_tuning": dict(runtime_tuning)}
         fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as stream:
@@ -1656,7 +1699,8 @@ class App:
                                  planner_kind=settings["planner_kind"],
                                  planner_session=settings["planner_session"],
                                  worker_kind=settings["worker_kind"],
-                                 worker_url=settings["worker_url"])
+                                 worker_url=settings["worker_url"],
+                                 **dict(self.runtime_tuning))
             self.engines[key] = engine
             return engine
 
@@ -2089,6 +2133,7 @@ class App:
                 "history_retention_days": self.history_retention_days,
                 "background_submission": bool(getattr(self, "background_submission", False)),
                 "background_method": getattr(self, "background_method", "enter"),
+                "runtime_tuning": dict(self.runtime_tuning),
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
     def save(self, data):
@@ -2105,15 +2150,18 @@ class App:
                 raise ValueError("No settings fields supplied")
         retention = (_validate_history_retention(data.get("history_retention_days"))
                      if "history_retention_days" in data else None)
+        tuning = (_validate_runtime_tuning(data.get("runtime_tuning"))
+                  if "runtime_tuning" in data else None)
         if "background_method" in data and str(data.get("background_method") or "enter") not in ("enter", "dom-click"):
             raise ValueError("background_method must be 'enter' or 'dom-click'")
         master_only = ("master_worker_session" in data
                        and "planner_url" not in data and "worker_session" not in data
                        and "model_allowlist" not in data and "history_retention_days" not in data
-                       and "auto_resume" not in data and "background_submission" not in data)
+                       and "auto_resume" not in data and "background_submission" not in data
+                       and "runtime_tuning" not in data)
         global_only = (("model_allowlist" in data or "history_retention_days" in data
                         or "auto_resume" in data or "background_submission" in data
-                        or "background_method" in data)
+                        or "background_method" in data or "runtime_tuning" in data)
                        and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
             if "master_worker_session" in data:
@@ -2142,6 +2190,10 @@ class App:
                     self.model_allowlist = [str(item).strip() for item in value if str(item).strip()]
             if "history_retention_days" in data:
                 self.history_retention_days = retention
+            if tuning is not None:
+                # Stored now, applied when an engine is next built; running
+                # engines keep the timing they were built with.
+                self.runtime_tuning = tuning
             auto_resume_target = None
             if "auto_resume" in data:
                 # Pinned by project_id when the caller names one (the
@@ -2178,6 +2230,7 @@ class App:
                         "history_retention_days": self.history_retention_days,
                         "background_submission": self.background_submission,
                         "background_method": self.background_method,
+                        "runtime_tuning": dict(self.runtime_tuning),
                         "auto_resume": (auto_resume_target or self._selected_project()).get("auto_resume", False),
                         "message": message}
             # Connection replace: allowed stopped (plain update + rebuild) or

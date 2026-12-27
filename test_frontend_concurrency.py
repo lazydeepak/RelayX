@@ -2067,20 +2067,43 @@ console.log("topbar search helper verified");
 
 
 class ConfigurationRedesignTests(unittest.TestCase):
-    def test_configuration_sections_are_grouped_and_navigable(self):
+    def config_html(self):
         html = HTML.read_text(encoding="utf8")
-        config = html[html.index('id="configuration_section"'):html.index('<details class="help-details">')]
-        links = re.findall(r'<a href="#(cfg-[a-z]+)">', config)
-        sections = re.findall(r'<section id="(cfg-[a-z]+)" class="subpanel', config)
-        self.assertEqual(len(links), 9)
-        self.assertEqual(sorted(links), sorted(sections))
-        for anchor in links:
+        return html[html.index('id="configuration_section"'):html.index('<details class="help-details">')]
+
+    def test_configuration_groups_are_tabs_with_one_visible_panel(self):
+        config = self.config_html()
+        tabs = re.findall(r'<button type="button" class="config-tab" id="cfg-tab-(\w+)" role="tab" data-config-tab="(\w+)" aria-controls="cfg-group-(\w+)">', config)
+        self.assertEqual([t[0] for t in tabs], ["runtime", "agents", "browser", "data"])
+        for tab_id, key, panel in tabs:
+            self.assertEqual(key, tab_id)
+            self.assertEqual(key, panel)
+            self.assertIn(f'<section class="config-group" id="cfg-group-{key}" role="tabpanel" aria-labelledby="cfg-tab-{key}"', config)
+        hidden = re.findall(r'id="cfg-group-(\w+)" role="tabpanel" aria-labelledby="cfg-tab-\w+"( hidden)?>', config)
+        self.assertEqual([name for name, flag in hidden if not flag], ["runtime"])
+        self.assertEqual(len(hidden), 4)
+
+    def test_every_existing_control_stays_in_a_tab_panel(self):
+        config = self.config_html()
+        for anchor in ("cfg-startup", "cfg-operations", "cfg-timing", "cfg-shortcuts", "cfg-agents",
+                       "cfg-recovery", "cfg-browser", "cfg-appearance", "cfg-projects",
+                       "cfg-compliance", "cfg-database"):
             self.assertEqual(config.count(f'id="{anchor}"'), 1, anchor)
-        groups = re.findall(r'<section class="config-group" id="(cfg-group-[a-z]+)"', config)
-        self.assertEqual(len(groups), 4)
-        for group in groups:
-            self.assertIn(f'aria-labelledby="{group}-title"', config)
-        self.assertEqual(config.count('class="config-nav-group"'), 4)
+
+    def test_configuration_js_switches_tabs_and_shortcuts(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("function selectConfigTab(key, persist = false)", source)
+        self.assertIn("localStorage.getItem('tb-ui03-cfgtab')", source)
+        self.assertIn("document.querySelectorAll('[data-config-go]')", source)
+        self.assertIn("if (target === 'add-project') { startAddProject(); return; }", source)
+
+    def test_engine_timing_posts_runtime_tuning_into_its_status_line(self):
+        source = HTML.read_text(encoding="utf8")
+        self.assertIn("}, $('timing_status'));", source)
+        self.assertIn("post('/api/settings', { runtime_tuning: {} }, $('timing_status'))", source)
+        for key in ("interval", "planner_wait_timeout", "receipt_timeout", "early_diagnosis_seconds"):
+            self.assertIn(f"id=\"timing_{key}\"", source)
+        self.assertIn("if (data.runtime_tuning) renderTimingFields(data.runtime_tuning);", source)
 
     def test_configuration_saves_report_into_their_own_status_lines(self):
         html = HTML.read_text(encoding="utf8")
@@ -2088,9 +2111,8 @@ class ConfigurationRedesignTests(unittest.TestCase):
         self.assertIn("}, $('master_status'));", html)
         self.assertIn("History retention (days) — recorded, not enforced", html)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
-        self.assertIn(".config-layout { display: grid; grid-template-columns: 176px minmax(0, 1fr);", css)
-        self.assertIn("  .config-layout { grid-template-columns: minmax(0, 1fr); }", css)
-
+        self.assertIn(".config-tabs { display: flex;", css)
+        self.assertIn(".config-group[hidden] { display: none; }", css)
 
 if __name__ == "__main__":
     unittest.main()
