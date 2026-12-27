@@ -2066,5 +2066,31 @@ console.log("topbar search helper verified");
         self.assertIn("@media (max-width: 760px) {\n  .topbar-search { flex: 1 1 0;", css)
 
 
+class ConfigurationRedesignTests(unittest.TestCase):
+    def test_configuration_sections_are_grouped_and_navigable(self):
+        html = HTML.read_text(encoding="utf8")
+        config = html[html.index('id="configuration_section"'):html.index('<details class="help-details">')]
+        links = re.findall(r'<a href="#(cfg-[a-z]+)">', config)
+        sections = re.findall(r'<section id="(cfg-[a-z]+)" class="subpanel', config)
+        self.assertEqual(len(links), 9)
+        self.assertEqual(sorted(links), sorted(sections))
+        for anchor in links:
+            self.assertEqual(config.count(f'id="{anchor}"'), 1, anchor)
+        groups = re.findall(r'<section class="config-group" id="(cfg-group-[a-z]+)"', config)
+        self.assertEqual(len(groups), 4)
+        for group in groups:
+            self.assertIn(f'aria-labelledby="{group}-title"', config)
+        self.assertEqual(config.count('class="config-nav-group"'), 4)
+
+    def test_configuration_saves_report_into_their_own_status_lines(self):
+        html = HTML.read_text(encoding="utf8")
+        self.assertIn("}, $('compliance_status'));", html)
+        self.assertIn("}, $('master_status'));", html)
+        self.assertIn("History retention (days) — recorded, not enforced", html)
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn(".config-layout { display: grid; grid-template-columns: 176px minmax(0, 1fr);", css)
+        self.assertIn("  .config-layout { grid-template-columns: minmax(0, 1fr); }", css)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -228,24 +228,83 @@
           <button type="button" class="btn small-btn" id="configuration_open_overview" hidden>Open Overview to stop or pause</button>
         </div>
         <div class="config-notice" id="configuration_notice" role="status" aria-live="polite">Historical delivery evidence remains visible for audit, but it does not prevent configuration edits.</div>
-      <div class="config-grid">
-
-        <section class="subpanel" aria-labelledby="appearance-title">
-          <h3 class="subpanel-title" id="appearance-title">Appearance</h3>
-          <div class="form">
-            <div class="span-full theme-field">
-              <span class="theme-field-label">Color profile</span>
-              <div class="theme-seg" id="theme_seg" role="group" aria-label="Color profile">
-                <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
-                <button type="button" data-theme="light" aria-pressed="false">Light</button>
-                <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
-              </div>
-            </div>
-          </div>
-          <div class="sub">Applies to this browser only.</div>
+      <div class="config-layout">
+        <nav class="config-nav" aria-label="Configuration sections">
+          <div class="config-nav-group">Runtime</div>
+          <a href="#cfg-startup">Startup</a>
+          <a href="#cfg-operations">Operations</a>
+          <div class="config-nav-group">Agents and bindings</div>
+          <a href="#cfg-agents">Agents</a>
+          <a href="#cfg-recovery">Recovery Agent</a>
+          <div class="config-nav-group">Browser and display</div>
+          <a href="#cfg-browser">Browser</a>
+          <a href="#cfg-appearance">Appearance</a>
+          <div class="config-nav-group">Projects and data</div>
+          <a href="#cfg-projects">Projects</a>
+          <a href="#cfg-compliance">Compliance</a>
+          <a href="#cfg-database">Database</a>
+        </nav>
+        <div class="config-body">
+          <section class="config-group" id="cfg-group-runtime" aria-labelledby="cfg-group-runtime-title">
+            <header class="config-group-head">
+              <h2 class="config-group-title" id="cfg-group-runtime-title">Runtime</h2>
+              <p class="config-group-purpose">Startup behaviour and operator controls. Auto-resume applies on the next dashboard start; Stop and Pause always win.</p>
+            </header>
+            <div class="config-grid">
+        <section id="cfg-startup" class="subpanel" aria-labelledby="startup-title">
+          <h3 class="subpanel-title" id="startup-title">Startup</h3>
+          <div class="sub">Auto-resume per project when the dashboard restarts. An explicit Pause or Stop always wins over auto-resume. Each toggle is pinned to its project.</div>
+          <div id="startup_auto_resume_list"></div>
+          <div class="sub" id="startup_runtime_line" role="status" aria-live="polite"></div>
+          <div class="form-actions"><button type="button" class="btn small-btn" id="startup_open_queue">Open transport queue</button></div>
         </section>
-
-        <section class="subpanel" aria-labelledby="browser-title">
+        <section id="cfg-operations" class="subpanel" aria-labelledby="operations-title">
+          <h3 class="subpanel-title" id="operations-title">Operations</h3>
+          <div class="sub" id="operations_status_line" role="status" aria-live="polite">Selected slot: —</div>
+          <div class="form-actions">
+            <button type="button" class="btn small-btn" id="ops_refresh">Refresh status</button>
+            <button type="button" class="btn small-btn danger" id="ops_stop_all">Stop all pairs</button>
+            <button type="button" class="btn small-btn danger" id="ops_emergency_stop">Emergency stop selected slot</button>
+            <button type="button" class="btn small-btn" id="ops_release_emergency">Release emergency stop</button>
+          </div>
+          <div class="sub">Emergency stop sets a journal hold that startup respects until released here (destination identity is re-verified on release). Stop all uses the same two-click confirmation as the titlebar button.</div>
+        </section>
+            </div>
+          </section>
+          <section class="config-group" id="cfg-group-agents" aria-labelledby="cfg-group-agents-title">
+            <header class="config-group-head">
+              <h2 class="config-group-title" id="cfg-group-agents-title">Agents and bindings</h2>
+              <p class="config-group-purpose">Worker model, slot bindings, operator prompts and the Recovery Agent session.</p>
+            </header>
+            <div class="config-grid">
+        <section id="cfg-agents" class="subpanel" aria-labelledby="agents-title">
+          <h3 class="subpanel-title" id="agents-title">Agents</h3>
+          <div class="sub">Selected slot's Worker model (validated against the approved allowlist in Compliance; applies to subsequent deliveries), slot bindings, and operator prompt files.</div>
+          <div id="agent_model_row"></div>
+          <div id="agent_binding_list"></div>
+          <div class="sub" id="agent_status_line" role="status" aria-live="polite"></div>
+          <div class="sub"><strong>Planner prompts</strong></div>
+          <div id="agent_planner_prompts"></div>
+          <div class="sub"><strong>Worker prompts</strong></div>
+          <div id="agent_worker_prompts"></div>
+        </section>
+        <section id="cfg-recovery" class="subpanel subpanel-wide" aria-labelledby="recovery-agent-title">
+          <h3 class="subpanel-title" id="recovery-agent-title">Recovery Agent session</h3>
+          <div class="form"><label class="span-full">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
+          <div class="form-actions"><button class="btn small-btn" id="save_master" type="button">Save Recovery Agent</button><button class="btn small-btn" id="approve_stop" type="button">Stop after verified decision</button></div>
+          <div class="sub" id="master_status">Recovery Agent not configured.</div>
+          <div class="sub" id="master_issues">No Recovery Agent issues.</div>
+          <div id="master_chat" role="log" aria-live="polite" aria-label="Recovery Agent chat" tabindex="0"><div class="chat-row"><div class="sub">No Recovery Agent messages yet.</div></div></div>
+        </section>
+            </div>
+          </section>
+          <section class="config-group" id="cfg-group-browser" aria-labelledby="cfg-group-browser-title">
+            <header class="config-group-head">
+              <h2 class="config-group-title" id="cfg-group-browser-title">Browser and display</h2>
+              <p class="config-group-purpose">How Planner prompts are submitted, and how the dashboard looks in this browser.</p>
+            </header>
+            <div class="config-grid">
+        <section id="cfg-browser" class="subpanel" aria-labelledby="browser-title">
           <h3 class="subpanel-title" id="browser-title">Browser</h3>
           <div class="form">
             <div class="span-full project-row">
@@ -260,54 +319,41 @@
           </div>
           <div class="sub" id="background_method_status" role="status" aria-live="polite">Effective method: Enter</div>
         </section>
-
-        <section class="subpanel" aria-labelledby="startup-title">
-          <h3 class="subpanel-title" id="startup-title">Startup</h3>
-          <div class="sub">Auto-resume per project when the dashboard restarts. An explicit Pause or Stop always wins over auto-resume. Each toggle is pinned to its project.</div>
-          <div id="startup_auto_resume_list"></div>
-          <div class="sub" id="startup_runtime_line" role="status" aria-live="polite"></div>
-          <div class="form-actions"><button type="button" class="btn small-btn" id="startup_open_queue">Open transport queue</button></div>
-        </section>
-
-        <section class="subpanel" aria-labelledby="operations-title">
-          <h3 class="subpanel-title" id="operations-title">Operations</h3>
-          <div class="sub" id="operations_status_line" role="status" aria-live="polite">Selected slot: —</div>
-          <div class="form-actions">
-            <button type="button" class="btn small-btn" id="ops_refresh">Refresh status</button>
-            <button type="button" class="btn small-btn danger" id="ops_stop_all">Stop all pairs</button>
-            <button type="button" class="btn small-btn danger" id="ops_emergency_stop">Emergency stop selected slot</button>
-            <button type="button" class="btn small-btn" id="ops_release_emergency">Release emergency stop</button>
+        <section id="cfg-appearance" class="subpanel" aria-labelledby="appearance-title">
+          <h3 class="subpanel-title" id="appearance-title">Appearance</h3>
+          <div class="form">
+            <div class="span-full theme-field">
+              <span class="theme-field-label">Color profile</span>
+              <div class="theme-seg" id="theme_seg" role="group" aria-label="Color profile">
+                <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
+                <button type="button" data-theme="light" aria-pressed="false">Light</button>
+                <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
+              </div>
+            </div>
           </div>
-          <div class="sub">Emergency stop sets a journal hold that startup respects until released here (destination identity is re-verified on release). Stop all uses the same two-click confirmation as the titlebar button.</div>
+          <div class="sub">Applies to this browser only.</div>
         </section>
-
-        <section class="subpanel" aria-labelledby="project-admin-title">
+            </div>
+          </section>
+          <section class="config-group" id="cfg-group-data" aria-labelledby="cfg-group-data-title">
+            <header class="config-group-head">
+              <h2 class="config-group-title" id="cfg-group-data-title">Projects and data</h2>
+              <p class="config-group-purpose">Project names, approved Worker models, history retention and database management.</p>
+            </header>
+            <div class="config-grid">
+        <section id="cfg-projects" class="subpanel" aria-labelledby="project-admin-title">
           <h3 class="subpanel-title" id="project-admin-title">Projects</h3>
           <div class="sub">Rename projects by pinned id. Renames apply immediately and never retarget another project.</div>
           <div id="project_admin_list"></div>
         </section>
-
-        <section class="subpanel" aria-labelledby="agents-title">
-          <h3 class="subpanel-title" id="agents-title">Agents</h3>
-          <div class="sub">Selected slot's Worker model (validated against the approved allowlist in Compliance; applies to subsequent deliveries), slot bindings, and operator prompt files.</div>
-          <div id="agent_model_row"></div>
-          <div id="agent_binding_list"></div>
-          <div class="sub" id="agent_status_line" role="status" aria-live="polite"></div>
-          <div class="sub"><strong>Planner prompts</strong></div>
-          <div id="agent_planner_prompts"></div>
-          <div class="sub"><strong>Worker prompts</strong></div>
-          <div id="agent_worker_prompts"></div>
-        </section>
-
-        <section class="subpanel" aria-labelledby="compliance-title">
+        <section id="cfg-compliance" class="subpanel" aria-labelledby="compliance-title">
           <h3 class="subpanel-title" id="compliance-title">Compliance</h3>
-          <div class="form"><label>History retention days<input id="history_retention_days" type="number" min="0" inputmode="numeric" placeholder="Not configured"></label>
+          <div class="form"><label>History retention (days) — recorded, not enforced<input id="history_retention_days" type="number" min="0" step="1" inputmode="numeric" placeholder="Not configured"></label>
           <label class="span-full">Approved Worker models for Recovery Agent (one per line)<textarea id="model_allowlist" rows="3" spellcheck="false" class="textarea-resizable"></textarea></label></div>
           <div class="form-actions"><button class="btn small-btn" id="save_compliance" type="button">Save compliance</button></div>
-          <div class="sub" id="compliance_status" role="status" aria-live="polite">Saved immediately; applied at the next safe boundary.</div>
+          <div class="sub" id="compliance_status" role="status" aria-live="polite">Approved models apply at the next safe boundary. Retention is stored only: nothing is deleted automatically, because journal and ledger evidence is never purged.</div>
         </section>
-
-        <section class="subpanel subpanel-wide" aria-labelledby="database-title">
+        <section id="cfg-database" class="subpanel subpanel-wide" aria-labelledby="database-title">
           <h3 class="subpanel-title" id="database-title">Database</h3>
           <div class="sub" id="database_status_line" role="status" aria-live="polite">Loading database status…</div>
           <div id="database_fields"></div>
@@ -328,16 +374,9 @@
           <div class="form-actions"><button type="button" class="btn small-btn danger" id="database_import_btn">Stage import (applies on restart)</button></div>
           <div class="sub" id="database_result" role="status" aria-live="polite">Imports are validated first, staged, and applied at the next dashboard start after the current database is backed up. Management actions never delete journal evidence.</div>
         </section>
-
-        <section class="subpanel subpanel-wide" aria-labelledby="recovery-agent-title">
-          <h3 class="subpanel-title" id="recovery-agent-title">Recovery Agent session</h3>
-          <div class="form"><label class="span-full">Recovery Agent session ID<input id="master_worker_session" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="ses_…"></label></div>
-          <div class="form-actions"><button class="btn small-btn" id="save_master" type="button">Save Recovery Agent</button><button class="btn small-btn" id="approve_stop" type="button">Stop after verified decision</button></div>
-          <div class="sub" id="master_status">Recovery Agent not configured.</div>
-          <div class="sub" id="master_issues">No Recovery Agent issues.</div>
-          <div id="master_chat" role="log" aria-live="polite" aria-label="Recovery Agent chat" tabindex="0"><div class="chat-row"><div class="sub">No Recovery Agent messages yet.</div></div></div>
-        </section>
-
+            </div>
+          </section>
+        </div>
       </div>
       <details class="help-details">
         <summary>How to use RelayX</summary>
@@ -6820,7 +6859,7 @@ for (const [index, tabName] of activityTabOrder.entries()) {
     $(`${next}_tab`).focus();
   });
 }
-$('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value });
+$('save_master').onclick = () => post('/api/settings', { master_worker_session: $('master_worker_session').value }, $('master_status'));
 const startupQueueBtn = $('startup_open_queue');
 if (startupQueueBtn) startupQueueBtn.onclick = () => openTransportQueueOverlay();
 const opsRefreshBtn = $('ops_refresh');
@@ -7038,7 +7077,7 @@ if ($('database_import_btn')) $('database_import_btn').onclick = () => {
   const input = $('database_import_file');
   void stageDatabaseImportFile(input && input.files ? input.files[0] : null);
 };
-$('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value });
+$('save_compliance').onclick = () => post('/api/settings', { model_allowlist: $('model_allowlist').value, history_retention_days: $('history_retention_days').value }, $('compliance_status'));
 $('approve_stop').onclick = () => post('/api/approve_stop', { project_id: selectedProjectId });
 if ($('nav_add_project')) $('nav_add_project').onclick = () => startAddProject();
 if ($('projects_add_project')) $('projects_add_project').onclick = () => startAddProject();

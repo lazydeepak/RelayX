@@ -628,6 +628,66 @@ jobs:
     derived_from: []
   extensions:
     migration: null
+- id: RELAYX-CONFIG-REDESIGN
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Configuration page redesign and missing settings backend wiring
+  objective: Regroup the Configuration page into purpose-based sections with section navigation, and close backend wiring gaps in /api/settings (fail-closed unknown fields, validated history retention); no lifecycle action on any live pair
+  status: verified
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: Owner instruction 2026-12-27 - "redesign configuration page, add missing backend wiring"
+    scope_in:
+    - index.html Configuration page markup, section navigation and copy (existing element ids kept)
+    - dashboard.css Configuration layout styles
+    - relayx_dashboard.py App.save validation for /api/settings (retention value, unknown fields)
+    - test_dashboard.py and test_frontend_concurrency.py coverage for the above
+    - docs/progress.yaml, docs/CURRENT.md, docs/relay-beacon-watch.md evidence
+    scope_out:
+    - history retention enforcement or any automatic deletion of journal or ledger evidence (pending Owner decision)
+    - start, stop, bind, resume or message actions on live pairs
+    - dashboard restart without separate Owner authorization
+  acceptance:
+    criteria:
+    - Configuration sections are grouped by purpose with a section navigation that works at desktop and phone widths
+    - Every existing control keeps its element id and behaviour; the Configuration JS tests still pass
+    - /api/settings rejects payloads that name no known field with the unknown field names instead of treating them as a connection replace
+    - History retention accepts only null or whole numbers of 0 or more, with a clear error otherwise
+    - Retention copy states that the value is recorded but not enforced
+    - Full check-chain passes on the committed state
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Full suite on the working tree: 767 passed (python3 -m pytest -q, 128s); ruff, lint:js and typecheck clean.'
+  - 'Backend: /api/settings rejects payloads naming no known field (new tests reject retention_days and a bogus key alongside model_allowlist); history retention accepts null/empty or whole days >= 0 only (new test rejects -1, 1.5, "2.5", "abc", true, [1]).'
+  - 'Frontend: nine subpanels grouped into four purpose groups with section navigation; every nav link resolves; configuration browsing sent no POST requests; no page errors at 1280px and 390px.'
+  - 'Retention is labelled "recorded, not enforced" and the Compliance and Recovery Agent saves now report into their own status lines.'
+  - 'Live dashboard is still the pre-4c676e3 process: /api/database/* returns 404 until restart, so the Database card shows "Loading database status…". The backend change is not live until restart.'
+  next_action: Owner decision needed on history retention (enforce archive engine vs keep recorded-only). Dashboard restart needs explicit Owner authorization to load the new backend and the database routes; then Owner acceptance.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: null
 - id: RELAYX-GLOBAL-RULES-5-7
   milestone: null
   title: Cross-engine restart checks, desktop-UI secondary inspection, full message/job reconciliation

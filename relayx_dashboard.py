@@ -154,6 +154,32 @@ def _valid_session_id(value):
     return bool(value) and not any(c.isspace() for c in value)
 
 
+_GLOBAL_SETTINGS_FIELDS = ("model_allowlist", "history_retention_days", "auto_resume",
+                           "background_submission", "background_method")
+_ENDPOINT_SETTINGS_FIELDS = ("planner", "worker", "planner_url", "worker_url",
+                             "planner_session", "worker_session")
+_SETTINGS_FIELDS = frozenset(("project_id", "pair_id", "master_worker_session",
+                              *_GLOBAL_SETTINGS_FIELDS, *_ENDPOINT_SETTINGS_FIELDS))
+
+
+def _validate_history_retention(value):
+    """None clears the setting; otherwise a whole number of days, 0 or more."""
+    if value is None or value == "":
+        return None
+    message = "History retention must be a whole number of days, 0 or more"
+    if isinstance(value, bool):
+        raise ValueError(message)
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and re.fullmatch(r"\s*\d+\s*", value):
+        number = int(value)
+    else:
+        raise ValueError(message)
+    if number < 0:
+        raise ValueError(message)
+    return number
+
+
 def validate_settings(data):
     data = data or {}
     planner = _endpoint_descriptor(data, "planner")
@@ -2067,6 +2093,20 @@ class App:
 
     def save(self, data):
         data = data or {}
+        # Fail closed: only a payload naming an endpoint may reach the
+        # connection-replace path. Anything else must name known fields, so a
+        # UI/backend mismatch is reported instead of validated as a binding.
+        names_endpoint = any(key in data for key in _ENDPOINT_SETTINGS_FIELDS)
+        if not names_endpoint:
+            unknown = sorted(str(key) for key in data if key not in _SETTINGS_FIELDS)
+            if unknown:
+                raise ValueError("Unknown settings field(s): " + ", ".join(unknown))
+            if not any(key in data for key in _SETTINGS_FIELDS):
+                raise ValueError("No settings fields supplied")
+        retention = (_validate_history_retention(data.get("history_retention_days"))
+                     if "history_retention_days" in data else None)
+        if "background_method" in data and str(data.get("background_method") or "enter") not in ("enter", "dom-click"):
+            raise ValueError("background_method must be 'enter' or 'dom-click'")
         master_only = ("master_worker_session" in data
                        and "planner_url" not in data and "worker_session" not in data
                        and "model_allowlist" not in data and "history_retention_days" not in data
@@ -2101,11 +2141,7 @@ class App:
                 elif isinstance(value, list):
                     self.model_allowlist = [str(item).strip() for item in value if str(item).strip()]
             if "history_retention_days" in data:
-                value = data.get("history_retention_days")
-                if value in (None, ""):
-                    self.history_retention_days = None
-                else:
-                    self.history_retention_days = int(value)
+                self.history_retention_days = retention
             auto_resume_target = None
             if "auto_resume" in data:
                 # Pinned by project_id when the caller names one (the

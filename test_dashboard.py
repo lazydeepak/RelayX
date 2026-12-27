@@ -838,6 +838,30 @@ class DashboardTests(unittest.TestCase):
                 except Exception:
                     pass
 
+    def test_settings_reject_unknown_fields_without_connection_replace(self):
+        app = self.app()
+        before = dict(app.status()["settings"])
+        with self.assertRaisesRegex(ValueError, "Unknown settings field.*retention_days"):
+            app.save({"retention_days": 3})
+        with self.assertRaisesRegex(ValueError, "Unknown settings field.*bogus"):
+            app.save({"model_allowlist": ["m1"], "bogus": True})
+        self.assertEqual(app.model_allowlist, [])
+        self.assertEqual(dict(app.status()["settings"]), before)
+
+    def test_history_retention_accepts_only_whole_non_negative_days(self):
+        app = self.app()
+        for bad in (-1, 1.5, "2.5", "abc", True, [1]):
+            with self.subTest(value=bad):
+                with self.assertRaisesRegex(ValueError, "History retention"):
+                    app.save({"history_retention_days": bad})
+        self.assertIsNone(app.history_retention_days)
+        app.save({"history_retention_days": "0"})
+        self.assertEqual(app.history_retention_days, 0)
+        app.save({"history_retention_days": 30})
+        self.assertEqual(app.history_retention_days, 30)
+        app.save({"history_retention_days": ""})
+        self.assertIsNone(app.history_retention_days)
+
     def test_background_method_setting_persists_and_applies(self):
         app = self.app()
         # DOM click is the recommended background method for fresh installs.
