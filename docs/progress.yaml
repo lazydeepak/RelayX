@@ -1,5 +1,5 @@
 schema: relay-beacon/progress@v1
-updated_at: '2026-12-26'
+updated_at: '2026-12-27'
 project:
   id: relayx
   name: RelayX
@@ -572,6 +572,62 @@ jobs:
     derived_from: []
   extensions:
     migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-TOPBAR-SEARCH
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Global search in the title bar (projects, slots, views)
+  objective: Single global search in the title bar that jumps to a project, a project slot or a page view, with keyboard support; existing per-pane filters stay in place
+  status: verified
+  priority:
+    value: null
+    set_by: owner_direct
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: Owner instruction 2026-12-27 - "top ma euta global search rakhne" and "go on" (frontend only; no live pair action)
+    scope_in:
+    - index.html title bar search markup, pure search helper and wiring
+    - dashboard.css title bar search styles
+    - test_frontend_concurrency.py coverage for the new helper and wiring
+    - docs/progress.yaml, docs/CURRENT.md, docs/relay-beacon-watch.md evidence
+    scope_out:
+    - any start, stop, bind, resume or message action on a live pair
+    - removing the existing sidebar and project filters
+    - dashboard restart without separate Owner authorization
+  acceptance:
+    criteria:
+    - Title bar search lists projects, configured slots and the four page views and filters them by name, slot and title text
+    - Enter or click jumps to the selected project slot or view; Escape closes; / focuses the field outside text inputs
+    - Helper behaviour covered by node tests against the shipped index.html code
+    - Full check-chain passes (ruff, lint:js, typecheck, pytest)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/relay-beacon-watch.md
+    decisions: []
+  conversation: null
+  blockers: []
+  evidence:
+  - 'Staged-tree full suite: 751 passed (python3 -m pytest -q, 127s); test_frontend_concurrency.py 50 passed; progress_tool check ok; ruff/lint:js/typecheck clean on the changed files.'
+  - 'Desktop headless check against the live dashboard (read-only, no result activated): "/" focuses the field, typing lists projects and slots, ArrowDown moves the highlight, Escape clears; no page errors.'
+  - 'Phone-width check at 390px: title bar stays one row, results stay inside the viewport (x 20-320), no horizontal overflow. Not verified on a physical device.'
+  - 'Known limitation: slot matching also searches long conversation titles, so "bot dev" also matches Bot Misc whose title mentions Developer (same fields as the existing sidebar search).'
+  next_action: Owner acceptance pending; Planner/Reviewer technical acceptance and a real-phone check of tap targets.
+  provenance:
+    derived_from: []
+  extensions:
+    migration: null
 - id: RELAYX-GLOBAL-RULES-5-7
   milestone: null
   title: Cross-engine restart checks, desktop-UI secondary inspection, full message/job reconciliation

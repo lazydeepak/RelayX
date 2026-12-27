@@ -28,6 +28,11 @@
     <span class="titlebar-separator" aria-hidden="true">/</span>
     <span class="titlebar-crumb" id="titlebar_crumb">Overview</span>
   </div>
+  <div class="topbar-search" id="topbar_search_wrap">
+    <input id="topbar_search" type="search" placeholder="Search projects, slots, views" aria-label="Search projects, slots and views" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="topbar_search_results">
+    <kbd class="topbar-search-hint" aria-hidden="true">/</kbd>
+    <ul id="topbar_search_results" class="topbar-search-results" role="listbox" aria-label="Search results" hidden></ul>
+  </div>
   <div class="statuscluster">
     <button type="button" class="status-pill idle" id="status-pill" title="Open Projects view" aria-label="Open Projects view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span id="status-pill-abbr">Idle</span><span class="pill-chip pill-chip-running" id="pill_running_chip" hidden><b>R</b><span id="pill_running_count">0</span></span><span class="pill-chip pill-chip-attention" id="pill_attention_chip" hidden><b>A</b><span id="pill_attention_count">0</span></span><span class="phase" id="status-pill-phase">Idle</span></button>
     <div class="clock" id="clock">Local time</div>
@@ -647,6 +652,112 @@ function applyProjectSearch(list, query) {
     const haystack = `${project.name || ''} ${project.pair_name || ''} ${project.pairTitle || ''} ${project.planner || ''} ${project.worker || ''} ${pairHaystack}`.toLowerCase();
     return haystack.includes(q);
   });
+}
+// Title bar search index: page views, projects and configured slots. Every
+// whitespace-separated token must match, so "bot dev" finds the Bot Dev slot.
+function topbarSearchItems(projects, query) {
+  const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return [];
+  const matches = (text) => tokens.every((token) => text.toLowerCase().includes(token));
+  const views = [
+    { view: 'overview', label: 'Overview' },
+    { view: 'attention', label: 'Attention' },
+    { view: 'projects', label: 'Projects' },
+    { view: 'configuration', label: 'Configuration' },
+  ];
+  const items = [];
+  for (const entry of views) {
+    if (matches(`${entry.label} page view`)) {
+      items.push({ key: `view:${entry.view}`, label: entry.label, sub: 'Page', view: entry.view });
+    }
+  }
+  for (const project of (projects || [])) {
+    const name = String(project.name || 'Project');
+    const projectText = [name, project.pair_name, project.pairTitle, 'project'].filter(Boolean).join(' ');
+    if (matches(projectText)) {
+      items.push({ key: `project:${project.id}`, label: name, sub: 'Project',
+        projectId: project.id, pairId: project.active_pair_id || '', dest: 'overview' });
+    }
+    for (const pair of (project.pairs_raw || [])) {
+      if (!pair || !pair.id) continue;
+      const slot = formatSlotName(pair);
+      const text = [name, slot, pair.name, pair.slot, pair.title, pair.conversation_title, pair.worker_session]
+        .filter(Boolean).join(' ');
+      if (!matches(text)) continue;
+      items.push({ key: `pair:${project.id}:${pair.id}`, label: `${name} · ${slot}`,
+        sub: pair.title || pair.conversation_title || 'Slot',
+        projectId: project.id, pairId: pair.id, dest: 'overview' });
+    }
+  }
+  return items.slice(0, 12);
+}
+let topbarSearchIndex = -1;
+let topbarSearchShown = [];
+function closeTopbarSearch(clear = false) {
+  const input = $('topbar_search');
+  const list = $('topbar_search_results');
+  if (clear && input) input.value = '';
+  topbarSearchIndex = -1;
+  topbarSearchShown = [];
+  if (list) { list.textContent = ''; list.hidden = true; }
+  if (input) {
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+}
+function renderTopbarSearch() {
+  const input = $('topbar_search');
+  const list = $('topbar_search_results');
+  if (!input || !list) return;
+  const query = input.value || '';
+  if (!query.trim()) { closeTopbarSearch(false); return; }
+  topbarSearchShown = topbarSearchItems(previewProjects, query);
+  if (topbarSearchShown.length) {
+    topbarSearchIndex = Math.min(Math.max(topbarSearchIndex, 0), topbarSearchShown.length - 1);
+  } else {
+    topbarSearchIndex = -1;
+  }
+  list.textContent = '';
+  if (!topbarSearchShown.length) {
+    const empty = document.createElement('li');
+    empty.className = 'topbar-search-empty';
+    empty.setAttribute('role', 'presentation');
+    empty.textContent = 'No matching project, slot or view';
+    list.append(empty);
+  }
+  topbarSearchShown.forEach((item, i) => {
+    const option = document.createElement('li');
+    option.id = `topbar_opt_${i}`;
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', i === topbarSearchIndex ? 'true' : 'false');
+    const label = document.createElement('span');
+    label.textContent = item.label;
+    const sub = document.createElement('span');
+    sub.className = 'topbar-search-sub';
+    sub.textContent = item.sub;
+    option.append(label, sub);
+    option.onmousedown = (event) => event.preventDefault();
+    option.onclick = () => activateTopbarSearchItem(item);
+    list.append(option);
+  });
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  if (topbarSearchIndex >= 0) input.setAttribute('aria-activedescendant', `topbar_opt_${topbarSearchIndex}`);
+  else input.removeAttribute('aria-activedescendant');
+}
+function activateTopbarSearchItem(item) {
+  closeTopbarSearch(true);
+  const input = $('topbar_search');
+  if (input) input.blur();
+  if (!item) return;
+  if (item.view) {
+    pageView = item.view;
+    persistUi03('tb-ui03-page', pageView);
+    if (item.view === 'projects' && navView !== 'all') { navView = 'all'; persistUi03('tb-ui03-nav', navView); }
+    renderProjectNav(); renderActiveOverview();
+    return;
+  }
+  void selectSidebarPair(item.projectId, item.pairId || '', item.dest || 'overview');
 }
 function dynamicProjectTabs(projects, engines, currentNav) {
   const dyn = (projects || []).filter((project) => {
@@ -7022,6 +7133,43 @@ if (titlebarAttention) titlebarAttention.onclick = () => {
   pageView = 'attention'; persistUi03('tb-ui03-page', pageView);
   renderProjectNav(); renderActiveOverview();
 };
+const topbarSearchInput = $('topbar_search');
+if (topbarSearchInput) {
+  topbarSearchInput.oninput = () => { topbarSearchIndex = 0; renderTopbarSearch(); };
+  topbarSearchInput.onkeydown = (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!topbarSearchShown.length) return;
+      event.preventDefault();
+      const count = topbarSearchShown.length;
+      topbarSearchIndex = (topbarSearchIndex + (event.key === 'ArrowDown' ? 1 : count - 1)) % count;
+      renderTopbarSearch();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      activateTopbarSearchItem(topbarSearchShown[Math.max(topbarSearchIndex, 0)] || null);
+    } else if (event.key === 'Escape') {
+      closeTopbarSearch(true);
+      topbarSearchInput.blur();
+    }
+  };
+  topbarSearchInput.onblur = () => closeTopbarSearch(false);
+}
+document.addEventListener('keydown', (event) => {
+  if (!event || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+  const t = event.target;
+  if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
+  const drawerOverlay = $('binding_drawer_overlay');
+  if (drawerOverlay && !drawerOverlay.hidden) return;
+  const addModal = $('add_project_modal');
+  if (addModal && !addModal.hidden) return;
+  if (!topbarSearchInput) return;
+  event.preventDefault();
+  topbarSearchInput.focus();
+  topbarSearchInput.select();
+});
+document.addEventListener('mousedown', (event) => {
+  const wrap = $('topbar_search_wrap');
+  if (wrap && event.target && !wrap.contains(event.target)) closeTopbarSearch(false);
+});
 const historyRefreshBtn = $('cockpit_history_refresh');
 if (historyRefreshBtn) historyRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
 const configOverviewBtn = $('configuration_open_overview');

@@ -1939,5 +1939,59 @@ console.log('resume view passed');
         self.assertIn("resume view passed", run_node(script))
 
 
+class TopbarSearchTests(unittest.TestCase):
+    def test_topbar_search_helper_matches_projects_slots_and_views(self):
+        source = HTML.read_text(encoding="utf8")
+        funcs = extract_functions(source, ["formatSlotName", "topbarSearchItems"])
+        script = r'''
+''' + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+const projects = [
+  { id: "bot", name: "Bot", active_pair_id: "bot-dev", pairs_raw: [
+    { id: "bot-dev", slot: "development", name: "Development", title: null, worker_session: "ses_bot1" },
+    { id: "bot-rev", slot: "reviewer", name: "Reviewer", title: "Plan Review", worker_session: "ses_rev" },
+    { id: "bot-misc", slot: "misc", name: "Misc", title: null }] },
+  { id: "oda", name: "OdareHub", active_pair_id: "oda-dev", pairs_raw: [
+    { id: "oda-dev", slot: "development", name: "Development", title: null }] },
+];
+const keys = (query) => topbarSearchItems(projects, query).map((item) => item.key);
+assert.deepEqual(topbarSearchItems(projects, "   "), []);
+assert.deepEqual(keys("attention"), ["view:attention"]);
+assert.deepEqual(keys("bot dev"), ["pair:bot:bot-dev"]);
+assert.deepEqual(keys("odare"), ["project:oda", "pair:oda:oda-dev"]);
+assert.deepEqual(keys("project"), ["view:projects", "project:bot", "project:oda"]);
+assert.deepEqual(keys("plan review"), ["pair:bot:bot-rev"]);
+assert.deepEqual(keys("reviewer"), ["pair:bot:bot-rev"]);
+assert.deepEqual(keys("zzz-none"), []);
+const dev = topbarSearchItems(projects, "bot dev")[0];
+assert.equal(dev.label, "Bot · Dev");
+assert.equal(dev.projectId, "bot");
+assert.equal(dev.pairId, "bot-dev");
+assert.equal(dev.dest, "overview");
+const view = topbarSearchItems(projects, "config")[0];
+assert.equal(view.view, "configuration");
+assert.equal(topbarSearchItems([{ id: "x", name: "X" }], "x").length, 1);
+const many = Array.from({ length: 20 }, (_, i) => ({ id: "p" + i, name: "Team", pairs_raw: [] }));
+assert.equal(topbarSearchItems(many, "team").length, 12);
+console.log("topbar search helper verified");
+'''
+        self.assertIn("topbar search helper verified", run_node(script))
+
+    def test_topbar_search_markup_keyboard_and_styles_are_wired(self):
+        html = HTML.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        for fragment in (
+            'id="topbar_search"', 'id="topbar_search_results"',
+            'aria-controls="topbar_search_results"', 'role="combobox"',
+            "event.key !== '/'", "document.addEventListener('mousedown'",
+            "if (event.key === 'Escape') ", "topbarSearchInput.onblur",
+        ):
+            self.assertIn(fragment, html)
+        header = html.split('<main id="main_content"', 1)[0]
+        self.assertLess(header.index('id="topbar_search_wrap"'), header.index('class="statuscluster"'))
+        self.assertIn(".topbar-search-results[hidden] { display: none; }", css)
+        self.assertIn("@media (max-width: 760px) {\n  .topbar-search { flex: 1 1 0;", css)
+
+
 if __name__ == "__main__":
     unittest.main()

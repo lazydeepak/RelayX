@@ -1016,6 +1016,24 @@ main, .active-overview-list { min-width: 0; }
 .app-shell { display: flex; flex-direction: column; min-height: 100vh; }
 .console-titlebar { height: 48px; padding: 0 var(--space-4); flex: none; }
 .titlebar-left { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex: 1 1 auto; }
+.topbar-search { position: relative; flex: 0 1 280px; min-width: 140px; margin: 0 var(--space-2); }
+.topbar-search input { width: 100%; box-sizing: border-box; background: var(--panel-solid); color: var(--text); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); padding: 5px 30px 5px 8px; font-size: var(--text-xs); }
+.topbar-search-hint { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: var(--text-xs); color: var(--muted); border: var(--border-width) solid var(--hairline); border-radius: 4px; padding: 0 5px; pointer-events: none; }
+.topbar-search input:focus ~ .topbar-search-hint, .topbar-search input:not(:placeholder-shown) ~ .topbar-search-hint { display: none; }
+.topbar-search-results { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 60; margin: 0; padding: 4px; list-style: none; max-height: 60vh; overflow: auto; background: var(--panel-solid); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); }
+.topbar-search-results[hidden] { display: none; }
+.topbar-search-results li { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); padding: 6px 8px; border-radius: 4px; cursor: pointer; font-size: var(--text-xs); color: var(--text); }
+.topbar-search-results li[aria-selected="true"] { background: var(--hairline); }
+.topbar-search-results li.topbar-search-empty { cursor: default; color: var(--muted); }
+.topbar-search-sub { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
+/* Phone titlebar stays one row: the field takes the remaining width and the
+   results open right-aligned so long labels stay readable. */
+@media (max-width: 760px) {
+  .topbar-search { flex: 1 1 0; min-width: 96px; max-width: 200px; margin: 0 4px; }
+  .topbar-search input { padding-right: 8px; }
+  .topbar-search-hint { display: none; }
+  .topbar-search-results { right: auto; width: min(300px, calc(100vw - 16px)); }
+}
 .titlebar-brand { appearance: none; background: transparent; border: 0; cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text); font: 700 var(--text-base)/1 var(--font-sans); letter-spacing: .04em; padding: 4px 2px; }
 .titlebar-brand .brand-mark { color: var(--accent); font-size: var(--text-lg); }
 .brand-mark svg { width: 1.15em; height: 1.15em; display: block; }

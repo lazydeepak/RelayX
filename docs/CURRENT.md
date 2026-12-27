@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 24 · fully_accepted: 0 · claimed: 8 · verified: 0 · technically_accepted: 11 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 25 · fully_accepted: 0 · claimed: 8 · verified: 1 · technically_accepted: 11 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -38,6 +38,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-WATCH-MOBILE-NAV** (technically_accepted) — Mobile navigation (<=760px bottom bar + popover menu)
 - **RELAYX-WATCH-VERIFIED-RUNNING** (claimed) — Verified-running predicate + snapshot freshness states
 - **RELAYX-WATCH-SLOT-CHIP-TOOLTIPS** (technically_accepted) — Slot-chip tooltips for truncated labels
+- **RELAYX-WATCH-TOPBAR-SEARCH** (verified) — Global search in the title bar (projects, slots, views)
 - **MP-02-PARALLEL-PROJECTS** (technically_accepted) — MP-02 parallel projects implementation (one binding/project, independent starts, auto-resume)
 - **TB-MP-TRANSPORT-01** (technically_accepted) — Shared Planner transport serialization (one transaction through receipt)
 - **TB-MP-TRANSPORT-SAFEGUARDS** (claimed) — Concern 1 delivery safeguards (foreground before reload, full payload check, actionability diagnostics)
@@ -49,7 +50,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 ## Milestones
 
 - **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/6
-- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/15
+- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/16
 
-Updated from register updated_at: 2026-12-26. Full record: docs/progress.yaml.
+Updated from register updated_at: 2026-12-27. Full record: docs/progress.yaml.
 Worker duty: update the register + job history with verification measures before reporting complete.
