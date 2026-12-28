@@ -1,5 +1,5 @@
 schema: relay-beacon/progress@v1
-updated_at: '2026-12-27'
+updated_at: '2026-12-28'
 project:
   id: relayx
   name: RelayX
@@ -1732,6 +1732,69 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-27
+- id: RELAYX-WORKER-READ-ROBUSTNESS-01
+  milestone: RELAYX-MULTISLOT
+  title: Worker read robustness (truncated paged reads, export fallback, bounded stall wait)
+  objective: A finished Worker turn is never silently missed because of the read path. Paged
+    assistant-message reads parse strictly; a truncated or unparseable piped capture (the
+    opencode CLI truncates piped stdout at 393216 bytes, measured live on OdareHub
+    Development 2026-12-28) retries via file capture and then the full-export fallback
+    instead of degrading to an empty message list. Degraded reads surface as a runner
+    event and dashboard observation_error. Every no-new-message wait (busy, idle with no
+    message, accepted-but-idle, consumed baseline only) uses the same bounded stall timer
+    keyed on the Worker progress marker, escalating once after worker_wait_timeout.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-WORKER-READ-ROBUSTNESS
+    text: Owner asked on 2026-12-28 why a finished OdareHub Development job was not extracted
+      and then directed "improve all" for the diagnosed read/stall weaknesses.
+    scope_in:
+    - Strict paged-message parsing with file-capture retry and export fallback (never silent empty)
+    - read_error surfacing in worker_state, a deduped runner event, and dashboard observation_error
+    - Unified bounded stall timer for idle/no-message and consumed-baseline waits
+    - Regression tests for truncated paged reads, degraded dashboard observation, and stall waits
+    scope_out:
+    - Live dashboard restart or live pair reconciliation (separate Owner authorization per AGENTS.md)
+    - Frontend display changes for observation_error
+  acceptance:
+    criteria:
+    - Truncated piped paged JSON (rc=0) recovers via file capture and still returns the completed report; unparseable file capture falls back to the full export; both paths carry read_error
+    - Idle Worker with no message, and idle Worker showing only the consumed baseline, start the bounded stall timer and escalate exactly once after the timeout; observed progress resets it
+    - Dashboard worker_observation reports observation_error for degraded and failed Worker reads instead of a benign idle/null
+    - Targeted and full test suites plus progress check pass
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py test_dashboard.py test_opencode_pair.py test_transport_ownership.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted suites pass (449) and the full chain passes
+    (794 passed; ruff, lint:js, typecheck clean). A fresh-process read of the live OdareHub Worker
+    session now returns the Pass 180 report via file capture with read_error surfaced. The live
+    dashboard still runs the old code until an authorized restart, and the stuck OdareHub pair
+    needs operator reconciliation. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: live-incident-2026-12-28-odarehub-dev
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

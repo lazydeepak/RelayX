@@ -1810,7 +1810,7 @@ class App:
         a stale observation is reported as unknown rather than current.
         """
         unknown = {"state": "unknown", "busy": None, "latest_completed_id": None,
-                   "pending_question": None}
+                   "pending_question": None, "observation_error": None}
         fn = getattr(self.adapters, "worker_state", None)
         if not callable(fn) or not worker_session:
             return unknown
@@ -1819,24 +1819,27 @@ class App:
                 observed = fn(worker_session, cache_seconds=5.0)
             except TypeError:
                 observed = fn(worker_session)
-        except Exception:
-            return unknown
+        except Exception as exc:
+            return {**unknown, "observation_error": str(exc)[:200]}
         if not isinstance(observed, dict):
             return unknown
         latest = observed.get("latest_completed") or observed.get("latest")
         pending_question = observed.get("pending_question")
+        read_error = observed.get("read_error")
         return {"state": "busy" if observed.get("busy") else "idle",
                 "busy": bool(observed.get("busy")),
                 "latest_completed_id": latest.get("id") if isinstance(latest, dict) else None,
                 "pending_question": (pending_question
-                                       if isinstance(pending_question, dict) else None)}
+                                       if isinstance(pending_question, dict) else None),
+                "observation_error": (str(read_error)[:200] if read_error else None)}
 
     def _engine_detail_fields(self, engine, reported=None):
         """Per-engine detail for project cards (UI-02A); additive only."""
         if engine is None:
             return {"worker_observation": {"state": "unknown", "busy": None,
                                             "latest_completed_id": None,
-                                            "pending_question": None},
+                                            "pending_question": None,
+                                            "observation_error": None},
                     "submission_mode": ("background" if getattr(self.adapters, "background_submit", False)
                                         else "foreground"),
                     "pending_detail": None, "expected_speaker": None,

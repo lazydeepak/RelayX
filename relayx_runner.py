@@ -962,6 +962,10 @@ class LiveAdapters:
         # never combined; 'enter' stays the default until DOM click is verified.
         self.background_method = str(background_method or "enter")
         self._worker_cache = {}
+        # Per-session degraded-read notes (truncated paged read recovered via
+        # file capture / export fallback); surfaced as worker_state
+        # "read_error" so a recovered-but-degraded read is never silent.
+        self._worker_read_notes = {}
         self._call_lock = threading.Lock()
         self._call_cache = {}
         self._call_inflight = {}
@@ -1502,16 +1506,62 @@ class LiveAdapters:
                               if isinstance(p, dict) and p.get("type") == "text")
         return text or ""
 
+    @staticmethod
+    def _paged_data_list(raw):
+        """Strict `data` list from a paged messages payload, or None.
+
+        Never degrade to an empty list: the opencode CLI truncates piped
+        stdout (~384KiB, measured live 2026-12-28), so a content-heavy
+        session's newest-message window can arrive as invalid JSON with
+        rc=0. Callers must treat None as a failed read (file retry, then
+        the full-export fallback), not as "no messages"."""
+        try:
+            payload = json.loads(raw or "")
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        data = payload.get("data")
+        return data if isinstance(data, list) else None
+
+    def _worker_assistant_messages_file(self, session, command):
+        """Paged read with stdout to a temp file (no pipe truncation)."""
+        fd, path = tempfile.mkstemp(prefix="relayx-paged-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf8") as output:
+                result = self.runner(command, stdout=output, stderr=subprocess.PIPE,
+                                     text=True, timeout=15, env=os.environ.copy())
+            if result.returncode:
+                raise RuntimeError((getattr(result, "stderr", None)
+                                    or getattr(result, "stdout", None)
+                                    or "Worker message lookup failed")[-1000:])
+            messages = self._paged_data_list(Path(path).read_text(encoding="utf8"))
+        finally:
+            try: os.unlink(path)
+            except OSError: pass
+        if messages is None:
+            raise RuntimeError(
+                f"Worker message lookup for session {session} returned "
+                "unparseable output from both piped and file capture")
+        return messages
+
     def _worker_assistant_messages(self, session, limit=8):
         """Paged read of the newest assistant messages. Orders oldest-first
         like `_worker_messages`, so downstream helpers work unchanged."""
-        result = self.runner([self.opencode_bin, "api", "GET",
-                              f"/api/session/{session}/message?limit={limit}&order=desc&type=assistant"],
-                             capture_output=True, text=True, timeout=15, env=os.environ.copy())
+        command = [self.opencode_bin, "api", "GET",
+                   f"/api/session/{session}/message?limit={limit}&order=desc&type=assistant"]
+        result = self.runner(command, capture_output=True, text=True, timeout=15,
+                             env=os.environ.copy())
         if result.returncode:
             raise RuntimeError((result.stderr or result.stdout or "Worker message lookup failed")[-1000:])
-        data = self._json(result).get("data")
-        messages = data if isinstance(data, list) else []
+        messages = self._paged_data_list(getattr(result, "stdout", None))
+        if messages is not None:
+            self._worker_read_notes.pop(session, None)
+            return list(reversed(messages))
+        messages = self._worker_assistant_messages_file(session, command)
+        self._worker_read_notes[session] = (
+            "paged Worker read was truncated/unparseable via pipe; "
+            "recovered via file capture")
         return list(reversed(messages))
 
     def worker_state(self, session, cache_seconds=0.0):
@@ -1522,11 +1572,14 @@ class LiveAdapters:
         payload = self._worker_session_info(session)
         timing = payload.get("time") or {}
         updated = timing.get("updated")
+        read_error = None
         try:
             messages = self._worker_assistant_messages(session, 8)
-        except Exception:
+            read_error = self._worker_read_notes.pop(session, None)
+        except Exception as exc:
             # Fast path failed; fall back to the full export so receipts never degrade.
             messages = self._worker_messages(session, updated)
+            read_error = f"paged Worker read failed ({str(exc)[:240]}); full export fallback used"
         busy = bool(timing.get("busy") and timing.get("busy", 0) > timing.get("idle", 0))
         busy_since = timing.get("busy") or 0
         # Session timing alone can lie after an aborted turn: OpenCode may
@@ -1563,7 +1616,7 @@ class LiveAdapters:
             busy = True
         return {"busy": busy, "latest": None if busy else latest, "latest_completed": latest,
                 "progress_marker": timing.get("updated"),
-                "pending_question": pending_question}
+                "pending_question": pending_question, "read_error": read_error}
 
     def _pending_worker_question(self, messages, session=None):
         """Extract a live `question` tool call from the newest assistant
@@ -5392,7 +5445,7 @@ class RelayRunner:
                      if latest and latest.get("role") == "assistant"
                      and latest.get("completed") else None)
         return {"busy": busy, "latest": latest, "latest_completed": completed,
-                "progress_marker": (latest or {}).get("id")}
+                "progress_marker": (latest or {}).get("id"), "read_error": None}
 
     @staticmethod
     def _worker_question_feed_text(pending):
@@ -5642,6 +5695,14 @@ class RelayRunner:
             self._close_recovery_source("worker-unavailable")
         self.worker_connection_stage = 0
         self.worker_connection_retry_at = None
+        read_error = worker_state.get("read_error") if isinstance(worker_state, dict) else None
+        if read_error:
+            signature = str(read_error)[:160]
+            if getattr(self, "_worker_read_error_sig", None) != signature:
+                self._worker_read_error_sig = signature
+                self._event("worker", f"Worker message read degraded: {signature}; continuing via fallback read", "warning")
+        else:
+            self._worker_read_error_sig = None
         pending_question = worker_state.get("pending_question") if isinstance(worker_state, dict) else None
         if isinstance(pending_question, dict) and not getattr(self, "pause_requested", False):
             # Primary path: feed the question to the Planner automatically
@@ -5668,30 +5729,36 @@ class RelayRunner:
         # Accepted but the Worker has not produced a new assistant message
         # yet: use the bounded wait/recovery path instead of parking.
         accepted_idle = bool(accepted and (not msg or msg.get("id") == accepted.get("baseline_id")))
-        if worker_state.get("busy") or not msg or accepted_idle:
-            if worker_state.get("busy") or accepted_idle:
-                marker = worker_state.get("progress_marker")
-                if marker is not None and marker != self.worker_progress_marker:
-                    self.worker_progress_marker = marker
-                    self.worker_wait_started_at = time.time()
-                    self.worker_recovery_attempted = False
-                elif self.worker_wait_started_at is None:
-                    self.worker_wait_started_at = time.time()
-                elif (time.time() - self.worker_wait_started_at >= self.worker_wait_timeout
-                      and not self.worker_recovery_attempted):
-                    self.worker_recovery_attempted = True
-                    if self.master_worker_session:
-                        self._recover_stalled_worker(time.time() - self.worker_wait_started_at)
-                    else:
-                        self._record_recovery_request(
-                            "Worker progress has been unverifiable for one hour; inspect the Worker session for progress or a stall. Do not discard work.",
-                            source="worker-stall", dedup_key=f"worker-stall:{self.worker_session}")
-                        self._event("master", "Worker progress unverifiable for one hour; Recovery Agent not configured; operator intervention required", "error")
-            else:
-                self.worker_wait_started_at = None
-                self.worker_progress_marker = None
+        # No new completed Worker message yet — busy, idle with no message,
+        # accepted-but-idle, or only the already-consumed baseline report.
+        # All four use the same bounded wait: the stall timer is keyed on
+        # the Worker's progress marker and only a marker change (observed
+        # progress) resets it. It must never reset merely because the
+        # Worker reads idle with no message; that reset let a silently
+        # unreadable Worker session (truncated paged read, live OdareHub
+        # 2026-12-28) wait forever with no escalation.
+        baseline_ids = {value for value in (self.state.get("last_worker_id"),
+                                            self.state.get("worker_response_baseline_id")) if value}
+        stale_baseline = bool(msg and msg.get("id") in baseline_ids)
+        if worker_state.get("busy") or not msg or accepted_idle or stale_baseline:
+            marker = worker_state.get("progress_marker")
+            if marker is not None and marker != self.worker_progress_marker:
+                self.worker_progress_marker = marker
+                self.worker_wait_started_at = time.time()
                 self.worker_recovery_attempted = False
                 self._close_recovery_source("worker-stall")
+            elif self.worker_wait_started_at is None:
+                self.worker_wait_started_at = time.time()
+            elif (time.time() - self.worker_wait_started_at >= self.worker_wait_timeout
+                  and not self.worker_recovery_attempted):
+                self.worker_recovery_attempted = True
+                if self.master_worker_session:
+                    self._recover_stalled_worker(time.time() - self.worker_wait_started_at)
+                else:
+                    self._record_recovery_request(
+                        "Worker progress has been unverifiable for one hour; inspect the Worker session for progress or a stall. Do not discard work.",
+                        source="worker-stall", dedup_key=f"worker-stall:{self.worker_session}")
+                    self._event("master", "Worker progress unverifiable for one hour; Recovery Agent not configured; operator intervention required", "error")
             with self.lock:
                 if self.state.get("phase") != "waiting_for_worker":
                     self.state["phase"] = "waiting_for_worker"

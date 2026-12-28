@@ -1258,11 +1258,22 @@ class DashboardTests(unittest.TestCase):
         app = self.app()
         self.assertEqual(app.status()["worker_observation"], {
             "state": "idle", "busy": False, "latest_completed_id": "worker-old",
-            "pending_question": None})
+            "pending_question": None, "observation_error": None})
         self.adapters.worker_busy = True
         self.assertEqual(app.status()["worker_observation"]["state"], "busy")
+        self.adapters.worker_busy = False
+        self.adapters.worker_state = lambda _session, cache_seconds=0.0: {
+            "busy": False, "latest": dict(self.adapters.worker),
+            "latest_completed": dict(self.adapters.worker),
+            "read_error": "paged Worker read failed (boom); full export fallback used"}
+        degraded = app.status()["worker_observation"]
+        self.assertEqual(degraded["state"], "idle")
+        self.assertEqual(degraded["latest_completed_id"], "worker-old")
+        self.assertIn("export fallback", degraded["observation_error"])
         self.adapters.worker_state = lambda _session: (_ for _ in ()).throw(RuntimeError("offline"))
-        self.assertEqual(app.status()["worker_observation"]["state"], "unknown")
+        unknown = app.status()["worker_observation"]
+        self.assertEqual(unknown["state"], "unknown")
+        self.assertEqual(unknown["observation_error"], "offline")
 
     def test_dashboard_restart_discards_session_error_and_hold(self):
         app = self.app()

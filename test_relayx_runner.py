@@ -1047,6 +1047,58 @@ class RelayRunnerTests(unittest.TestCase):
         runner._worker_turn()
         self.assertEqual(len(runner.state["activity"]), count)
 
+    def test_idle_worker_without_message_uses_bounded_stall_wait(self):
+        # Regression (live OdareHub 2026-12-28): idle + no message used to
+        # reset the stall timer on every poll, waiting forever silently.
+        adapters = FakeAdapters()
+        marker = {"value": 42}
+        adapters.worker_state = lambda session, cache_seconds=0.0: {
+            "busy": False, "latest": None, "latest_completed": None,
+            "progress_marker": marker["value"]}
+        runner = self.make(adapters)
+        runner.worker_wait_timeout = 1
+        runner._worker_turn()
+        self.assertEqual(runner.state["phase"], "waiting_for_worker")
+        self.assertIsNotNone(runner.worker_wait_started_at)
+        # Observed progress (marker change) resets the bounded wait.
+        runner.worker_wait_started_at -= 10
+        marker["value"] = 43
+        runner._worker_turn()
+        self.assertGreater(runner.worker_wait_started_at, time.time() - 10)
+        self.assertFalse(runner.worker_recovery_attempted)
+        # No progress for the timeout: escalate exactly once.
+        runner.worker_wait_started_at -= 10
+        runner._worker_turn()
+        self.assertTrue(runner.worker_recovery_attempted)
+        self.assertTrue(any("operator intervention required" in event["message"]
+                            for event in runner.state["activity"]))
+        count = len(runner.state["activity"])
+        runner._worker_turn()
+        self.assertEqual(len(runner.state["activity"]), count)
+
+    def test_worker_turn_idle_baseline_report_uses_bounded_wait(self):
+        adapters = FakeAdapters()  # idle, latest report is worker-old
+        runner = self.make(adapters)
+        runner.state["last_worker_id"] = "worker-old"
+        runner.state["expected_speaker"] = "worker"
+        runner._worker_turn()
+        self.assertEqual(runner.state["phase"], "waiting_for_worker")
+        self.assertIsNotNone(runner.worker_wait_started_at)
+        self.assertEqual(adapters.sent_planner, [])
+
+    def test_worker_turn_reports_degraded_read_once(self):
+        adapters = FakeAdapters()
+        adapters.worker_state = lambda session, cache_seconds=0.0: {
+            "busy": False, "latest": None, "latest_completed": None,
+            "progress_marker": 7,
+            "read_error": "paged Worker read failed (boom); full export fallback used"}
+        runner = self.make(adapters)
+        runner._worker_turn()
+        runner._worker_turn()
+        degraded = [event for event in runner.state["activity"]
+                    if "read degraded" in event["message"]]
+        self.assertEqual(len(degraded), 1)
+
     def test_default_unconfirmed_delivery_poll_interval_is_two_minutes(self):
         runner = self.make(FakeAdapters())
         self.assertEqual(runner.receipt_poll_interval, 120)
@@ -2538,6 +2590,58 @@ class RelayRunnerTests(unittest.TestCase):
         adapter = LiveAdapters(self.tmp.name, runner=fake_process)
         state = adapter.worker_state("ses_x")
         self.assertEqual(state["latest"]["id"], "m1")
+        self.assertIn(["session", "export"], calls)
+
+    def test_worker_state_recovers_truncated_piped_read_via_file_capture(self):
+        # Live OdareHub 2026-12-28: the opencode CLI truncates piped stdout
+        # (~384KiB), corrupting a content-heavy session's paged JSON with
+        # rc=0. Strict parsing + file retry must still find the report,
+        # without falling back to the full export.
+        calls = []
+        paged = [{"id": "m1", "type": "assistant", "time": {"created": 5, "completed": 7},
+                  "finish": "stop", "content": [{"type": "text", "text": "done"}]}]
+        def fake_process(command, **kwargs):
+            calls.append(command[1:3])
+            if command[1] == "api":
+                path = next((str(a) for a in command if str(a).startswith("/api/session/")), "")
+                if path.startswith("/api/session/ses_x/message"):
+                    if hasattr(kwargs.get("stdout"), "write"):
+                        kwargs["stdout"].write(json.dumps({"data": paged}))
+                        return SimpleNamespace(returncode=0, stderr="")
+                    return SimpleNamespace(
+                        returncode=0, stderr="",
+                        stdout='{"data":[{"id":"m1","content":[{"type":"text","text":"truncated')
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"data": {"id": "ses_x", "time": {
+                    "updated": 10, "busy": 7, "idle": 8}}}), stderr="")
+            kwargs["stdout"].write(json.dumps({"messages": []}))
+            return SimpleNamespace(returncode=0, stderr="")
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        state = adapter.worker_state("ses_x")
+        self.assertEqual(state["latest"]["id"], "m1")
+        self.assertIn("file capture", state["read_error"])
+        self.assertNotIn(["session", "export"], calls)
+
+    def test_worker_state_unparseable_paged_reads_fall_back_to_export_with_read_error(self):
+        calls = []
+        exported = {"messages": [{"type": "assistant", "info": {"id": "m1", "role": "assistant",
+                    "time": {"completed": 7}}, "parts": [{"type": "text", "text": "done"}]}]}
+        def fake_process(command, **kwargs):
+            calls.append(command[1:3])
+            if command[1] == "api":
+                path = next((str(a) for a in command if str(a).startswith("/api/session/")), "")
+                if path.startswith("/api/session/ses_x/message"):
+                    if hasattr(kwargs.get("stdout"), "write"):
+                        kwargs["stdout"].write("not json at all")
+                        return SimpleNamespace(returncode=0, stderr="")
+                    return SimpleNamespace(returncode=0, stderr="", stdout='{"data":[{"id":')
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"data": {"id": "ses_x", "time": {
+                    "updated": 10, "busy": 7, "idle": 8}}}), stderr="")
+            kwargs["stdout"].write(json.dumps(exported))
+            return SimpleNamespace(returncode=0, stderr="")
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        state = adapter.worker_state("ses_x")
+        self.assertEqual(state["latest"]["id"], "m1")
+        self.assertIn("export fallback", state["read_error"])
         self.assertIn(["session", "export"], calls)
 
     def test_production_receipt_matcher_excludes_history_and_accepts_markdown_rendering(self):
