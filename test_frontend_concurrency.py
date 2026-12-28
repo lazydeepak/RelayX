@@ -942,6 +942,7 @@ console.log("parallel pair names distinct and searchable");
         # Shared log columns align time/kind/message across rows.
         self.assertIn("grid-template-columns: 19ch 9ch minmax(0, 1fr)", css)
         # No duplicated slot token and an ellipsis on cut "Last:" text.
+        self.assertIn("lastText.slice(0, 48)", source)
         self.assertIn("formatSlotIdentity(project, pair)", source)
         self.assertIn("`Expected next · ${expected} · ${detail}`", source)
 

@@ -2216,7 +2216,7 @@ function updateRelayNotifications() {
     const lastActivity = eng.recent_activity && eng.recent_activity[0];
     if (lastActivity && lastActivity.message) {
       const lastText = String(lastActivity.message);
-      parts.push(`Last: ${lastText.length > 80 ? `${lastText.slice(0, 80)}…` : lastText}`);
+      parts.push(`Last: ${lastText.length > 48 ? `${lastText.slice(0, 48)}…` : lastText}`);
     }
     if (eng.unresolved) parts.push('Unresolved delivery');
     lines.push(parts.join(' · '));

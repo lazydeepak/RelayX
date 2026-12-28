@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 51 · fully_accepted: 0 · claimed: 23 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 52 · fully_accepted: 0 · claimed: 24 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -64,10 +64,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-RUNTIME-WIRING-01** (claimed) — Runtime auto-resume toggles pin their project and report failures
 - **RELAYX-SLOTWISE-AUTORESUME-01** (claimed) — Slotwise auto-resume replaces project-level concept in UI
 - **RELAYX-TRANSPORT-TUNING-01** (claimed) — Bounded transport-queue tuning in Submission settings
+- **RELAYX-LIVETURN-COMPACT-01** (claimed) — Shorter Live turn strip Last segment
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/20
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/21
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.

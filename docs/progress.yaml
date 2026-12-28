@@ -2531,6 +2531,56 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-transport-tuning
+- id: RELAYX-LIVETURN-COMPACT-01
+  milestone: RELAYX-MULTISLOT
+  title: Shorter Live turn strip Last segment
+  objective: Visual round continuation after the Configuration audit. The Live turn
+    strip lines concatenated phase, transport, timers, counters, extraction and
+    the last activity message; capping the Last segment at 48 characters keeps
+    each line to fewer wrapped rows on narrow panes while the full text stays
+    in Activity history.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-CONTINUE-ROUNDS
+    text: Owner asked to continue the visual improvement loop after the transport
+      tuning round; Configuration Runtime wiring was audited and found sound.
+    scope_in:
+    - Cap the Live turn Last activity segment at 48 characters with ellipsis
+    scope_out:
+    - Restructuring strip segments or counters (unchanged this round)
+  acceptance:
+    criteria:
+    - Live turn lines cap the Last segment at 48 characters (frontend test)
+    - Live strip verified on refresh with shortened Last segments (2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; frontend suite passes and shortened
+    lines were verified live on the Overview strip. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-continue-rounds
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
