@@ -1740,6 +1740,8 @@ assert.equal($("database_backups").children[0].textContent, "No server backups y
 console.log("database panel ok");
 '''
         self.assertIn("database panel ok", run_node(script))
+        # Switching to the Data tab (or landing on it persisted) loads it.
+        self.assertIn("tab === 'data' && typeof refreshDatabasePanel", source)
 
     def test_cards_and_tabs_use_display_name(self):
         source = module_source()

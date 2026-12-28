@@ -2823,6 +2823,60 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-engine-behavior
+- id: RELAYX-DATABASE-PANEL-REFRESH-01
+  milestone: RELAYX-MULTISLOT
+  title: Load database panel on Data-tab entry
+  objective: The database panel previously only refreshed on page-view clicks, so
+    landing on the persisted Data tab left the status at its placeholder and
+    dangerous actions (VACUUM, staged import, repair) ungated while relays were
+    running. Switching to the Data tab (including persisted landing) now loads
+    database status, which disables VACUUM/import/repair while any pair runs
+    and enables verify/backup.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-CONTINUE
+    text: Owner said continue on 2026-12-28; the follow-up audit found the
+      Data-tab database panel never loaded on tab entry or persisted landing.
+    scope_in:
+    - Refresh database status when the Data configuration tab is selected
+    - Frontend regression assertion for the tab-entry refresh wiring
+    scope_out:
+    - Changing database gating rules, storage, or management actions
+    - Live dashboard restart (static JS fix is effective on refresh)
+  acceptance:
+    criteria:
+    - Data tab entry triggers database status load (frontend test)
+    - Live panel shows SQLite status with VACUUM/import disabled while pairs run (visual/DOM verify 2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-config.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Fix implemented in working tree; frontend tests pass and the panel was
+    verified live on refresh with running pairs (VACUUM and import disabled).
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-continue
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

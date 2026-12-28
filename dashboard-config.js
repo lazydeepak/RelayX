@@ -3214,6 +3214,7 @@ function selectConfigTab(key, persist = false) {
     if (typeof renderModelRanking === 'function') renderModelRanking(typeof currentUiLocked === 'function' ? currentUiLocked() : false);
     if (typeof loadModelTestSessions === 'function') void loadModelTestSessions(false);
   }
+  if (tab === 'data' && typeof refreshDatabasePanel === 'function') void refreshDatabasePanel();
   document.querySelectorAll('[data-config-tab]').forEach((button) => {
     const on = button.dataset.configTab === tab;
     button.setAttribute('aria-selected', String(on));
