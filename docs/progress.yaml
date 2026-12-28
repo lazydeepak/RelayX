@@ -2309,6 +2309,58 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-correction-2026-12-28-flow-visibility
+- id: RELAYX-SEARCH-SLOT-FILTER-01
+  milestone: RELAYX-MULTISLOT
+  title: Search finds the slot (topbar haystack and Projects slot-row filter)
+  objective: Topbar search matches Worker titles and Planner URLs in addition to
+    slot names, titles and Worker session ids already covered. Projects search
+    filters slot rows inside matched project cards to the rows matching the
+    needle (or all rows when the needle matches the project itself), so finding
+    a slot inside a large project lands on its row instead of its card top.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-SEARCH-AUDIT
+    text: Owner asked on 2026-12-28 to review the dashboard search function as a
+      user (round 7 of the visual improvement loop).
+    scope_in:
+    - Topbar pair haystack gains worker_title and planner_url
+    - Projects slot rows filter by the active search needle
+    scope_out:
+    - Live dashboard restart (static JS applies on refresh)
+    - Search backend or indexing changes (all matching stays client-side)
+  acceptance:
+    criteria:
+    - Topbar search matches by Worker title fragment and Planner URL fragment (frontend test)
+    - Projects search for a slot needle renders only matching slot rows in matched cards, visually verified live (2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-nav.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; frontend suite passes and the master
+    slot filter was visually verified live on refresh. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-search-audit
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

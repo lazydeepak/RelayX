@@ -80,7 +80,7 @@ function topbarSearchItems(projects, query) {
     for (const pair of (project.pairs_raw || [])) {
       if (!pair || !pair.id) continue;
       const slot = formatSlotName(pair);
-      const text = [name, slot, pair.name, pair.slot, pair.title, pair.conversation_title, pair.worker_session]
+      const text = [name, slot, pair.name, pair.slot, pair.title, pair.conversation_title, pair.worker_title, pair.planner_url, pair.worker_session]
         .filter(Boolean).join(' ');
       if (!matches(text)) continue;
       items.push({ key: `pair:${project.id}:${pair.id}`, label: `${name} · ${slot}`,

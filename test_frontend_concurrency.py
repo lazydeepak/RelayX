@@ -2192,7 +2192,8 @@ import assert from "node:assert/strict";
 const projects = [
   { id: "bot", name: "Bot", active_pair_id: "bot-dev", pairs_raw: [
     { id: "bot-dev", slot: "development", name: "Development", title: null, worker_session: "ses_bot1" },
-    { id: "bot-rev", slot: "reviewer", name: "Reviewer", title: "Plan Review", worker_session: "ses_rev" },
+    { id: "bot-rev", slot: "reviewer", name: "Reviewer", title: "Plan Review", worker_title: "Reviewer Worker",
+      planner_url: "https://chatgpt.com/g/g-test-bot/c/abc123", worker_session: "ses_rev" },
     { id: "bot-misc", slot: "misc", name: "Misc", title: null }] },
   { id: "oda", name: "OdareHub", active_pair_id: "oda-dev", pairs_raw: [
     { id: "oda-dev", slot: "development", name: "Development", title: null }] },
@@ -2205,6 +2206,8 @@ assert.deepEqual(keys("odare"), ["project:oda", "pair:oda:oda-dev"]);
 assert.deepEqual(keys("project"), ["view:projects", "project:bot", "project:oda"]);
 assert.deepEqual(keys("plan review"), ["pair:bot:bot-rev"]);
 assert.deepEqual(keys("reviewer"), ["pair:bot:bot-rev"]);
+assert.deepEqual(keys("reviewer worker"), ["pair:bot:bot-rev"]);
+assert.deepEqual(keys("g-test-bot"), ["pair:bot:bot-rev"]);
 assert.deepEqual(keys("zzz-none"), []);
 const dev = topbarSearchItems(projects, "bot dev")[0];
 assert.equal(dev.label, "Bot · Dev");

@@ -2508,7 +2508,15 @@ function renderActiveOverview() {
       : [{ id: project.active_pair_id || '', slot: project.active_slot || 'development',
            name: project.pair_name || 'Development', title: project.pairTitle,
            planner_url: project.planner, worker_session: project.worker }]);
+    const slotNeedle = String(searchText || '').trim().toLowerCase();
     for (const pair of slotPairs) {
+      if (slotNeedle) {
+        const pairText = [pair.name, pair.slot, pair.title, pair.conversation_title,
+          pair.planner_url, pair.worker_title, pair.worker_session]
+          .filter(Boolean).join(' ').toLowerCase();
+        const projectText = `${project.name || ''} ${project.pair_name || ''}`.toLowerCase();
+        if (!pairText.includes(slotNeedle) && !projectText.includes(slotNeedle)) continue;
+      }
       const slotConfigured = pairConfigured(pair);
       const peng = pairEngFor(project, pair) || {};
       const pPaused = isPairPaused(peng);
