@@ -796,6 +796,29 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.save({"auto_resume": True, "project_id": "proj-missing"})
 
+    def test_auto_resume_save_pins_named_pair_not_project(self):
+        app = self.app()
+        other = {"id": "proj-other", "name": "Other", "auto_resume": False,
+                 "pairs": [{"id": "pair-other", "slot": "development",
+                            "name": "Development", "planner_url": "",
+                            "worker_session": "", "worker_kind": "opencode",
+                            "auto_resume": False},
+                           {"id": "pair-other-misc", "slot": "misc",
+                            "name": "Misc works", "planner_url": "",
+                            "worker_session": "", "worker_kind": "opencode"}],
+                 "active_pair_id": "pair-other"}
+        app.projects.append(other)
+        result = app.save({"auto_resume": True, "project_id": "proj-other",
+                           "pair_id": "pair-other-misc"})
+        self.assertTrue(result["auto_resume"])
+        self.assertEqual(result["pair_id"], "pair-other-misc")
+        self.assertTrue(other["pairs"][1]["auto_resume"])
+        self.assertFalse(other["pairs"][0]["auto_resume"])
+        self.assertFalse(other["auto_resume"])
+        with self.assertRaises(ValueError):
+            app.save({"auto_resume": True, "project_id": "proj-other",
+                      "pair_id": "pair-missing"})
+
     def test_emergency_stop_sets_journal_hold_and_release_clears_it(self):
         app = self.app()
         result = app.mutate("emergency_stop", {"project_id": app.selected_project_id})

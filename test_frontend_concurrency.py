@@ -1864,10 +1864,11 @@ console.log("synced model search filters results");
         # Long conversation titles truncate in the summary (Bot Misc titles
         # carry whole handoff documents) instead of flooding the card.
         self.assertIn("pair.title.length > 120", source)
-        # Editor auto-resume toggles pin their own project instead of
-        # silently toggling whichever project is currently selected.
-        self.assertIn("{ auto_resume: next, project_id: project.id }", source)
-        self.assertIn("{ auto_resume: next, project_id: projectId }", source)
+        # Auto-resume toggles are slotwise: Runtime list and binding
+        # drawer pin project+pair instead of a project-level flag.
+        self.assertIn("{ auto_resume: !effective, project_id: project.id, pair_id: pair.id }", source)
+        self.assertIn("{ auto_resume: next, project_id: projectId, pair_id: resolvedPairId }", source)
+        self.assertNotIn("(selected project only)", source)
         self.assertIn("Not configured yet", source)
         self.assertIn("Planner configured", source)
         # Per-slot pinning retained on the Projects rows.

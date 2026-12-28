@@ -2416,6 +2416,64 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-runtime-wiring
+- id: RELAYX-SLOTWISE-AUTORESUME-01
+  milestone: RELAYX-MULTISLOT
+  title: Slotwise auto-resume replaces project-level concept in UI
+  objective: Auto-resume opt-in is per slot, not per project. The Configuration
+    Runtime startup list toggles each configured pair by pinned project and
+    pair ids, the binding drawer toggle sets that slot only, and the
+    project-level editor toggle is removed. Backend save accepts a pinned
+    pair_id and sets that pair's flag; the legacy project flag remains only
+    as the active-pair fallback for previously stored settings.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-SLOTWISE-AUTORESUME
+    text: Owner directed on 2026-12-28 that the project auto-resume concept is
+      wrong because auto-resume is slotwise and should not be a project-level
+      Runtime setting.
+    scope_in:
+    - Backend pair-pinned auto_resume save with fail-closed unknown pair handling
+    - Runtime startup list rebuilt as per-configured-pair toggles
+    - Binding drawer toggle converted to the drawer slot; project editor toggle removed
+    scope_out:
+    - Removing the legacy project flag fallback in _maybe_auto_resume (kept for stored settings)
+    - Live toggling or dashboard restart (separate Owner action)
+  acceptance:
+    criteria:
+    - Pinned pair save sets only that pair flag and returns it; unknown pair fails closed (dashboard test)
+    - Runtime list renders one toggle per configured pair and posts pinned pair ids (frontend test, visual verify 2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py -q -k auto_resume
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-config.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted dashboard/frontend tests pass and
+    the slotwise Runtime list was visually verified live (no toggle was clicked).
+    Backend pair-pinned save takes effect on the next authorized dashboard restart.
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-slotwise-autoresume
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

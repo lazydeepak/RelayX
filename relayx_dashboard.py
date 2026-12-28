@@ -2271,20 +2271,38 @@ class App:
                 # engines keep the timing they were built with.
                 self.runtime_tuning = tuning
             auto_resume_target = None
+            auto_resume_pair = None
             if "auto_resume" in data:
-                # Pinned by project_id when the caller names one (the
-                # Configuration page lists every project); otherwise the
-                # legacy selected-project target. Unknown ids fail closed
-                # instead of silently retargeting the selected project.
+                # Slotwise pin first: a named pair_id sets that pair's own
+                # flag (the Configuration Runtime list and the binding
+                # drawer are slot-scoped). Otherwise pinned by project_id
+                # when the caller names one (legacy project flag, active
+                # pair fallback); unknown ids fail closed instead of
+                # silently retargeting the selected project.
                 pin = data.get("project_id")
+                pair_pin = data.get("pair_id")
                 if pin:
                     auto_resume_target = next(
                         (p for p in self.projects if p.get("id") == pin), None)
                     if auto_resume_target is None:
                         raise ValueError(f"Unknown project: {pin}")
+                elif pair_pin:
+                    auto_resume_target = next(
+                        (p for p in self.projects
+                         if any(pair.get("id") == pair_pin for pair in p.get("pairs") or [])), None)
+                    if auto_resume_target is None:
+                        raise ValueError(f"Unknown pair: {pair_pin}")
                 else:
                     auto_resume_target = self._selected_project()
-                auto_resume_target["auto_resume"] = bool(data.get("auto_resume"))
+                if pair_pin:
+                    auto_resume_pair = next(
+                        (pair for pair in auto_resume_target.get("pairs") or []
+                         if pair.get("id") == pair_pin), None)
+                    if auto_resume_pair is None:
+                        raise ValueError(f"Unknown pair: {pair_pin}")
+                    auto_resume_pair["auto_resume"] = bool(data.get("auto_resume"))
+                else:
+                    auto_resume_target["auto_resume"] = bool(data.get("auto_resume"))
             if master_only:
                 self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
                                      self.model_allowlist, self.history_retention_days)
@@ -2309,7 +2327,9 @@ class App:
                         "background_submission": self.background_submission,
                         "background_method": self.background_method,
                         "runtime_tuning": dict(self.runtime_tuning),
-                        "auto_resume": (auto_resume_target or self._selected_project()).get("auto_resume", False),
+                        "auto_resume": (auto_resume_pair.get("auto_resume") if auto_resume_pair is not None
+                                        else (auto_resume_target or self._selected_project()).get("auto_resume", False)),
+                        "pair_id": auto_resume_pair.get("id") if auto_resume_pair is not None else None,
                         "message": message}
             # Connection replace: allowed stopped (plain update + rebuild) or
             # running (live swap that re-baselines without stopping). The

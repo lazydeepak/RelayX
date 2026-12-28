@@ -14,40 +14,54 @@ async function activatePair(projectId, pairId, slotLabel) {
 function renderStartupControls(data, locked) {
   const list = $('startup_auto_resume_list');
   if (list && typeof list.replaceChildren === 'function') {
-    // Rebuild only when the project set / toggles / lock state changes,
+    // Slotwise opt-in: each configured pair carries its own auto_resume
+    // flag (the project flag is only the legacy active-pair fallback).
+    const slotRows = [];
+    for (const project of previewProjects || []) {
+      for (const pair of project.pairs_raw || []) {
+        if (!pair || !pair.id) continue;
+        if (!((pair.planner_url || pair.planner_session) && pair.worker_session)
+            && !(typeof pairConfigured === 'function' && pairConfigured(pair))) continue;
+        const effective = pair.auto_resume != null ? !!pair.auto_resume
+          : !!(project.auto_resume && pair.id === project.active_pair_id);
+        slotRows.push({ project, pair, effective });
+      }
+    }
+    // Rebuild only when the slot set / toggles / lock state changes,
     // so the 2s poll does not steal focus from a toggle being operated.
-    const signature = (previewProjects || [])
-      .map((project) => `${project.id}:${project.auto_resume ? 1 : 0}`)
+    const signature = slotRows
+      .map(({ project, pair, effective }) => `${project.id}:${pair.id}:${effective ? 1 : 0}`)
       .join('|') + `|locked:${locked ? 1 : 0}|busy:${requestBusy ? 1 : 0}`;
     if (!list.dataset) list.dataset = {};
     if (list.dataset.signature !== signature) {
       list.dataset.signature = signature;
-      list.replaceChildren(...(previewProjects || []).map((project) => {
+      list.replaceChildren(...slotRows.map(({ project, pair, effective }) => {
         const row = document.createElement('div');
         row.className = 'project-row startup-auto-row';
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'toggle';
         btn.setAttribute('role', 'switch');
-        btn.setAttribute('aria-checked', String(!!project.auto_resume));
+        btn.setAttribute('aria-checked', String(effective));
         btn.disabled = !!locked || !!requestBusy;
-        btn.title = `Auto-resume ${project.name || 'project'} on dashboard restart`;
+        const slotName = typeof formatSlotName === 'function' ? formatSlotName(pair) : (pair.name || pair.slot || 'Slot');
+        btn.title = `Auto-resume ${project.name || 'project'} · ${slotName} on dashboard restart`;
         btn.setAttribute('aria-label', btn.title);
         const knob = document.createElement('span');
         knob.className = 'toggle-knob';
         const state = document.createElement('span');
         state.className = 'toggle-state';
-        state.textContent = project.auto_resume ? 'On' : 'Off';
+        state.textContent = effective ? 'On' : 'Off';
         btn.append(knob, state);
         btn.onclick = async () => {
           btn.disabled = true;
-          const result = await post('/api/settings', { auto_resume: !project.auto_resume, project_id: project.id });
+          const result = await post('/api/settings', { auto_resume: !effective, project_id: project.id, pair_id: pair.id });
           if (!result) projectNotes[project.id] = `Auto-resume update failed: ${lastPostError || 'unknown error'}`;
           await refresh();
         };
         const label = document.createElement('span');
         label.className = 'sub';
-        label.textContent = `${project.name || '(unnamed project)'} — auto-resume`;
+        label.textContent = `${project.name || '(unnamed project)'} · ${slotName} — auto-resume`;
         row.append(btn, label);
         return row;
       }));
@@ -2022,36 +2036,6 @@ function buildFunnel(project, isDraft, card) {
     slotLabelEl.append(slotHint, slotSelect, slotErr);
     s1.append(slotLabelEl);
   }
-  const autoRow = document.createElement('div');
-  autoRow.className = 'project-row';
-  const autoBtn = document.createElement('button');
-  autoBtn.type = 'button';
-  autoBtn.className = 'toggle';
-  autoBtn.setAttribute('role', 'switch');
-  autoBtn.setAttribute('aria-checked', String(!!edit.auto_resume));
-  autoBtn.disabled = isDraft || !previewSeeded || requestBusy;
-  const knob = document.createElement('span');
-  knob.className = 'toggle-knob';
-  const state = document.createElement('span');
-  state.className = 'toggle-state';
-  state.textContent = edit.auto_resume ? 'On' : 'Off';
-  autoBtn.append(knob, state);
-  autoBtn.onclick = async () => {
-    if (isDraft) return;
-    const next = !(draftEdits[key] || {}).auto_resume;
-    draftEdits[key].auto_resume = next;
-    const result = await post('/api/settings', { auto_resume: next, project_id: project.id });
-    if (!result) {
-      draftEdits[key].auto_resume = !next;
-      projectNotes[project.id] = `Auto-resume update failed: ${lastPostError || 'unknown error'}`;
-    }
-    await refresh();
-  };
-  const autoLabel = document.createElement('span');
-  autoLabel.className = 'sub';
-  autoLabel.textContent = 'Auto-resume after restart (this project only)';
-  autoRow.append(autoBtn, autoLabel);
-  s1.append(autoRow);
   const idLine = document.createElement('div');
   idLine.className = 'project-idline sub';
   idLine.textContent = isDraft ? 'Project ID: assigned on save' : `Project ID: ${project.id}`;
@@ -2837,29 +2821,31 @@ function buildBindingDrawer(projectId, pairId) {
   autoBtn.type = 'button';
   autoBtn.className = 'toggle';
   autoBtn.setAttribute('role', 'switch');
-  autoBtn.setAttribute('aria-checked', String(!!edit.auto_resume));
-  autoBtn.disabled = !previewSeeded || requestBusy;
+  let slotAutoResume = pair.auto_resume != null ? !!pair.auto_resume
+    : !!(project.auto_resume && resolvedPairId === project.active_pair_id);
+  autoBtn.setAttribute('aria-checked', String(slotAutoResume));
+  autoBtn.disabled = !previewSeeded || requestBusy || !resolvedPairId;
   const knob = document.createElement('span');
   knob.className = 'toggle-knob';
   const autoState = document.createElement('span');
   autoState.className = 'toggle-state';
-  autoState.textContent = edit.auto_resume ? 'On' : 'Off';
+  autoState.textContent = slotAutoResume ? 'On' : 'Off';
   autoBtn.append(knob, autoState);
   autoBtn.onclick = async () => {
-    const next = !(draftEdits[key] || {}).auto_resume;
-    draftEdits[key].auto_resume = next;
-    const result = await post('/api/settings', { auto_resume: next, project_id: projectId });
+    if (!resolvedPairId) return;
+    const next = !slotAutoResume;
+    const result = await post('/api/settings', { auto_resume: next, project_id: projectId, pair_id: resolvedPairId });
     if (result) {
+      slotAutoResume = next;
       autoBtn.setAttribute('aria-checked', String(!!next));
       autoState.textContent = next ? 'On' : 'Off';
     } else {
-      draftEdits[key].auto_resume = !next;
       projectNotes[projectId] = `Auto-resume update failed: ${lastPostError || 'unknown error'}`;
     }
   };
   const autoLabel = document.createElement('span');
   autoLabel.className = 'sub';
-  autoLabel.textContent = 'Auto-resume after restart (this project only)';
+  autoLabel.textContent = 'Auto-resume this slot after restart';
   autoRow.append(autoBtn, autoLabel);
   settingsDet.append(autoRow);
   const idLine = document.createElement('div');
