@@ -2634,6 +2634,68 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-correction-2026-12-28-transport-runtime
+- id: RELAYX-STARTUP-BEHAVIOR-01
+  milestone: RELAYX-MULTISLOT
+  title: Startup behavior wiring (slot opt-out, intent outcome, per-slot toggles)
+  objective: The Runtime Startup rows now truthfully wire and label slot
+    startup behavior across the start, resume and stop flows. An explicit
+    per-slot auto_resume False keeps that slot down after a dashboard
+    restart even when its journal intent was running; unset flags keep
+    legacy behavior (project flag for the active pair, running intent
+    resumes); Pause and Stop intents still always win. Each row shows the
+    derived restart outcome, toggles are pinned per slot and no longer
+    globally locked by unrelated running pairs, and per-pair summaries
+    expose operator_intent. The pair auto_resume flag is preserved by
+    pair-entry coercion instead of being dropped on load and save.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-STARTUP-BEHAVIOR
+    text: Owner directed on 2026-12-28 to wire startup behaviors covering the
+      start flow, resume flow and stop flow all.
+    scope_in:
+    - Explicit pair opt-out wins over running intent in _maybe_auto_resume
+    - Per-pair operator_intent in status summaries (live and journal-only pairs)
+    - Startup row outcome text and per-slot toggle locking
+    - Preserve pair auto_resume through pair-entry coercion on load and save
+    scope_out:
+    - Live dashboard restart to load the backend semantics (separate Owner action)
+    - Changing Pause/Stop-wins and emergency/unsafe boundary guards
+  acceptance:
+    criteria:
+    - Explicit pair off stays down after restart despite running intent and project flag on; explicit pair on starts without project flag (dashboard tests)
+    - Startup rows show the derived restart outcome per slot and toggles are not globally locked by unrelated running pairs (frontend test, visual verify 2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py -q -k auto_resume
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_dashboard.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted dashboard/frontend tests pass
+    and Startup row outcomes were visually verified live on refresh (backend intent
+    field and opt-out semantics load on the next authorized dashboard restart).
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-startup-behavior
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

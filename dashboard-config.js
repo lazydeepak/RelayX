@@ -24,18 +24,31 @@ function renderStartupControls(data, locked) {
             && !(typeof pairConfigured === 'function' && pairConfigured(pair))) continue;
         const effective = pair.auto_resume != null ? !!pair.auto_resume
           : !!(project.auto_resume && pair.id === project.active_pair_id);
-        slotRows.push({ project, pair, effective });
+        const eng = typeof pairEngFor === 'function' ? pairEngFor(project, pair) : null;
+        const intent = (eng && eng.operator_intent)
+          || (eng && typeof isPairPaused === 'function' && isPairPaused(eng) ? 'paused' : null)
+          || (eng && eng.status === 'running' ? 'running' : null);
+        const emergency = !!(eng && eng.emergency_stopped);
+        let outcome;
+        if (emergency) outcome = 'Emergency hold — stays stopped on restart';
+        else if (intent === 'stopped') outcome = 'Stopped — stays stopped on restart';
+        else if (pair.auto_resume === false) outcome = 'Auto-resume off — will not start on restart';
+        else if (intent === 'paused') outcome = 'Paused — stays paused on restart (Resume manually)';
+        else if (effective) outcome = 'Auto-resume on — starts on restart if boundary clean';
+        else if (intent === 'running') outcome = 'Was running — resumes on restart if boundary clean';
+        else outcome = 'Not started on restart';
+        slotRows.push({ project, pair, effective, eng, outcome });
       }
     }
-    // Rebuild only when the slot set / toggles / lock state changes,
-    // so the 2s poll does not steal focus from a toggle being operated.
+    // Rebuild only when the slot set / toggles / outcomes change, so the
+    // 2s poll does not steal focus from a toggle being operated.
     const signature = slotRows
-      .map(({ project, pair, effective }) => `${project.id}:${pair.id}:${effective ? 1 : 0}`)
-      .join('|') + `|locked:${locked ? 1 : 0}|busy:${requestBusy ? 1 : 0}`;
+      .map(({ project, pair, effective, eng, outcome }) => `${project.id}:${pair.id}:${effective ? 1 : 0}:${(eng && eng.status) || ''}:${(eng && eng.operator_intent) || ''}:${outcome}`)
+      .join('|') + `|busy:${requestBusy ? 1 : 0}`;
     if (!list.dataset) list.dataset = {};
     if (list.dataset.signature !== signature) {
       list.dataset.signature = signature;
-      list.replaceChildren(...slotRows.map(({ project, pair, effective }) => {
+      list.replaceChildren(...slotRows.map(({ project, pair, effective, eng, outcome }) => {
         const row = document.createElement('div');
         row.className = 'project-row startup-auto-row';
         const btn = document.createElement('button');
@@ -43,7 +56,10 @@ function renderStartupControls(data, locked) {
         btn.className = 'toggle';
         btn.setAttribute('role', 'switch');
         btn.setAttribute('aria-checked', String(effective));
-        btn.disabled = !!locked || !!requestBusy;
+        // Per-slot lock only: toggling this slot's restart opt-in is a
+        // settings save (allowed while other slots run); a running slot
+        // itself stays toggleable for the next restart.
+        btn.disabled = !!requestBusy;
         const slotName = typeof formatSlotName === 'function' ? formatSlotName(pair) : (pair.name || pair.slot || 'Slot');
         btn.title = `Auto-resume ${project.name || 'project'} · ${slotName} on dashboard restart`;
         btn.setAttribute('aria-label', btn.title);
@@ -62,7 +78,10 @@ function renderStartupControls(data, locked) {
         const label = document.createElement('span');
         label.className = 'sub';
         label.textContent = `${project.name || '(unnamed project)'} · ${slotName} — auto-resume`;
-        row.append(btn, label);
+        const outcomeEl = document.createElement('span');
+        outcomeEl.className = 'sub startup-outcome';
+        outcomeEl.textContent = outcome;
+        row.append(btn, label, outcomeEl);
         return row;
       }));
     }

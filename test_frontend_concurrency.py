@@ -1877,6 +1877,10 @@ console.log("synced model search filters results");
         # Auto-resume toggles are slotwise: Runtime list and binding
         # drawer pin project+pair instead of a project-level flag.
         self.assertIn("{ auto_resume: !effective, project_id: project.id, pair_id: pair.id }", source)
+        self.assertIn("will not start on restart", source)
+        self.assertIn("eng.status === 'running' ? 'running' : null", source)
+        self.assertIn("isPairPaused(eng) ? 'paused' : null", source)
+        self.assertIn("stays paused on restart (Resume manually)", source)
         self.assertIn("{ auto_resume: next, project_id: projectId, pair_id: resolvedPairId }", source)
         self.assertNotIn("(selected project only)", source)
         self.assertIn("Not configured yet", source)

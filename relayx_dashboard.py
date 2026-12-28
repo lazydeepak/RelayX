@@ -361,7 +361,9 @@ def _pair_slot_entry(entry, slot, name):
         return {"id": str((entry or {}).get("id") or secrets.token_urlsafe(18)),
                 "slot": slot, "name": name, "title": None, "conversation_title": None,
                 "worker_title": None, "planner_kind": None, "planner_session": None,
-                "planner_url": None, "worker_kind": "opencode", "worker_session": None}
+                "planner_url": None, "worker_kind": "opencode", "worker_session": None,
+                "auto_resume": ((entry or {}).get("auto_resume")
+                                if isinstance((entry or {}).get("auto_resume"), bool) else None)}
     base = _project_pair_entry(entry)
     return {"id": base["id"], "slot": slot, "name": name,
             "title": base["title"], "conversation_title": base["title"],
@@ -371,7 +373,8 @@ def _pair_slot_entry(entry, slot, name):
             "planner_url": base["planner_url"],
             "worker_kind": base["worker_kind"],
             "worker_url": base["worker_url"],
-            "worker_session": base["worker_session"]}
+            "worker_session": base["worker_session"],
+            "auto_resume": base.get("auto_resume")}
 
 
 def _fixed_pair_slots(raw_pairs):
@@ -426,7 +429,8 @@ def _project_pair_entry(entry):
             "worker_url": settings["worker_url"],
             "worker_session": settings["worker_session"],
             "title": _usable_conversation_title(entry.get("title")),
-            "worker_title": _usable_conversation_title(entry.get("worker_title"))}
+            "worker_title": _usable_conversation_title(entry.get("worker_title")),
+            "auto_resume": entry.get("auto_resume") if isinstance(entry.get("auto_resume"), bool) else None}
 
 
 def _planner_project(url):
@@ -1490,14 +1494,16 @@ class App:
         operator's opt-in AND a verified clean boundary.
 
         Opt-in is per slot: a pair's own auto_resume flag when set, else
-        the project's flag for its active pair. A pair whose journal
-        intent was "running" when the dashboard stopped also resumes
-        (it never received a Stop/Pause). Each configured pair is
-        evaluated independently: one pair's doubt never blocks another
-        pair's resume, and slots of one project resume in parallel.
-        Any doubt leaves that relay paused and records a warning;
-        nothing is re-sent or retried. Stop/Pause remain the operator's
-        escape hatch and reset that pair's opt-in."""
+        the project's flag for its active pair. An explicit pair opt-out
+        (flag False) wins over a "running" journal intent, so the slot
+        stays down after restart; with no explicit pair flag, a pair
+        whose intent was "running" resumes as before (it never received
+        a Stop/Pause). Each configured pair is evaluated independently:
+        one pair's doubt never blocks another pair's resume, and slots
+        of one project resume in parallel. Any doubt leaves that relay
+        paused and records a warning; nothing is re-sent or retried.
+        Stop/Pause remain the operator's escape hatch and reset that
+        pair's opt-in."""
         for project in list(self.projects):
             active_pair = self._active_pair(project)
             for pair in list(project.get("pairs") or []):
@@ -1528,6 +1534,11 @@ class App:
                     # Operator intent is authoritative across restarts: a
                     # requested/completed Pause or a Stop is never undone by
                     # auto-resume, even with opt-in.
+                    continue
+                if pair_optin is False:
+                    # Explicit slot opt-out wins over a running intent:
+                    # the operator turned this slot's auto-resume off, so
+                    # it stays down after restart until manually started.
                     continue
                 if not opted_in and intent != "running":
                     continue
@@ -2029,6 +2040,17 @@ class App:
                     pair.get("planner_kind"), pair.get("planner_session"),
                     pair.get("worker_kind"), pair.get("worker_url"))
                     if _pair_is_configured(pair) else None)
+                journal_intent = None
+                if _pair_is_configured(pair):
+                    try:
+                        journal_intent = ((_read_journal_dict(
+                            self.runtime,
+                            _pair_journal_identity(pair.get("planner_kind"), pair.get("planner_url"),
+                                                   pair.get("planner_session"), pair.get("worker_session"),
+                                                   pair.get("worker_kind"), pair.get("worker_url")))
+                            or {}).get("operator_intent") or {}).get("value")
+                    except Exception:
+                        journal_intent = None
                 return {"project_id": project_id, "pair_id": pair.get("id"), "status": "stopped",
                         "phase": "unresolved" if unresolved_detail else "stopped",
                         "phase_since": None, "phase_elapsed_seconds": None,
@@ -2042,6 +2064,7 @@ class App:
                         "planner_cooldown": None,
                         "send_diagnosis": None,
                         "resume": None,
+                        "operator_intent": journal_intent,
                         "error": error,
                         **self._binding_fields(project_id, pair=pair),
                         **self._engine_detail_fields(None),
@@ -2082,6 +2105,7 @@ class App:
                     "planner_cooldown": reported.get("planner_cooldown"),
                     "send_diagnosis": reported.get("send_diagnosis"),
                     "resume": reported.get("resume"),
+                    "operator_intent": reported.get("operator_intent"),
                     "error": error,
                     **self._binding_fields(project_id, engine, pair=pair),
                     **self._engine_detail_fields(engine, reported)}

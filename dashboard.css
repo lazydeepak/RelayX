@@ -1005,6 +1005,7 @@ main, .active-overview-list { min-width: 0; }
 .pair-slot-row > .active-row-actions { margin-left: auto; }
 .pair-slot-row > .slot-endpoint-summary { flex-basis: 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .startup-auto-row { margin-top: var(--space-2); }
+.startup-outcome { margin-left: auto; text-align: right; }
 .project-name-input { flex: 1 1 auto; min-width: 0; height: 36px; padding: 0 15px; background: var(--panel-strong); border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius-control); color: var(--text); }
 .agent-model-select { flex: 1 1 auto; min-width: 0; max-width: 320px; height: 36px; padding: 0 15px; background: var(--panel-strong); border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius-control); color: var(--text); }
 .project-admin-row .btn { flex: none; }

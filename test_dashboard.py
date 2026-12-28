@@ -1047,6 +1047,39 @@ class DashboardTests(unittest.TestCase):
         finally:
             restarted.relay.stop()
 
+    def test_auto_resume_explicit_pair_off_stays_down_despite_running_intent(self):
+        app = self.app()
+        app.projects[0]["auto_resume"] = True
+        app.projects[0]["pairs"][0]["auto_resume"] = False
+        journal = app.relay._read_pair_journal()
+        journal["operator_intent"] = {"value": "running"}
+        app.relay._pair_journal_path().write_text(json.dumps(journal))
+        app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
+                            app.model_allowlist, app.history_retention_days)
+        restarted = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        try:
+            self.assertEqual(restarted.relay.status()["status"], "stopped")
+            pair_id = restarted.projects[0]["pairs"][0]["id"]
+            summary = restarted.status()["pair_engines"][pair_id]
+            self.assertEqual(summary["operator_intent"], "running")
+        finally:
+            restarted.relay.stop()
+
+    def test_auto_resume_explicit_pair_on_starts_without_project_flag(self):
+        app = self.app()
+        app.projects[0]["auto_resume"] = False
+        app.projects[0]["pairs"][0]["auto_resume"] = True
+        journal = app.relay._read_pair_journal()
+        journal["operator_intent"] = {"value": "running"}
+        app.relay._pair_journal_path().write_text(json.dumps(journal))
+        app._write_projects(app.projects, app.selected_project_id, app.master_worker_session,
+                            app.model_allowlist, app.history_retention_days)
+        restarted = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        try:
+            self.assertEqual(restarted.relay.status()["status"], "running")
+        finally:
+            restarted.relay.stop()
+
     def test_auto_resume_stays_paused_when_journal_is_unreconciled(self):
         app = self.app()
         journal = app.relay._read_pair_journal()
