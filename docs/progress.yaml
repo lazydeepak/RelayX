@@ -1819,6 +1819,7 @@ jobs:
     - stop() not-running branch clears paused phase/pause markers and persists the cleared position
     - Regression test for stop-from-paused (phase, counters.paused, resume unavailable)
     - Cockpit Stop button stays enabled for a really-paused pair (status stopped, phase paused) via isPairPaused, matching the per-slot Stop enablement
+    - Paused cockpit card menu (receipt chip / card menu) carries a Resume turn flow item linked to the cockpit pause/resume button
     scope_out:
     - Live dashboard restart to load the fix (separate Owner action)
     - Any change to journal fences, awaiting evidence, or Resume semantics for running pairs
@@ -1827,6 +1828,7 @@ jobs:
     - stop() on a paused pair returns stopped, leaves phase stopped with paused_at/resumable_phase cleared, counters.paused false, resume unavailable
     - Existing pause/resume/stop and dashboard suites pass unchanged
     - Cockpit Stop is enabled for status stopped + phase paused + counters.paused (frontend concurrency test)
+    - Paused receipt-chip menu contains a Resume turn flow item (frontend concurrency test)
     technical:
       mode: planner_required
       state: pending

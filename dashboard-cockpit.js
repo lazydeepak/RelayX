@@ -1393,7 +1393,11 @@ function updateCockpitNow(eng, pair) {
       menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
         closeThen(() => delegate('Start fresh', 'cockpit_start')));
     } else if (model.retryable) {
-      menuItem('Retry now', 'btn small-btn primary', 'Break in and retry the current step immediately.',
+      if (model.paused) {
+        menuItem('Resume turn flow', 'btn small-btn primary', 'Resume the remembered paused turn — no fresh kickstart.',
+          closeThen(() => delegate('Resume turn flow', 'cockpit_pause')));
+      }
+      menuItem('Retry now', model.paused ? 'btn small-btn ghost' : 'btn small-btn primary', 'Break in and retry the current step immediately.',
         closeThen(() => delegate('Retry now', null)));
     } else {
       menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation.',
@@ -1934,7 +1938,7 @@ function cockpitNowModel(eng, pair) {
   else if (paused) action = 'Resume to continue this turn, or Start fresh to begin a new session.';
   else if (recovery) action = 'Review the Recovery request on the Attention page.';
   return { title, summary, receipt, health, action, next, stuck, unresolved, operationId: unresolvedOperationId,
-           retryable: paused || !!error,
+           paused, retryable: paused || !!error,
            startable: e.status === 'stopped' && !unresolved && !paused && configured,
            unconfigured: !configured,
            payloadText, payloadBytes, payloadSha, lastMessage };

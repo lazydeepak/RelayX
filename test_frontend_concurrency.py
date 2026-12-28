@@ -1211,6 +1211,9 @@ assert.equal(elements.cockpit_now_title.textContent, 'Paused at a safe boundary'
 assert.equal(elements.cockpit_now_receipt.textContent, 'Paused');
 assert.equal(elements.cockpit_now_health_row.hidden, true);
 assert.equal(elements.cockpit_now_action_row.hidden, false);
+// The Paused receipt chip menu links Resume turn flow for a paused pair.
+elements.cockpit_now_receipt.onclick();
+assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent === 'Resume turn flow'));
 // Real paused engines report status 'stopped' with phase 'paused' (never
 // status 'paused'); Stop must stay enabled for them via isPairPaused.
 engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'paused',
