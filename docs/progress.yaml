@@ -2877,6 +2877,68 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-continue
+- id: RELAYX-RUNTIME-DEFAULTS-01
+  milestone: RELAYX-MULTISLOT
+  title: Save current Runtime setup as the reset default
+  objective: Both editable Runtime sections (transport queue tuning and engine
+    behavior) gain a persisted per-section baseline — "Set current as my
+    default" snapshots the effective setting, "Reset to my default" restores
+    that baseline (applied live like a normal save), and "Clear my default"
+    returns Reset to factory defaults. A status line names the current reset
+    target (saved baseline with timestamp, or factory). Transport queue,
+    which previously had no reset at all, gains the same controls. A separate
+    "Reset to factory defaults" button is always available in both sections,
+    even while a baseline is saved; it keeps the baseline intact.
+    Baselines round-trip through settings persistence and reload; invalid
+    stored baselines fail soft to factory.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-RUNTIME-DEFAULTS
+    text: Owner asked on 2026-12-28 whether the Runtime default can be the
+      current setup with reset returning to it.
+    scope_in:
+    - Per-section my-default baselines for transport queue tuning and engine behavior
+    - Save/clear/reset actions with live application and persisted baselines
+    - Reset-target status lines in both Runtime sections
+    scope_out:
+    - Live dashboard restart to load the backend (separate Owner action)
+    - Timing (runtime_tuning) baselines; factory reset there is unchanged
+  acceptance:
+    criteria:
+    - Save current, drift, reset restores baseline for both sections (dashboard test)
+    - Clear default makes reset fall back to factory; baselines survive reload (dashboard test)
+    - Factory reset is always available with a baseline saved and keeps the baseline (dashboard test)
+    - Controls and reset-target lines render (frontend test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_dashboard.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted dashboard/frontend tests pass.
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-runtime-defaults
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

@@ -1121,6 +1121,17 @@ console.log('background toggle behavior passed');
         self.assertIn('id="engine_behavior_kickoff_text"', INDEX.read_text(encoding="utf8"))
         self.assertIn("engine_behavior: {", source)
         self.assertIn("/api/engine_behavior_backup_save", source)
+        self.assertIn('id="reset_transport_queue"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="set_transport_queue_default"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="set_engine_behavior_default"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="reset_transport_queue_factory"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="reset_engine_behavior_factory"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("/api/runtime_factory_reset", source)
+        self.assertIn('id="transport_queue_default_info"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="engine_behavior_default_info"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("/api/runtime_default_reset", source)
+        self.assertIn("section: 'transport_queue_tuning'", source)
+        self.assertIn("section: 'engine_behavior'", source)
 
     def test_relay_notifications_dedupe_and_phase_label(self):
         source = module_source()

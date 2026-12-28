@@ -580,6 +580,13 @@ function render(data) {
     if (tqStatus) {
       tqStatus.textContent = `Effective: max queued per project ${tq.max_waiters_per_project} · hold ${tq.hold_timeout_seconds}s · grace ${tq.terminating_grace_seconds}s · excessive ${tq.excessive_wait_seconds}s · coalesce ${tq.coalesce_duplicates ? 'on' : 'off'}`;
     }
+    const tqDefaultInfo = $('transport_queue_default_info');
+    if (tqDefaultInfo) {
+      const tqDefault = data.transport_queue_default || null;
+      tqDefaultInfo.textContent = tqDefault
+        ? `Reset target: your saved default (${tqDefault.saved_at ? new Date(tqDefault.saved_at * 1000).toLocaleString() : 'saved'})`
+        : 'Reset target: factory defaults';
+    }
   }
   const eb = data.engine_behavior || null;
   if (eb) {
@@ -605,6 +612,13 @@ function render(data) {
     };
     setEbInput('engine_behavior_worker_wait', eb.worker_wait_timeout_seconds);
     setEbInput('engine_behavior_planner_stall', eb.planner_stall_timeout_seconds);
+    const ebDefaultInfo = $('engine_behavior_default_info');
+    if (ebDefaultInfo) {
+      const ebDefault = data.engine_behavior_default || null;
+      ebDefaultInfo.textContent = ebDefault
+        ? `Reset target: your saved default (${ebDefault.saved_at ? new Date(ebDefault.saved_at * 1000).toLocaleString() : 'saved'})`
+        : 'Reset target: factory defaults';
+    }
     const backupsList = $('engine_behavior_backups_list');
     if (backupsList && typeof backupsList.replaceChildren === 'function'
         && typeof document.createElement === 'function') {

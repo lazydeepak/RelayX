@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 57 · fully_accepted: 0 · claimed: 29 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 58 · fully_accepted: 0 · claimed: 30 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -70,10 +70,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-START-FLOW-01** (claimed) — Visible slot start flow with kickstart prompt editing and slot toggle
 - **RELAYX-ENGINE-BEHAVIOR-01** (claimed) — Editable engine behavior for start/resume/stop/recovery/retry flows
 - **RELAYX-DATABASE-PANEL-REFRESH-01** (claimed) — Load database panel on Data-tab entry
+- **RELAYX-RUNTIME-DEFAULTS-01** (claimed) — Save current Runtime setup as the reset default
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/26
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/27
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.

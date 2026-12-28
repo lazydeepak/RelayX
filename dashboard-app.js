@@ -177,8 +177,36 @@ if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
   }, $('engine_behavior_status'));
 };
 
+if ($('reset_transport_queue')) $('reset_transport_queue').onclick = () => {
+  void post('/api/runtime_default_reset', { section: 'transport_queue_tuning' }, $('transport_queue_status'));
+};
+
+if ($('reset_transport_queue_factory')) $('reset_transport_queue_factory').onclick = () => {
+  void post('/api/runtime_factory_reset', { section: 'transport_queue_tuning' }, $('transport_queue_status'));
+};
+
+if ($('set_transport_queue_default')) $('set_transport_queue_default').onclick = () => {
+  void post('/api/runtime_default_save', { section: 'transport_queue_tuning' }, $('transport_queue_status'));
+};
+
+if ($('clear_transport_queue_default')) $('clear_transport_queue_default').onclick = () => {
+  void post('/api/runtime_default_clear', { section: 'transport_queue_tuning' }, $('transport_queue_status'));
+};
+
 if ($('reset_engine_behavior')) $('reset_engine_behavior').onclick = () => {
-  void post('/api/settings', { engine_behavior: {} }, $('engine_behavior_status'));
+  void post('/api/runtime_default_reset', { section: 'engine_behavior' }, $('engine_behavior_status'));
+};
+
+if ($('reset_engine_behavior_factory')) $('reset_engine_behavior_factory').onclick = () => {
+  void post('/api/runtime_factory_reset', { section: 'engine_behavior' }, $('engine_behavior_status'));
+};
+
+if ($('set_engine_behavior_default')) $('set_engine_behavior_default').onclick = () => {
+  void post('/api/runtime_default_save', { section: 'engine_behavior' }, $('engine_behavior_status'));
+};
+
+if ($('clear_engine_behavior_default')) $('clear_engine_behavior_default').onclick = () => {
+  void post('/api/runtime_default_clear', { section: 'engine_behavior' }, $('engine_behavior_status'));
 };
 
 if ($('save_engine_behavior_backup')) $('save_engine_behavior_backup').onclick = () => {

@@ -289,8 +289,15 @@
             <label class="span-full">Terminating grace (seconds)<input id="transport_terminating_grace" type="number" min="10" max="300" step="10" placeholder="60 (default)" aria-describedby="transport_queue_status"></label>
             <label class="span-full">Surface wait as excessive after (seconds)<input id="transport_excessive_wait" type="number" min="10" max="600" step="10" placeholder="60 (default)" aria-describedby="transport_queue_status"></label>
           </div>
-          <div class="form-actions"><button type="button" class="btn small-btn" id="save_transport_queue">Save transport queue settings</button></div>
+          <div class="form-actions">
+            <button type="button" class="btn small-btn" id="save_transport_queue">Save transport queue settings</button>
+            <button type="button" class="btn small-btn ghost" id="reset_transport_queue">Reset to my default</button>
+            <button type="button" class="btn small-btn ghost" id="reset_transport_queue_factory">Reset to factory defaults</button>
+            <button type="button" class="btn small-btn ghost" id="set_transport_queue_default">Set current as my default</button>
+            <button type="button" class="btn small-btn ghost" id="clear_transport_queue_default">Clear my default</button>
+          </div>
           <div class="sub" id="transport_queue_status" role="status" aria-live="polite">Effective: max queued per project 6 · hold 1800s · grace 60s · excessive 60s · coalesce on</div>
+          <div class="sub" id="transport_queue_default_info">Reset target: factory defaults</div>
         </section>
         <section id="cfg-engine-behavior" class="subpanel" aria-labelledby="engine-behavior-title">
           <h3 class="subpanel-title" id="engine-behavior-title">Engine behavior</h3>
@@ -339,9 +346,13 @@
           </div>
           <div class="form-actions">
             <button type="button" class="btn small-btn primary" id="save_engine_behavior">Save engine behavior</button>
-            <button type="button" class="btn small-btn ghost" id="reset_engine_behavior">Reset to defaults</button>
+            <button type="button" class="btn small-btn ghost" id="reset_engine_behavior">Reset to my default</button>
+            <button type="button" class="btn small-btn ghost" id="reset_engine_behavior_factory">Reset to factory defaults</button>
+            <button type="button" class="btn small-btn ghost" id="set_engine_behavior_default">Set current as my default</button>
+            <button type="button" class="btn small-btn ghost" id="clear_engine_behavior_default">Clear my default</button>
           </div>
           <div class="sub" id="engine_behavior_status" role="status" aria-live="polite">Defaults match current behavior.</div>
+          <div class="sub" id="engine_behavior_default_info">Reset target: factory defaults</div>
           <h4 class="subpanel-title">Behavior backups</h4>
           <div class="form">
             <label class="span-full">Backup name<input id="engine_behavior_backup_name" type="text" maxlength="40" placeholder="e.g. calm-production"></label>

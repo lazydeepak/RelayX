@@ -1043,6 +1043,49 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown engine behavior backup"):
             app.mutate("engine_behavior_backup_restore", {"name": "calm"})
 
+    def test_runtime_my_defaults_become_reset_targets(self):
+        app = self.app()
+        app.save({"transport_queue_tuning": {"max_waiters_per_project": 9,
+                                              "coalesce_duplicates": False}})
+        app.save({"engine_behavior": {"start_kickoff_enabled": False}})
+        saved_t = app.mutate("runtime_default_save", {"section": "transport_queue_tuning"})
+        self.assertEqual(saved_t["transport_queue_tuning"]["max_waiters_per_project"], 9)
+        self.assertFalse(saved_t["transport_queue_tuning"]["coalesce_duplicates"])
+        self.assertIsNotNone(saved_t["transport_queue_default"])
+        saved_e = app.mutate("runtime_default_save", {"section": "engine_behavior"})
+        self.assertFalse(saved_e["engine_behavior"]["start_kickoff_enabled"])
+        # Drift away from the baselines, then reset: my defaults win.
+        app.save({"transport_queue_tuning": {"max_waiters_per_project": 3}})
+        app.save({"engine_behavior": {"start_kickoff_enabled": True}})
+        reset_t = app.mutate("runtime_default_reset", {"section": "transport_queue_tuning"})
+        self.assertEqual(reset_t["transport_queue_tuning"]["max_waiters_per_project"], 9)
+        self.assertTrue(reset_t["restored_to_my_default"])
+        reset_e = app.mutate("runtime_default_reset", {"section": "engine_behavior"})
+        self.assertFalse(reset_e["engine_behavior"]["start_kickoff_enabled"])
+        self.assertTrue(reset_e["restored_to_my_default"])
+        # Baselines persist across a reload.
+        reloaded = self.app()
+        self.assertIsNotNone(reloaded.transport_queue_default)
+        self.assertIsNotNone(reloaded.engine_behavior_default)
+        # Factory reset is always available, even with a baseline saved,
+        # and it keeps the baseline for later use.
+        app.save({"engine_behavior": {"start_kickoff_enabled": True}})
+        factory_now = app.mutate("runtime_factory_reset", {"section": "engine_behavior"})
+        self.assertTrue(factory_now["engine_behavior"]["start_kickoff_enabled"])
+        self.assertFalse(factory_now["restored_to_my_default"])
+        self.assertIsNotNone(factory_now["engine_behavior_default"])
+        app.save({"engine_behavior": {"start_kickoff_enabled": True}})
+        back = app.mutate("runtime_default_reset", {"section": "engine_behavior"})
+        self.assertFalse(back["engine_behavior"]["start_kickoff_enabled"])
+        # Clearing a default makes Reset fall back to factory defaults.
+        app.mutate("runtime_default_clear", {"section": "engine_behavior"})
+        factory = app.mutate("runtime_default_reset", {"section": "engine_behavior"})
+        self.assertTrue(factory["engine_behavior"]["start_kickoff_enabled"])
+        self.assertFalse(factory["restored_to_my_default"])
+        self.assertIsNone(factory["engine_behavior_default"])
+        with self.assertRaisesRegex(ValueError, "section"):
+            app.mutate("runtime_default_save", {"section": "nope"})
+
     def test_operator_title_and_candidate_verify_use_shared_queue(self):
         app = self.app()
         ops = []

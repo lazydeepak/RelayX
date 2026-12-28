@@ -157,7 +157,7 @@ def _valid_session_id(value):
 
 _GLOBAL_SETTINGS_FIELDS = ("model_allowlist", "model_fallback_enabled", "model_test_session", "history_retention_days", "auto_resume",
                            "background_submission", "background_method", "runtime_tuning", "transport_queue_tuning",
-                           "engine_behavior")
+                           "engine_behavior", "transport_queue_default", "engine_behavior_default")
 # (minimum, maximum, default) in seconds; defaults match RelayRunner.
 RUNTIME_TUNING_LIMITS = {
     "interval": (1.0, 300.0, 5.0),
@@ -308,6 +308,24 @@ def _valid_engine_behavior_backups(value):
                         "saved_at": saved_at if isinstance(saved_at, (int, float)) and not isinstance(saved_at, bool) else None,
                         "behavior": behavior})
     return backups[-10:]
+
+
+def _valid_runtime_default(value, value_key, validator):
+    """Stored 'my default' baseline for one Runtime section, or None.
+
+    Shape: {"saved_at": epoch or None, value_key: complete validated dict}.
+    None means Reset falls back to factory defaults. Invalid stored
+    baselines fail soft to None (factory) rather than blocking boot.
+    """
+    if not isinstance(value, dict) or value.get(value_key) is None:
+        return None
+    try:
+        complete = validator(value.get(value_key))
+    except ValueError:
+        return None
+    saved_at = value.get("saved_at")
+    return {"saved_at": saved_at if isinstance(saved_at, (int, float)) and not isinstance(saved_at, bool) else None,
+            value_key: complete}
 
 
 _ENDPOINT_SETTINGS_FIELDS = ("planner", "worker", "planner_url", "worker_url",
@@ -1400,7 +1418,9 @@ class App:
         # engines keep the timing they were built with.
         self.runtime_tuning = _validate_runtime_tuning(None)
         self.transport_queue_tuning = _validate_transport_queue_tuning(None)
+        self.transport_queue_default = None
         self.engine_behavior = _validate_engine_behavior(None)
+        self.engine_behavior_default = None
         self.engine_behavior_backups = []
         settings_existed = self.settings_path.exists() or (
             getattr(self, "store", None) is not None and self.store.get_settings() is not None)
@@ -1443,6 +1463,12 @@ class App:
                 except ValueError:
                     self.engine_behavior = _validate_engine_behavior(None)
                 self.engine_behavior_backups = _valid_engine_behavior_backups(saved.get("engine_behavior_backups"))
+                self.transport_queue_default = _valid_runtime_default(
+                    saved.get("transport_queue_default"), "transport_queue_tuning",
+                    _validate_transport_queue_tuning)
+                self.engine_behavior_default = _valid_runtime_default(
+                    saved.get("engine_behavior_default"), "engine_behavior",
+                    _validate_engine_behavior)
                 if isinstance(saved.get("projects"), list) and saved.get("projects"):
                     projects = [_coerce_project(entry) for entry in saved["projects"]]
                     selected = saved.get("selected_project_id")
@@ -1756,6 +1782,8 @@ class App:
         engine_behavior = (getattr(self, "engine_behavior", None)
                            or _validate_engine_behavior(None))
         engine_behavior_backups = getattr(self, "engine_behavior_backups", []) or []
+        transport_queue_default = getattr(self, "transport_queue_default", None)
+        engine_behavior_default = getattr(self, "engine_behavior_default", None)
         payload = {"schema": 6, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
@@ -1768,7 +1796,11 @@ class App:
                    "runtime_tuning": dict(runtime_tuning),
                    "transport_queue_tuning": dict(transport_queue_tuning),
                    "engine_behavior": dict(engine_behavior),
-                   "engine_behavior_backups": engine_behavior_backups}
+                   "engine_behavior_backups": engine_behavior_backups,
+                   "transport_queue_default": (dict(transport_queue_default)
+                                                if isinstance(transport_queue_default, dict) else None),
+                   "engine_behavior_default": (dict(engine_behavior_default)
+                                                if isinstance(engine_behavior_default, dict) else None)}
         fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as stream:
@@ -2376,6 +2408,10 @@ class App:
                 "engine_behavior_backups": [
                     {"name": b.get("name"), "saved_at": b.get("saved_at")}
                     for b in (getattr(self, "engine_behavior_backups", []) or []) if isinstance(b, dict)],
+                "transport_queue_default": (dict(getattr(self, "transport_queue_default", None))
+                                            if isinstance(getattr(self, "transport_queue_default", None), dict) else None),
+                "engine_behavior_default": (dict(getattr(self, "engine_behavior_default", None))
+                                            if isinstance(getattr(self, "engine_behavior_default", None), dict) else None),
                 "agent_runtime": self._agent_runtime_info(),
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
@@ -3786,6 +3822,64 @@ class App:
         detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or f"Exit {rc}").strip()
         return {"ok": False, "model": canonical, "latency_ms": elapsed_ms, "detail": detail[-300:]}
 
+    def _runtime_default_action(self, action, data):
+        """Save/clear/reset per-section 'my default' Runtime baselines.
+
+        Save snapshots the currently effective setting; Reset restores
+        the baseline when one is saved and factory defaults otherwise.
+        Both sections apply live exactly like a normal settings save.
+        """
+        section = str((data or {}).get("section") or "")
+        sections = {
+            "transport_queue_tuning": ("transport_queue_default", "transport_queue_tuning",
+                                       _validate_transport_queue_tuning),
+            "engine_behavior": ("engine_behavior_default", "engine_behavior",
+                                _validate_engine_behavior),
+        }
+        if section not in sections:
+            raise ValueError("Unknown runtime default section: " + (section or "(missing)"))
+        default_attr, value_key, validator = sections[section]
+        with self.lock:
+            restored = False
+            if action == "runtime_default_save":
+                complete = validator(getattr(self, value_key, None))
+                setattr(self, default_attr, {"saved_at": time.time(), value_key: complete})
+                message = f"Current {section} saved as your default; Reset now returns to it"
+            elif action == "runtime_default_clear":
+                setattr(self, default_attr, None)
+                message = f"Your {section} default cleared; Reset uses factory defaults again"
+            elif action == "runtime_factory_reset":
+                # Always available, even with a baseline saved; the
+                # baseline itself is kept (Clear removes it explicitly).
+                setattr(self, value_key, validator(None))
+                if section == "transport_queue_tuning":
+                    self._apply_transport_queue_tuning()
+                else:
+                    self._apply_engine_behavior()
+                message = f"{section} reset to factory defaults"
+            else:  # runtime_default_reset
+                baseline = getattr(self, default_attr, None)
+                raw = baseline.get(value_key) if isinstance(baseline, dict) else None
+                setattr(self, value_key, validator(raw))
+                if section == "transport_queue_tuning":
+                    self._apply_transport_queue_tuning()
+                else:
+                    self._apply_engine_behavior()
+                restored = raw is not None
+                message = (f"{section} reset to your saved default" if restored
+                           else f"{section} reset to factory defaults")
+            self._write_projects(self.projects, self.selected_project_id,
+                                 self.master_worker_session, self.model_allowlist,
+                                 self.history_retention_days,
+                                 self.background_submission, self.background_method)
+            self.last_error = None
+            baseline = getattr(self, default_attr, None)
+            return {"ok": True, "section": section,
+                    value_key: dict(getattr(self, value_key)),
+                    default_attr: dict(baseline) if isinstance(baseline, dict) else None,
+                    "restored_to_my_default": restored,
+                    "message": message}
+
     def _engine_behavior_backup_action(self, action, data):
         name = str((data or {}).get("name") or "").strip()
         if not name or len(name) > 40:
@@ -3846,6 +3940,9 @@ class App:
         if action in ("engine_behavior_backup_save", "engine_behavior_backup_restore",
                       "engine_behavior_backup_delete"):
             return self._engine_behavior_backup_action(action, data)
+        if action in ("runtime_default_save", "runtime_default_clear", "runtime_default_reset",
+                      "runtime_factory_reset"):
+            return self._runtime_default_action(action, data)
         # Automated/operational mutations must pin their target project.
         # The selected-project fallback below is retained only so unknown
         # actions keep their existing error path; it must never silently
@@ -4453,7 +4550,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/database/import": result = self.app().database_import(data)
             elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume",
              "/api/engine_behavior_backup_save", "/api/engine_behavior_backup_restore",
-             "/api/engine_behavior_backup_delete"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+             "/api/engine_behavior_backup_delete",
+             "/api/runtime_default_save", "/api/runtime_default_clear",
+             "/api/runtime_default_reset",
+             "/api/runtime_factory_reset"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
