@@ -1141,7 +1141,7 @@ assert.equal(plannerCooldownText({ active: true, reason: 'load-limit', remaining
   'Rate limited · Load limit · 00:01:00 left · attempt 1');
 updateRelayNotifications();
 assert.equal(replaceCalls, 1);
-assert.match(container.children[0].textContent, /Bot\.Dev · Verifying delivery receipt · Expected Worker · Prepared · Preparing Planner submission · Transport: Unavailable · Turn 00:02:05 · Cycle 0 · Total 24 · Worker response extracted/);
+assert.match(container.children[0].textContent, /Bot\.Dev · Verifying delivery receipt · Expected Worker · Prepared · Preparing Planner submission · Transport: Unavailable · Turn 00:02:05 · Total 24 · Worker response extracted/);
 updateRelayNotifications();
 assert.equal(replaceCalls, 1);
 engineState.p1.phase = 'waiting_for_worker';
@@ -1369,7 +1369,7 @@ console.log("flow timer ticks and freezes");
         self.assertNotIn(' open', details_tag)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".cockpit-now {", css)
-        self.assertIn(".cockpit-panel > .cockpit-flow-section { order: -1; }", css)
+        self.assertNotIn(".cockpit-panel > .cockpit-flow-section { order: -1; }", css)
         self.assertIn(".cockpit-flow-title {", css)
         self.assertIn(".cockpit-flow-timer {", css)
         self.assertIn(".cockpit-flow-menu-item.is-danger", css)

@@ -1047,7 +1047,7 @@ function updateCockpit() {
     const counters = eng.counters || {};
     const exchanges = pair.activity && pair.activity.exchanges;
     countersEl.textContent = [
-      counters.cycle_count != null ? `Cycle ${counters.cycle_count}` : null,
+      counters.cycle_count ? `Cycle ${counters.cycle_count}` : null,
       counters.total_cycle_count != null ? `Total ${counters.total_cycle_count}` : null,
       counters.turn_elapsed_seconds != null ? `Turn ${formatDurationHMS(counters.turn_elapsed_seconds)}` : null,
       counters.run_elapsed_seconds != null ? `Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)}` : null,
@@ -2157,7 +2157,7 @@ function updateRelayNotifications() {
     const tstate = transportStateForProject(project.id);
     if (tstate && tstate !== 'Not required') parts.push(`Transport: ${tstate}`);
     if (counters.turn_elapsed_seconds != null) parts.push(`Turn ${formatDurationHMS(counters.turn_elapsed_seconds)}`);
-    parts.push(`Cycle ${counters.cycle_count ?? 'Unknown'} · Total ${counters.total_cycle_count ?? 'Unknown'}`);
+    parts.push(`${counters.cycle_count ? `Cycle ${counters.cycle_count} · ` : ''}Total ${counters.total_cycle_count ?? 'Unknown'}`);
     if (eng.extraction && eng.extraction !== 'Idle' && eng.extraction !== backendOp) parts.push(eng.extraction);
     const lastActivity = eng.recent_activity && eng.recent_activity[0];
     if (lastActivity && lastActivity.message) {

@@ -1830,6 +1830,7 @@ jobs:
     - Existing pause/resume/stop and dashboard suites pass unchanged
     - Cockpit Stop is enabled for status stopped + phase paused + counters.paused (frontend concurrency test)
     - Paused card actions lead with a primary Resume turn flow button, Start fresh is demoted while paused, flow nodes read Paused instead of Idle, and the live-turn strip says Loading relay status until the first snapshot (frontend concurrency test)
+    - On narrow screens the cockpit keeps DOM order (head, Current Activity, then flow) so the primary action card is not below the fold, and zero Cycle counts are suppressed in counters/live-turn lines (frontend concurrency test, visual verify 2026-12-28)
     - Paused receipt-chip menu contains a Resume turn flow item (frontend concurrency test)
     - Paused card summary/action are dynamic (waiting-for/context, completed, pending, cycle/total) and the paused menu leads with disabled Completed/Pending state items (frontend concurrency test)
     technical:
