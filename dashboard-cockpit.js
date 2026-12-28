@@ -2663,7 +2663,20 @@ function renderActiveOverview() {
       if (typeof selectSidebarPair === 'function') void selectSidebarPair(project.id, activePairId || '', 'overview');
     };
     links.append(overviewLink);
-    const bodyKids = [flow, readout, lifecycle, connection, slotsWrap, links];
+    // While searching, the header lifecycle/connection rows act on the
+    // active pair only; hide them (and its Overview link) when that pair
+    // is filtered out so the matched slot rows stay the focus.
+    const activePairForHeader = (project.pairs_raw || []).find((entry) => entry.id === activePairId) || slotPairs[0] || {};
+    const activePairText = [activePairForHeader.name, activePairForHeader.slot, activePairForHeader.title,
+      activePairForHeader.conversation_title, activePairForHeader.planner_url,
+      activePairForHeader.worker_title, activePairForHeader.worker_session]
+      .filter(Boolean).join(' ').toLowerCase();
+    const headerProjectText = `${project.name || ''} ${project.pair_name || ''}`.toLowerCase();
+    const headerRelevant = !slotNeedle || activePairText.includes(slotNeedle)
+      || headerProjectText.includes(slotNeedle);
+    const bodyKids = headerRelevant
+      ? [flow, readout, lifecycle, connection, slotsWrap, links]
+      : [flow, readout, slotsWrap];
     body.append(...bodyKids);
     row.append(header, body);
     row.onclick = () => { if (!projectDraft && !requestBusy && !cardBusy[project.id]) selectProject(project.id); };

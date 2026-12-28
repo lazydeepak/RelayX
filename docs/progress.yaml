@@ -2338,6 +2338,7 @@ jobs:
     criteria:
     - Topbar search matches by Worker title fragment and Planner URL fragment (frontend test)
     - Projects search for a slot needle renders only matching slot rows in matched cards, visually verified live (2026-12-28)
+    - While searching, a card whose active pair is filtered out hides its header lifecycle/connection/Open-in-Overview rows (visually verified live 2026-12-28)
     technical:
       mode: planner_required
       state: pending
