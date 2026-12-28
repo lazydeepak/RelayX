@@ -2642,6 +2642,8 @@ class RelayRunner:
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
         self._kickoff_pending = False
+        self._kickoff_prompt_override = None
+        self._start_steps = {}
         self._prompt_scan_id = None
         self._prompt_scan_deadline = None
         # MP-02D correction: invocation-identity attribution for Master
@@ -3536,7 +3538,26 @@ class RelayRunner:
         with self._browser_op("verify"):
             return self.adapters.verify(self.planner_url, self.worker_session)
 
-    def start(self, kickoff=False, heal=False, shared_planner=False, restore=False):
+    def _reset_start_steps(self):
+        self._start_steps = {
+            step_id: {"id": step_id, "label": label, "state": "pending", "detail": ""}
+            for step_id, label in (
+                ("preflight", "Preflight destinations"),
+                ("planner_tab", "Open + verify Planner tab"),
+                ("verify", "Verify Planner + Worker"),
+                ("baselines", "Capture baselines"),
+                ("kickoff", "Send kickoff prompt"),
+                ("loop", "Relay loop running"),
+            )
+        }
+
+    def _mark_start_step(self, step_id, state, detail=""):
+        steps = getattr(self, "_start_steps", None)
+        if steps and step_id in steps:
+            steps[step_id].update(state=state, detail=str(detail or "")[:160])
+
+    def start(self, kickoff=False, heal=False, shared_planner=False, restore=False,
+              kickoff_prompt=None):
         with self.lock:
             if self._shutting_down:
                 raise RuntimeError("Host shutdown in progress; no new relay operations")
@@ -3579,7 +3600,7 @@ class RelayRunner:
                 raise RuntimeError("Another RelayX automation loop already owns this runtime")
             try:
                 self._admit_fresh_run(kickoff=kickoff, heal=heal, shared_planner=shared_planner,
-                                          restore=restore)
+                                          restore=restore, kickoff_prompt=kickoff_prompt)
             except Exception as exc:
                 self._starting = False
                 self._event("error", f"Automation did not start: {exc}", "error")
@@ -3587,7 +3608,7 @@ class RelayRunner:
                 raise
 
     def _admit_fresh_run(self, kickoff=False, heal=False, shared_planner=False,
-                         restore=False):
+                         restore=False, kickoff_prompt=None):
         """Verify both destinations, establish baselines, and launch the loop.
 
         Caller must hold the relay lock and the runtime lock. Always begins
@@ -3597,7 +3618,11 @@ class RelayRunner:
         """
         with self.lock:
             self._starting = True
+            self._reset_start_steps()
+            self._kickoff_prompt_override = (
+                str(kickoff_prompt).strip()[:4000] or None) if kickoff_prompt else None
             try:
+                self._mark_start_step("preflight", "active")
                 if heal and not self._planner_is_opencode():
                     # Pre-flight: heal what is safely openable (dedicated
                     # browser, Planner tab, OpenCode app) so admission works from a
@@ -3618,6 +3643,7 @@ class RelayRunner:
                             preflight_rows = preflight(self.planner_url, self.worker_session) or []
                         for action in preflight_rows:
                             self._event("preflight", action)
+                self._mark_start_step("preflight", "done", "" if heal else "Skipped")
                 # Admission is always a new, disposable communication session. Observe
                 # both destinations before admission and never consume preexisting messages.
                 # A new run invalidates any reusable Planner observation.
@@ -3639,14 +3665,22 @@ class RelayRunner:
                 # and open one fresh tab from the saved URL before baselining.
                 # An unverified fresh tab parks the relay below instead of
                 # sending any Planner request.
+                self._mark_start_step("planner_tab", "active")
                 tab_ready = self._reset_planner_tabs(shared=shared_planner)
                 if tab_ready is False:
                     kickoff = False
+                    self._mark_start_step("planner_tab", "failed",
+                                          "Fresh tab not verified — parked without kickoff")
+                else:
+                    self._mark_start_step("planner_tab", "done")
+                self._mark_start_step("verify", "active")
                 with self._browser_op("start-verify"):
                     if self._planner_is_opencode():
                         self.adapters.verify_sessions(self.planner_session, self.worker_session)
                     else:
                         self.adapters.verify(self.planner_url, self.worker_session)
+                self._mark_start_step("verify", "done")
+                self._mark_start_step("baselines", "active")
                 with self._browser_op("start-baseline"):
                     planner = self._read_planner_message()
                 worker_state = self.adapters.worker_state(self.worker_session)
@@ -3723,6 +3757,7 @@ class RelayRunner:
                     self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = None
                     self._kickoff_pending = bool(kickoff)
+                self._mark_start_step("baselines", "done")
                 if tab_ready is False and not worker_busy and not planner_active:
                     # Fresh tab could not be verified: park without a kickoff
                     # or any Planner request. The loop's extraction path
@@ -3752,7 +3787,11 @@ class RelayRunner:
                 self._event("start", "New session started; Planner and Worker baselines established")
                 self.thread = threading.Thread(target=self._loop, name="relayx-relay", daemon=True)
                 self.thread.start()
-            except Exception:
+                self._mark_start_step("loop", "done", "Running")
+            except Exception as exc:
+                for step in (getattr(self, "_start_steps", {}) or {}).values():
+                    if step.get("state") == "active":
+                        step.update(state="failed", detail=str(exc)[:160])
                 self._starting = False
                 raise
 
@@ -7530,6 +7569,12 @@ class RelayRunner:
     }
 
     def _startup_kickoff_text(self):
+        override = getattr(self, "_kickoff_prompt_override", None)
+        if override:
+            return override
+        return self._default_kickoff_text()
+
+    def _default_kickoff_text(self):
         project = self._project_name_from_url(self.planner_url)
         slot_line = self._SLOT_KICKOFF_LINES.get(str(getattr(self, "slot", "") or "").lower())
         slot_text = f"\n{slot_line}" if slot_line else ""
@@ -7546,6 +7591,7 @@ Based on priorities and queue, prompt please."""
 
     def _send_startup_kickoff(self):
         if self._opencode_dispatch_gated():
+            self._mark_start_step("kickoff", "pending", "Deferred — dispatch gated")
             self._park_opencode_dispatch()
             return
         text = self._startup_kickoff_text()
@@ -7553,7 +7599,14 @@ Based on priorities and queue, prompt please."""
         operation["stage"] = "requesting_kickoff"
         self._event("extract", "Fresh start; requesting the next Worker prompt from Planner")
         self._begin_operation(operation)
-        self._submit_and_confirm_planner(operation)
+        self._mark_start_step("kickoff", "active")
+        try:
+            self._submit_and_confirm_planner(operation)
+        except Exception as exc:
+            self._mark_start_step("kickoff", "failed", str(exc)[:160])
+            raise
+        self._mark_start_step("kickoff", "done")
+        self._kickoff_prompt_override = None
 
     def _defer_kickoff_for_busy_worker(self):
         """Re-check Worker activity immediately before a fresh-start kickoff.
@@ -7578,6 +7631,7 @@ Based on priorities and queue, prompt please."""
         self.state["planner_wait_deadline"] = None
         self.state["worker_response_baseline_id"] = latest_worker.get("id") if latest_worker else None
         self._event("wait", "Worker session is busy; fresh-start kickoff deferred until the current turn finishes", "info")
+        self._mark_start_step("kickoff", "pending", "Deferred — Worker busy; continuing its turn")
         return True
 
     def _park_idle(self, reason):
@@ -8536,6 +8590,11 @@ Based on priorities and queue, prompt please."""
                     "worker_wait_timeout": self.worker_wait_timeout,
                     "planner_cooldown": self._planner_cooldown_snapshot(),
                     "send_diagnosis": self.state.get("send_diagnosis"),
+                    "start_steps": [dict(s) for s in (getattr(self, "_start_steps", {}) or {}).values()],
+                    "kickoff_prompt": self._startup_kickoff_text(),
+                    "kickoff_default_prompt": self._default_kickoff_text(),
+                    "kickoff_pending": bool(getattr(self, "_kickoff_pending", False)),
+                    "kickoff_override": bool(getattr(self, "_kickoff_prompt_override", None)),
                     "resume": {
                         "available": self.state.get("phase") == "paused",
                         "saved_phase": saved_phase,

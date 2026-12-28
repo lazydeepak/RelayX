@@ -149,6 +149,24 @@
         <div class="cockpit-flow-menu-items" id="cockpit_flow_menu_items"></div>
       </div>
       <div class="cockpit-flow-timer" id="cockpit_flow_timer" hidden></div>
+      <div id="cockpit_start_panel" hidden>
+        <div class="sub" id="cockpit_start_title">Start flow</div>
+        <ol id="cockpit_start_steps_list" class="start-steps-list"></ol>
+        <div id="cockpit_kickoff_box" hidden>
+          <label class="span-full" for="cockpit_kickoff_text">Kickstart prompt <span class="sub" id="cockpit_kickoff_hint"></span></label>
+          <textarea id="cockpit_kickoff_text" rows="6"></textarea>
+          <div class="form-actions">
+            <button type="button" class="btn small-btn primary" id="cockpit_kickoff_start">Start with this prompt</button>
+            <button type="button" class="btn small-btn ghost" id="cockpit_kickoff_reset">Reset to default</button>
+            <span class="sub" id="cockpit_kickoff_status" role="status"></span>
+          </div>
+          <div class="project-row startup-auto-row">
+            <button type="button" class="toggle" id="cockpit_autoresume_toggle" role="switch" aria-checked="false" aria-labelledby="cockpit_autoresume_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
+            <span class="sub" id="cockpit_autoresume_label">Auto-resume this slot after restart</span>
+            <span class="sub startup-outcome" id="cockpit_autoresume_outcome"></span>
+          </div>
+        </div>
+      </div>
     </section>
     <div class="cockpit-history-head"><div class="cockpit-section-label" id="cockpit_activity_label">Activity history</div><button type="button" class="btn small-btn ghost" id="cockpit_history_refresh">Refresh</button></div>
     <div class="cockpit-activity" id="cockpit_activity" aria-labelledby="cockpit_activity_label"></div>

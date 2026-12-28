@@ -1928,6 +1928,9 @@ class App:
                     "master_issues": [], "unresolved_detail": None,
                     "last_message_detail": None, "worker_model": None,
                     "planner_wait_seconds_remaining": None,
+                    "start_steps": [], "kickoff_prompt": None,
+                    "kickoff_default_prompt": None, "kickoff_pending": False,
+                    "kickoff_override": False,
                     "extraction": "Idle", "delivery": "No pending delivery"}
         reported = reported or {}
         pending = reported.get("pending") if isinstance(reported.get("pending"), dict) else None
@@ -1994,6 +1997,11 @@ class App:
             "last_planner_id": reported.get("last_planner_id"),
             "last_worker_id": reported.get("last_worker_id"),
             "last_confirmed_delivery": receipt_ref,
+            "start_steps": [dict(s) for s in (reported.get("start_steps") or []) if isinstance(s, dict)],
+            "kickoff_prompt": reported.get("kickoff_prompt"),
+            "kickoff_default_prompt": reported.get("kickoff_default_prompt"),
+            "kickoff_pending": bool(reported.get("kickoff_pending")),
+            "kickoff_override": bool(reported.get("kickoff_override")),
             "extraction": extraction,
             "delivery": delivery,
         }
@@ -3800,10 +3808,16 @@ class App:
                     data.get("message"), data.get("template_id"))
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "start":
+                kickoff_prompt = data.get("kickoff_prompt")
+                if kickoff_prompt is not None:
+                    if not isinstance(kickoff_prompt, str) or len(kickoff_prompt.strip()) > 4000:
+                        raise ValueError("kickoff_prompt must be text of at most 4000 characters")
+                    kickoff_prompt = kickoff_prompt.strip() or None
                 shared_planner = self._planner_shared_with_other_pair(project_id, pair_key)
                 self._host_begin_admission(pair_key)
                 try:
-                    engine.start(kickoff=True, heal=True, shared_planner=shared_planner)
+                    engine.start(kickoff=True, heal=True, shared_planner=shared_planner,
+                                 kickoff_prompt=kickoff_prompt)
                 finally:
                     self._host_end_admission(pair_key)
                 self.last_error = None

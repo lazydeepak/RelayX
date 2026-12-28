@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 54 · fully_accepted: 0 · claimed: 26 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 55 · fully_accepted: 0 · claimed: 27 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -67,10 +67,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-LIVETURN-COMPACT-01** (claimed) — Shorter Live turn strip Last segment
 - **RELAYX-TRANSPORT-RUNTIME-01** (claimed) — Transport queue tuning lives in Runtime, not Agents
 - **RELAYX-STARTUP-BEHAVIOR-01** (claimed) — Startup behavior wiring (slot opt-out, intent outcome, per-slot toggles)
+- **RELAYX-START-FLOW-01** (claimed) — Visible slot start flow with kickstart prompt editing and slot toggle
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/23
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/24
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.

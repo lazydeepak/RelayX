@@ -1080,6 +1080,13 @@ class DashboardTests(unittest.TestCase):
         finally:
             restarted.relay.stop()
 
+    def test_start_kickoff_prompt_validation(self):
+        app = self.app()
+        with self.assertRaisesRegex(ValueError, "kickoff_prompt"):
+            app.mutate("start", {"project_id": app.selected_project_id,
+                                 "kickoff_prompt": "x" * 4001})
+        self.assertFalse(app.relay.running)
+
     def test_auto_resume_stays_paused_when_journal_is_unreconciled(self):
         app = self.app()
         journal = app.relay._read_pair_journal()

@@ -2696,6 +2696,66 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-startup-behavior
+- id: RELAYX-START-FLOW-01
+  milestone: RELAYX-MULTISLOT
+  title: Visible slot start flow with kickstart prompt editing and slot toggle
+  objective: Starting a slot shows every admission step in the cockpit flow
+    area (preflight, Planner tab, endpoint verify, baselines, kickoff send,
+    loop running) with done/active/pending/failed states from backend
+    start_steps. The kickstart prompt for the slot is viewable and editable
+    before start (per-start override via the start mutation, resettable to
+    the slot default), and the same panel carries the slot auto-resume
+    toggle with its derived restart outcome.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-START-FLOW
+    text: Owner directed on 2026-12-28 that every step of slot start should be
+      visible in the flow, including kickstart prompt view/edit and an on/off
+      toggle.
+    scope_in:
+    - Backend start_steps tracking through admission and kickoff send/defer
+    - Per-start kickoff_prompt override validated at the dashboard mutate boundary
+    - Cockpit start panel with steps, prompt editor, reset and auto-resume toggle
+    scope_out:
+    - Persisting a standing kickoff prompt override across starts (override is per-start)
+    - Live dashboard restart or starting any live pair (separate Owner action)
+  acceptance:
+    criteria:
+    - Start records step states through admission and kickoff, and status exposes steps plus effective/default kickoff prompts (runner test)
+    - Oversized kickoff prompts are rejected before admission (dashboard test)
+    - Cockpit renders steps, editable kickoff prompt and the slot auto-resume outcome (frontend test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py -q -k kickoff
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted runner/dashboard/frontend tests
+    pass. Panel populates live after the next authorized dashboard restart plus a
+    slot start; no live pair was started during verification.
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-start-flow
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

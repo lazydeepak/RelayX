@@ -1281,6 +1281,21 @@ assert.match(elements.cockpit_now_summary.textContent, /window expired with no c
 assert.match(elements.cockpit_now_next.textContent, /Retry now to accelerate recovery/);
 assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Retry now'));
 engineState.p1 = { ...engineState.p1, expected_speaker: 'worker' };
+// Start-flow panel: steps visible, kickoff prompt editable, slot toggle state.
+previewProjects[0].pairs_raw[0].auto_resume = false;
+engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped',
+  start_steps: [
+    { id: 'preflight', label: 'Preflight destinations', state: 'done' },
+    { id: 'kickoff', label: 'Send kickoff prompt', state: 'pending' },
+    { id: 'loop', label: 'Relay loop running', state: 'pending' }],
+  kickoff_prompt: 'Custom prompt', kickoff_default_prompt: 'Default prompt',
+  kickoff_pending: false, kickoff_override: true };
+updateCockpit();
+assert.equal(elements.cockpit_start_panel.hidden, false);
+assert.match(elements.cockpit_start_steps_list.children.map((li) => li.textContent).join(' | '), /Preflight destinations/);
+assert.equal(elements.cockpit_kickoff_text.value, 'Custom prompt');
+assert.match(elements.cockpit_autoresume_outcome.textContent, /will not start on restart/);
+engineState.p1 = { ...engineState.p1, expected_speaker: 'worker' };
 // Soft rotation reminder at ~150 exchanges on the current conversation.
 previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
 updateCockpit();

@@ -1151,6 +1151,107 @@ function updateCockpit() {
   }
   updateCockpitDetails(project, eng, pair);
   updateCockpitNow(eng, pair);
+  const startPanel = $('cockpit_start_panel');
+  if (startPanel) {
+    const steps = Array.isArray(eng.start_steps) ? eng.start_steps : [];
+    startPanel.hidden = !steps.length;
+    if (steps.length) {
+      const startTitle = $('cockpit_start_title');
+      const startingNow = eng.status === 'starting' || eng.phase === 'starting';
+      if (startTitle) startTitle.textContent = startingNow ? 'Start flow — in progress' : 'Last start flow';
+      const stepsList = $('cockpit_start_steps_list');
+      if (stepsList && typeof stepsList.replaceChildren === 'function'
+          && typeof document.createElement === 'function') {
+        const stepIcons = { done: '✓', active: '●', pending: '○', failed: '✗' };
+        stepsList.replaceChildren(...steps.map((s) => {
+          const li = document.createElement('li');
+          li.className = `start-step is-${s.state || 'pending'}`;
+          li.textContent = `${stepIcons[s.state] || '○'} ${s.label || s.id}${s.detail ? ` — ${s.detail}` : ''}`;
+          return li;
+        }));
+      }
+      const kickoffBox = $('cockpit_kickoff_box');
+      const kickoffTextEl = $('cockpit_kickoff_text');
+      if (kickoffBox) kickoffBox.hidden = !(eng.kickoff_prompt || eng.kickoff_default_prompt);
+      const editable = eng.status !== 'running' && eng.status !== 'starting';
+      if (kickoffTextEl) {
+        kickoffTextEl.disabled = !editable;
+        if (document.activeElement !== kickoffTextEl) {
+          kickoffTextEl.value = eng.kickoff_prompt || eng.kickoff_default_prompt || '';
+        }
+      }
+      const kickoffHint = $('cockpit_kickoff_hint');
+      if (kickoffHint) {
+        kickoffHint.textContent = eng.kickoff_override
+          ? 'Custom prompt — used on next start'
+          : eng.kickoff_pending ? 'Sending…'
+          : editable ? 'Sent to the Planner on Start' : 'Prompt being sent';
+      }
+      const kickoffStartBtn = $('cockpit_kickoff_start');
+      if (kickoffStartBtn) {
+        kickoffStartBtn.disabled = !editable || !!requestBusy;
+        kickoffStartBtn.onclick = async () => {
+          if (typeof post !== 'function' || !selectedProjectId) return;
+          const payload = typeof pairPayload === 'function'
+            ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+            : { project_id: selectedProjectId };
+          const promptText = kickoffTextEl ? String(kickoffTextEl.value || '').trim() : '';
+          if (promptText) payload.kickoff_prompt = promptText;
+          const slot = {};
+          const result = await post('/api/start', payload, null, true, slot);
+          const statusEl = $('cockpit_kickoff_status');
+          if (statusEl) {
+            statusEl.textContent = result && result.ok
+              ? 'Starting with this prompt…'
+              : `Start failed: ${slot.error || lastPostError || 'unknown error'}`;
+          }
+          if (typeof refresh === 'function') await refresh();
+        };
+      }
+      const kickoffResetBtn = $('cockpit_kickoff_reset');
+      if (kickoffResetBtn) {
+        kickoffResetBtn.onclick = () => {
+          if (kickoffTextEl) kickoffTextEl.value = eng.kickoff_default_prompt || '';
+        };
+      }
+      const autoToggle = $('cockpit_autoresume_toggle');
+      if (autoToggle && pair && pair.id) {
+        const effective = pair.auto_resume != null ? !!pair.auto_resume
+          : !!(project.auto_resume && pair.id === project.active_pair_id);
+        if (document.activeElement !== autoToggle) {
+          autoToggle.setAttribute('aria-checked', String(effective));
+          const autoState = typeof autoToggle.querySelector === 'function'
+            ? autoToggle.querySelector('.toggle-state') : null;
+          if (autoState) autoState.textContent = effective ? 'On' : 'Off';
+        }
+        const intent = eng.operator_intent
+          || (isPairPaused(eng) ? 'paused' : null)
+          || (eng.status === 'running' ? 'running' : null);
+        const outcomeEl = $('cockpit_autoresume_outcome');
+        if (outcomeEl) {
+          outcomeEl.textContent = eng.emergency_stopped
+            ? 'Emergency hold — stays stopped on restart'
+            : intent === 'stopped' ? 'Stopped — stays stopped on restart'
+            : pair.auto_resume === false ? 'Auto-resume off — will not start on restart'
+            : intent === 'paused' ? 'Paused — stays paused on restart (Resume manually)'
+            : effective ? 'Auto-resume on — starts on restart if boundary clean'
+            : intent === 'running' ? 'Was running — resumes on restart if boundary clean'
+            : 'Not started on restart';
+        }
+        autoToggle.disabled = !!requestBusy;
+        autoToggle.onclick = async () => {
+          if (typeof post !== 'function' || !selectedProjectId) return;
+          const result = await post('/api/settings',
+            { auto_resume: !effective, project_id: selectedProjectId, pair_id: pair.id });
+          const statusEl = $('cockpit_kickoff_status');
+          if (!result && statusEl) {
+            statusEl.textContent = `Auto-resume update failed: ${lastPostError || 'unknown error'}`;
+          }
+          if (typeof refresh === 'function') await refresh();
+        };
+      }
+    }
+  }
   const configureBtn = $('cockpit_configure');
   if (configureBtn) {
     const configuredPair = pairConfigured(pair);

@@ -2096,6 +2096,27 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapters.sent_worker, [])
         runner.stop()
 
+    def test_start_kickoff_override_and_steps_visible(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = RelayRunner(self.tmp.name,
+                             "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/conv",
+                             "ses_one", adapters, interval=.01, watermark=False)
+        runner.start(kickoff=True, kickoff_prompt="Custom kickoff hello")
+        try:
+            self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+            self.assertIn("Custom kickoff hello", adapters.sent_planner[0][1])
+            self.assertTrue(self.wait_for(lambda: runner.state["pending"] is None, timeout=5))
+            steps = {s["id"]: s["state"] for s in runner.status()["start_steps"]}
+            self.assertEqual(steps["preflight"], "done")
+            self.assertEqual(steps["planner_tab"], "done")
+            self.assertEqual(steps["verify"], "done")
+            self.assertEqual(steps["baselines"], "done")
+            self.assertEqual(steps["kickoff"], "done")
+            self.assertEqual(steps["loop"], "done")
+            self.assertIn("Let's start working for bot", runner.status()["kickoff_default_prompt"])
+        finally:
+            runner.stop()
+
     def test_start_kickoff_text_is_slot_aware(self):
         url = "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/conv"
         adapters = FakeAdapters()
