@@ -2362,6 +2362,60 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-search-audit
+- id: RELAYX-RUNTIME-WIRING-01
+  milestone: RELAYX-MULTISLOT
+  title: Runtime auto-resume toggles pin their project and report failures
+  objective: Runtime wiring audit of the Configuration Runtime tab. Startup and
+    editor Auto-resume toggles now post with an explicit project_id (the project
+    they label) instead of relying on the currently selected project, editor
+    toggles only flip their On/Off state after a successful save, and failures
+    surface in project notes with the draft reverted.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-RUNTIME-WIRING
+    text: Owner asked on 2026-12-28 whether the Runtime tab wiring is enough,
+      following the Configuration page visual audit.
+    scope_in:
+    - Pin project_id in both project-editor auto-resume toggle posts
+    - Failure feedback and draft revert on auto-resume toggle posts
+    - Correct toggle labels to this project only
+    scope_out:
+    - Backend auto-resume save semantics (already pinned and tested server-side)
+    - Live toggling of any project auto-resume setting during the audit
+  acceptance:
+    criteria:
+    - Editor auto-resume posts carry their own project_id and labels say this project only (frontend test)
+    - Existing pinned-save backend tests and dashboard suites pass unchanged
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py test_dashboard.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-config.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; frontend/dashboard suites pass. No live
+    setting was toggled during the audit; static JS applies on refresh.
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-runtime-wiring
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

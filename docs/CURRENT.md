@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 48 · fully_accepted: 0 · claimed: 20 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 49 · fully_accepted: 0 · claimed: 21 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -61,10 +61,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-WORKER-RETRY-01** (claimed) — SVG worker retry to fetch a newly-ready Worker report
 - **RELAYX-FLOW-VISIBILITY-01** (claimed) — Restore relay-flow SVG prominence on narrow screens
 - **RELAYX-SEARCH-SLOT-FILTER-01** (claimed) — Search finds the slot (topbar haystack and Projects slot-row filter)
+- **RELAYX-RUNTIME-WIRING-01** (claimed) — Runtime auto-resume toggles pin their project and report failures
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/17
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/18
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.

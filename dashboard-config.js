@@ -41,7 +41,8 @@ function renderStartupControls(data, locked) {
         btn.append(knob, state);
         btn.onclick = async () => {
           btn.disabled = true;
-          await post('/api/settings', { auto_resume: !project.auto_resume, project_id: project.id });
+          const result = await post('/api/settings', { auto_resume: !project.auto_resume, project_id: project.id });
+          if (!result) projectNotes[project.id] = `Auto-resume update failed: ${lastPostError || 'unknown error'}`;
           await refresh();
         };
         const label = document.createElement('span');
@@ -2039,12 +2040,16 @@ function buildFunnel(project, isDraft, card) {
     if (isDraft) return;
     const next = !(draftEdits[key] || {}).auto_resume;
     draftEdits[key].auto_resume = next;
-    await post('/api/settings', { auto_resume: next });
+    const result = await post('/api/settings', { auto_resume: next, project_id: project.id });
+    if (!result) {
+      draftEdits[key].auto_resume = !next;
+      projectNotes[project.id] = `Auto-resume update failed: ${lastPostError || 'unknown error'}`;
+    }
     await refresh();
   };
   const autoLabel = document.createElement('span');
   autoLabel.className = 'sub';
-  autoLabel.textContent = 'Auto-resume after restart (selected project only)';
+  autoLabel.textContent = 'Auto-resume after restart (this project only)';
   autoRow.append(autoBtn, autoLabel);
   s1.append(autoRow);
   const idLine = document.createElement('div');
@@ -2843,13 +2848,18 @@ function buildBindingDrawer(projectId, pairId) {
   autoBtn.onclick = async () => {
     const next = !(draftEdits[key] || {}).auto_resume;
     draftEdits[key].auto_resume = next;
-    await post('/api/settings', { auto_resume: next });
-    autoBtn.setAttribute('aria-checked', String(!!next));
-    autoState.textContent = next ? 'On' : 'Off';
+    const result = await post('/api/settings', { auto_resume: next, project_id: projectId });
+    if (result) {
+      autoBtn.setAttribute('aria-checked', String(!!next));
+      autoState.textContent = next ? 'On' : 'Off';
+    } else {
+      draftEdits[key].auto_resume = !next;
+      projectNotes[projectId] = `Auto-resume update failed: ${lastPostError || 'unknown error'}`;
+    }
   };
   const autoLabel = document.createElement('span');
   autoLabel.className = 'sub';
-  autoLabel.textContent = 'Auto-resume after restart (selected project only)';
+  autoLabel.textContent = 'Auto-resume after restart (this project only)';
   autoRow.append(autoBtn, autoLabel);
   settingsDet.append(autoRow);
   const idLine = document.createElement('div');
