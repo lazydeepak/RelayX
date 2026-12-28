@@ -1623,6 +1623,18 @@ retryItem.click();
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(postCalls[0][0], "/api/retry_now");
 assert.equal(postCalls[0][1].pair_id, "slot1");
+// Waiting on the Worker (e.g. it could not report due to a token/model
+// issue): SVG worker menu offers the symmetric immediate retry.
+engOverride = { status: "running", expected_speaker: "worker", unresolved: false };
+openFlowNodeMenu("worker", 1, trigger);
+const workerRetryItem = $("cockpit_flow_menu_items").children.find(
+  (item) => item.textContent === "Retry · Get Worker report now");
+assert.ok(workerRetryItem);
+postCalls = [];
+workerRetryItem.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(postCalls[0][0], "/api/retry_now");
+assert.equal(postCalls[0][1].pair_id, "slot1");
 console.log("flow node menu ok");
 '''
         self.assertIn("flow node menu ok", run_node(script))

@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 45 · fully_accepted: 0 · claimed: 17 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 46 · fully_accepted: 0 · claimed: 18 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -58,10 +58,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-VISUAL-ROUND5-01** (claimed) — Round-5 visual fixes (compact flow, observation TTL, planner-timeout card)
 - **RELAYX-VISUAL-ROUND6-01** (claimed) — Round-6 visual fixes (slot-row title flood and dead lifecycle buttons)
 - **RELAYX-PLANNER-RETRY-01** (claimed) — SVG planner retry to fetch a newly-ready Planner message
+- **RELAYX-WORKER-RETRY-01** (claimed) — SVG worker retry to fetch a newly-ready Worker report
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/14
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/15
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.

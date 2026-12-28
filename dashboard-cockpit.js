@@ -608,6 +608,32 @@ function openFlowNodeMenu(seat, index, trigger) {
       }, false, '', 'Clear Planner waits/backoffs and check for a new Planner message immediately'));
     }
   }
+  // Waiting on the Worker (e.g. it could not finish or report because of
+  // a token/model issue and the owner has since fixed it or talked to
+  // the Worker directly): offer an immediate retry so the loop rechecks
+  // the Worker now and extracts any finished report, not after backoff.
+  if (seat !== 'planner' && project) {
+    const eng = typeof pairEngFor === 'function' ? pairEngFor(project, pair) : null;
+    const pendingQ = eng && eng.worker_observation && eng.worker_observation.pending_question;
+    if (eng && eng.status === 'running' && eng.expected_speaker === 'worker'
+        && !eng.unresolved && !pendingQ) {
+      items.push(makeItem('Retry · Get Worker report now', null, () => {
+        closeFlowNodeMenu(false);
+        if (!selectedProjectId || typeof post !== 'function') return;
+        const payload = typeof pairPayload === 'function'
+          ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+          : { project_id: selectedProjectId };
+        const slot = {};
+        void (async () => {
+          const result = await post('/api/retry_now', payload, null, true, slot);
+          projectNotes[selectedProjectId] = result && result.ok
+            ? 'Retry requested — checking the Worker for a report now.'
+            : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || lastPostError || 'unknown error'}`;
+          if (typeof renderActiveOverview === 'function') renderActiveOverview();
+        })();
+      }, false, '', 'Clear Worker waits/backoffs and check for a completed Worker report immediately'));
+    }
+  }
   // Planner-bound templates + free-form custom message. Sending durably
   // queues the text (journaled); the relay submits it (receipt-verified)
   // at the next Planner boundary — including after a later Start when

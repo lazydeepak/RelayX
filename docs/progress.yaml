@@ -2198,6 +2198,64 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-planner-retry
+- id: RELAYX-WORKER-RETRY-01
+  milestone: RELAYX-MULTISLOT
+  title: SVG worker retry to fetch a newly-ready Worker report
+  objective: Mirror of the Planner retry for the Worker seat. When the relay is
+    waiting on a Worker that could not finish or report (token or model trouble
+    or similar) and the owner has fixed the cause or talked to the Worker
+    directly, the Worker flow-node menu offers Retry Get Worker report now,
+    pinned to the pair, which posts retry_now. Backend retry_now also clears
+    the Worker connection retry wait and resets the Worker stall wait for
+    worker-expected pairs, then wakes the loop to recheck immediately.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-WORKER-RETRY
+    text: Owner directed on 2026-12-28 that the same retry should exist on the Worker
+      side because the Worker may also be unable to provide a report or work due
+      to a token issue or similar.
+    scope_in:
+    - Worker flow-node menu Retry item while running, expected Worker, unresolved false, no pending question
+    - retry_now clears Worker connection retry and stall waits for worker-expected pairs
+    scope_out:
+    - Live dashboard restart to load the backend wait clearing (separate Owner action)
+    - Re-delivering or replaying a Worker task (retry only rechecks the current step)
+  acceptance:
+    criteria:
+    - Worker SVG menu shows Retry Get Worker report now only in the worker-expected running state and posts pinned retry_now (frontend test)
+    - retry_now clears worker connection retry and stall wait and wakes the loop (runner test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py -q -k retry_now
+  - python3 -m pytest test_frontend_concurrency.py -q -k flow_node
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted runner/frontend tests pass and the
+    expected-planner gating was visually verified live (no item). Backend wait clearing
+    takes effect on the next authorized dashboard restart; the SVG item posts the
+    existing retry_now immediately on refresh. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-worker-retry
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

@@ -6444,9 +6444,10 @@ class RelayRunner:
         """Operator break-in: retry the current step immediately.
 
         RelayX's automatic waits/backoffs (Planner wait deadline, browser
-        failure backoff, endpoint cooldowns, parked-tab recheck) are
-        cleared so the running loop retries extraction/delivery on its
-        next iteration instead of after the deadline. When the pair is
+        failure backoff, endpoint cooldowns, parked-tab recheck, Worker
+        connection retry and Worker stall wait) are cleared so the
+        running loop retries extraction/delivery on its next iteration
+        instead of after the deadline. When the pair is
         paused — or stopped with a persisted resume position — this
         resumes the remembered turn (extraction continues where it left
         off). A fenced delivery is not retried here: use
@@ -6475,6 +6476,15 @@ class RelayRunner:
                 if self.state.get("planner_tab_unresolved"):
                     self.state["planner_tab_next_check"] = 0
                     cleared.append("parked Planner tab recheck")
+                if getattr(self, "worker_connection_retry_at", None):
+                    self.worker_connection_retry_at = None
+                    cleared.append("worker connection retry")
+                if self.state.get("expected_speaker") == "worker" and (
+                        getattr(self, "worker_wait_started_at", None) is not None
+                        or getattr(self, "worker_recovery_attempted", False)):
+                    self.worker_wait_started_at = None
+                    self.worker_recovery_attempted = False
+                    cleared.append("worker stall wait")
                 breaker = getattr(self.adapters, "clear_conversation_cooldown", None)
                 if callable(breaker) and self.planner_url:
                     try:

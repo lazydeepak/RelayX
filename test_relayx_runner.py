@@ -3233,6 +3233,31 @@ class RelayRunnerTests(unittest.TestCase):
             runner.running = False
             runner._wake_event.clear()
 
+    def test_retry_now_clears_worker_waits_while_running(self):
+        # Worker-side mirror of the Planner retry: a Worker that could not
+        # finish/report (token/model trouble) sits in connection-retry and
+        # stall waits; an operator retry after fixing the cause (or after
+        # talking to the Worker directly) must recheck it immediately.
+        runner = self.make(FakeAdapters())
+        with runner.lock:
+            runner.running = True
+            runner.state["expected_speaker"] = "worker"
+            runner.worker_connection_retry_at = time.time() + 600
+            runner.worker_wait_started_at = time.time() - 7200
+            runner.worker_recovery_attempted = True
+        try:
+            result = runner.retry_now()
+            self.assertTrue(result["ok"], result)
+            self.assertIsNone(runner.worker_connection_retry_at)
+            self.assertIsNone(runner.worker_wait_started_at)
+            self.assertFalse(runner.worker_recovery_attempted)
+            self.assertIn("worker connection retry", result["cleared"])
+            self.assertIn("worker stall wait", result["cleared"])
+            self.assertTrue(runner._wake_event.is_set())
+        finally:
+            runner.running = False
+            runner._wake_event.clear()
+
     def test_retry_now_nothing_to_retry_when_stopped_without_position(self):
         runner = self.make(FakeAdapters())
         result = runner.retry_now()
