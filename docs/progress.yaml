@@ -2088,6 +2088,59 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-visual-round-5
+- id: RELAYX-VISUAL-ROUND6-01
+  milestone: RELAYX-MULTISLOT
+  title: Round-6 visual fixes (slot-row title flood and dead lifecycle buttons)
+  objective: Projects slot rows truncate long Planner conversation titles (120 chars)
+    and Worker titles (60 chars) in the endpoint summary with a two-line CSS clamp,
+    so a handoff-document title no longer floods the card; per-slot lifecycle buttons
+    render only when applicable to the slot state (Start when stopped, Pause when
+    running, Resume when paused, Stop when running or paused) instead of a row of
+    disabled grey buttons.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-VISUAL-ROUND-6
+    text: Owner asked to continue the visual as-a-user improvement loop (round 6).
+    scope_in:
+    - Slot endpoint summary title truncation in JS plus CSS line clamp
+    - State-applicable per-slot lifecycle button visibility on Projects rows
+    scope_out:
+    - Backend status latency work beyond the already-committed parallel prefetch
+    - Live dashboard restart (separate Owner action; static JS/CSS apply on refresh)
+  acceptance:
+    criteria:
+    - Slot summary truncates titles over 120 chars and clamps to two lines (frontend test, visual verify 2026-12-28)
+    - Stopped slot rows show no disabled Pause/Resume/Stop buttons; running rows hide Start (visual verify 2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; frontend suite passes and both fixes were
+    visually verified live on refresh (Bot Misc row, stopped/running slot rows).
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-visual-round-6
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

@@ -1835,6 +1835,9 @@ console.log("synced model search filters results");
         self.assertNotIn("function updateEndpointsPage()", source)
         # Endpoint summary line folded into each Projects slot row.
         self.assertIn("slot-endpoint-summary", source)
+        # Long conversation titles truncate in the summary (Bot Misc titles
+        # carry whole handoff documents) instead of flooding the card.
+        self.assertIn("pair.title.length > 120", source)
         self.assertIn("Not configured yet", source)
         self.assertIn("Planner configured", source)
         # Per-slot pinning retained on the Projects rows.

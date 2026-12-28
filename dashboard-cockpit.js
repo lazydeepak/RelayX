@@ -2526,10 +2526,16 @@ function renderActiveOverview() {
         slotActions.append(overviewBtn);
       }
       if (slotConfigured) {
-        slotActions.append(mkSlot('Start', () => startProject(project.id, pair.id), busy || peng.status === 'running' || peng.status === 'starting'));
-        slotActions.append(mkSlot('Pause', () => pauseProject(project.id, pair.id), busy || peng.status !== 'running'));
-        slotActions.append(mkSlot('Resume', () => resumeProject(project.id, pair.id), busy || !pPaused));
-        slotActions.append(mkSlot('Stop', () => stopProject(project.id, pair.id), busy || !(pRunning || pPaused)));
+        // Hide lifecycle buttons that cannot apply in this state instead
+        // of showing a row of disabled grey buttons per slot.
+        const startSlotBtn = mkSlot('Start', () => startProject(project.id, pair.id), busy || peng.status === 'running' || peng.status === 'starting');
+        if (!(peng.status === 'running' || peng.status === 'starting')) slotActions.append(startSlotBtn);
+        const pauseSlotBtn = mkSlot('Pause', () => pauseProject(project.id, pair.id), busy || peng.status !== 'running');
+        if (peng.status === 'running') slotActions.append(pauseSlotBtn);
+        const resumeSlotBtn = mkSlot('Resume', () => resumeProject(project.id, pair.id), busy || !pPaused);
+        if (pPaused) slotActions.append(resumeSlotBtn);
+        const stopSlotBtn = mkSlot('Stop', () => stopProject(project.id, pair.id), busy || !(pRunning || pPaused));
+        if (pRunning || pPaused) slotActions.append(stopSlotBtn);
       }
       if (slotConfigured && pair.id !== project.active_pair_id) {
         const mkCurrent = document.createElement('button');
@@ -2545,8 +2551,12 @@ function renderActiveOverview() {
       // duplicated these rows): planner conversation + worker identity.
       const slotMeta = document.createElement('div');
       slotMeta.className = 'sub slot-endpoint-summary';
+      const metaTitle = pair.title && pair.title.length > 120
+        ? `${String(pair.title).slice(0, 120).trimEnd()}…` : pair.title;
+      const metaWorkerTitle = pair.worker_title && pair.worker_title.length > 60
+        ? `${String(pair.worker_title).slice(0, 60).trimEnd()}…` : pair.worker_title;
       slotMeta.textContent = slotConfigured
-        ? `${pair.title ? `“${pair.title}”` : 'Planner configured'} · Worker ${pair.worker_title ? `“${pair.worker_title}”` : pair.worker_session ? 'linked' : 'missing'}`
+        ? `${metaTitle ? `“${metaTitle}”` : 'Planner configured'} · Worker ${metaWorkerTitle ? `“${metaWorkerTitle}”` : pair.worker_session ? 'linked' : 'missing'}`
         : 'Not configured yet';
       if (pair.planner_url) slotMeta.title = pair.planner_url;
       slotRow.append(slotHead, slotMeta, slotActions);

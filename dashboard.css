@@ -1003,7 +1003,7 @@ main, .active-overview-list { min-width: 0; }
 .pairs-panel-title { font-weight: 700; }
 .pair-slot-row { border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); padding: var(--space-2) var(--space-3); display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .pair-slot-row > .active-row-actions { margin-left: auto; }
-.pair-slot-row > .slot-endpoint-summary { flex-basis: 100%; }
+.pair-slot-row > .slot-endpoint-summary { flex-basis: 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .startup-auto-row { margin-top: var(--space-2); }
 .project-name-input { flex: 1 1 auto; min-width: 0; height: 36px; padding: 0 15px; background: var(--panel-strong); border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius-control); color: var(--text); }
 .agent-model-select { flex: 1 1 auto; min-width: 0; max-width: 320px; height: 36px; padding: 0 15px; background: var(--panel-strong); border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius-control); color: var(--text); }
