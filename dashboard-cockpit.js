@@ -1394,8 +1394,17 @@ function updateCockpitNow(eng, pair) {
         closeThen(() => delegate('Start fresh', 'cockpit_start')));
     } else if (model.retryable) {
       if (model.paused) {
+        const infoItem = (label) => {
+          const it = menuItem(label, 'btn small-btn ghost', 'Current paused-turn state', () => {});
+          it.disabled = true;
+          return it;
+        };
+        if (model.completedText) infoItem(`Completed: ${model.completedText}`);
+        if (model.pendingText) infoItem(`Pending: ${model.pendingText}`);
         menuItem('Resume turn flow', 'btn small-btn primary', 'Resume the remembered paused turn — no fresh kickstart.',
           closeThen(() => delegate('Resume turn flow', 'cockpit_pause')));
+        menuItem('Start fresh — discard paused turn', 'btn small-btn ghost', 'Discard the paused turn position and begin a new session with a fresh Planner kickoff.',
+          closeThen(() => delegate('Start fresh', 'cockpit_start')));
       }
       menuItem('Retry now', model.paused ? 'btn small-btn ghost' : 'btn small-btn primary', 'Break in and retry the current step immediately.',
         closeThen(() => delegate('Retry now', null)));
@@ -1842,6 +1851,9 @@ function cockpitNowModel(eng, pair) {
   let summary = 'No relay operation is in progress.';
   let receipt = null;
   let next = 'Start fresh to begin a new session';
+  let completedText = '';
+  let pendingText = '';
+  let pausedAction = '';
   if (!configured) {
     title = 'Slot not configured';
     summary = 'This slot has no Planner conversation or Worker session bound yet. Configure it to start relaying.';
@@ -1856,9 +1868,37 @@ function cockpitNowModel(eng, pair) {
       : 'Deliver pending payload → Resume → target responds · Start fresh → new session';
   } else if (paused) {
     title = 'Paused at a safe boundary';
-    summary = 'No delivery is in flight. Resume continues the remembered turn; Start fresh begins a new session.';
+    const savedPhase = (e.resume && e.resume.saved_phase) || '';
+    const savedLabel = savedPhase ? (phaseLabel(savedPhase) || savedPhase) : '';
+    const lcd = e.last_confirmed_delivery;
+    const lcdLabels = { planner_to_worker: 'Planner prompt delivered to Worker',
+      worker_to_planner: 'Worker report delivered to Planner',
+      terminalbot_to_planner: 'Planner request delivered' };
+    completedText = lcd && lcd.direction
+      ? (lcdLabels[lcd.direction] || 'last handoff confirmed')
+      : 'no handoff confirmed yet in this session';
+    pendingText = pending
+      ? `delivery in flight (${dir || 'handoff'}${stage ? ` · ${stage}` : ''})`
+      : expected === 'worker'
+        ? `Worker report not yet extracted${obs.state === 'busy' ? ' (Worker still executing)' : ''}`
+        : expected === 'planner'
+          ? 'waiting for the next Planner reply'
+          : 'the remembered turn position';
+    const counters = e.counters || {};
+    const turnBits = [];
+    if (counters.turn_count) turnBits.push(`Turn ${counters.turn_count}`);
+    if (counters.cycle_count) turnBits.push(`Cycle ${counters.cycle_count}`);
+    if (counters.total_cycle_count) turnBits.push(`Total ${counters.total_cycle_count}`);
+    const where = savedLabel
+      ? `Paused at ${savedLabel}`
+      : `Paused while waiting for ${expected === 'worker' ? 'the Worker turn' : expected === 'planner' ? 'the Planner boundary' : 'the next step'}`;
+    summary = `${where}. Completed: ${completedText}. Pending: ${pendingText}.`
+      + (turnBits.length ? ` ${turnBits.join(' · ')}.` : '');
+    pausedAction = `Resume continues the remembered turn${savedLabel ? ` at ${savedLabel}` : ''} (${pendingText}); Start fresh discards this position and begins a new session.`;
     receipt = { text: 'Paused', tone: 'paused' };
-    next = 'Resume → continue this turn · Start fresh → new session';
+    next = expected === 'worker'
+      ? 'Resume → extract the Worker report → deliver to Planner'
+      : 'Resume → continue the remembered turn';
   } else if (e.status === 'starting') {
     title = 'Starting relay';
     summary = 'Verifying the Planner and Worker connections before the relay loop begins.';
@@ -1935,10 +1975,10 @@ function cockpitNowModel(eng, pair) {
     ? 'Revive without losing this turn: Pause at the fence (loop exits to a paused boundary; turn, watermarks, and baselines preserved), then Deliver pending payload (receipt-checked first, sent once), then Resume. Start fresh abandons the turn instead; the payload stays as journal evidence and is never resent.'
     : 'Deliver pending payload (receipt-checked first; sent once only if not already landed), then Resume to continue this turn. Start fresh begins a new session instead; the payload stays in the journal as evidence and is never resent.';
   else if (error) action = 'Stop or Refresh Planner; check Relay Details for the exact error.';
-  else if (paused) action = 'Resume to continue this turn, or Start fresh to begin a new session.';
+  else if (paused) action = pausedAction || 'Resume to continue this turn, or Start fresh to begin a new session.';
   else if (recovery) action = 'Review the Recovery request on the Attention page.';
   return { title, summary, receipt, health, action, next, stuck, unresolved, operationId: unresolvedOperationId,
-           paused, retryable: paused || !!error,
+           paused, completedText, pendingText, retryable: paused || !!error,
            startable: e.status === 'stopped' && !unresolved && !paused && configured,
            unconfigured: !configured,
            payloadText, payloadBytes, payloadSha, lastMessage };

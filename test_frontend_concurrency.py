@@ -1208,12 +1208,20 @@ assert.match(elements.cockpit_start.title, /discard the paused turn position/);
 assert.equal(elements.cockpit_pause.textContent, 'Resume turn flow');
 assert.match(elements.cockpit_pause.title, /no fresh kickstart/);
 assert.equal(elements.cockpit_now_title.textContent, 'Paused at a safe boundary');
+assert.match(elements.cockpit_now_summary.textContent, /Paused while waiting for the Worker turn\. Completed: no handoff confirmed yet in this session\. Pending: Worker report not yet extracted/);
+assert.match(elements.cockpit_now_summary.textContent, /Cycle 1 · Total 9\./);
+assert.match(elements.cockpit_now_action.textContent, /Resume continues the remembered turn \(Worker report not yet extracted/);
 assert.equal(elements.cockpit_now_receipt.textContent, 'Paused');
 assert.equal(elements.cockpit_now_health_row.hidden, true);
 assert.equal(elements.cockpit_now_action_row.hidden, false);
-// The Paused receipt chip menu links Resume turn flow for a paused pair.
+// The Paused receipt chip menu links Resume turn flow for a paused pair,
+// preceded by disabled completed/pending state items and a Start fresh
+// alternative so the operator can choose a step deliberately.
 elements.cockpit_now_receipt.onclick();
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent === 'Resume turn flow'));
+assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Completed:')));
+assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Pending:')));
+assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Start fresh')));
 // Real paused engines report status 'stopped' with phase 'paused' (never
 // status 'paused'); Stop must stay enabled for them via isPairPaused.
 engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'paused',
