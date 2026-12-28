@@ -1191,7 +1191,7 @@ function updateCockpit() {
   if (endpoints && typeof endpoints.replaceChildren === 'function') {
     const obs = eng.worker_observation || {};
     const workerLabel = obs.state === 'busy' ? 'Busy' : obs.state === 'idle' ? 'Idle' : 'Unknown';
-    const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
+    const snapshotCurrent = (typeof previewSeeded === 'undefined' || previewSeeded) && Date.now() - lastStatusAt <= 6000;
     const items = [
       (() => {
         const pObs = eng.planner_observation || {};

@@ -552,7 +552,7 @@ function updateMobilePairSelector() {
   const tabsWrap = $('mobile_pair_tabs');
   const note = $('mobile_pair_note');
   if (!select || !tabsWrap) return;
-  const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
+  const snapshotCurrent = (typeof previewSeeded === 'undefined' || previewSeeded) && Date.now() - lastStatusAt <= 6000;
   const sel = (previewProjects || []).find((project) => project.id === selectedProjectId);
   // One selected slot, not every pair of the selected project: the native
   // select and the tab row must agree with the cockpit's current pair.
@@ -563,7 +563,7 @@ function updateMobilePairSelector() {
   if (typeof select.replaceChildren === 'function') {
     const placeholder = document.createElement('option');
     placeholder.value = '';
-    placeholder.textContent = 'Choose a slot…';
+    placeholder.textContent = (typeof previewSeeded !== 'undefined' && !previewSeeded) ? 'Loading slots…' : 'Choose a slot…';
     placeholder.disabled = true;
     const parts = [placeholder];
     for (const project of previewProjects || []) {
@@ -748,7 +748,7 @@ function renderProjectNav() {
         : ({ all: 'Overview', running: crumbViewLabel('running') || 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
   }
   const wrap = $('sidebar_projects');
-  const snapshotCurrent = Date.now() - lastStatusAt <= 6000;
+  const snapshotCurrent = (typeof previewSeeded === 'undefined' || previewSeeded) && Date.now() - lastStatusAt <= 6000;
   if (wrap && typeof wrap.replaceChildren === 'function') {
     const needle = sidebarQuery.trim().toLowerCase();
     let groups = (previewProjects || []).map((project) => {

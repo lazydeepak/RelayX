@@ -1922,6 +1922,63 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-stopped-feed-choice
+- id: RELAYX-TURN-IDENTITY-01
+  milestone: RELAYX-MULTISLOT
+  title: Preserve paused/stopped turn identity and honest first-load state
+  objective: A pair restored after dashboard restart keeps its last-known turn identity;
+    resume-record cycle/turn counters and resumable phase seed state even when admission
+    stays parked or stopped, persisting a resume record never overwrites a known cycle
+    identity with zeroes, and status derives saved_phase from the expected speaker for
+    paused pairs missing one. The selector/live-turn strip show Loading slots / Loading
+    relay status until the first snapshot instead of a false empty state.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-VISUAL-ROUND-3
+    text: Owner asked to continue the visual as-a-user improvement loop (round 3) after the
+      paused/stopped guidance rounds, including paused turn visibility.
+    scope_in:
+    - Restore-time seeding of cycle/turn/resumable_phase from the resume record for all intents
+    - Resume-record persistence preserving known cycle identity over zeroed state
+    - Status saved_phase derivation for paused pairs and honest first-load selector/live-turn text
+    scope_out:
+    - Live dashboard restart to load the backend changes (separate Owner action)
+    - Status endpoint latency work (live worker observations per pair remain as-is)
+  acceptance:
+    criteria:
+    - A restored stopped pair with a resume record shows the record cycle/turn counters and saved phase in status (runner tests)
+    - Persisting a resume record with zeroed state counters preserves the previously recorded cycle identity (runner test)
+    - Before the first snapshot the selector reads Loading slots with the stale-snapshot note visible (frontend test, visual verify 2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted runner/frontend tests and the full suite
+    pass (801 passed). Backend identity seeding takes effect on the next authorized dashboard
+    restart (UI loading states apply on refresh). Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-visual-round-3
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

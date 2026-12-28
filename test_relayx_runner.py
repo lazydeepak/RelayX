@@ -1022,6 +1022,47 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(snapshot["resume"]["available"])
         self.assertEqual(runner.resume()["status"], "not_paused")
 
+    def test_restored_record_seeds_turn_identity_for_stopped_pair(self):
+        adapters = FakeAdapters()
+        first = self.make(adapters)
+        first.state.update({"cycle_count": 3, "turn_count": 7, "total_cycle_count": 5,
+                            "resumable_phase": "waiting_for_worker"})
+        first._record_operator_intent("stopped")
+        second = self.make(adapters)
+        self.assertEqual(second.state["cycle_count"], 3)
+        self.assertEqual(second.state["turn_count"], 7)
+        self.assertEqual(second.state["resumable_phase"], "waiting_for_worker")
+        snapshot = second.status()
+        self.assertEqual(snapshot["counters"]["cycle_count"], 3)
+        self.assertEqual(snapshot["counters"]["turn_count"], 7)
+        self.assertEqual(snapshot["resume"]["saved_phase"], "waiting_for_worker")
+
+    def test_status_derives_saved_phase_from_expected_when_paused(self):
+        runner = self.make(FakeAdapters())
+        runner.state.update({"phase": "paused", "resumable_phase": None,
+                             "expected_speaker": "worker"})
+        self.assertEqual(runner.status()["resume"]["saved_phase"], "waiting_for_worker")
+        runner.state["expected_speaker"] = "planner"
+        self.assertEqual(runner.status()["resume"]["saved_phase"], "waiting_for_planner")
+
+    def test_persist_resume_preserves_cycle_identity_when_state_zeroed(self):
+        runner = self.make(FakeAdapters())
+        journal = runner._read_pair_journal()
+        journal["engine_resume"] = {
+            "cycle": {"cycle_count": 3, "total_cycle_count": 5, "turn_count": 7,
+                      "cycle_leg": "planner_to_worker"},
+            "resumable_phase": "waiting_for_worker"}
+        runner._write_pair_journal(journal)
+        runner.state.update({"phase": "paused", "cycle_count": 0, "turn_count": 0,
+                             "total_cycle_count": 0, "resumable_phase": None,
+                             "cycle_leg": None})
+        runner._persist_resume()
+        record = runner._read_pair_journal().get("engine_resume") or {}
+        self.assertEqual(record.get("resumable_phase"), "waiting_for_worker")
+        self.assertEqual(record.get("cycle"), {"cycle_count": 3, "total_cycle_count": 5,
+                                                "turn_count": 7,
+                                                "cycle_leg": "planner_to_worker"})
+
     def test_feed_last_worker_report_for_stopped_pair_without_awaiting_fence(self):
         # Stopped while the Worker turn was in flight, with no awaiting
         # fence left: the finished report beyond the baseline still feeds

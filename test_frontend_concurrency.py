@@ -1860,6 +1860,7 @@ let previewProjects = [{
 let selectedProjectId = "proj-od";
 let cockpitPairId = "pair-rev";
 let cockpitPairPrefs = {};
+let previewSeeded = true;
 let lastStatusAt = Date.now();
 function pairConfigured(pair) { return !!(pair.planner_url && pair.worker_session); }
 function isPairPaused() { return false; }
@@ -1882,6 +1883,12 @@ assert.equal(selected[0].attrs["aria-pressed"], "true");
 const other = tabs.find((tab) => tab !== selected[0]);
 assert.equal(other.className.includes("is-selected"), false);
 assert.equal(other.attrs["aria-pressed"], "false");
+// Before the first snapshot: placeholder reads Loading and the stale note shows.
+previewSeeded = false;
+previewProjects = [];
+updateMobilePairSelector();
+assert.equal($("mobile_pair_select").children[0].textContent, 'Loading slots…');
+assert.equal($("mobile_pair_note").hidden, false);
 console.log("one mobile slot selected");
 '''
         self.assertIn("one mobile slot selected", run_node(script))

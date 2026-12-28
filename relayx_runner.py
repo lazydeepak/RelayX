@@ -2967,6 +2967,8 @@ class RelayRunner:
         awaiting = (journal or {}).get("awaiting_worker") or {}
         last = ((journal or {}).get("last_confirmed") or {}).get("operation") or {}
         phase = state.get("phase")
+        existing = (journal or {}).get("engine_resume") or {}
+        existing_cycle = existing.get("cycle") or {}
         return {
             "schema": RESUME_SCHEMA,
             "binding": _resume_binding(self.planner_url, self.worker_session,
@@ -2976,7 +2978,8 @@ class RelayRunner:
                                        self._worker_resume_identity()),
             "intent": ((journal or {}).get("operator_intent") or {}).get("value"),
             "resumable_phase": (state.get("resumable_phase")
-                                or (phase if phase not in (None, "paused") else None)),
+                                or (phase if phase not in (None, "paused") else None)
+                                or existing.get("resumable_phase")),
             "expected_speaker": state.get("expected_speaker"),
             "last_planner_id": state.get("last_planner_id"),
             "last_worker_id": state.get("last_worker_id"),
@@ -2992,10 +2995,10 @@ class RelayRunner:
             "uncertain_ref": ({key: uncertain.get(key)
                                for key in ("operation_id", "direction", "submission_attempted")}
                               if uncertain else None),
-            "cycle": {"cycle_count": state.get("cycle_count"),
-                      "total_cycle_count": state.get("total_cycle_count"),
-                      "turn_count": state.get("turn_count"),
-                      "cycle_leg": state.get("cycle_leg")},
+            "cycle": {"cycle_count": state.get("cycle_count") or existing_cycle.get("cycle_count"),
+                      "total_cycle_count": state.get("total_cycle_count") or existing_cycle.get("total_cycle_count"),
+                      "turn_count": state.get("turn_count") or existing_cycle.get("turn_count"),
+                      "cycle_leg": state.get("cycle_leg") or existing_cycle.get("cycle_leg")},
             "awaiting_planner_response": bool(state.get("awaiting_planner_response")),
             "receipt_ambiguous": state.get("receipt_ambiguous"),
             "paused_at": state.get("paused_at"),
@@ -4721,6 +4724,19 @@ class RelayRunner:
             return
         intent = record.get("intent")
         cycle = record.get("cycle") or {}
+        # Preserve last-known turn identity for display and any later
+        # Resume even when admission stays parked/stopped: seeding
+        # counters here never starts the loop by itself.
+        if not self.state.get("cycle_count") and cycle.get("cycle_count"):
+            self.state["cycle_count"] = cycle.get("cycle_count")
+        if not self.state.get("turn_count") and cycle.get("turn_count"):
+            self.state["turn_count"] = cycle.get("turn_count")
+        if not self.state.get("total_cycle_count") and cycle.get("total_cycle_count"):
+            self.state["total_cycle_count"] = cycle.get("total_cycle_count")
+        if not self.state.get("resumable_phase") and record.get("resumable_phase"):
+            self.state["resumable_phase"] = record.get("resumable_phase")
+        if not self.state.get("cycle_leg") and cycle.get("cycle_leg"):
+            self.state["cycle_leg"] = cycle.get("cycle_leg")
         if intent == "paused":
             try:
                 journal = self._read_pair_journal()
@@ -8386,6 +8402,10 @@ Based on priorities and queue, prompt please."""
             except (OSError, ValueError, TypeError, RuntimeError):
                 total_cycle_count = int(self.state.get("total_cycle_count") or 0)
             phase = "unresolved" if unresolved else self.state.get("phase")
+            saved_phase = self.state.get("resumable_phase") or (
+                {"worker": "waiting_for_worker", "planner": "waiting_for_planner"}.get(
+                    self.state.get("expected_speaker"))
+                if self.state.get("phase") == "paused" else None)
             stamp = getattr(self, "_phase_stamp", None)
             if stamp is None or stamp[0] != phase:
                 stamp = (phase, time.time())
@@ -8429,7 +8449,7 @@ Based on priorities and queue, prompt please."""
                     "send_diagnosis": self.state.get("send_diagnosis"),
                     "resume": {
                         "available": self.state.get("phase") == "paused",
-                        "saved_phase": self.state.get("resumable_phase"),
+                        "saved_phase": saved_phase,
                         "expected_speaker": self.state.get("expected_speaker"),
                         "restored": bool(getattr(self, "_restored_resume", None)),
                         "status": ("paused" if self.state.get("phase") == "paused"
