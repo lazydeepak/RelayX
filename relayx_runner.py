@@ -6504,14 +6504,17 @@ class RelayRunner:
         """Operator break-in preserving a finished Worker report.
 
         The Worker already completed the confirmed assignment, but the
-        relay stopped before extracting its report. Archive the awaiting
-        fence as evidence (nothing deleted, nothing resent), clear it
-        expecting the Worker, pause, then Resume so the loop's normal
-        Worker-turn extraction delivers the existing completed report
-        to the Planner as a receipt-verified worker_to_planner operation
-        and captures the Planner reply through the usual baseline —
-        unlike Start fresh, which would kick off a new cycle blind to
-        the report. Refuses while running, while a journaled uncertain
+        relay stopped or paused before extracting its report. Archive
+        the awaiting fence as evidence when one exists (nothing deleted,
+        nothing resent), clear it expecting the Worker, pause, then
+        Resume so the loop's normal Worker-turn extraction delivers the
+        existing completed report to the Planner as a receipt-verified
+        worker_to_planner operation and captures the Planner reply
+        through the usual baseline — unlike Start fresh, which would
+        kick off a new cycle blind to the report. With no awaiting
+        fence, a stopped/paused pair whose Worker finished a turn beyond
+        the last confirmed Planner-to-Worker handoff baseline feeds the
+        same way. Refuses while running, while a journaled uncertain
         delivery exists, while the Worker is busy or question-blocked,
         or when no new completed report exists beyond the baseline.
         """
@@ -6525,7 +6528,10 @@ class RelayRunner:
                         "error": "An unresolved delivery is fenced — use Deliver pending payload or Verify receipt"}
             awaiting = journal.get("awaiting_worker")
             if not awaiting:
-                return {"ok": False, "error": "No awaiting Worker delivery to feed"}
+                last_confirmed = ((journal.get("last_confirmed") or {}).get("operation") or {})
+                if last_confirmed.get("direction") != "planner_to_worker":
+                    return {"ok": False,
+                            "error": "No undelivered Worker report to feed: no confirmed Planner-to-Worker handoff baseline; use Start fresh"}
         try:
             snapshot = self._worker_snapshot()
         except Exception as exc:
@@ -6541,7 +6547,7 @@ class RelayRunner:
                 or msg.get("role") != "assistant" or not msg.get("id")
                 or not str(msg.get("text") or "").strip()):
             return {"ok": False, "error": "No completed Worker report found to feed to Planner"}
-        baselines = {awaiting.get("worker_response_baseline_id"),
+        baselines = {(awaiting or {}).get("worker_response_baseline_id"),
                      self.state.get("last_worker_id"),
                      self.state.get("worker_response_baseline_id")}
         if msg.get("id") in baselines:
@@ -6549,17 +6555,19 @@ class RelayRunner:
                     "error": "Latest Worker message is the pre-delivery baseline, not a new report"}
         with self.lock:
             journal = self._read_pair_journal()
-            if journal.get("uncertain") or not journal.get("awaiting_worker"):
-                return {"ok": False, "error": "Awaiting Worker fence changed; refresh and retry"}
-            awaiting = journal["awaiting_worker"]
-            archived = list(journal.get("superseded_awaiting_worker") or [])
-            archived.append({**awaiting, "superseded_at": time.time(),
-                             "reason": ("operator feed: finished Worker report preserved "
-                                        "for Planner delivery via normal extraction"),
-                             "report_message_id": msg["id"]})
-            journal["superseded_awaiting_worker"] = archived[-50:]
-            journal["awaiting_worker"] = None
-            self._write_pair_journal(journal)
+            if journal.get("uncertain"):
+                return {"ok": False,
+                        "error": "An unresolved delivery is fenced — use Deliver pending payload or Verify receipt"}
+            awaiting = journal.get("awaiting_worker")
+            if awaiting:
+                archived = list(journal.get("superseded_awaiting_worker") or [])
+                archived.append({**awaiting, "superseded_at": time.time(),
+                                 "reason": ("operator feed: finished Worker report preserved "
+                                            "for Planner delivery via normal extraction"),
+                                 "report_message_id": msg["id"]})
+                journal["superseded_awaiting_worker"] = archived[-50:]
+                journal["awaiting_worker"] = None
+                self._write_pair_journal(journal)
             self.state["pending"] = None
             self.state["unresolved"] = None
             self.state["expected_speaker"] = "worker"

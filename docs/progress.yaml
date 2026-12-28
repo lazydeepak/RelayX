@@ -1856,6 +1856,68 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-observation-2026-12-28-faminity-misc-tab
+- id: RELAYX-STOPPED-FEED-CHOICE-01
+  milestone: RELAYX-MULTISLOT
+  title: Stopped-pair dynamic guidance and feed-last-report start choice
+  objective: The paused card's dynamic state guidance (where it stopped, what is completed,
+    what is pending, turn/cycle totals) applies to stopped pairs too, including the
+    awaiting-Worker-report fence. When a pair was stopped or paused while its Worker was
+    busy and the Worker has since finished beyond the consumed baseline, that finished
+    report is offered as the feed candidate; the operator may feed it to the Planner via
+    the resumed relay or Start fresh and discard it, and the start flow adapts to the
+    choice. Feed also works without an awaiting fence when a confirmed
+    Planner-to-Worker handoff baseline exists; it still refuses while the Worker is busy
+    or question-blocked.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-STOPPED-FEED-CHOICE
+    text: Owner directed on 2026-12-28 that last state/phase and resume/start guidance apply to
+      stopped pairs too, that the last undelivered Worker report should be feedable, and that
+      the start flow should adapt to feeding it versus starting fresh.
+    scope_in:
+    - Dynamic stopped/awaiting card summary and action text (completed, pending, turn/cycle)
+    - Feed candidate detection from worker observation versus consumed baseline in card and menu
+    - Generalized feed_awaiting_worker_report for stopped/paused pairs without an awaiting fence
+    scope_out:
+    - Live dashboard restart or live pair actions (separate Owner action)
+    - Any automatic resend of a fenced uncertain payload (existing deliver/verify paths unchanged)
+  acceptance:
+    criteria:
+    - Stopped card dynamically states completed/pending and offers Feed last Worker report when a finished report exists beyond the baseline, alongside Start fresh
+    - Awaiting-report stopped pairs show completed/pending dynamically and disable Feed while the Worker is still executing
+    - feed_awaiting_worker_report feeds a stopped pair with no awaiting fence given a confirmed Planner-to-Worker baseline, and refuses while busy or without a baseline (runner tests)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py -q -k "feed_last_worker"
+  - python3 -m pytest test_frontend_concurrency.py test_dashboard.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted runner/frontend tests and the full suite
+    pass (798 passed). Takes effect on refresh (static JS) for the UI and on the next authorized
+    dashboard restart for the backend feed generalization. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-stopped-feed-choice
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

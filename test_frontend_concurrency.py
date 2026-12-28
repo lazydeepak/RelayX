@@ -1235,7 +1235,22 @@ assert.equal(elements.cockpit_start.textContent, 'Start fresh');
 assert.equal(elements.cockpit_pause.textContent, 'Pause unavailable');
 assert.equal(elements.cockpit_pause.disabled, true);
 assert.equal(elements.cockpit_now_title.textContent, 'Relay stopped · Worker still running');
+assert.match(elements.cockpit_now_summary.textContent, /Completed: no handoff confirmed yet in this session\. Pending: Worker turn still executing in its session/);
 assert.equal(elements.cockpit_now_health_row.hidden, true);
+// Stopped while the Worker was busy, now finished beyond the consumed
+// baseline: the card and menu offer feeding that report vs Start fresh.
+engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped',
+  counters: { ...engineState.p1.counters, paused: false },
+  worker_observation: { state: 'idle', busy: false, latest_completed_id: 'worker-new' },
+  last_worker_id: 'worker-old' };
+updateCockpit();
+assert.match(elements.cockpit_now_summary.textContent, /ready to feed/);
+assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Feed Worker report to Planner'));
+elements.cockpit_now_receipt_menu.hidden = true;
+elements.cockpit_now_receipt.onclick();
+assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Completed:')));
+assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Pending:')));
+assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent === 'Feed Worker report to Planner'));
 // Soft rotation reminder at ~150 exchanges on the current conversation.
 previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
 updateCockpit();

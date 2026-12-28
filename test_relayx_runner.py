@@ -1022,6 +1022,54 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(snapshot["resume"]["available"])
         self.assertEqual(runner.resume()["status"], "not_paused")
 
+    def test_feed_last_worker_report_for_stopped_pair_without_awaiting_fence(self):
+        # Stopped while the Worker turn was in flight, with no awaiting
+        # fence left: the finished report beyond the baseline still feeds
+        # to the Planner through the resumed loop (Start fresh would
+        # baseline-consume and lose it).
+        adapters = FakeAdapters()
+        adapters.worker = {"id": "worker-new", "text": "finished report",
+                           "role": "assistant", "completed": True}
+        runner = self.make(adapters)
+        journal = runner._read_pair_journal()
+        journal["last_confirmed"] = {"operation": {
+            "direction": "planner_to_worker", "source_id": "planner-1"}}
+        runner._write_pair_journal(journal)
+        runner.state.update({"phase": "stopped", "last_worker_id": "worker-old",
+                             "expected_speaker": "planner"})
+        result = runner.feed_awaiting_worker_report()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["report_message_id"], "worker-new")
+        self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) >= 1))
+        self.assertEqual(adapters.sent_planner[0][1], "finished report")
+        runner.stop()
+
+    def test_feed_last_worker_report_refuses_while_worker_busy(self):
+        adapters = FakeAdapters(); adapters.worker_busy = True
+        adapters.worker = {"id": "worker-new", "text": "unfinished",
+                           "role": "assistant", "completed": True}
+        runner = self.make(adapters)
+        journal = runner._read_pair_journal()
+        journal["last_confirmed"] = {"operation": {
+            "direction": "planner_to_worker", "source_id": "planner-1"}}
+        runner._write_pair_journal(journal)
+        runner.state.update({"phase": "stopped", "last_worker_id": "worker-old"})
+        result = runner.feed_awaiting_worker_report()
+        self.assertFalse(result["ok"])
+        self.assertIn("still executing", result["error"])
+        self.assertEqual(adapters.sent_planner, [])
+
+    def test_feed_last_worker_report_requires_prior_handoff_baseline(self):
+        adapters = FakeAdapters()
+        adapters.worker = {"id": "worker-new", "text": "manual report",
+                           "role": "assistant", "completed": True}
+        runner = self.make(adapters)
+        runner.state.update({"phase": "stopped", "last_worker_id": None})
+        result = runner.feed_awaiting_worker_report()
+        self.assertFalse(result["ok"])
+        self.assertIn("no confirmed Planner-to-Worker handoff", result["error"])
+        self.assertEqual(adapters.sent_planner, [])
+
     def test_worker_disconnection_waits_ten_minutes_before_master_escalation(self):
         adapters = FakeAdapters()
         calls = []

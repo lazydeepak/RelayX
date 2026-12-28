@@ -1356,6 +1356,13 @@ function updateCockpitNow(eng, pair) {
           'Read-only check of the destination for the pending receipt. Confirms if found — never resends.',
           closeThen(() => delegate('Verify receipt', null)));
       } else {
+        const infoItem = (label) => {
+          const it = menuItem(label, 'btn small-btn ghost', 'Current delivery state', () => {});
+          it.disabled = true;
+          return it;
+        };
+        if (model.completedText) infoItem(`Completed: ${model.completedText}`);
+        if (model.pendingText) infoItem(`Pending: ${model.pendingText}`);
         let feedArmed = false;
         const feedItem = menuItem('Feed Worker report to Planner', 'btn small-btn primary',
           'Preserve the finished Worker report and deliver it to the Planner via the resumed relay.',
@@ -1390,6 +1397,18 @@ function updateCockpitNow(eng, pair) {
       menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation to inspect the connection.',
         closeThen(() => delegate('Open Planner', 'cockpit_open')));
     } else if (model.startable) {
+      if (model.feedCandidate) {
+        const infoItem = (label) => {
+          const it = menuItem(label, 'btn small-btn ghost', 'Current stopped-turn state', () => {});
+          it.disabled = true;
+          return it;
+        };
+        if (model.completedText) infoItem(`Completed: ${model.completedText}`);
+        if (model.pendingText) infoItem(`Pending: ${model.pendingText}`);
+        menuItem('Feed Worker report to Planner', 'btn small-btn primary',
+          'Preserve the finished Worker report and deliver it to the Planner via the resumed relay, instead of starting fresh blind to it.',
+          closeThen(() => delegate('Feed Worker report to Planner', null)));
+      }
       menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
         closeThen(() => delegate('Start fresh', 'cockpit_start')));
     } else if (model.retryable) {
@@ -1506,7 +1525,7 @@ function updateCockpitNow(eng, pair) {
       ? `unconfigured|${configureDisabled}|${openDisabled}`
       : (model.unresolved
         ? `unresolved|${model.operationId ? 'op' : 'no-op'}|${startDisabled}|${openDisabled}|${requestBusy}`
-        : (model.startable ? `start|${startDisabled}`
+        : (model.startable ? `start|${startDisabled}|${model.feedCandidate ? 'feed' : ''}`
           : (model.retryable ? `retry|${startDisabled}` : 'hidden')));
     if (actionsEl._actionsKey !== actionsKey) {
       actionsEl._actionsKey = actionsKey;
@@ -1631,7 +1650,7 @@ function updateCockpitNow(eng, pair) {
               }
               if (typeof renderActiveOverview === 'function') renderActiveOverview();
             })();
-          }, startDisabled);
+          }, startDisabled || (eng.worker_observation || {}).state === 'busy');
         let discardBtn = null;
         if (!model.operationId) {
           let discardArmed = false;
@@ -1701,6 +1720,9 @@ function updateCockpitNow(eng, pair) {
         // Stopped card used to be text-only ("Start fresh to relay again")
         // while the real button sat in the quick actions above. Mirror it
         // here, delegating to cockpit_start so state stays in one place.
+        // When the Worker finished a report beyond the consumed baseline
+        // while the relay was stopped/paused, offer feeding that report
+        // as the alternative to a fresh start that would discard it.
         const startBtn2 = document.createElement('button');
         startBtn2.type = 'button';
         startBtn2.className = 'btn small-btn primary';
@@ -1708,8 +1730,52 @@ function updateCockpitNow(eng, pair) {
         startBtn2.title = 'Start a new session with a fresh Planner kickoff; Cycle resets, unconfirmed deliveries kept as evidence, never re-sent automatically.';
         startBtn2.disabled = startDisabled;
         startBtn2.onclick = () => { const b = $('cockpit_start'); if (b && typeof b.click === 'function') b.click(); };
-        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(startBtn2);
-        else if (typeof actionsEl.append === 'function') actionsEl.append(startBtn2);
+        const actionButtons = [];
+        if (model.feedCandidate) {
+          let feedArmed2 = false;
+          let feedTimer2 = null;
+          const feedBtn2 = document.createElement('button');
+          feedBtn2.type = 'button';
+          feedBtn2.className = 'btn small-btn primary';
+          feedBtn2.textContent = 'Feed Worker report to Planner';
+          feedBtn2.title = 'Preserve the finished Worker report: resume expecting the Worker and let the relay deliver the existing report to the Planner and capture its reply, instead of starting fresh blind to it.';
+          feedBtn2.disabled = startDisabled;
+          feedBtn2.onclick = () => {
+            if (!feedArmed2) {
+              feedArmed2 = true;
+              feedBtn2.textContent = 'Confirm feed Worker report';
+              if (typeof feedBtn2.setAttribute === 'function') feedBtn2.setAttribute('aria-label', 'Confirm feed Worker report to Planner');
+              if (typeof setTimeout === 'function') {
+                feedTimer2 = setTimeout(() => {
+                  feedArmed2 = false;
+                  feedBtn2.textContent = 'Feed Worker report to Planner';
+                  if (typeof feedBtn2.setAttribute === 'function') feedBtn2.setAttribute('aria-label', 'Feed Worker report to Planner');
+                }, 5000);
+              }
+              return;
+            }
+            if (feedTimer2 && typeof clearTimeout === 'function') clearTimeout(feedTimer2);
+            feedArmed2 = false;
+            void (async () => {
+              if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
+              const payload = typeof pairPayload === 'function'
+                ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+                : { project_id: selectedProjectId };
+              const slot = {};
+              const result = await post('/api/feed_awaiting_report', payload, null, true, slot);
+              if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+                projectNotes[selectedProjectId] = result && result.ok
+                  ? 'Finished Worker report will be delivered to Planner by the resumed relay.'
+                  : `Feed Worker report failed: ${slot.error || lastPostError || 'unknown error'}`;
+              }
+              if (typeof renderActiveOverview === 'function') renderActiveOverview();
+            })();
+          };
+          actionButtons.push(feedBtn2);
+        }
+        actionButtons.push(startBtn2);
+        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(...actionButtons);
+        else if (typeof actionsEl.append === 'function') actionButtons.forEach((btn) => actionsEl.append(btn));
         actionsEl.hidden = false;
       } else if (model.retryable && typeof document.createElement === 'function') {
         // Operator break-in for waits/extraction: while running this
@@ -1854,6 +1920,23 @@ function cockpitNowModel(eng, pair) {
   let completedText = '';
   let pendingText = '';
   let pausedAction = '';
+  let stoppedAction = '';
+  const lcd = e.last_confirmed_delivery;
+  const lcdLabels = { planner_to_worker: 'Planner prompt delivered to Worker',
+    worker_to_planner: 'Worker report delivered to Planner',
+    terminalbot_to_planner: 'Planner request delivered' };
+  completedText = lcd && lcd.direction
+    ? (lcdLabels[lcd.direction] || 'last handoff confirmed')
+    : 'no handoff confirmed yet in this session';
+  const counters = e.counters || {};
+  const turnBits = [];
+  if (counters.turn_count) turnBits.push(`Turn ${counters.turn_count}`);
+  if (counters.cycle_count) turnBits.push(`Cycle ${counters.cycle_count}`);
+  if (counters.total_cycle_count) turnBits.push(`Total ${counters.total_cycle_count}`);
+  const turnBitText = turnBits.length ? ` ${turnBits.join(' · ')}.` : '';
+  const feedCandidate = !!(obs.state === 'idle' && obs.latest_completed_id
+    && obs.latest_completed_id !== e.last_worker_id
+    && obs.latest_completed_id !== e.worker_response_baseline_id);
   if (!configured) {
     title = 'Slot not configured';
     summary = 'This slot has no Planner conversation or Worker session bound yet. Configure it to start relaying.';
@@ -1861,22 +1944,32 @@ function cockpitNowModel(eng, pair) {
     next = 'Configure slot → bind Planner conversation + Worker session';
   } else if (unresolved) {
     title = 'Delivery unresolved';
-    summary = 'The last delivery could not be confirmed. The payload is preserved and will not be resent automatically.';
+    const awaitingReport = !unresolvedOperationId
+      && typeof payloadDetail.reason === 'string'
+      && payloadDetail.reason.includes('awaits report');
+    if (awaitingReport && e.status !== 'running' && e.status !== 'starting') {
+      pendingText = feedCandidate
+        ? 'finished Worker report not yet delivered to Planner — ready to feed'
+        : obs.state === 'busy'
+          ? 'Worker turn still executing; its report becomes feedable when it finishes'
+          : 'a Worker report is expected but none is extractable yet';
+      summary = `Completed: ${completedText}. Pending: ${pendingText}.` + turnBitText;
+      next = feedCandidate
+        ? 'Feed Worker report to Planner → relay continues with the Planner reply · or Start fresh to discard it'
+        : obs.state === 'busy'
+          ? 'Wait for the Worker to finish → feed its report · or Start fresh now'
+          : 'Feed the Worker report when it is extractable · or Start fresh';
+    } else {
+      summary = 'The last delivery could not be confirmed. The payload is preserved and will not be resent automatically.';
+      next = (e.status === 'running' || e.status === 'starting')
+        ? 'Pause at fence → Deliver pending payload → Resume → target responds'
+        : 'Deliver pending payload → Resume → target responds · Start fresh → new session';
+    }
     receipt = { text: 'Unresolved', tone: 'bad' };
-    next = (e.status === 'running' || e.status === 'starting')
-      ? 'Pause at fence → Deliver pending payload → Resume → target responds'
-      : 'Deliver pending payload → Resume → target responds · Start fresh → new session';
   } else if (paused) {
     title = 'Paused at a safe boundary';
     const savedPhase = (e.resume && e.resume.saved_phase) || '';
     const savedLabel = savedPhase ? (phaseLabel(savedPhase) || savedPhase) : '';
-    const lcd = e.last_confirmed_delivery;
-    const lcdLabels = { planner_to_worker: 'Planner prompt delivered to Worker',
-      worker_to_planner: 'Worker report delivered to Planner',
-      terminalbot_to_planner: 'Planner request delivered' };
-    completedText = lcd && lcd.direction
-      ? (lcdLabels[lcd.direction] || 'last handoff confirmed')
-      : 'no handoff confirmed yet in this session';
     pendingText = pending
       ? `delivery in flight (${dir || 'handoff'}${stage ? ` · ${stage}` : ''})`
       : expected === 'worker'
@@ -1884,16 +1977,10 @@ function cockpitNowModel(eng, pair) {
         : expected === 'planner'
           ? 'waiting for the next Planner reply'
           : 'the remembered turn position';
-    const counters = e.counters || {};
-    const turnBits = [];
-    if (counters.turn_count) turnBits.push(`Turn ${counters.turn_count}`);
-    if (counters.cycle_count) turnBits.push(`Cycle ${counters.cycle_count}`);
-    if (counters.total_cycle_count) turnBits.push(`Total ${counters.total_cycle_count}`);
     const where = savedLabel
       ? `Paused at ${savedLabel}`
       : `Paused while waiting for ${expected === 'worker' ? 'the Worker turn' : expected === 'planner' ? 'the Planner boundary' : 'the next step'}`;
-    summary = `${where}. Completed: ${completedText}. Pending: ${pendingText}.`
-      + (turnBits.length ? ` ${turnBits.join(' · ')}.` : '');
+    summary = `${where}. Completed: ${completedText}. Pending: ${pendingText}.` + turnBitText;
     pausedAction = `Resume continues the remembered turn${savedLabel ? ` at ${savedLabel}` : ''} (${pendingText}); Start fresh discards this position and begins a new session.`;
     receipt = { text: 'Paused', tone: 'paused' };
     next = expected === 'worker'
@@ -1905,10 +1992,24 @@ function cockpitNowModel(eng, pair) {
     next = 'Admission completes → relay begins';
   } else if (e.status === 'stopped') {
     title = obs.state === 'busy' ? 'Relay stopped · Worker still running' : 'Relay stopped';
-    summary = obs.state === 'busy'
-      ? 'The Worker turn continues, but no relay operation is running.'
-      : 'No relay operation is running.';
-    next = 'Start fresh to relay again';
+    pendingText = feedCandidate
+      ? 'finished Worker report not yet delivered to Planner — ready to feed'
+      : obs.state === 'busy'
+        ? 'Worker turn still executing in its session; its report becomes feedable when it finishes'
+        : expected === 'worker'
+          ? 'a Worker turn was in flight when the relay stopped'
+          : 'nothing in flight';
+    summary = `Relay stopped${obs.state === 'busy' ? ' · Worker still running' : ''}. Completed: ${completedText}. Pending: ${pendingText}.` + turnBitText;
+    stoppedAction = feedCandidate
+      ? 'Feed the last Worker report to the Planner and continue with its reply, or Start fresh to discard it.'
+      : obs.state === 'busy'
+        ? 'Wait for the Worker turn to finish, then feed its report — or Start fresh now and discard it.'
+        : 'Start fresh begins a new session.';
+    next = feedCandidate
+      ? 'Feed last Worker report → Planner reply continues the relay · or Start fresh'
+      : obs.state === 'busy'
+        ? 'Worker finishes → feed its report · or Start fresh now'
+        : 'Start fresh to relay again';
   } else if (pending && dir === 'planner_to_worker') {
     title = stage === 'submitting' ? 'Sending prompt to Worker'
       : stage === 'verifying' ? 'Verifying Worker receipt'
@@ -1976,9 +2077,10 @@ function cockpitNowModel(eng, pair) {
     : 'Deliver pending payload (receipt-checked first; sent once only if not already landed), then Resume to continue this turn. Start fresh begins a new session instead; the payload stays in the journal as evidence and is never resent.';
   else if (error) action = 'Stop or Refresh Planner; check Relay Details for the exact error.';
   else if (paused) action = pausedAction || 'Resume to continue this turn, or Start fresh to begin a new session.';
+  else if (e.status === 'stopped') action = stoppedAction;
   else if (recovery) action = 'Review the Recovery request on the Attention page.';
   return { title, summary, receipt, health, action, next, stuck, unresolved, operationId: unresolvedOperationId,
-           paused, completedText, pendingText, retryable: paused || !!error,
+           paused, completedText, pendingText, feedCandidate, retryable: paused || !!error,
            startable: e.status === 'stopped' && !unresolved && !paused && configured,
            unconfigured: !configured,
            payloadText, payloadBytes, payloadSha, lastMessage };
