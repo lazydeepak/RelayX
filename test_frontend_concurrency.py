@@ -1108,9 +1108,13 @@ assert.deepEqual(backgroundMethodView({ background_method: 'enter' }),
 console.log('background toggle behavior passed');
 """
         self.assertIn("background toggle behavior passed", run_node(script))
-        # Transport queue tuning fields + save wiring in the Agents card.
-        self.assertIn('id="transport_max_waiters"', INDEX.read_text(encoding="utf8"))
-        self.assertIn('id="transport_coalesce_toggle"', INDEX.read_text(encoding="utf8"))
+        # Transport queue tuning fields + save wiring live in Runtime
+        # (shared transport behavior), not the Agents submission card.
+        html = INDEX.read_text(encoding="utf8")
+        self.assertIn('id="transport_max_waiters"', html)
+        self.assertIn('id="transport_coalesce_toggle"', html)
+        self.assertLess(html.index('id="cfg-group-runtime"'), html.index('id="transport_max_waiters"'))
+        self.assertLess(html.index('id="transport_max_waiters"'), html.index('id="cfg-group-agents"'))
         self.assertIn("transport_queue_tuning: {", source)
         self.assertIn("coalesce_duplicates:", source)
 

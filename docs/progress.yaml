@@ -2581,6 +2581,59 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-continue-rounds
+- id: RELAYX-TRANSPORT-RUNTIME-01
+  milestone: RELAYX-MULTISLOT
+  title: Transport queue tuning lives in Runtime, not Agents
+  objective: Owner correction after the transport tuning round; the shared
+    browser transport queue is runtime infrastructure across slots and
+    agents, not an agent-specific setting. The coalesce toggle, fairness
+    cap, hold timeout, terminating grace and excessive-wait fields move
+    from the Agents Submission settings card to a Browser transport queue
+    section in the Runtime tab, keeping the same ids, wiring, validation
+    and persisted setting.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-TRANSPORT-RUNTIME
+    text: Owner directed on 2026-12-28 that transport queue settings are runtime
+      related rather than agent related and belong in Runtime.
+    scope_in:
+    - Move transport queue tuning fields from Agents Submission settings to a Runtime section
+    scope_out:
+    - Backend tuning semantics (unchanged from RELAYX-TRANSPORT-TUNING-01)
+    - Background submission toggle and method (remain agent submission settings)
+  acceptance:
+    criteria:
+    - Tuning fields sit inside the Runtime config group and no longer inside Agents (frontend test)
+    - Visual verify on the live dashboard shows the Browser transport queue section under Runtime and not under Agents (2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: index.html
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; frontend suite passes and the relocated
+    section was visually verified live on refresh. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-correction-2026-12-28-transport-runtime
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
