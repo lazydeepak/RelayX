@@ -694,6 +694,27 @@ class DashboardTransportContractTests(unittest.TestCase):
         self.assertTrue(calls)
         self.assertTrue(all(value == 5.0 for value in calls), calls)
 
+    def test_status_prefetches_worker_observations_for_all_pairs(self):
+        sessions = []
+
+        class RecordingFake(FakeAdapters):
+            def worker_state(self, session, cache_seconds=0):
+                sessions.append(session)
+                return super().worker_state(session)
+
+        app, selected, other = self.two_project_app(RecordingFake())
+        sessions.clear()
+        state = app.status()
+        expected = set()
+        for project in app.projects:
+            for pair in project.get("pairs") or []:
+                if pair.get("worker_session"):
+                    expected.add(pair["worker_session"])
+        self.assertTrue(expected)
+        self.assertTrue(expected.issubset(set(sessions)), sessions)
+        for pid in (selected, other):
+            self.assertIn("worker_observation", state["engines"][pid])
+
     def test_checked_in_fixture_corpus_matches_agreed_hash_and_shape(self):
         path = Path(__file__).resolve().parent / "transport_fixtures_rev_t2b.json"
         raw = path.read_bytes()

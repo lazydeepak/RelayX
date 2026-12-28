@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 41 · fully_accepted: 0 · claimed: 13 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 42 · fully_accepted: 0 · claimed: 14 · verified: 4 · technically_accepted: 11 · active: 7 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -54,10 +54,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-PAUSED-STOP-01** (claimed) — Stop from paused actually leaves the paused position
 - **RELAYX-STOPPED-FEED-CHOICE-01** (claimed) — Stopped-pair dynamic guidance and feed-last-report start choice
 - **RELAYX-TURN-IDENTITY-01** (claimed) — Preserve paused/stopped turn identity and honest first-load state
+- **RELAYX-STATUS-LATENCY-01** (claimed) — Parallel worker-observation prefetch for status latency
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/10
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 0/11
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 0/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.

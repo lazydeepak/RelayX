@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
@@ -2079,6 +2080,26 @@ class App:
         return annotated
 
     def status(self):
+        # Prefetch per-session worker observations concurrently: status
+        # otherwise pays each session's live read sequentially (several
+        # seconds across all configured pairs, and the 5s observation
+        # cache expires mid-request). The adapter singleflight dedupes
+        # same-session calls, so builders below hit the warmed cache.
+        observation_sessions = []
+        seen_sessions = set()
+        for candidate in [self.settings.get("worker_session")]:
+            if candidate and candidate not in seen_sessions:
+                seen_sessions.add(candidate)
+                observation_sessions.append(candidate)
+        for project in self.projects:
+            for pair in project.get("pairs") or []:
+                candidate = pair.get("worker_session")
+                if candidate and _pair_is_configured(pair) and candidate not in seen_sessions:
+                    seen_sessions.add(candidate)
+                    observation_sessions.append(candidate)
+        if len(observation_sessions) > 1:
+            with ThreadPoolExecutor(max_workers=min(6, len(observation_sessions))) as pool:
+                list(pool.map(self._worker_observation, observation_sessions))
         relay = self.relay.status()
         worker_observation = self._worker_observation(self.settings["worker_session"])
         pending = relay["pending"]

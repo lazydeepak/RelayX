@@ -1979,6 +1979,60 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-visual-round-3
+- id: RELAYX-STATUS-LATENCY-01
+  milestone: RELAYX-MULTISLOT
+  title: Parallel worker-observation prefetch for status latency
+  objective: Dashboard status prefetches per-session worker observations concurrently
+    (bounded pool, adapter singleflight still deduping same-session calls) before
+    building summaries, instead of paying every configured pair's live read
+    sequentially; measured live status latency was 7 to 8 seconds per call and the
+    5 second observation cache expired mid-request.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-VISUAL-ROUND-4
+    text: Owner asked to continue the visual as-a-user improvement loop (round 4) after
+      the turn-identity round, including the noted first-load/status latency gap.
+    scope_in:
+    - Concurrent prefetch of distinct configured worker sessions at the start of App.status
+    - Regression test that status observes every configured pair session
+    scope_out:
+    - Live dashboard restart to load the backend change (separate Owner action)
+    - Changing observation freshness semantics (adapter cache window unchanged)
+  acceptance:
+    criteria:
+    - App.status observes every distinct configured worker session exactly through the existing _worker_observation path (transport ownership test)
+    - Full test suite passes with the parallel prefetch in place
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_transport_ownership.py test_dashboard.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_dashboard.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted dashboard/transport tests and the full
+    suite pass (802 passed). Takes effect on the next authorized dashboard restart.
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-visual-round-4
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
