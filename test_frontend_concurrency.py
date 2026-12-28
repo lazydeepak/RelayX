@@ -1379,7 +1379,7 @@ console.log("flow timer ticks and freezes");
         self.assertNotIn(' open', details_tag)
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".cockpit-now {", css)
-        self.assertNotIn(".cockpit-panel > .cockpit-flow-section { order: -1; }", css)
+        self.assertIn(".cockpit-panel > .cockpit-flow-section { order: -1; }", css)
         self.assertIn(".cockpit-flow-title {", css)
         self.assertIn(".cockpit-flow-timer {", css)
         self.assertIn(".cockpit-flow-menu-item.is-danger", css)
@@ -2350,14 +2350,14 @@ console.log("recovery session chooser is scoped to RelayX Worker sessions");
         self.assertIn("grid-column: 1 / 3;", css[css.index(".is-expanded .model-variant-input {"):])
         self.assertIn(".is-expanded .model-actions-menu-toggle {\n    grid-column: 3;\n    grid-row: 2;", css)
 
-    def test_phone_cockpit_flow_is_compact_without_horizontal_overflow(self):
+    def test_phone_cockpit_flow_is_enlarged_without_horizontal_overflow(self):
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(
-            ".cockpit-flow { overflow-x: clip; overflow-y: visible; padding-bottom: 8px; }",
+            ".cockpit-flow { overflow-x: clip; overflow-y: visible; padding-bottom: 14px; }",
             css,
         )
-        self.assertIn("max-width: 400px;", css)
-        self.assertNotIn("transform: scale(1.15)", css)
+        self.assertIn(".cockpit-flow .tb-flow-svg { transform: scale(1.15); }", css)
+        self.assertIn("width: calc(100% + 32px);", css)
 
     def test_engine_timing_posts_runtime_tuning_into_its_status_line(self):
         source = module_source()

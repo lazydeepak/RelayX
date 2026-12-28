@@ -2256,6 +2256,59 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-worker-retry
+- id: RELAYX-FLOW-VISIBILITY-01
+  milestone: RELAYX-MULTISLOT
+  title: Restore relay-flow SVG prominence on narrow screens
+  objective: Owner correction after rounds 2 and 5 compacted and demoted the relay-flow
+    diagram; people need its visibility. On mobile/tablet the flow section is again
+    first under the slot tabs (order -1), phone flow reclaims the card inset at full
+    width with the 1.15 artwork scale, superseding the round-2 DOM-order and round-5
+    capped-width layout choices for the diagram.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-FLOW-VISIBILITY
+    text: Owner directed on 2026-12-28 that shrinking the SVG and dropping it below
+      the card was wrong because users need its visibility, superseding the earlier
+      compact-flow layout choices.
+    scope_in:
+    - Restore flow-section-first ordering on narrow screens
+    - Restore phone flow full-bleed enlarged artwork
+    scope_out:
+    - Desktop layout (unchanged DOM order and wide cap)
+    - Live dashboard restart (static CSS applies on refresh)
+  acceptance:
+    criteria:
+    - Narrow CSS orders the cockpit flow section first and phone flow uses the enlarged scale without horizontal overflow (frontend tests)
+    - Visual verify on the live dashboard shows the diagram first under the tabs at full pane width (2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard.css
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; frontend suite passes and the restored
+    prominence was visually verified live on refresh. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-correction-2026-12-28-flow-visibility
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
