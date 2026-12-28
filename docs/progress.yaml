@@ -2474,6 +2474,63 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-slotwise-autoresume
+- id: RELAYX-TRANSPORT-TUNING-01
+  milestone: RELAYX-MULTISLOT
+  title: Bounded transport-queue tuning in Submission settings
+  objective: The Agents Submission settings card gains a transport queue tuning
+    group wired end to end. Operators can toggle duplicate coalescing and set
+    the per-project queued-waiter fairness cap, the default owner hold
+    timeout, the terminating grace, and the excessive-wait reporting
+    threshold, all validated server-side within bounded ranges, persisted
+    in settings, applied immediately to the shared transport, and echoed
+    back into the form on status polls.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-TRANSPORT-TUNING
+    text: Owner asked on 2026-12-28 for a place to change transport queue backend
+      behaviors, including queue timeouts and option toggles.
+    scope_in:
+    - _BrowserTransport.configure for fairness cap, excessive-wait threshold, default hold timeout, terminating grace and coalescing
+    - Validated persisted transport_queue_tuning setting applied at save and at startup
+    - Submission settings UI fields, toggle, save handler and status echo
+    scope_out:
+    - Per-operation hold ceilings and other fixed safety invariants remain in code
+    - Live dashboard restart to load the backend (separate Owner action)
+  acceptance:
+    criteria:
+    - Save persists tuning, applies it to the shared transport, rejects out-of-range and wrong-type values, and reloads it (dashboard test)
+    - Transport configure validates bounds and status reports effective values (transport test)
+    - Submission settings render the fields and post transport_queue_tuning (frontend test, visual verify 2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_transport_ownership.py test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted dashboard/frontend/transport tests
+    pass and the fields were visually verified live on refresh (values populate after
+    the next authorized dashboard restart loads the backend). Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-transport-tuning
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

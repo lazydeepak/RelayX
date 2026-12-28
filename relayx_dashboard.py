@@ -156,7 +156,7 @@ def _valid_session_id(value):
 
 
 _GLOBAL_SETTINGS_FIELDS = ("model_allowlist", "model_fallback_enabled", "model_test_session", "history_retention_days", "auto_resume",
-                           "background_submission", "background_method", "runtime_tuning")
+                           "background_submission", "background_method", "runtime_tuning", "transport_queue_tuning")
 # (minimum, maximum, default) in seconds; defaults match RelayRunner.
 RUNTIME_TUNING_LIMITS = {
     "interval": (1.0, 300.0, 5.0),
@@ -191,6 +191,54 @@ def _validate_runtime_tuning(value):
             raise ValueError(f"{key} must be between {low:g} and {high:g} seconds")
         result[key] = number
     return result
+def _validate_transport_queue_tuning(value):
+    """Complete transport-queue tuning dict; unknown keys fail closed.
+
+    Only bounded operator knobs are exposed: the per-project fairness
+    cap, the excessive-wait reporting threshold, the default owner
+    hold timeout for operations without an explicit ceiling, the
+    terminating grace before watchdog retirement, and duplicate
+    coalescing. Per-operation hold ceilings stay fixed in the runner.
+    """
+    if value is None or value == "":
+        value = {}
+    if not isinstance(value, dict):
+        raise ValueError("Transport queue tuning must be an object")
+    limits = {"max_waiters_per_project": (1, 20, 6),
+              "excessive_wait_seconds": (10.0, 600.0, 60.0),
+              "hold_timeout_seconds": (300.0, 3600.0, 1800.0),
+              "terminating_grace_seconds": (10.0, 300.0, 60.0)}
+    unknown = sorted(str(key) for key in value if key not in limits and key != "coalesce_duplicates")
+    if unknown:
+        raise ValueError("Unknown transport queue tuning field(s): " + ", ".join(unknown))
+    result = {}
+    for key, (low, high, default) in limits.items():
+        raw = value.get(key)
+        if raw in (None, ""):
+            result[key] = default
+            continue
+        if isinstance(raw, bool):
+            raise ValueError(f"{key} must be a number")
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError(f"{key} must be a number")
+        if key == "max_waiters_per_project":
+            if number != int(number):
+                raise ValueError("max_waiters_per_project must be a whole number")
+            number = int(number)
+        if not low <= number <= high:
+            raise ValueError(f"{key} must be between {low:g} and {high:g}")
+        result[key] = number
+    coalesce = value.get("coalesce_duplicates", True)
+    if coalesce in (None, ""):
+        coalesce = True
+    if not isinstance(coalesce, bool):
+        raise ValueError("coalesce_duplicates must be true or false")
+    result["coalesce_duplicates"] = coalesce
+    return result
+
+
 _ENDPOINT_SETTINGS_FIELDS = ("planner", "worker", "planner_url", "worker_url",
                              "planner_session", "worker_session")
 _SETTINGS_FIELDS = frozenset(("project_id", "pair_id", "master_worker_session",
@@ -1276,6 +1324,7 @@ class App:
         # Engine timing applied when a pair engine is next built. Running
         # engines keep the timing they were built with.
         self.runtime_tuning = _validate_runtime_tuning(None)
+        self.transport_queue_tuning = _validate_transport_queue_tuning(None)
         settings_existed = self.settings_path.exists() or (
             getattr(self, "store", None) is not None and self.store.get_settings() is not None)
         try:
@@ -1308,6 +1357,10 @@ class App:
                     self.runtime_tuning = _validate_runtime_tuning(saved.get("runtime_tuning"))
                 except ValueError:
                     self.runtime_tuning = _validate_runtime_tuning(None)
+                try:
+                    self.transport_queue_tuning = _validate_transport_queue_tuning(saved.get("transport_queue_tuning"))
+                except ValueError:
+                    self.transport_queue_tuning = _validate_transport_queue_tuning(None)
                 if isinstance(saved.get("projects"), list) and saved.get("projects"):
                     projects = [_coerce_project(entry) for entry in saved["projects"]]
                     selected = saved.get("selected_project_id")
@@ -1359,6 +1412,7 @@ class App:
                                      self.model_allowlist, self.history_retention_days)
         self.adapters.background_submit = self.background_submission
         self.adapters.background_method = self.background_method
+        self._apply_transport_queue_tuning()
         self.relay = self._make_relay()
         self._restore_pending_runs()
         self._deferred_auto_resume_thread = None
@@ -1572,6 +1626,16 @@ class App:
             raise ValueError("Selected project has no configured current pair")
         return pair
 
+    def _apply_transport_queue_tuning(self):
+        transport = getattr(getattr(self, "adapters", None), "_transport", None)
+        configure = getattr(transport, "configure", None)
+        if callable(configure):
+            try:
+                configure(**dict(getattr(self, "transport_queue_tuning", None)
+                                 or _validate_transport_queue_tuning(None)))
+            except Exception:
+                pass
+
     def _write_projects(self, projects, selected_id, master_worker_session=None, model_allowlist=None, history_retention_days=None, background_submission=None, background_method=None):
         selected = next(p for p in projects if p["id"] == selected_id)
         pair = _active_pair_for_project(selected)
@@ -1586,6 +1650,8 @@ class App:
         if background_method is None:
             background_method = getattr(self, "background_method", "enter")
         runtime_tuning = getattr(self, "runtime_tuning", None) or _validate_runtime_tuning(None)
+        transport_queue_tuning = (getattr(self, "transport_queue_tuning", None)
+                                  or _validate_transport_queue_tuning(None))
         payload = {"schema": 6, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
@@ -1595,7 +1661,8 @@ class App:
                    "history_retention_days": history_retention_days,
                    "background_submission": bool(background_submission),
                    "background_method": background_method,
-                   "runtime_tuning": dict(runtime_tuning)}
+                   "runtime_tuning": dict(runtime_tuning),
+                   "transport_queue_tuning": dict(transport_queue_tuning)}
         fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as stream:
@@ -2169,6 +2236,8 @@ class App:
                 "background_submission": bool(getattr(self, "background_submission", False)),
                 "background_method": getattr(self, "background_method", "enter"),
                 "runtime_tuning": dict(self.runtime_tuning),
+                "transport_queue_tuning": dict(getattr(self, "transport_queue_tuning", None)
+                                                or _validate_transport_queue_tuning(None)),
                 "agent_runtime": self._agent_runtime_info(),
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
@@ -2219,17 +2288,20 @@ class App:
                      if "history_retention_days" in data else None)
         tuning = (_validate_runtime_tuning(data.get("runtime_tuning"))
                   if "runtime_tuning" in data else None)
+        transport_tuning = (_validate_transport_queue_tuning(data.get("transport_queue_tuning"))
+                            if "transport_queue_tuning" in data else None)
         if "background_method" in data and str(data.get("background_method") or "enter") not in ("enter", "dom-click"):
             raise ValueError("background_method must be 'enter' or 'dom-click'")
         master_only = ("master_worker_session" in data
                        and "planner_url" not in data and "worker_session" not in data
                        and "model_allowlist" not in data and "history_retention_days" not in data
                        and "auto_resume" not in data and "background_submission" not in data
-                       and "runtime_tuning" not in data)
+                       and "runtime_tuning" not in data and "transport_queue_tuning" not in data)
         global_only = (("model_allowlist" in data or "model_fallback_enabled" in data or "model_test_session" in data
                         or "history_retention_days" in data
                         or "auto_resume" in data or "background_submission" in data
-                        or "background_method" in data or "runtime_tuning" in data)
+                        or "background_method" in data or "runtime_tuning" in data
+                        or "transport_queue_tuning" in data)
                        and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
             if "master_worker_session" in data:
@@ -2270,6 +2342,11 @@ class App:
                 # Stored now, applied when an engine is next built; running
                 # engines keep the timing they were built with.
                 self.runtime_tuning = tuning
+            if transport_tuning is not None:
+                # Shared transport: applied at once to queued/future
+                # attempts; current owners keep their captured deadline.
+                self.transport_queue_tuning = transport_tuning
+                self._apply_transport_queue_tuning()
             auto_resume_target = None
             auto_resume_pair = None
             if "auto_resume" in data:
@@ -2315,11 +2392,18 @@ class App:
                                      self.model_allowlist, self.history_retention_days,
                                      self.background_submission, self.background_method)
                 self.last_error = None
-                message = ("Auto-resume for the next restart is now " +
-                           ("ON" if bool(data.get("auto_resume")) else "OFF")) if "auto_resume" in data else (
-                           "Background submission is now " +
-                           ("ON" if self.background_submission else "OFF")) if "background_submission" in data else (
-                           f"Background submission method is now {self.background_method}") if "background_method" in data else "Settings saved"
+                if "auto_resume" in data:
+                    message = "Auto-resume for the next restart is now " + ("ON" if bool(data.get("auto_resume")) else "OFF")
+                elif "background_submission" in data:
+                    message = "Background submission is now " + ("ON" if self.background_submission else "OFF")
+                elif "background_method" in data:
+                    message = f"Background submission method is now {self.background_method}"
+                elif "transport_queue_tuning" in data:
+                    message = (f"Transport queue settings saved (max queued per project: "
+                               f"{self.transport_queue_tuning['max_waiters_per_project']}, hold timeout: "
+                               f"{self.transport_queue_tuning['hold_timeout_seconds']:g}s)")
+                else:
+                    message = "Settings saved"
                 return {"model_allowlist": self.model_allowlist,
                         "model_fallback_enabled": bool(getattr(self, "model_fallback_enabled", False)),
                         "model_test_session": str(getattr(self, "model_test_session", "") or ""),
@@ -2327,6 +2411,7 @@ class App:
                         "background_submission": self.background_submission,
                         "background_method": self.background_method,
                         "runtime_tuning": dict(self.runtime_tuning),
+                        "transport_queue_tuning": dict(self.transport_queue_tuning),
                         "auto_resume": (auto_resume_pair.get("auto_resume") if auto_resume_pair is not None
                                         else (auto_resume_target or self._selected_project()).get("auto_resume", False)),
                         "pair_id": auto_resume_pair.get("id") if auto_resume_pair is not None else None,

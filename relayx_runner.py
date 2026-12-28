@@ -372,7 +372,56 @@ class _BrowserTransport:
         self._watchdog = None
         self._watchdog_interval = 5.0
         self._excessive_wait_seconds = BROWSER_EXCESSIVE_WAIT
+        self._max_waiters_per_project = BROWSER_MAX_WAITERS_PER_PROJECT
+        self._hold_timeout = TRANSPORT_HOLD_TIMEOUT
+        self._terminating_grace = BROWSER_TERMINATING_GRACE
+        self._coalesce_enabled = True
         self._expired_attempt = None
+
+    def configure(self, max_waiters_per_project=None, excessive_wait_seconds=None,
+                  hold_timeout_seconds=None, terminating_grace_seconds=None,
+                  coalesce_duplicates=None):
+        """Apply bounded operator tuning for the shared queue.
+
+        Bounds are enforced here as defense in depth (the dashboard
+        validator mirrors them): the fairness cap, excessive-wait
+        reporting threshold, default hold timeout for operations without
+        an explicit ceiling, terminating grace, and duplicate coalescing.
+        Per-operation hold ceilings stay fixed safety invariants.
+        """
+        with self._cond:
+            if max_waiters_per_project is not None:
+                if isinstance(max_waiters_per_project, bool):
+                    raise ValueError("max_waiters_per_project must be a whole number")
+                value = int(max_waiters_per_project)
+                if value != max_waiters_per_project or not 1 <= value <= 20:
+                    raise ValueError("max_waiters_per_project must be between 1 and 20")
+                self._max_waiters_per_project = value
+            if excessive_wait_seconds is not None:
+                if isinstance(excessive_wait_seconds, bool):
+                    raise ValueError("excessive_wait_seconds must be a number of seconds")
+                value = float(excessive_wait_seconds)
+                if not 10.0 <= value <= 600.0:
+                    raise ValueError("excessive_wait_seconds must be between 10 and 600 seconds")
+                self._excessive_wait_seconds = value
+            if hold_timeout_seconds is not None:
+                if isinstance(hold_timeout_seconds, bool):
+                    raise ValueError("hold_timeout_seconds must be a number of seconds")
+                value = float(hold_timeout_seconds)
+                if not 300.0 <= value <= 3600.0:
+                    raise ValueError("hold_timeout_seconds must be between 300 and 3600 seconds")
+                self._hold_timeout = value
+            if terminating_grace_seconds is not None:
+                if isinstance(terminating_grace_seconds, bool):
+                    raise ValueError("terminating_grace_seconds must be a number of seconds")
+                value = float(terminating_grace_seconds)
+                if not 10.0 <= value <= 300.0:
+                    raise ValueError("terminating_grace_seconds must be between 10 and 300 seconds")
+                self._terminating_grace = value
+            if coalesce_duplicates is not None:
+                if not isinstance(coalesce_duplicates, bool):
+                    raise ValueError("coalesce_duplicates must be true or false")
+                self._coalesce_enabled = coalesce_duplicates
 
     @staticmethod
     def _dedup_key(entry):
@@ -419,7 +468,7 @@ class _BrowserTransport:
                 stored["binding_id"] = _binding_id(
                     stored.get("planner_url"), stored.get("worker_session"))
             enqueued_at = time.time()
-            own_hold = hold_timeout or TRANSPORT_HOLD_TIMEOUT
+            own_hold = hold_timeout or getattr(self, "_hold_timeout", TRANSPORT_HOLD_TIMEOUT)
             # Dynamic wait budget: grant must happen within the worst-case
             # ahead-of-queue time (owner remaining + capped ahead holds)
             # plus terminating grace and this attempt's own hold — but
@@ -433,10 +482,10 @@ class _BrowserTransport:
                 owner_deadline = self._owner.get("deadline_at")
                 ahead += max(0.0, owner_deadline - enqueued_at) if owner_deadline else 300.0
             for queued in self._waiters:
-                ahead += min(queued.get("hold_timeout") or TRANSPORT_HOLD_TIMEOUT, 300.0)
+                ahead += min(queued.get("hold_timeout") or getattr(self, "_hold_timeout", TRANSPORT_HOLD_TIMEOUT), 300.0)
             wait_budget = max(120.0, min(
                 max(300.0, 2.0 * own_hold),
-                ahead + BROWSER_TERMINATING_GRACE + own_hold))
+                ahead + getattr(self, "_terminating_grace", BROWSER_TERMINATING_GRACE) + own_hold))
             entry = {"owner": stored, "enqueued_at": enqueued_at,
                      "valid": valid, "hold_timeout": hold_timeout,
                      "granted": False,
@@ -445,7 +494,7 @@ class _BrowserTransport:
             if self._owner is not None:
                 live.append(self._owner)
             live.extend(w["owner"] for w in self._waiters)
-            if any(self._dedup_key(e) == self._dedup_key(stored) for e in live):
+            if getattr(self, "_coalesce_enabled", True) and any(self._dedup_key(e) == self._dedup_key(stored) for e in live):
                 # Identical live transport already queued or owned: coalesce
                 # instead of launching a duplicate.
                 self._metrics["coalesced"] += 1
@@ -455,7 +504,7 @@ class _BrowserTransport:
                 queued_for_project = sum(
                     1 for w in self._waiters
                     if (w.get("owner") or {}).get("project_id") == project_id)
-                if queued_for_project >= BROWSER_MAX_WAITERS_PER_PROJECT:
+                if queued_for_project >= getattr(self, "_max_waiters_per_project", BROWSER_MAX_WAITERS_PER_PROJECT):
                     self._metrics["fairness_rejected"] += 1
                     return False
             self._waiters.append(entry)
@@ -485,7 +534,7 @@ class _BrowserTransport:
                             and not self._fence_blocks()):
                         self._waiters.pop(0)
                         self._owner_ident = ident
-                        timeout = entry.get("hold_timeout") or TRANSPORT_HOLD_TIMEOUT
+                        timeout = entry.get("hold_timeout") or getattr(self, "_hold_timeout", TRANSPORT_HOLD_TIMEOUT)
                         self._owner = dict(entry["owner"])
                         self._owner["attempt_id"] = uuid.uuid4().hex
                         self._owner["enqueued_at"] = entry["enqueued_at"]
@@ -608,7 +657,8 @@ class _BrowserTransport:
         # unverified process group is SIGKILLed so _fence_blocks can clear
         # instead of fencing every later grant forever.
         fence = self._termination_fence
-        if fence and fence.get("pid") and now - (fence.get("since") or now) > BROWSER_TERMINATING_GRACE:
+        grace = getattr(self, "_terminating_grace", BROWSER_TERMINATING_GRACE)
+        if fence and fence.get("pid") and now - (fence.get("since") or now) > grace:
             try:
                 os.killpg(fence["pid"], signal.SIGKILL)
             except OSError:
@@ -621,7 +671,7 @@ class _BrowserTransport:
             return None
         owner["stage"] = "terminating"
         thread = self._owner_thread
-        if thread is not None and thread.is_alive() and now <= deadline + BROWSER_TERMINATING_GRACE:
+        if thread is not None and thread.is_alive() and now <= deadline + grace:
             return dict(owner)
         if thread is not None and thread.is_alive() and thread.ident is not None:
             # Grace exceeded with the holder still alive (wedged outside
@@ -843,6 +893,11 @@ class _BrowserTransport:
                     "termination_unverified": self._metrics["termination_unverified"],
                     "termination_recovered": self._metrics["termination_recovered"],
                     "fairness_rejected": self._metrics.get("fairness_rejected", 0),
+                    "max_waiters_per_project": getattr(self, "_max_waiters_per_project", BROWSER_MAX_WAITERS_PER_PROJECT),
+                    "excessive_wait_seconds": getattr(self, "_excessive_wait_seconds", BROWSER_EXCESSIVE_WAIT),
+                    "hold_timeout_seconds": getattr(self, "_hold_timeout", TRANSPORT_HOLD_TIMEOUT),
+                    "terminating_grace_seconds": getattr(self, "_terminating_grace", BROWSER_TERMINATING_GRACE),
+                    "coalesce_duplicates": getattr(self, "_coalesce_enabled", True),
                     "termination_fence": (dict(self._termination_fence)
                                           if self._termination_fence else None),
                     "termination_unverified_detail": self._termination_unverified,

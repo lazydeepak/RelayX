@@ -115,6 +115,32 @@ if (backgroundMethodSelect) backgroundMethodSelect.onchange = () => {
   void post('/api/settings', { background_method: backgroundMethodSelect.value }, $('background_method_status'));
 };
 
+const transportCoalesceToggle = $('transport_coalesce_toggle');
+if (transportCoalesceToggle) transportCoalesceToggle.onclick = () => {
+  const on = transportCoalesceToggle.getAttribute('aria-checked') === 'true';
+  transportCoalesceToggle.setAttribute('aria-checked', String(!on));
+  const stateEl = transportCoalesceToggle.querySelector('.toggle-state');
+  if (stateEl) stateEl.textContent = !on ? 'On' : 'Off';
+};
+
+if ($('save_transport_queue')) $('save_transport_queue').onclick = () => {
+  const num = (id, fallback) => {
+    const el = $(id);
+    const raw = el && el.value;
+    return raw === '' || raw == null ? fallback : Number(raw);
+  };
+  void post('/api/settings', {
+    transport_queue_tuning: {
+      max_waiters_per_project: num('transport_max_waiters', 6),
+      excessive_wait_seconds: num('transport_excessive_wait', 60),
+      hold_timeout_seconds: num('transport_hold_timeout', 1800),
+      terminating_grace_seconds: num('transport_terminating_grace', 60),
+      coalesce_duplicates: !!($('transport_coalesce_toggle')
+        && $('transport_coalesce_toggle').getAttribute('aria-checked') === 'true'),
+    },
+  }, $('transport_queue_status'));
+};
+
 if ($('database_init_btn')) $('database_init_btn').onclick = () => { void databaseAction('/api/database/init', {}, 'Database initialized.'); };
 
 if ($('database_repair_btn')) $('database_repair_btn').onclick = () => {

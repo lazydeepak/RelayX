@@ -317,6 +317,18 @@
                 <label class="span-full">Submission method<select id="background_method" aria-describedby="background_method_status"><option value="enter">Enter</option><option value="dom-click">Send button click (recommended)</option></select></label>
               </div>
               <div class="sub" id="background_method_status" role="status" aria-live="polite">Effective method: Enter</div>
+              <div class="form">
+                <div class="span-full project-row">
+                  <button type="button" class="toggle" id="transport_coalesce_toggle" role="switch" aria-checked="true" aria-labelledby="transport_coalesce_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+                  <span class="sub" id="transport_coalesce_label">Coalesce duplicate transport attempts</span>
+                </div>
+                <label class="span-full">Max queued attempts per project<input id="transport_max_waiters" type="number" min="1" max="20" step="1" placeholder="6 (default)" aria-describedby="transport_queue_status"></label>
+                <label class="span-full">Default hold timeout (seconds)<input id="transport_hold_timeout" type="number" min="300" max="3600" step="30" placeholder="1800 (default)" aria-describedby="transport_queue_status"></label>
+                <label class="span-full">Terminating grace (seconds)<input id="transport_terminating_grace" type="number" min="10" max="300" step="10" placeholder="60 (default)" aria-describedby="transport_queue_status"></label>
+                <label class="span-full">Surface wait as excessive after (seconds)<input id="transport_excessive_wait" type="number" min="10" max="600" step="10" placeholder="60 (default)" aria-describedby="transport_queue_status"></label>
+              </div>
+              <div class="form-actions"><button type="button" class="btn small-btn" id="save_transport_queue">Save transport queue settings</button></div>
+              <div class="sub" id="transport_queue_status" role="status" aria-live="polite">Effective: max queued per project 6 · hold 1800s · grace 60s · excessive 60s · coalesce on</div>
             </section>
           </div>
         </section>

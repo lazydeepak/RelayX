@@ -560,6 +560,27 @@ function render(data) {
       if (methodStatus) methodStatus.textContent = methodView.effective;
     }
   }
+  const tq = data.transport_queue_tuning || null;
+  if (tq) {
+    const coalesceToggle = $('transport_coalesce_toggle');
+    if (coalesceToggle && document.activeElement !== coalesceToggle) {
+      coalesceToggle.setAttribute('aria-checked', String(!!tq.coalesce_duplicates));
+      const coalesceState = coalesceToggle.querySelector('.toggle-state');
+      if (coalesceState) coalesceState.textContent = tq.coalesce_duplicates ? 'On' : 'Off';
+    }
+    const setTqInput = (id, value) => {
+      const el = $(id);
+      if (el && document.activeElement !== el && value != null) el.value = value;
+    };
+    setTqInput('transport_max_waiters', tq.max_waiters_per_project);
+    setTqInput('transport_excessive_wait', tq.excessive_wait_seconds);
+    setTqInput('transport_hold_timeout', tq.hold_timeout_seconds);
+    setTqInput('transport_terminating_grace', tq.terminating_grace_seconds);
+    const tqStatus = $('transport_queue_status');
+    if (tqStatus) {
+      tqStatus.textContent = `Effective: max queued per project ${tq.max_waiters_per_project} · hold ${tq.hold_timeout_seconds}s · grace ${tq.terminating_grace_seconds}s · excessive ${tq.excessive_wait_seconds}s · coalesce ${tq.coalesce_duplicates ? 'on' : 'off'}`;
+    }
+  }
   const issues = data.master_issues || [];
   $('master_issues').textContent = issues.length
     ? issues.map(i => `${new Date(i.time*1000).toLocaleTimeString()} · ${i.issue}`).join(' | ')

@@ -1107,6 +1107,11 @@ assert.deepEqual(backgroundMethodView({ background_method: 'enter' }),
 console.log('background toggle behavior passed');
 """
         self.assertIn("background toggle behavior passed", run_node(script))
+        # Transport queue tuning fields + save wiring in the Agents card.
+        self.assertIn('id="transport_max_waiters"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="transport_coalesce_toggle"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("transport_queue_tuning: {", source)
+        self.assertIn("coalesce_duplicates:", source)
 
     def test_relay_notifications_dedupe_and_phase_label(self):
         source = module_source()

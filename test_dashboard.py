@@ -991,6 +991,37 @@ class DashboardTests(unittest.TestCase):
                 except Exception:
                     pass
 
+    def test_transport_queue_tuning_persists_and_applies(self):
+        app = self.app()
+        result = app.save({"transport_queue_tuning": {
+            "max_waiters_per_project": 3, "excessive_wait_seconds": 120,
+            "hold_timeout_seconds": 900, "terminating_grace_seconds": 30,
+            "coalesce_duplicates": False}})
+        self.assertEqual(result["transport_queue_tuning"]["max_waiters_per_project"], 3)
+        transport = app.adapters._transport
+        self.assertEqual(transport._max_waiters_per_project, 3)
+        self.assertEqual(transport._excessive_wait_seconds, 120.0)
+        self.assertEqual(transport._hold_timeout, 900.0)
+        self.assertEqual(transport._terminating_grace, 30.0)
+        self.assertFalse(transport._coalesce_enabled)
+        with self.assertRaisesRegex(ValueError, "max_waiters_per_project"):
+            app.save({"transport_queue_tuning": {"max_waiters_per_project": 99}})
+        with self.assertRaisesRegex(ValueError, "terminating_grace_seconds"):
+            app.save({"transport_queue_tuning": {"terminating_grace_seconds": 5}})
+        with self.assertRaisesRegex(ValueError, "coalesce_duplicates"):
+            app.save({"transport_queue_tuning": {"coalesce_duplicates": "yes"}})
+        reloaded = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        try:
+            self.assertEqual(reloaded.transport_queue_tuning["max_waiters_per_project"], 3)
+            self.assertFalse(reloaded.adapters._transport._coalesce_enabled)
+            self.assertEqual(reloaded.status()["transport_queue_tuning"]["hold_timeout_seconds"], 900.0)
+        finally:
+            for engine in list(reloaded.engines.values()):
+                try:
+                    engine.stop()
+                except Exception:
+                    pass
+
     def test_operator_title_and_candidate_verify_use_shared_queue(self):
         app = self.app()
         ops = []
