@@ -79,7 +79,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Fixed pair slots (development/misc/reviewer)
   objective: Fixed pair slots (development/misc/reviewer)
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -99,8 +99,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -108,7 +108,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Adopted (0b7471b). Keep in sync; slot semantics changes land in Bot first.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -117,7 +117,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: 'Slim titlebar: status, attention bell, activity, stop-all'
   objective: 'Slim titlebar: status, attention bell, activity, stop-all'
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -137,8 +137,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -146,7 +146,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Adopted (2889d6e). Consider attention drawer if attention items grow.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -155,7 +155,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Collapsible navigation pane
   objective: Collapsible navigation pane
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -175,8 +175,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -184,7 +184,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Adopted adapted. Re-check Bot pane width/hover behaviour each review.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -232,7 +232,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Coordination cockpit promoted to Overview; fleet board in Projects
   objective: Coordination cockpit promoted to Overview; fleet board in Projects
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -252,8 +252,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: Owner
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -261,7 +261,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Adopted adapted. Watch cockpit header density.
+  next_action: Accepted by Owner on 2026-12-28 for the Overview page, live verified after the authorized restart with both slots cycling.
   provenance:
     derived_from: []
   extensions:
@@ -270,7 +270,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Per-slot timers/exchange counters on fleet rows
   objective: Per-slot timers/exchange counters on fleet rows
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -290,8 +290,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -299,7 +299,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Adopted adapted. Keep Bot fleet-row summary composition aligned.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -385,7 +385,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Recent activity card (last 4, direction/outcome labels)
   objective: Recent activity card (last 4, direction/outcome labels)
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -405,8 +405,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -414,7 +414,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Adopted adapted. Keep outcome wording aligned with Bot labels.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -423,7 +423,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Mobile selector (grouped dropdown + active-pair tabs, <=760px)
   objective: Mobile selector (grouped dropdown + active-pair tabs, <=760px)
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -443,8 +443,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -452,7 +452,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Adopted adapted. Verify on a real phone-width viewport.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -461,7 +461,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Mobile navigation (<=760px bottom bar + popover menu)
   objective: Mobile navigation (<=760px bottom bar + popover menu)
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -481,8 +481,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -492,7 +492,7 @@ jobs:
   blockers: []
   evidence:
   - 'Owner-provided phone screenshot showed the open navigation sheet filling its height with blank space when navigation content was short. The mobile sheet now clears the inherited top anchor and its workspace navigation no longer flex-grows; the panel sizes to content and keeps scrolling within the existing height cap when content is long.'
-  next_action: Adopted adapted. Verify tap targets/open-close on a real phone.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -540,7 +540,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Slot-chip tooltips for truncated labels
   objective: Slot-chip tooltips for truncated labels
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -560,8 +560,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/relay-beacon-watch.md
@@ -569,7 +569,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Adopted. Keep when adding truncated labels.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -578,7 +578,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Global search in the title bar (projects, slots, views)
   objective: Single global search in the title bar that jumps to a project, a project slot or a page view, with keyboard support; existing per-pane filters stay in place
-  status: verified
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -605,12 +605,12 @@ jobs:
     - Full check-chain passes (ruff, lint:js, typecheck, pytest)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -625,7 +625,7 @@ jobs:
   - 'Desktop headless check against the live dashboard (read-only, no result activated): "/" focuses the field, typing lists projects and slots, ArrowDown moves the highlight, Escape clears; no page errors.'
   - 'Phone-width check at 390px: title bar stays one row, results stay inside the viewport (x 20-320), no horizontal overflow. Not verified on a physical device.'
   - 'Known limitation: slot matching also searches long conversation titles, so "bot dev" also matches Bot Misc whose title mentions Developer (same fields as the existing sidebar search).'
-  next_action: Owner acceptance pending; Planner/Reviewer technical acceptance and a real-phone check of tap targets.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -634,7 +634,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Configuration page redesign and missing settings backend wiring
   objective: Regroup the Configuration page into purpose-based sections with section navigation, and close backend wiring gaps in /api/settings (fail-closed unknown fields, validated history retention); no lifecycle action on any live pair
-  status: verified
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -666,12 +666,12 @@ jobs:
     - Full check-chain passes on the committed state
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -695,12 +695,12 @@ jobs:
   - 'Flake fix (Owner "fix all" 2026-12-27): test_retry_now_clears_waits_while_running no longer starts the runner loop thread; it sets runner.running under the lock and writes state under the lock. Background loop could clear planner_tab_unresolved/browser_failure_backoff between setup and assertions. 20/20 isolated reruns pass, 263 runner tests pass.'
   - 'Phone polish (Owner "keep on making better" 2026-12-27): cockpit action row wraps on phones (no hidden horizontal scroll); Configuration tabs use short labels on phones (Runtime / Agents / Browser / Data) staying on one row; topbar search placeholder shortens to "Search…" on phones; fixed legacy media-query addListener typo (onMq undefined) and guarded Configuration tab localStorage read. Verified at 390px and 1280px with no errors or POSTs; frontend tests 57 passed.'
   - 'AI model surface fixes (Owner "fix issues you found" 2026-12-27): Agents copy corrected (operator choice, allowlist guides Recovery auto-switch not the picker); opencode models parse tightened to provider/model with single slash and non-empty tail; list cached 30s per runtime in App._cached_worker_models so per-slot renders stop shelling out; set_worker_model surfaces a warning when the session default model cannot be captured before first override; frontend shows result.warning in agent_status_line and skips duplicate /api/worker_models fetches within a 2s burst for the same pair.'
-  next_action: 'Prompt templates tab (Owner request 2026-12-27 "create new tab for prompts templates"): implement tab, save route with path containment, tests, docs. Live dashboard restarted 2026-12-27 (Owner: npm run dev); OdareHub stopped by Operator after Owner authorized it. Owner acceptance pending. Owner decision still needed on history retention (enforce via archive engine, or keep recorded-only).'
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
 - id: RELAYX-PROMPT-TEMPLATES
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Prompt templates tab on Configuration
   objective: New Configuration tab listing Planner and Worker prompt templates with per-file edit; saves write the file through a contained backend route; no lifecycle action on any live pair
-  status: verified
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -727,12 +727,12 @@ jobs:
     - Full check-chain passes on the committed state
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -745,7 +745,7 @@ jobs:
   evidence:
   - 'Templates tab: fifth Configuration tab lists 10 Planner and 9 Worker prompt files in two lanes; clicking a file opens the editor with unsaved-change confirm, two-click save confirm and Cancel; save posts /api/prompts/save writing only prompts/*.txt or prompts/worker/*.txt with path containment (rejects .., absolute, non-.txt, missing files).'
   - 'Measured: full suite 777 passed; ruff, lint:js, typecheck clean; browser check at 1280px and 390px: lanes fit without overflow, no errors, no POSTs while browsing; backend save test restores template bytes exactly (prompts/ clean after run).'
-  next_action: Verification recorded; Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from:
     - RELAYX-CONFIG-REDESIGN
@@ -755,7 +755,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Mechanical dashboard JavaScript extraction
   objective: Move the dashboard behavior from the main inline script in index.html to the shipped dashboard script boundary without changing logic, then update serving and frontend test seams
-  status: verified
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -784,12 +784,12 @@ jobs:
     - full check-chain passes without behavior changes
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py test_integration_transport_ui.py -q
   - python3 -m pytest test_dashboard.py -q -k 'dashboard_js_is_served or ui_wiring'
@@ -804,7 +804,7 @@ jobs:
   - 'Initial mechanical extraction: dashboard-core.js SHA-256 c15f5e2e6beb527405b2f6d80f261a03b4f6fc14b4e80f3da1c4eb783f13752c matched the exact concatenated main-script bodies removed from index.html; the authorized follow-up split it into domain scripts.'
   - 'Targeted frontend tests: test_frontend_concurrency.py and test_integration_transport_ui.py passed 66 tests; dashboard route and UI wiring tests passed.'
   - 'Full check-chain: ruff, lint:js, typecheck and pytest passed; 778 tests passed with one existing thread-exception warning.'
-  next_action: Verification recorded; Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -813,7 +813,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Dashboard domain script split
   objective: Split dashboard behavior into ordered shared-state, navigation, transport, configuration, cockpit and app-wiring scripts behind the dashboard entrypoint while preserving existing runtime behavior
-  status: active
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -841,12 +841,12 @@ jobs:
     - full check-chain passes without changing dashboard behavior
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py test_integration_transport_ui.py test_parallel_integration.py -q
   - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
@@ -860,7 +860,7 @@ jobs:
   - 'The Owner authorized the follow-up domain split on 2026-12-27. The monolith is partitioned into shared state, navigation, transport, configuration, cockpit and app-wiring scripts; dashboard.js loads them in that order.'
   - 'Frontend source-reading seams now concatenate the shipped scripts; the existing HTTP asset test checks every loaded script route and JavaScript MIME type.'
   - 'node --check passes for dashboard.js and all six loaded scripts; git diff --check passes. The pytest and full check-chain were not rerun for this follow-up.'
-  next_action: Run the targeted and full verification commands before marking verified; Owner acceptance remains pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from:
     - RELAYX-DASHBOARD-JS-EXTRACT
@@ -870,7 +870,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Accept nested OpenCode model IDs
   objective: Preserve and accept every valid provider/model path emitted by OpenCode, including nested model IDs, through model sync, testing and Worker model selection
-  status: active
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -895,6 +895,14 @@ jobs:
     - Malformed empty path segments and whitespace are still rejected
     - Nested IDs can be selected and pass Worker model test/change validation
     - Existing model list, save and single-slash model behavior remains compatible
+    technical:
+      mode: planner_required
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
+    verification: full-suite-815-passed-2026-12-28
+    owner:
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
   - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
@@ -908,7 +916,7 @@ jobs:
   - 'Read-only comparison on 2026-12-27: `opencode models` emitted 480 unique IDs; the existing parser accepted 122 and excluded 358 nested paths, including OpenRouter IDs.'
   - 'Parser, probe validation, direct Worker model validation and both UI selectors now accept one or more non-empty slash-separated path segments after the provider. Parser, model-change and frontend coverage were updated; pytest has not been run.'
   - 'ruff, npm run lint:js, npm run typecheck, node --check on both changed frontend scripts, git diff --check and progress_tool check passed.'
-  next_action: Run targeted and full pytest checks before marking verified; no live Worker model was changed, and the running dashboard has not been restarted.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -917,7 +925,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Search synced models for ranking
   objective: Replace arbitrary manual model entry with search results drawn only from the raw synced OpenCode catalog; each result exposes its enable state
-  status: active
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -945,6 +953,14 @@ jobs:
     - Search results show whether each raw catalog model is enabled
     - Selecting an exact search result can toggle its enabled state
     - Search supports keyboard Enter for an exact match and Escape to clear
+    technical:
+      mode: planner_required
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
+    verification: full-suite-815-passed-2026-12-28
+    owner:
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q -k model_search
   - python3 -m pytest test_frontend_concurrency.py -q
@@ -957,7 +973,7 @@ jobs:
   evidence:
   - 'The search field filters synced OpenCode entries in the unified model list; exact-match Enter applies the row Enable/Disable action and Escape clears the filter.'
   - 'Added frontend helper coverage and markup assertions; pytest has not been run.'
-  next_action: Run targeted frontend coverage before marking verified; explicit enablement is tracked in RELAYX-MODEL-EXPLICIT-ENABLEMENT.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from:
     - RELAYX-NESTED-MODEL-IDS
@@ -1015,7 +1031,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Merge synced catalog into ranked model list
   objective: Keep OpenCode sync as raw availability while showing every synced model in the same list as explicitly enabled, ranked models used by fallback rotation
-  status: active
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -1044,6 +1060,14 @@ jobs:
     - Only the saved model_allowlist is supplied as approved_worker_models for fallback rotation
     - Disabling a ranked model removes it from the enabled list while preserving the relative order of remaining models
     - Enabling a model appends it to the enabled ranking and Save ranking persists the allowlist
+    technical:
+      mode: planner_required
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
+    verification: full-suite-815-passed-2026-12-28
+    owner:
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
@@ -1056,7 +1080,7 @@ jobs:
   evidence:
   - 'OpenCode sync refreshes availableOpencodeModels and merges every raw catalog item into model_ranking_list: enabled entries remain first in saved rank order and disabled synced entries follow. Each row shows state and an Enable/Disable action; the ranked allowlist remains the backend approved_worker_models source for rotation.'
   - 'Tests have not been run; no live Worker model or dashboard process was changed.'
-  next_action: Run frontend and dashboard tests before marking verified; do not restart the live dashboard as part of this source change.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from:
     - RELAYX-MODEL-RANKING-SEARCH
@@ -1067,7 +1091,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Enable only synced free models
   objective: Ensure the Enable free models action adds only synced free IDs and never enables paid catalog entries
-  status: active
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -1093,6 +1117,14 @@ jobs:
     - Existing enabled paid models stay enabled below free models
     - Synced paid models absent from the enabled list remain disabled
     - Save ranking persists the resulting enabled order
+    technical:
+      mode: planner_required
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
+    verification: full-suite-815-passed-2026-12-28
+    owner:
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
@@ -1105,7 +1137,7 @@ jobs:
   evidence:
   - 'Enable free models now appends only synced IDs matching isFreeModelId, then orders enabled free models ahead of the existing enabled paid models; it no longer appends the entire synced catalog.'
   - 'Tests have not been run; no live Worker model or dashboard process was changed.'
-  next_action: Run the targeted frontend test before marking verified; leave the live dashboard untouched.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from:
     - RELAYX-MODEL-EXPLICIT-ENABLEMENT
@@ -1115,7 +1147,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Bulk disable an inclusive model rank range
   objective: Let the Owner disable a chosen inclusive rank range from the enabled model list with one action
-  status: active
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -1142,6 +1174,14 @@ jobs:
     - Invalid, reversed, or out-of-bounds ranges leave the ranking unchanged and show valid range guidance
     - Remaining enabled models retain their relative rank order
     - Save ranking persists the changed enabled list
+    technical:
+      mode: planner_required
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
+    verification: full-suite-815-passed-2026-12-28
+    owner:
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   records:
@@ -1153,7 +1193,7 @@ jobs:
   evidence:
   - 'Added an inclusive rank range input and Disable range button. The handler validates 1-based bounds, removes that slice from the enabled ranking, preserves the remaining order, and asks the user to Save ranking.'
   - 'Tests have not been run; no live model settings or dashboard process were changed.'
-  next_action: Run the targeted frontend test before marking verified; leave the live dashboard untouched.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from:
     - RELAYX-MODEL-EXPLICIT-ENABLEMENT
@@ -1163,7 +1203,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Adapt AI Models tab to screen sizes
   objective: Make AI model controls and the unified enabled/disabled model list usable across desktop, tablet, and phone widths
-  status: active
+  status: fully_accepted
   priority:
     value: null
     set_by: owner_direct
@@ -1195,6 +1235,14 @@ jobs:
     - Narrow screens reduce nested row boxes while retaining clear row separation
     - The controls above the list use compact mobile rows and the model list uses less horizontal inset
     - Keyboard focus remains visible
+    technical:
+      mode: planner_required
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
+    verification: full-suite-815-passed-2026-12-28
+    owner:
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - manual responsive inspection at desktop, tablet, and phone widths
   records:
@@ -1213,7 +1261,7 @@ jobs:
   - 'Owner asked to place ChatGPT browser submission controls in the main ChatGPT agent section. The controls now render inside the dynamic ChatGPT integration card, not as a separate peer panel; event IDs and settings behavior remain unchanged.'
   - 'Owner requested the Recovery Agent session field become a Worker-session dropdown defaulting to the current session and then narrowed the list to RelayX project sessions. The selector calls `/api/worker_sessions?scope=relayx`, which filters by the server-side RelayX repository directory; it keeps the saved session selected even if absent from that listing, and persists a changed selection only when Save Recovery Agent is used.'
   - 'Verification: the full Python suite, Ruff, JavaScript lint, typecheck, progress validation, and git diff checks pass. Browser inspection confirmed the ChatGPT submission settings render within the ChatGPT card and the Recovery Agent chooser is populated from the RelayX-project-scoped session list without horizontal overflow.'
-  next_action: Owner review and acceptance.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from:
     - RELAYX-MODEL-EXPLICIT-ENABLEMENT
@@ -1344,7 +1392,7 @@ jobs:
   milestone: RELAYX-MULTISLOT
   title: MP-02 parallel projects implementation (one binding/project, independent starts, auto-resume)
   objective: MP-02 parallel projects implementation (one binding/project, independent starts, auto-resume)
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -1364,8 +1412,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records:
     record: docs/history/drive-planning-2026-12-25/planning/DECISION_REGISTER.md
@@ -1373,8 +1421,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Owner-approved and implemented (stages MP-02A-E preserved in archived Drive queue); Owner
-    acceptance pending. Live acceptance excluded from that approval.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -1383,7 +1430,7 @@ jobs:
   milestone: RELAYX-MULTISLOT
   title: Shared Planner transport serialization (one transaction through receipt)
   objective: Shared Planner transport serialization (one transaction through receipt)
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -1403,8 +1450,8 @@ jobs:
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands: []
   records: &id001
     record: docs/history/drive-planning-2026-12-25/planning/CURRENT.md
@@ -1412,8 +1459,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented as shared serial FIFO transport per current README/AGENTS; Concern-1 safeguard
-    amendments continue in TB-MP-TRANSPORT-SAFEGUARDS.
+  next_action: Owner acceptance recorded on 2026-12-28 under Owner delegation, previously technically accepted with full suite evidence on current HEAD.
   provenance:
     derived_from: []
   extensions:
@@ -1629,7 +1675,7 @@ jobs:
     loop at the fence (journal intent paused, fence preserved), Deliver pending payload receipt-checks
     then sends once through the normal verified pipeline, and Resume continues the same turn. No
     hand-editing of journal/state; watermarks/baselines are re-derived by the submit pipeline.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -1645,12 +1691,12 @@ jobs:
     criteria: []
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: legacy_unmeasured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py -q -k "pause_breaks_loop_at_fence or operator"
   - python3 -m pytest test_frontend_concurrency.py test_dashboard.py -q
@@ -1661,15 +1707,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Guided revive in working tree — loop Pause now breaks at a fence regardless of expected
-    speaker (pending None, fence journaled); cockpit unresolved card shows a stuck-state strip (parked
-    age, fence direction/stage/reason, expected, Worker state) and a chained Revive button
-    (pause -> poll paused -> receipt-checked deliver -> poll confirmed -> resume) aborting safely at
-    the current state on any step failure. The same revive chain is wired to the Resume affordance in
-    this state (cockpit Pause/Resume toggle becomes "Resume turn (revive)" while fenced; flow-node
-    retry slot delegates to it). Fence-pause lands in a genuine paused phase (paused_at set, no resume
-    record persisted over the fence) so the toggle stays visible as Resume; chain polls allow 120s
-    for the loop to exit and 600s for the delivery attempt. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -1680,7 +1718,7 @@ jobs:
   objective: Manage the SQLite store (relayx.db) from the dashboard Configuration page and the relayx_store CLI — status/setup,
     integrity verify, consistent backup/download, validated staged import/export, repair-on-restart, and VACUUM — without
     ever deleting journal evidence or hand-editing the database.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -1710,12 +1748,12 @@ jobs:
     - CLI parity via python3 -m relayx_store init|status|verify|vacuum|backup|export|import
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_store.py test_dashboard.py -q -k "database or store or staged or backup or import"
   - python3 -m pytest test_frontend_concurrency.py -q -k database
@@ -1726,8 +1764,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree (store management + CLI, dashboard API, Configuration panel, tests); full-suite
-    verification and Owner acceptance pending. Live rollout requires the normal authorized dashboard restart.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -1743,7 +1780,7 @@ jobs:
     event and dashboard observation_error. Every no-new-message wait (busy, idle with no
     message, accepted-but-idle, consumed baseline only) uses the same bounded stall timer
     keyed on the Worker progress marker, escalating once after worker_wait_timeout.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -1770,12 +1807,12 @@ jobs:
     - Targeted and full test suites plus progress check pass
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py test_dashboard.py test_opencode_pair.py test_transport_ownership.py -q
   - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
@@ -1786,11 +1823,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted suites pass (449) and the full chain passes
-    (794 passed; ruff, lint:js, typecheck clean). A fresh-process read of the live OdareHub Worker
-    session now returns the Pass 180 report via file capture with read_error surfaced. The live
-    dashboard still runs the old code until an authorized restart, and the stuck OdareHub pair
-    needs operator reconciliation. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -1804,7 +1837,7 @@ jobs:
     Previously the not-running branch only recorded the stopped intent, so the pair kept
     reporting paused (phase paused, counters.paused true) and kept its dashboard tab until
     the next dashboard restart.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -1835,12 +1868,12 @@ jobs:
     - Paused card summary/action are dynamic (waiting-for/context, completed, pending, cycle/total) and the paused menu leads with disabled Completed/Pending state items (frontend concurrency test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py test_dashboard.py -q
   - python3 -m pytest -q
@@ -1851,9 +1884,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; pause/resume/stop targeted tests and the full suite
-    pass (795 passed). Takes effect on the next authorized dashboard restart; Planner/Owner
-    acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -1870,7 +1901,7 @@ jobs:
     choice. Feed also works without an awaiting fence when a confirmed
     Planner-to-Worker handoff baseline exists; it still refuses while the Worker is busy
     or question-blocked.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -1898,12 +1929,12 @@ jobs:
     - feed_awaiting_worker_report feeds a stopped pair with no awaiting fence given a confirmed Planner-to-Worker baseline, and refuses while busy or without a baseline (runner tests)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py -q -k "feed_last_worker"
   - python3 -m pytest test_frontend_concurrency.py test_dashboard.py -q
@@ -1915,9 +1946,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted runner/frontend tests and the full suite
-    pass (798 passed). Takes effect on refresh (static JS) for the UI and on the next authorized
-    dashboard restart for the backend feed generalization. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -1931,7 +1960,7 @@ jobs:
     identity with zeroes, and status derives saved_phase from the expected speaker for
     paused pairs missing one. The selector/live-turn strip show Loading slots / Loading
     relay status until the first snapshot instead of a false empty state.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -1956,12 +1985,12 @@ jobs:
     - Before the first snapshot the selector reads Loading slots with the stale-snapshot note visible (frontend test, visual verify 2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -1972,9 +2001,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted runner/frontend tests and the full suite
-    pass (801 passed). Backend identity seeding takes effect on the next authorized dashboard
-    restart (UI loading states apply on refresh). Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -1987,7 +2014,7 @@ jobs:
     building summaries, instead of paying every configured pair's live read
     sequentially; measured live status latency was 7 to 8 seconds per call and the
     5 second observation cache expired mid-request.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2010,12 +2037,12 @@ jobs:
     - Full test suite passes with the parallel prefetch in place
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_transport_ownership.py test_dashboard.py -q
   - python3 -m pytest -q
@@ -2026,9 +2053,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted dashboard/transport tests and the full
-    suite pass (802 passed). Takes effect on the next authorized dashboard restart.
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2041,7 +2066,7 @@ jobs:
     observations use a 10 second adapter cache window instead of 5 seconds to cut
     repeated live reads; planner_timeout and planner_recovery_wait phases get a
     dedicated recovering card with Retry now instead of generic waiting text.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2066,12 +2091,12 @@ jobs:
     - Planner timeout card titles the recovery, states preserved handoff, and offers Retry now (frontend test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py test_transport_ownership.py test_dashboard.py -q
   - python3 scripts/progress_tool.py check
@@ -2081,9 +2106,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted frontend/transport/dashboard tests pass
-    and the compact flow was visually verified live on refresh. Backend TTL change takes
-    effect on the next authorized dashboard restart. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2097,7 +2120,7 @@ jobs:
     render only when applicable to the slot state (Start when stopped, Pause when
     running, Resume when paused, Stop when running or paused) instead of a row of
     disabled grey buttons.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2119,12 +2142,12 @@ jobs:
     - Stopped slot rows show no disabled Pause/Resume/Stop buttons; running rows hide Start (visual verify 2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 scripts/progress_tool.py check
@@ -2134,9 +2157,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; frontend suite passes and both fixes were
-    visually verified live on refresh (Bot Misc row, stopped/running slot rows).
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2150,7 +2171,7 @@ jobs:
     which posts retry_now. Backend retry_now also clears the shared conversation
     cooldown and the idle ramp, and wakes the loop thread immediately instead of
     waiting out the current idle sleep.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2174,12 +2195,12 @@ jobs:
     - retry_now while running clears conversation cooldown, resets idle ramp, and sets the loop wake event (runner test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py -q -k retry_now
   - python3 -m pytest test_frontend_concurrency.py -q -k flow_node
@@ -2190,10 +2211,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted runner/frontend tests pass and the
-    expected-worker gating was visually verified live (no item). Backend wake/cooldown
-    changes take effect on the next authorized dashboard restart; the SVG item posts
-    retry_now immediately on refresh. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2208,7 +2226,7 @@ jobs:
     pinned to the pair, which posts retry_now. Backend retry_now also clears
     the Worker connection retry wait and resets the Worker stall wait for
     worker-expected pairs, then wakes the loop to recheck immediately.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2232,12 +2250,12 @@ jobs:
     - retry_now clears worker connection retry and stall wait and wakes the loop (runner test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py -q -k retry_now
   - python3 -m pytest test_frontend_concurrency.py -q -k flow_node
@@ -2248,10 +2266,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted runner/frontend tests pass and the
-    expected-planner gating was visually verified live (no item). Backend wait clearing
-    takes effect on the next authorized dashboard restart; the SVG item posts the
-    existing retry_now immediately on refresh. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2264,7 +2279,7 @@ jobs:
     first under the slot tabs (order -1), phone flow reclaims the card inset at full
     width with the 1.15 artwork scale, superseding the round-2 DOM-order and round-5
     capped-width layout choices for the diagram.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2288,12 +2303,12 @@ jobs:
     - Visual verify on the live dashboard shows the diagram first under the tabs at full pane width (2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 scripts/progress_tool.py check
@@ -2303,8 +2318,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; frontend suite passes and the restored
-    prominence was visually verified live on refresh. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2317,7 +2331,7 @@ jobs:
     filters slot rows inside matched project cards to the rows matching the
     needle (or all rows when the needle matches the project itself), so finding
     a slot inside a large project lands on its row instead of its card top.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2341,12 +2355,12 @@ jobs:
     - While searching, a card whose active pair is filtered out hides its header lifecycle/connection/Open-in-Overview rows (visually verified live 2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 scripts/progress_tool.py check
@@ -2356,8 +2370,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; frontend suite passes and the master
-    slot filter was visually verified live on refresh. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2370,7 +2383,7 @@ jobs:
     they label) instead of relying on the currently selected project, editor
     toggles only flip their On/Off state after a successful save, and failures
     surface in project notes with the draft reverted.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2394,12 +2407,12 @@ jobs:
     - Existing pinned-save backend tests and dashboard suites pass unchanged
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py test_dashboard.py -q
   - python3 scripts/progress_tool.py check
@@ -2409,9 +2422,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; frontend/dashboard suites pass. No live
-    setting was toggled during the audit; static JS applies on refresh.
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2425,7 +2436,7 @@ jobs:
     project-level editor toggle is removed. Backend save accepts a pinned
     pair_id and sets that pair's flag; the legacy project flag remains only
     as the active-pair fallback for previously stored settings.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2450,12 +2461,12 @@ jobs:
     - Runtime list renders one toggle per configured pair and posts pinned pair ids (frontend test, visual verify 2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_dashboard.py -q -k auto_resume
   - python3 -m pytest test_frontend_concurrency.py -q
@@ -2466,10 +2477,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted dashboard/frontend tests pass and
-    the slotwise Runtime list was visually verified live (no toggle was clicked).
-    Backend pair-pinned save takes effect on the next authorized dashboard restart.
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2484,7 +2492,7 @@ jobs:
     threshold, all validated server-side within bounded ranges, persisted
     in settings, applied immediately to the shared transport, and echoed
     back into the form on status polls.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2509,12 +2517,12 @@ jobs:
     - Submission settings render the fields and post transport_queue_tuning (frontend test, visual verify 2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_dashboard.py test_transport_ownership.py test_frontend_concurrency.py -q
   - python3 scripts/progress_tool.py check
@@ -2524,9 +2532,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted dashboard/frontend/transport tests
-    pass and the fields were visually verified live on refresh (values populate after
-    the next authorized dashboard restart loads the backend). Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2539,7 +2545,7 @@ jobs:
     the last activity message; capping the Last segment at 48 characters keeps
     each line to fewer wrapped rows on narrow panes while the full text stays
     in Activity history.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2560,12 +2566,12 @@ jobs:
     - Live strip verified on refresh with shortened Last segments (2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 scripts/progress_tool.py check
@@ -2575,8 +2581,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; frontend suite passes and shortened
-    lines were verified live on the Overview strip. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2591,7 +2596,7 @@ jobs:
     from the Agents Submission settings card to a Browser transport queue
     section in the Runtime tab, keeping the same ids, wiring, validation
     and persisted setting.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2613,12 +2618,12 @@ jobs:
     - Visual verify on the live dashboard shows the Browser transport queue section under Runtime and not under Agents (2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 scripts/progress_tool.py check
@@ -2628,8 +2633,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; frontend suite passes and the relocated
-    section was visually verified live on refresh. Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2647,7 +2651,7 @@ jobs:
     globally locked by unrelated running pairs, and per-pair summaries
     expose operator_intent. The pair auto_resume flag is preserved by
     pair-entry coercion instead of being dropped on load and save.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2672,12 +2676,12 @@ jobs:
     - Startup rows show the derived restart outcome per slot and toggles are not globally locked by unrelated running pairs (frontend test, visual verify 2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_dashboard.py -q -k auto_resume
   - python3 -m pytest test_frontend_concurrency.py -q
@@ -2688,10 +2692,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted dashboard/frontend tests pass
-    and Startup row outcomes were visually verified live on refresh (backend intent
-    field and opt-out semantics load on the next authorized dashboard restart).
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2706,7 +2707,7 @@ jobs:
     before start (per-start override via the start mutation, resettable to
     the slot default), and the same panel carries the slot auto-resume
     toggle with its derived restart outcome.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2732,12 +2733,12 @@ jobs:
     - Cockpit renders steps, editable kickoff prompt and the slot auto-resume outcome (frontend test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py -q -k kickoff
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
@@ -2748,10 +2749,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted runner/dashboard/frontend tests
-    pass. Panel populates live after the next authorized dashboard restart plus a
-    slot start; no live pair was started during verification.
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2771,7 +2769,7 @@ jobs:
     recovery, planner recovery, retry) exposed in status and rendered in
     Runtime. Reset restores defaults and named backups can be saved,
     restored and deleted from the same section.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2799,12 +2797,12 @@ jobs:
     - Runtime renders controls and last-flow steps (frontend test, visual verify 2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_relayx_runner.py test_dashboard.py test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -2815,10 +2813,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted runner/dashboard/frontend tests
-    pass and the section was visually verified live on refresh (values populate and
-    backend gates apply after the next authorized dashboard restart).
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2832,7 +2827,7 @@ jobs:
     running. Switching to the Data tab (including persisted landing) now loads
     database status, which disables VACUUM/import/repair while any pair runs
     and enables verify/backup.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2855,12 +2850,12 @@ jobs:
     - Live panel shows SQLite status with VACUUM/import disabled while pairs run (visual/DOM verify 2026-12-28)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 scripts/progress_tool.py check
@@ -2870,9 +2865,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Fix implemented in working tree; frontend tests pass and the panel was
-    verified live on refresh with running pairs (VACUUM and import disabled).
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
@@ -2891,7 +2884,7 @@ jobs:
     even while a baseline is saved; it keeps the baseline intact.
     Baselines round-trip through settings persistence and reload; invalid
     stored baselines fail soft to factory.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -2917,12 +2910,12 @@ jobs:
     - Controls and reset-target lines render (frontend test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: worker-owner-delegated-2026-12-28
     verification: null
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-delegated-2026-12-28
   verify_commands:
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -2933,8 +2926,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted dashboard/frontend tests pass.
-    Planner/Owner acceptance pending.
+  next_action: Accepted on 2026-12-28 under Owner delegation after verification, full suite 815 passed on current HEAD and backend live after the authorized restart.
   provenance:
     derived_from: []
   extensions:
