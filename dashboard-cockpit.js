@@ -31,7 +31,8 @@ function projectFlowStates(eng) {
   const dir = pending ? pending.direction : null;
   const obs = (eng && eng.worker_observation) || {};
   const expected = (eng && eng.expected_speaker) || null;
-  const lastDir = eng && eng.last_confirmed_delivery ? eng.last_confirmed_delivery.direction : null;
+  const lastDir = eng && eng.last_confirmed_delivery ? eng.last_confirmed_delivery.direction
+    : (eng && eng.last_message_detail ? eng.last_message_detail.direction : null);
   const plannerView = plannerObservationView(eng);
   const workerBusyOnHandoff = dir === 'planner_to_worker' && obs.state === 'busy';
   const plannerOut = workerBusyOnHandoff ? 'Delivered'
@@ -49,11 +50,13 @@ function projectFlowStates(eng) {
     : expected === 'planner' ? (isStopped ? 'Idle' : plannerView.label)
     : lastDir === 'worker_to_planner' ? 'Delivered'
     : lastDir === 'planner_to_worker' ? 'Received' : 'Idle';
+  const pausedNow = typeof isPairPaused === 'function' && isPairPaused(eng);
+  const mapPaused = (entry) => pausedNow && entry.state === 'Idle' ? { ...entry, state: 'Paused' } : entry;
   return [
-    { label: 'Planner', state: plannerOut },
-    { label: 'Worker', state: worker },
-    { label: 'Planner verdict', state: plannerBack,
-      tone: expected === 'planner' && !isStopped ? plannerView.tone : undefined },
+    mapPaused({ label: 'Planner', state: plannerOut }),
+    mapPaused({ label: 'Worker', state: worker }),
+    mapPaused({ label: 'Planner verdict', state: plannerBack,
+      tone: expected === 'planner' && !isStopped ? plannerView.tone : undefined }),
   ];
 }
 
@@ -338,7 +341,7 @@ function buildRelayFlowSvg(project, eng) {
     if (['Delivered', 'Confirmed', 'Received'].includes(state)) return 'good';
     if (['Sending', 'Requesting prompt', 'Executing', 'Busy', 'Receiving payload', 'Verifying'].includes(state)
       || (index === 1 && String(state).startsWith('Busy'))) return 'active';
-    if (state === 'Question pending' || String(state).startsWith('Queued') || String(state).startsWith('Busy')) return 'held';
+    if (state === 'Paused' || state === 'Question pending' || String(state).startsWith('Queued') || String(state).startsWith('Busy')) return 'held';
     if (['Expected', 'Waiting'].includes(state)) return 'info';
     return 'idle';
   };
@@ -1080,6 +1083,11 @@ function updateCockpit() {
     startBtn.textContent = eng.status === 'starting' ? 'Starting…'
       : eng.status === 'running' ? 'Running' : 'Start fresh';
     startBtn.disabled = busyNow || eng.status === 'running' || eng.status === 'starting';
+    if (startBtn.classList && typeof startBtn.classList.toggle === 'function') {
+      const pausedNow = isPairPaused(eng);
+      startBtn.classList.toggle('primary', !pausedNow);
+      startBtn.classList.toggle('ghost', pausedNow);
+    }
     startBtn.title = eng.status === 'running' || eng.status === 'starting'
       ? 'Already running — Stop or Pause to change state'
       : eng.status === 'paused'
@@ -1526,7 +1534,7 @@ function updateCockpitNow(eng, pair) {
       : (model.unresolved
         ? `unresolved|${model.operationId ? 'op' : 'no-op'}|${startDisabled}|${openDisabled}|${requestBusy}`
         : (model.startable ? `start|${startDisabled}|${model.feedCandidate ? 'feed' : ''}`
-          : (model.retryable ? `retry|${startDisabled}` : 'hidden')));
+          : (model.retryable ? `retry|${startDisabled}|${model.paused ? 'paused' : ''}` : 'hidden')));
     if (actionsEl._actionsKey !== actionsKey) {
       actionsEl._actionsKey = actionsKey;
       if (model.unresolved && typeof document.createElement === 'function') {
@@ -1784,7 +1792,7 @@ function updateCockpitNow(eng, pair) {
         // remembered turn (extraction continues from the same position).
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
-        retryBtn.className = 'btn small-btn primary';
+        retryBtn.className = model.paused ? 'btn small-btn ghost' : 'btn small-btn primary';
         retryBtn.textContent = 'Retry now';
         retryBtn.title = 'Break in and retry the current step immediately: clears automatic waits/backoffs while running, or resumes the paused turn (extraction continues) while paused.';
         retryBtn.disabled = startDisabled;
@@ -1802,8 +1810,20 @@ function updateCockpitNow(eng, pair) {
           }
           if (typeof renderActiveOverview === 'function') renderActiveOverview();
         };
-        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(retryBtn);
-        else if (typeof actionsEl.append === 'function') actionsEl.append(retryBtn);
+        const retryButtons = [];
+        if (model.paused) {
+          const resumeBtn = document.createElement('button');
+          resumeBtn.type = 'button';
+          resumeBtn.className = 'btn small-btn primary';
+          resumeBtn.textContent = 'Resume turn flow';
+          resumeBtn.title = 'Resume the remembered paused turn — no fresh kickstart.';
+          resumeBtn.disabled = startDisabled;
+          resumeBtn.onclick = () => { const b = $('cockpit_pause'); if (b && typeof b.click === 'function') b.click(); };
+          retryButtons.push(resumeBtn);
+        }
+        retryButtons.push(retryBtn);
+        if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren(...retryButtons);
+        else if (typeof actionsEl.append === 'function') retryButtons.forEach((btn) => actionsEl.append(btn));
         actionsEl.hidden = false;
       } else {
         if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren();
@@ -1921,7 +1941,8 @@ function cockpitNowModel(eng, pair) {
   let pendingText = '';
   let pausedAction = '';
   let stoppedAction = '';
-  const lcd = e.last_confirmed_delivery;
+  const lcd = e.last_confirmed_delivery
+    || (lastMsgDetail && lastMsgDetail.direction ? { direction: lastMsgDetail.direction } : null);
   const lcdLabels = { planner_to_worker: 'Planner prompt delivered to Worker',
     worker_to_planner: 'Worker report delivered to Planner',
     terminalbot_to_planner: 'Planner request delivered' };
@@ -1934,9 +1955,13 @@ function cockpitNowModel(eng, pair) {
   if (counters.cycle_count) turnBits.push(`Cycle ${counters.cycle_count}`);
   if (counters.total_cycle_count) turnBits.push(`Total ${counters.total_cycle_count}`);
   const turnBitText = turnBits.length ? ` ${turnBits.join(' · ')}.` : '';
+  const awaitingFence = !!e.unresolved && e.unresolved_detail
+    && typeof e.unresolved_detail.reason === 'string'
+    && e.unresolved_detail.reason.includes('awaits report');
   const feedCandidate = !!(obs.state === 'idle' && obs.latest_completed_id
     && obs.latest_completed_id !== e.last_worker_id
-    && obs.latest_completed_id !== e.worker_response_baseline_id);
+    && obs.latest_completed_id !== e.worker_response_baseline_id
+    && (awaitingFence || (lcd && lcd.direction === 'planner_to_worker')));
   if (!configured) {
     title = 'Slot not configured';
     summary = 'This slot has no Planner conversation or Worker session bound yet. Configure it to start relaying.';
@@ -1944,9 +1969,7 @@ function cockpitNowModel(eng, pair) {
     next = 'Configure slot → bind Planner conversation + Worker session';
   } else if (unresolved) {
     title = 'Delivery unresolved';
-    const awaitingReport = !unresolvedOperationId
-      && typeof payloadDetail.reason === 'string'
-      && payloadDetail.reason.includes('awaits report');
+    const awaitingReport = !unresolvedOperationId && awaitingFence;
     if (awaitingReport && e.status !== 'running' && e.status !== 'starting') {
       pendingText = feedCandidate
         ? 'finished Worker report not yet delivered to Planner — ready to feed'
@@ -2145,7 +2168,7 @@ function updateRelayNotifications() {
     lines.push(parts.join(' · '));
    }
   }
-  if (!lines.length) lines.push('No pair is running.');
+  if (!lines.length) lines.push(typeof previewSeeded !== 'undefined' && !previewSeeded ? 'Loading relay status…' : 'No pair is running.');
   const fresh = $('relay_notifications_freshness');
   if (fresh) fresh.textContent = lastStatusNowText ? `Observed ${lastStatusNowText}` : '';
   const signature = lines.join('\n');

@@ -1829,6 +1829,7 @@ jobs:
     - stop() on a paused pair returns stopped, leaves phase stopped with paused_at/resumable_phase cleared, counters.paused false, resume unavailable
     - Existing pause/resume/stop and dashboard suites pass unchanged
     - Cockpit Stop is enabled for status stopped + phase paused + counters.paused (frontend concurrency test)
+    - Paused card actions lead with a primary Resume turn flow button, Start fresh is demoted while paused, flow nodes read Paused instead of Idle, and the live-turn strip says Loading relay status until the first snapshot (frontend concurrency test)
     - Paused receipt-chip menu contains a Resume turn flow item (frontend concurrency test)
     - Paused card summary/action are dynamic (waiting-for/context, completed, pending, cycle/total) and the paused menu leads with disabled Completed/Pending state items (frontend concurrency test)
     technical:
@@ -1882,7 +1883,8 @@ jobs:
       the start flow should adapt to feeding it versus starting fresh.
     scope_in:
     - Dynamic stopped/awaiting card summary and action text (completed, pending, turn/cycle)
-    - Feed candidate detection from worker observation versus consumed baseline in card and menu
+    - Feed candidate detection from worker observation versus consumed baseline in card and menu, gated on a Planner-to-Worker last handoff or an awaiting fence so already-delivered reports are not offered
+    - Completed text falls back to the last-message direction when the in-memory last-confirmed delivery is gone after a restart
     - Generalized feed_awaiting_worker_report for stopped/paused pairs without an awaiting fence
     scope_out:
     - Live dashboard restart or live pair actions (separate Owner action)
@@ -1891,6 +1893,7 @@ jobs:
     criteria:
     - Stopped card dynamically states completed/pending and offers Feed last Worker report when a finished report exists beyond the baseline, alongside Start fresh
     - Awaiting-report stopped pairs show completed/pending dynamically and disable Feed while the Worker is still executing
+    - Stopped pairs whose last handoff was Worker-to-Planner do not offer Feed, and Completed names that handoff via the last-message fallback (frontend concurrency test)
     - feed_awaiting_worker_report feeds a stopped pair with no awaiting fence given a confirmed Planner-to-Worker baseline, and refuses while busy or without a baseline (runner tests)
     technical:
       mode: planner_required

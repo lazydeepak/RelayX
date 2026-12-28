@@ -1222,6 +1222,7 @@ assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent =
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Completed:')));
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Pending:')));
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Start fresh')));
+assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Resume turn flow'));
 // Real paused engines report status 'stopped' with phase 'paused' (never
 // status 'paused'); Stop must stay enabled for them via isPairPaused.
 engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'paused',
@@ -1242,7 +1243,8 @@ assert.equal(elements.cockpit_now_health_row.hidden, true);
 engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped',
   counters: { ...engineState.p1.counters, paused: false },
   worker_observation: { state: 'idle', busy: false, latest_completed_id: 'worker-new' },
-  last_worker_id: 'worker-old' };
+  last_worker_id: 'worker-old',
+  last_confirmed_delivery: { direction: 'planner_to_worker' } };
 updateCockpit();
 assert.match(elements.cockpit_now_summary.textContent, /ready to feed/);
 assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Feed Worker report to Planner'));
@@ -1251,6 +1253,14 @@ elements.cockpit_now_receipt.onclick();
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Completed:')));
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Pending:')));
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent === 'Feed Worker report to Planner'));
+// Last handoff was already Worker -> Planner: no feed candidate is offered
+// and Completed falls back to the last-message direction (restart restore).
+engineState.p1 = { ...engineState.p1,
+  last_confirmed_delivery: null,
+  last_message_detail: { direction: 'worker_to_planner', text: 'old report', confirmed_at: 1760000000, payload_bytes: 10, payload_sha256: 'abc' } };
+updateCockpit();
+assert.match(elements.cockpit_now_summary.textContent, /Completed: Worker report delivered to Planner\./);
+assert.ok(!(elements.cockpit_now_actions.children || []).some((b) => b.textContent === 'Feed Worker report to Planner'));
 // Soft rotation reminder at ~150 exchanges on the current conversation.
 previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
 updateCockpit();
@@ -1366,7 +1376,7 @@ console.log("flow timer ticks and freezes");
 
     def test_relay_flow_svg_states_and_edges(self):
         source = module_source()
-        funcs = extract_functions(source, ["projectFlowStates", "plannerObservationView", "pendingDirectionTarget", "buildRelayFlowSvg", "formatDurationHMS"])
+        funcs = extract_functions(source, ["projectFlowStates", "plannerObservationView", "pendingDirectionTarget", "buildRelayFlowSvg", "formatDurationHMS", "isPairPaused"])
         script = r"""
 class SvgNode {
   constructor(tag) { this.tagName = tag; this.attrs = {}; this.children = []; this.textContent = ''; }
@@ -1453,6 +1463,14 @@ assert.ok(!timedAll.some((n) => n.textContent === '01' || n.textContent === '02'
 const stoppedAll = flatten(buildRelayFlowSvg(project, { ...eng, status: 'stopped', phase: 'stopped',
   phase_elapsed_seconds: 999, counters: { turn_elapsed_seconds: 42 } }));
 assert.ok(stoppedAll.some((n) => String(n.attrs.class || '').includes('tb-step-timer') && n.textContent === '00:00:42'));
+// Paused pair: idle endpoint states read Paused (not Idle), and the last
+// handoff direction still shows via the last-message fallback.
+const pausedAll = flatten(buildRelayFlowSvg(project, { ...eng, status: 'stopped', phase: 'paused',
+  pending_detail: null, expected_speaker: 'planner', counters: { paused: true },
+  last_confirmed_delivery: null, last_message_detail: { direction: 'planner_to_worker' },
+  worker_observation: { state: 'idle' } }));
+assert.ok(pausedAll.some((n) => n.textContent === 'Paused'));
+assert.ok(pausedAll.some((n) => n.textContent === 'Delivered'));
 // Idle with no known turn runtime: no timer and no step numbers at all.
 const idleAll = flatten(buildRelayFlowSvg(project, { ...eng, status: 'stopped', phase: 'stopped',
   phase_elapsed_seconds: 999, counters: {} }));
