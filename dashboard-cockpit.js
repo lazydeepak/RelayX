@@ -1089,7 +1089,7 @@ function updateCockpit() {
   const stopBtn = $('cockpit_stop');
   if (stopBtn) {
     stopBtn.textContent = cardBusy[project.id] && eng.status === 'running' ? 'Stopping…' : 'Stop';
-    stopBtn.disabled = busyNow || !['running', 'paused', 'starting'].includes(eng.status);
+    stopBtn.disabled = busyNow || !(['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng));
     stopBtn.title = 'Stop relay transport — ends the run; afterwards use Start fresh (Resume needs a paused turn)';
   }
   updateCockpitDetails(project, eng, pair);

@@ -1211,7 +1211,14 @@ assert.equal(elements.cockpit_now_title.textContent, 'Paused at a safe boundary'
 assert.equal(elements.cockpit_now_receipt.textContent, 'Paused');
 assert.equal(elements.cockpit_now_health_row.hidden, true);
 assert.equal(elements.cockpit_now_action_row.hidden, false);
-engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped' };
+// Real paused engines report status 'stopped' with phase 'paused' (never
+// status 'paused'); Stop must stay enabled for them via isPairPaused.
+engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'paused',
+  counters: { ...engineState.p1.counters, paused: true } };
+updateCockpit();
+assert.equal(elements.cockpit_stop.disabled, false);
+engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped',
+  counters: { ...engineState.p1.counters, paused: false } };
 updateCockpit();
 assert.equal(elements.cockpit_start.textContent, 'Start fresh');
 assert.equal(elements.cockpit_pause.textContent, 'Pause unavailable');

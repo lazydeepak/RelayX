@@ -1818,6 +1818,7 @@ jobs:
     scope_in:
     - stop() not-running branch clears paused phase/pause markers and persists the cleared position
     - Regression test for stop-from-paused (phase, counters.paused, resume unavailable)
+    - Cockpit Stop button stays enabled for a really-paused pair (status stopped, phase paused) via isPairPaused, matching the per-slot Stop enablement
     scope_out:
     - Live dashboard restart to load the fix (separate Owner action)
     - Any change to journal fences, awaiting evidence, or Resume semantics for running pairs
@@ -1825,6 +1826,7 @@ jobs:
     criteria:
     - stop() on a paused pair returns stopped, leaves phase stopped with paused_at/resumable_phase cleared, counters.paused false, resume unavailable
     - Existing pause/resume/stop and dashboard suites pass unchanged
+    - Cockpit Stop is enabled for status stopped + phase paused + counters.paused (frontend concurrency test)
     technical:
       mode: planner_required
       state: pending
