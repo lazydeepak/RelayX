@@ -3807,6 +3807,20 @@ class RelayRunner:
             except Exception as exc:
                 intent_error = str(exc)
             if not self.running:
+                if self.state.get("phase") == "paused":
+                    # Stopping a paused pair must actually leave the paused
+                    # position behind (phase/paused_at cleared, resume no
+                    # longer offered); journal fences and evidence are
+                    # untouched. Previously this branch only recorded the
+                    # stopped intent, so the pair kept reporting paused
+                    # (and kept its tab) until the next dashboard restart.
+                    self.state["phase"] = "stopped"
+                    self.state["paused_at"] = None
+                    self.state["resumable_phase"] = None
+                    self.pause_requested = False
+                    self._event("stop", "Operator stopped paused relay; paused resume position discarded, evidence retained")
+                    self._save()
+                    self._persist_resume()
                 return {"ok": intent_error is None, "status": "stopped", **(
                     {"warning": f"Stop intent could not be persisted: {intent_error}"} if intent_error else {})}
             self.manual_stop_requested = True

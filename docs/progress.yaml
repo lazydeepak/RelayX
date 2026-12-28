@@ -1795,6 +1795,61 @@ jobs:
     derived_from: []
   extensions:
     origin: live-incident-2026-12-28-odarehub-dev
+- id: RELAYX-PAUSED-STOP-01
+  milestone: RELAYX-MULTISLOT
+  title: Stop from paused actually leaves the paused position
+  objective: RelayRunner.stop() on a paused (not-running) pair clears the paused position —
+    phase becomes stopped, paused_at/resumable_phase cleared, pause_requested reset, resume
+    no longer offered — while journal evidence and awaiting/unresolved fences stay untouched.
+    Previously the not-running branch only recorded the stopped intent, so the pair kept
+    reporting paused (phase paused, counters.paused true) and kept its dashboard tab until
+    the next dashboard restart.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-PAUSED-STOP
+    text: Owner observed live on 2026-12-28 that a paused slot (faminity Misc) kept its dashboard
+      tab and said a paused pair should also be stoppable so it drops out of the top tab row.
+    scope_in:
+    - stop() not-running branch clears paused phase/pause markers and persists the cleared position
+    - Regression test for stop-from-paused (phase, counters.paused, resume unavailable)
+    scope_out:
+    - Live dashboard restart to load the fix (separate Owner action)
+    - Any change to journal fences, awaiting evidence, or Resume semantics for running pairs
+  acceptance:
+    criteria:
+    - stop() on a paused pair returns stopped, leaves phase stopped with paused_at/resumable_phase cleared, counters.paused false, resume unavailable
+    - Existing pause/resume/stop and dashboard suites pass unchanged
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py test_dashboard.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; pause/resume/stop targeted tests and the full suite
+    pass (795 passed). Takes effect on the next authorized dashboard restart; Planner/Owner
+    acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-observation-2026-12-28-faminity-misc-tab
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

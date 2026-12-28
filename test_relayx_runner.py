@@ -1000,6 +1000,28 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.state["phase"], "paused")
         self.assertEqual(adapters.sent_worker, [])
 
+    def test_stop_from_paused_clears_paused_position(self):
+        # Regression: Stop on a paused (not-running) pair only recorded the
+        # stopped intent, leaving phase/paused_at in place — the pair kept
+        # reporting paused (and kept its dashboard tab) until restart.
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner.state.update({"phase": "paused", "paused_at": time.time(),
+                             "resumable_phase": "waiting_for_worker",
+                             "expected_speaker": "worker"})
+        runner.pause_requested = True
+        result = runner.stop()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "stopped")
+        self.assertEqual(runner.state["phase"], "stopped")
+        self.assertIsNone(runner.state["paused_at"])
+        self.assertIsNone(runner.state["resumable_phase"])
+        self.assertFalse(runner.pause_requested)
+        snapshot = runner.status()
+        self.assertFalse(snapshot["counters"]["paused"])
+        self.assertFalse(snapshot["resume"]["available"])
+        self.assertEqual(runner.resume()["status"], "not_paused")
+
     def test_worker_disconnection_waits_ten_minutes_before_master_escalation(self):
         adapters = FakeAdapters()
         calls = []
