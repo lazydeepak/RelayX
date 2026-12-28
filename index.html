@@ -292,6 +292,63 @@
           <div class="form-actions"><button type="button" class="btn small-btn" id="save_transport_queue">Save transport queue settings</button></div>
           <div class="sub" id="transport_queue_status" role="status" aria-live="polite">Effective: max queued per project 6 · hold 1800s · grace 60s · excessive 60s · coalesce on</div>
         </section>
+        <section id="cfg-engine-behavior" class="subpanel" aria-labelledby="engine-behavior-title">
+          <h3 class="subpanel-title" id="engine-behavior-title">Engine behavior</h3>
+          <div class="sub">Lifecycle flow behavior for every slot. Defaults match current behavior; toggles apply immediately where noted, timers apply to live engines on save.</div>
+          <div class="sub" id="engine_flow_title">Last flow</div>
+          <ol id="engine_flow_steps_list" class="start-steps-list"></ol>
+          <h4 class="subpanel-title">Start flow</h4>
+          <div class="form">
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_start_heal_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_start_heal_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_start_heal_label">Preflight heal destinations on Start</span>
+            </div>
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_start_kickoff_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_start_kickoff_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_start_kickoff_label">Send kickoff prompt on fresh Start</span>
+            </div>
+            <label class="span-full">Standing kickoff prompt (blank = generated)<textarea id="engine_behavior_kickoff_text" rows="4" maxlength="4000" placeholder="Generated per slot on Start"></textarea></label>
+          </div>
+          <h4 class="subpanel-title">Resume / Stop flows</h4>
+          <div class="form">
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_resume_reverify_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_resume_reverify_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_resume_reverify_label">Re-verify destinations on Resume</span>
+            </div>
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_stop_clear_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_stop_clear_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_stop_clear_label">Stop from paused discards the paused position</span>
+            </div>
+          </div>
+          <h4 class="subpanel-title">Recovery / Retry flows</h4>
+          <div class="form">
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_recovery_delegate_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_recovery_delegate_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_recovery_delegate_label">Ask Recovery Agent on Worker stall</span>
+            </div>
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_planner_recovery_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_planner_recovery_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_planner_recovery_label">Local Planner recovery on timeout</span>
+            </div>
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_retry_clear_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_retry_clear_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_retry_clear_label">Retry now clears cooldowns and idle ramp</span>
+            </div>
+            <label class="span-full">Worker stall wait (seconds)<input id="engine_behavior_worker_wait" type="number" min="60" max="86400" step="60" placeholder="3600 (default)" aria-describedby="engine_behavior_status"></label>
+            <label class="span-full">Planner stall timeout (seconds)<input id="engine_behavior_planner_stall" type="number" min="60" max="86400" step="60" placeholder="1800 (default)" aria-describedby="engine_behavior_status"></label>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn small-btn primary" id="save_engine_behavior">Save engine behavior</button>
+            <button type="button" class="btn small-btn ghost" id="reset_engine_behavior">Reset to defaults</button>
+          </div>
+          <div class="sub" id="engine_behavior_status" role="status" aria-live="polite">Defaults match current behavior.</div>
+          <h4 class="subpanel-title">Behavior backups</h4>
+          <div class="form">
+            <label class="span-full">Backup name<input id="engine_behavior_backup_name" type="text" maxlength="40" placeholder="e.g. calm-production"></label>
+          </div>
+          <div class="form-actions"><button type="button" class="btn small-btn" id="save_engine_behavior_backup">Save backup</button></div>
+          <div id="engine_behavior_backups_list"><span class="sub">No backups saved yet.</span></div>
+        </section>
         <section id="cfg-timing" class="subpanel" aria-labelledby="timing-title">
           <h3 class="subpanel-title" id="timing-title">Engine timing</h3>
           <div class="sub">Seconds. Applies to pair engines built after you save; a running slot keeps the timing it started with. Blank restores the default.</div>

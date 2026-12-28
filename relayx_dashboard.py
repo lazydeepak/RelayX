@@ -156,7 +156,8 @@ def _valid_session_id(value):
 
 
 _GLOBAL_SETTINGS_FIELDS = ("model_allowlist", "model_fallback_enabled", "model_test_session", "history_retention_days", "auto_resume",
-                           "background_submission", "background_method", "runtime_tuning", "transport_queue_tuning")
+                           "background_submission", "background_method", "runtime_tuning", "transport_queue_tuning",
+                           "engine_behavior")
 # (minimum, maximum, default) in seconds; defaults match RelayRunner.
 RUNTIME_TUNING_LIMITS = {
     "interval": (1.0, 300.0, 5.0),
@@ -237,6 +238,76 @@ def _validate_transport_queue_tuning(value):
         raise ValueError("coalesce_duplicates must be true or false")
     result["coalesce_duplicates"] = coalesce
     return result
+
+
+def _validate_engine_behavior(value):
+    """Complete engine-behavior dict; defaults preserve current behavior.
+
+    Toggles are the flow switches (start heal/kickoff, resume reverify,
+    stop clear-paused, recovery delegation, planner local recovery,
+    retry cooldown clearing); timers are the Worker stall wait and
+    Planner stall timeouts. Unknown keys fail closed.
+    """
+    bool_keys = ("start_heal_preflight", "start_kickoff_enabled", "resume_reverify",
+                 "stop_clear_paused_position", "recovery_delegate_master",
+                 "planner_local_recovery", "retry_clear_cooldowns")
+    result = {key: True for key in bool_keys}
+    result["kickoff_prompt_text"] = ""
+    result["worker_wait_timeout_seconds"] = 3600.0
+    result["planner_stall_timeout_seconds"] = 1800.0
+    if value is None or value == "":
+        return result
+    if not isinstance(value, dict):
+        raise ValueError("Engine behavior must be an object")
+    unknown = sorted(str(key) for key in value if key not in result)
+    if unknown:
+        raise ValueError("Unknown engine behavior field(s): " + ", ".join(unknown))
+    for key in bool_keys:
+        if key in value:
+            if not isinstance(value[key], bool):
+                raise ValueError(f"{key} must be true or false")
+            result[key] = value[key]
+    if "kickoff_prompt_text" in value:
+        text = value["kickoff_prompt_text"]
+        if not isinstance(text, str) or len(text.strip()) > 4000:
+            raise ValueError("kickoff_prompt_text must be text of at most 4000 characters")
+        result["kickoff_prompt_text"] = text.strip()
+    for key in ("worker_wait_timeout_seconds", "planner_stall_timeout_seconds"):
+        if key in value:
+            raw = value[key]
+            if isinstance(raw, bool):
+                raise ValueError(f"{key} must be a number of seconds")
+            try:
+                number = float(raw)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key} must be a number of seconds")
+            if not 60.0 <= number <= 86400.0:
+                raise ValueError(f"{key} must be between 60 and 86400 seconds")
+            result[key] = number
+    return result
+
+
+def _valid_engine_behavior_backups(value):
+    """Stored backup snapshots, newest last, capped at ten."""
+    backups = []
+    if not isinstance(value, list):
+        return backups
+    for entry in value:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if not name or len(name) > 40:
+            continue
+        try:
+            behavior = _validate_engine_behavior(entry.get("behavior"))
+        except ValueError:
+            continue
+        saved_at = entry.get("saved_at")
+        backups = [b for b in backups if b.get("name") != name]
+        backups.append({"name": name,
+                        "saved_at": saved_at if isinstance(saved_at, (int, float)) and not isinstance(saved_at, bool) else None,
+                        "behavior": behavior})
+    return backups[-10:]
 
 
 _ENDPOINT_SETTINGS_FIELDS = ("planner", "worker", "planner_url", "worker_url",
@@ -1329,6 +1400,8 @@ class App:
         # engines keep the timing they were built with.
         self.runtime_tuning = _validate_runtime_tuning(None)
         self.transport_queue_tuning = _validate_transport_queue_tuning(None)
+        self.engine_behavior = _validate_engine_behavior(None)
+        self.engine_behavior_backups = []
         settings_existed = self.settings_path.exists() or (
             getattr(self, "store", None) is not None and self.store.get_settings() is not None)
         try:
@@ -1365,6 +1438,11 @@ class App:
                     self.transport_queue_tuning = _validate_transport_queue_tuning(saved.get("transport_queue_tuning"))
                 except ValueError:
                     self.transport_queue_tuning = _validate_transport_queue_tuning(None)
+                try:
+                    self.engine_behavior = _validate_engine_behavior(saved.get("engine_behavior"))
+                except ValueError:
+                    self.engine_behavior = _validate_engine_behavior(None)
+                self.engine_behavior_backups = _valid_engine_behavior_backups(saved.get("engine_behavior_backups"))
                 if isinstance(saved.get("projects"), list) and saved.get("projects"):
                     projects = [_coerce_project(entry) for entry in saved["projects"]]
                     selected = saved.get("selected_project_id")
@@ -1417,6 +1495,7 @@ class App:
         self.adapters.background_submit = self.background_submission
         self.adapters.background_method = self.background_method
         self._apply_transport_queue_tuning()
+        self._apply_engine_behavior()
         self.relay = self._make_relay()
         self._restore_pending_runs()
         self._deferred_auto_resume_thread = None
@@ -1637,6 +1716,17 @@ class App:
             raise ValueError("Selected project has no configured current pair")
         return pair
 
+    def _apply_engine_behavior(self):
+        behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
+        self.engine_behavior = behavior
+        for engine in (getattr(self, "engines", {}) or {}).values():
+            try:
+                engine.engine_behavior = dict(behavior)
+                engine.worker_wait_timeout = behavior["worker_wait_timeout_seconds"]
+                engine.planner_stall_timeout = behavior["planner_stall_timeout_seconds"]
+            except Exception:
+                pass
+
     def _apply_transport_queue_tuning(self):
         transport = getattr(getattr(self, "adapters", None), "_transport", None)
         configure = getattr(transport, "configure", None)
@@ -1663,6 +1753,9 @@ class App:
         runtime_tuning = getattr(self, "runtime_tuning", None) or _validate_runtime_tuning(None)
         transport_queue_tuning = (getattr(self, "transport_queue_tuning", None)
                                   or _validate_transport_queue_tuning(None))
+        engine_behavior = (getattr(self, "engine_behavior", None)
+                           or _validate_engine_behavior(None))
+        engine_behavior_backups = getattr(self, "engine_behavior_backups", []) or []
         payload = {"schema": 6, "projects": projects, "selected_project_id": selected_id,
                    "planner_url": pair.get("planner_url"), "worker_session": pair.get("worker_session"),
                    "master_worker_session": master_worker_session,
@@ -1673,7 +1766,9 @@ class App:
                    "background_submission": bool(background_submission),
                    "background_method": background_method,
                    "runtime_tuning": dict(runtime_tuning),
-                   "transport_queue_tuning": dict(transport_queue_tuning)}
+                   "transport_queue_tuning": dict(transport_queue_tuning),
+                   "engine_behavior": dict(engine_behavior),
+                   "engine_behavior_backups": engine_behavior_backups}
         fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
         try:
             with os.fdopen(fd, "w", encoding="utf8") as stream:
@@ -1769,6 +1864,10 @@ class App:
                 engine.project_id = project_id
                 engine.pair_id = key
                 engine.slot = pair.get("slot")
+                behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
+                engine.engine_behavior = dict(behavior)
+                engine.worker_wait_timeout = behavior["worker_wait_timeout_seconds"]
+                engine.planner_stall_timeout = behavior["planner_stall_timeout_seconds"]
                 return engine
             if rebuild and engine is not None and key in self._host_admissions:
                 raise ValueError("Admission in progress for this pair; retry")
@@ -1788,7 +1887,9 @@ class App:
                                   worker_kind=settings["worker_kind"],
                                   worker_url=settings["worker_url"],
                                   model_test_callback=self.test_worker_model,
-                                  **dict(self.runtime_tuning))
+                                  engine_behavior=dict(_validate_engine_behavior(
+                                       getattr(self, "engine_behavior", None))),
+                                   **dict(self.runtime_tuning))
             self.engines[key] = engine
             return engine
 
@@ -2270,6 +2371,11 @@ class App:
                 "runtime_tuning": dict(self.runtime_tuning),
                 "transport_queue_tuning": dict(getattr(self, "transport_queue_tuning", None)
                                                 or _validate_transport_queue_tuning(None)),
+                "engine_behavior": dict(getattr(self, "engine_behavior", None)
+                                         or _validate_engine_behavior(None)),
+                "engine_behavior_backups": [
+                    {"name": b.get("name"), "saved_at": b.get("saved_at")}
+                    for b in (getattr(self, "engine_behavior_backups", []) or []) if isinstance(b, dict)],
                 "agent_runtime": self._agent_runtime_info(),
                 "now": time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime())}
 
@@ -2322,18 +2428,21 @@ class App:
                   if "runtime_tuning" in data else None)
         transport_tuning = (_validate_transport_queue_tuning(data.get("transport_queue_tuning"))
                             if "transport_queue_tuning" in data else None)
+        behavior_tuning = (_validate_engine_behavior(data.get("engine_behavior"))
+                           if "engine_behavior" in data else None)
         if "background_method" in data and str(data.get("background_method") or "enter") not in ("enter", "dom-click"):
             raise ValueError("background_method must be 'enter' or 'dom-click'")
         master_only = ("master_worker_session" in data
                        and "planner_url" not in data and "worker_session" not in data
                        and "model_allowlist" not in data and "history_retention_days" not in data
                        and "auto_resume" not in data and "background_submission" not in data
-                       and "runtime_tuning" not in data and "transport_queue_tuning" not in data)
+                       and "runtime_tuning" not in data and "transport_queue_tuning" not in data
+                       and "engine_behavior" not in data)
         global_only = (("model_allowlist" in data or "model_fallback_enabled" in data or "model_test_session" in data
                         or "history_retention_days" in data
                         or "auto_resume" in data or "background_submission" in data
                         or "background_method" in data or "runtime_tuning" in data
-                        or "transport_queue_tuning" in data)
+                        or "transport_queue_tuning" in data or "engine_behavior" in data)
                        and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
             if "master_worker_session" in data:
@@ -2379,6 +2488,9 @@ class App:
                 # attempts; current owners keep their captured deadline.
                 self.transport_queue_tuning = transport_tuning
                 self._apply_transport_queue_tuning()
+            if behavior_tuning is not None:
+                self.engine_behavior = behavior_tuning
+                self._apply_engine_behavior()
             auto_resume_target = None
             auto_resume_pair = None
             if "auto_resume" in data:
@@ -2434,6 +2546,8 @@ class App:
                     message = (f"Transport queue settings saved (max queued per project: "
                                f"{self.transport_queue_tuning['max_waiters_per_project']}, hold timeout: "
                                f"{self.transport_queue_tuning['hold_timeout_seconds']:g}s)")
+                elif "engine_behavior" in data:
+                    message = "Engine behavior saved (toggles apply immediately; timers apply to live engines)"
                 else:
                     message = "Settings saved"
                 return {"model_allowlist": self.model_allowlist,
@@ -2444,6 +2558,7 @@ class App:
                         "background_method": self.background_method,
                         "runtime_tuning": dict(self.runtime_tuning),
                         "transport_queue_tuning": dict(self.transport_queue_tuning),
+                        "engine_behavior": dict(self.engine_behavior),
                         "auto_resume": (auto_resume_pair.get("auto_resume") if auto_resume_pair is not None
                                         else (auto_resume_target or self._selected_project()).get("auto_resume", False)),
                         "pair_id": auto_resume_pair.get("id") if auto_resume_pair is not None else None,
@@ -3671,6 +3786,45 @@ class App:
         detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or f"Exit {rc}").strip()
         return {"ok": False, "model": canonical, "latency_ms": elapsed_ms, "detail": detail[-300:]}
 
+    def _engine_behavior_backup_action(self, action, data):
+        name = str((data or {}).get("name") or "").strip()
+        if not name or len(name) > 40:
+            raise ValueError("Backup name is required (40 characters max)")
+        with self.lock:
+            backups = [dict(b) for b in (getattr(self, "engine_behavior_backups", []) or [])
+                       if isinstance(b, dict)]
+            if action == "engine_behavior_backup_save":
+                behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
+                backups = [b for b in backups if b.get("name") != name]
+                backups.append({"name": name, "saved_at": time.time(), "behavior": behavior})
+                backups = backups[-10:]
+                message = f"Engine behavior backup saved: {name}"
+            elif action == "engine_behavior_backup_restore":
+                found = next((b for b in backups if b.get("name") == name), None)
+                if found is None:
+                    raise ValueError(f"Unknown engine behavior backup: {name}")
+                self.engine_behavior = _validate_engine_behavior(found.get("behavior"))
+                self._apply_engine_behavior()
+                message = f"Engine behavior backup restored: {name}"
+            elif action == "engine_behavior_backup_delete":
+                kept = [b for b in backups if b.get("name") != name]
+                if len(kept) == len(backups):
+                    raise ValueError(f"Unknown engine behavior backup: {name}")
+                backups = kept
+                message = f"Engine behavior backup deleted: {name}"
+            else:
+                raise ValueError(f"Unknown engine behavior backup action: {action}")
+            self.engine_behavior_backups = backups
+            self._write_projects(self.projects, self.selected_project_id,
+                                 self.master_worker_session, self.model_allowlist,
+                                 self.history_retention_days,
+                                 self.background_submission, self.background_method)
+            self.last_error = None
+            return {"ok": True, "engine_behavior": dict(self.engine_behavior),
+                    "engine_behavior_backups": [
+                        {"name": b.get("name"), "saved_at": b.get("saved_at")} for b in backups],
+                    "message": message}
+
     def mutate(self, action, data=None):
         # Every mutating dashboard action targets one explicit project
         # and, when pair_id is given, one explicit slot of that project,
@@ -3689,6 +3843,9 @@ class App:
             if not result.get("ok"):
                 raise ValueError(result.get("error") or "Connection verification failed")
             return {"message": "Planner conversation and Worker session identities verified", **result}
+        if action in ("engine_behavior_backup_save", "engine_behavior_backup_restore",
+                      "engine_behavior_backup_delete"):
+            return self._engine_behavior_backup_action(action, data)
         # Automated/operational mutations must pin their target project.
         # The selected-project fallback below is retained only so unknown
         # actions keep their existing error path; it must never silently
@@ -3813,10 +3970,15 @@ class App:
                     if not isinstance(kickoff_prompt, str) or len(kickoff_prompt.strip()) > 4000:
                         raise ValueError("kickoff_prompt must be text of at most 4000 characters")
                     kickoff_prompt = kickoff_prompt.strip() or None
+                behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
+                if not kickoff_prompt:
+                    kickoff_prompt = behavior.get("kickoff_prompt_text") or None
                 shared_planner = self._planner_shared_with_other_pair(project_id, pair_key)
                 self._host_begin_admission(pair_key)
                 try:
-                    engine.start(kickoff=True, heal=True, shared_planner=shared_planner,
+                    engine.start(kickoff=bool(behavior.get("start_kickoff_enabled", True)),
+                                 heal=bool(behavior.get("start_heal_preflight", True)),
+                                 shared_planner=shared_planner,
                                  kickoff_prompt=kickoff_prompt)
                 finally:
                     self._host_end_admission(pair_key)
@@ -3847,9 +4009,10 @@ class App:
                 result = fn()
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "resume":
+                behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
                 self._host_begin_admission(pair_key)
                 try:
-                    result = engine.resume()
+                    result = engine.resume(reverify=bool(behavior.get("resume_reverify", True)))
                 finally:
                     self._host_end_admission(pair_key)
                 if not result["ok"]: self.last_error = result.get("error") or result.get("status")
@@ -4288,7 +4451,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/database/backup": result = self.app().database_backup()
             elif path == "/api/database/backup_delete": result = self.app().database_backup_delete(data.get("name"))
             elif path == "/api/database/import": result = self.app().database_import(data)
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume",
+             "/api/engine_behavior_backup_save", "/api/engine_behavior_backup_restore",
+             "/api/engine_behavior_backup_delete"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

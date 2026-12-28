@@ -1022,6 +1022,27 @@ class DashboardTests(unittest.TestCase):
                 except Exception:
                     pass
 
+    def test_engine_behavior_save_applies_and_backups_roundtrip(self):
+        app = self.app()
+        result = app.save({"engine_behavior": {
+            "start_kickoff_enabled": False, "worker_wait_timeout_seconds": 7200,
+            "kickoff_prompt_text": "Standing prompt"}})
+        self.assertFalse(result["engine_behavior"]["start_kickoff_enabled"])
+        self.assertEqual(app.relay.worker_wait_timeout, 7200.0)
+        with self.assertRaisesRegex(ValueError, "resume_reverify"):
+            app.save({"engine_behavior": {"resume_reverify": "yes"}})
+        saved = app.mutate("engine_behavior_backup_save", {"name": "calm"})
+        self.assertTrue(saved["ok"])
+        self.assertEqual([b["name"] for b in saved["engine_behavior_backups"]], ["calm"])
+        app.save({"engine_behavior": {"start_kickoff_enabled": True}})
+        restored = app.mutate("engine_behavior_backup_restore", {"name": "calm"})
+        self.assertFalse(restored["engine_behavior"]["start_kickoff_enabled"])
+        self.assertEqual(restored["engine_behavior"]["kickoff_prompt_text"], "Standing prompt")
+        deleted = app.mutate("engine_behavior_backup_delete", {"name": "calm"})
+        self.assertEqual(deleted["engine_behavior_backups"], [])
+        with self.assertRaisesRegex(ValueError, "Unknown engine behavior backup"):
+            app.mutate("engine_behavior_backup_restore", {"name": "calm"})
+
     def test_operator_title_and_candidate_verify_use_shared_queue(self):
         app = self.app()
         ops = []

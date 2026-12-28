@@ -2527,6 +2527,55 @@ class LiveAdapters:
         return reason
 
 
+ENGINE_BEHAVIOR_DEFAULTS = {
+    "start_heal_preflight": True,
+    "start_kickoff_enabled": True,
+    "kickoff_prompt_text": "",
+    "resume_reverify": True,
+    "stop_clear_paused_position": True,
+    "recovery_delegate_master": True,
+    "planner_local_recovery": True,
+    "retry_clear_cooldowns": True,
+    "worker_wait_timeout_seconds": 3600.0,
+    "planner_stall_timeout_seconds": 1800.0,
+}
+
+
+def _normalize_engine_behavior(value):
+    """Complete engine-behavior dict from defaults plus validated overrides.
+
+    Defaults preserve current behavior exactly; the dashboard validator
+    mirrors these bounds with operator-facing errors.
+    """
+    result = dict(ENGINE_BEHAVIOR_DEFAULTS)
+    if value is None:
+        return result
+    if not isinstance(value, dict):
+        raise ValueError("Engine behavior must be an object")
+    for key, raw in value.items():
+        if key not in result:
+            continue
+        if key == "kickoff_prompt_text":
+            if not isinstance(raw, str) or len(raw.strip()) > 4000:
+                raise ValueError("kickoff_prompt_text must be text of at most 4000 characters")
+            result[key] = raw.strip()
+        elif key.endswith("_seconds"):
+            if isinstance(raw, bool):
+                raise ValueError(f"{key} must be a number of seconds")
+            try:
+                number = float(raw)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key} must be a number of seconds")
+            if not 60.0 <= number <= 86400.0:
+                raise ValueError(f"{key} must be between 60 and 86400 seconds")
+            result[key] = number
+        else:
+            if not isinstance(raw, bool):
+                raise ValueError(f"{key} must be true or false")
+            result[key] = raw
+    return result
+
+
 class RelayRunner:
     def __init__(self, runtime, planner_url, worker_session, adapters, interval=5.0,
                  on_event=None, planner_wait_timeout=300.0, receipt_timeout=600.0,
@@ -2540,7 +2589,7 @@ class RelayRunner:
                   project_id=None, master_token_hook=None, pair_id=None, slot=None,
                   early_diagnosis_seconds=30.0, planner_kind=None, planner_session=None,
                   worker_kind=None, worker_url=None, allow_opencode_dispatch=False,
-                  model_test_callback=None):
+                  model_test_callback=None, engine_behavior=None):
         self.runtime = Path(runtime)
         # Per-pair lock file when the dashboard runs parallel slot
         # engines; defaults to the legacy global lock so standalone use
@@ -2620,8 +2669,15 @@ class RelayRunner:
         self.master_chat = []
         self.recovery_requests = []
         self.manual_stop_requested = False
-        self.worker_wait_timeout = worker_wait_timeout
-        self.planner_stall_timeout = float(planner_stall_timeout)
+        self.engine_behavior = _normalize_engine_behavior(engine_behavior)
+        given_behavior = engine_behavior if isinstance(engine_behavior, dict) else {}
+        self.worker_wait_timeout = (self.engine_behavior["worker_wait_timeout_seconds"]
+                                    if "worker_wait_timeout_seconds" in given_behavior
+                                    else worker_wait_timeout)
+        self.planner_stall_timeout = float(
+            self.engine_behavior["planner_stall_timeout_seconds"]
+            if "planner_stall_timeout_seconds" in given_behavior
+            else planner_stall_timeout)
         # Earliest bounded send-observation diagnostic (one per operation).
         self.early_diagnosis_seconds = float(early_diagnosis_seconds)
         self.prompt_scan_window = float(prompt_scan_window)
@@ -2644,6 +2700,8 @@ class RelayRunner:
         self._kickoff_pending = False
         self._kickoff_prompt_override = None
         self._start_steps = {}
+        self._flow_kind = None
+        self._flow_steps = {}
         self._prompt_scan_id = None
         self._prompt_scan_deadline = None
         # MP-02D correction: invocation-identity attribution for Master
@@ -3538,23 +3596,65 @@ class RelayRunner:
         with self._browser_op("verify"):
             return self.adapters.verify(self.planner_url, self.worker_session)
 
-    def _reset_start_steps(self):
-        self._start_steps = {
-            step_id: {"id": step_id, "label": label, "state": "pending", "detail": ""}
-            for step_id, label in (
-                ("preflight", "Preflight destinations"),
-                ("planner_tab", "Open + verify Planner tab"),
-                ("verify", "Verify Planner + Worker"),
-                ("baselines", "Capture baselines"),
-                ("kickoff", "Send kickoff prompt"),
-                ("loop", "Relay loop running"),
-            )
-        }
+    _FLOW_STEP_DEFS = {
+        "start": (
+            ("preflight", "Preflight destinations"),
+            ("planner_tab", "Open + verify Planner tab"),
+            ("verify", "Verify Planner + Worker"),
+            ("baselines", "Capture baselines"),
+            ("kickoff", "Send kickoff prompt"),
+            ("loop", "Relay loop running"),
+        ),
+        "resume": (
+            ("verify", "Verify Planner + Worker"),
+            ("baseline", "Capture safe boundary"),
+            ("launch", "Resume loop"),
+        ),
+        "stop": (
+            ("intent", "Record stop intent"),
+            ("signal", "Signal loop"),
+            ("join", "Join loop thread"),
+            ("clear_paused", "Clear paused position"),
+            ("persist", "Persist stopped state"),
+        ),
+        "recovery_worker": (
+            ("delegate", "Ask Recovery Agent to inspect"),
+            ("decision", "Apply Recovery Agent decision"),
+        ),
+        "recovery_planner": (
+            ("recover", "Recover Planner connection"),
+        ),
+        "retry": (
+            ("clear", "Clear waits and cooldowns"),
+            ("wake", "Wake loop now"),
+        ),
+    }
 
-    def _mark_start_step(self, step_id, state, detail=""):
-        steps = getattr(self, "_start_steps", None)
+    def _behavior(self, key, default=True):
+        behavior = getattr(self, "engine_behavior", None) or {}
+        value = behavior.get(key, default)
+        return value if isinstance(value, bool) else default
+
+    def _reset_flow_steps(self, kind):
+        defs = self._FLOW_STEP_DEFS.get(kind) or self._FLOW_STEP_DEFS["start"]
+        self._flow_kind = kind
+        self._flow_steps = {
+            step_id: {"id": step_id, "label": label, "state": "pending", "detail": ""}
+            for step_id, label in defs
+        }
+        if kind == "start":
+            self._start_steps = self._flow_steps
+
+    def _mark_flow_step(self, step_id, state, detail=""):
+        steps = getattr(self, "_flow_steps", None)
         if steps and step_id in steps:
             steps[step_id].update(state=state, detail=str(detail or "")[:160])
+
+    def _reset_start_steps(self):
+        self._reset_flow_steps("start")
+
+    def _mark_start_step(self, step_id, state, detail=""):
+        self._mark_flow_step(step_id, state, detail)
 
     def start(self, kickoff=False, heal=False, shared_planner=False, restore=False,
               kickoff_prompt=None):
@@ -3898,41 +3998,62 @@ class RelayRunner:
 
     def stop(self, timeout=10):
         """Stop relay transport without terminating the shared OpenCode service."""
+        self._reset_flow_steps("stop")
         with self.lock:
+            self._mark_flow_step("intent", "active")
             intent_error = None
             try:
                 self._record_operator_intent("stopped")
+                self._mark_flow_step("intent", "done")
             except Exception as exc:
                 intent_error = str(exc)
+                self._mark_flow_step("intent", "failed", intent_error)
             if not self.running:
+                self._mark_flow_step("signal", "skipped", "Not running")
+                self._mark_flow_step("join", "skipped", "Not running")
                 if self.state.get("phase") == "paused":
-                    # Stopping a paused pair must actually leave the paused
-                    # position behind (phase/paused_at cleared, resume no
-                    # longer offered); journal fences and evidence are
-                    # untouched. Previously this branch only recorded the
-                    # stopped intent, so the pair kept reporting paused
-                    # (and kept its tab) until the next dashboard restart.
-                    self.state["phase"] = "stopped"
-                    self.state["paused_at"] = None
-                    self.state["resumable_phase"] = None
-                    self.pause_requested = False
-                    self._event("stop", "Operator stopped paused relay; paused resume position discarded, evidence retained")
-                    self._save()
-                    self._persist_resume()
+                    if self._behavior("stop_clear_paused_position", True):
+                        # Stopping a paused pair must actually leave the paused
+                        # position behind (phase/paused_at cleared, resume no
+                        # longer offered); journal fences and evidence are
+                        # untouched. Previously this branch only recorded the
+                        # stopped intent, so the pair kept reporting paused
+                        # (and kept its tab) until the next dashboard restart.
+                        self.state["phase"] = "stopped"
+                        self.state["paused_at"] = None
+                        self.state["resumable_phase"] = None
+                        self.pause_requested = False
+                        self._event("stop", "Operator stopped paused relay; paused resume position discarded, evidence retained")
+                        self._save()
+                        self._persist_resume()
+                        self._mark_flow_step("clear_paused", "done")
+                    else:
+                        self._mark_flow_step("clear_paused", "skipped", "Kept by Engine behavior")
+                else:
+                    self._mark_flow_step("clear_paused", "skipped", "Not paused")
+                self._mark_flow_step("persist", "done",
+                                     "Intent already persisted" if intent_error is None else intent_error)
                 return {"ok": intent_error is None, "status": "stopped", **(
                     {"warning": f"Stop intent could not be persisted: {intent_error}"} if intent_error else {})}
             self.manual_stop_requested = True
             self.stop_event.set()
+            self._mark_flow_step("signal", "done")
             thread = self.thread
+        self._mark_flow_step("join", "active")
         thread.join(timeout)
         with self.lock:
             if thread.is_alive():
+                self._mark_flow_step("join", "failed", "Join timed out")
+                self._mark_flow_step("persist", "pending", "Join timed out")
                 self._event("stop", "Stop timed out joining relay loop; an adapter operation may still be running and will fence as uncertain if interrupted", "warning")
                 return {"ok": False, "status": "stopping", "warning": "Current adapter call has not returned; state is retained"}
+            self._mark_flow_step("join", "done")
+            self._mark_flow_step("clear_paused", "skipped", "Running stop")
             self.running = False
             self.state["run_ended_at"] = time.time()
             self._master_epoch += 1  # MP-02D: stopping ends this generation.
             self._event("stop", "Operator stopped relay transport; Worker execution was not forcibly terminated")
+            self._mark_flow_step("persist", "done")
             return {"ok": intent_error is None, "status": "stopped", **(
                 {"warning": f"Relay stopped, but Stop intent could not be persisted: {intent_error}"} if intent_error else {})}
 
@@ -4035,7 +4156,7 @@ class RelayRunner:
             self._event("recovery", "Restored unsubmitted queued Worker report after restart; submitting it once without resending any prior delivery")
             return True
 
-    def resume(self):
+    def resume(self, reverify=True):
         """Resume after binding both destinations and capturing a fresh safe boundary."""
         with self.lock:
             if self._shutting_down:
@@ -4056,32 +4177,41 @@ class RelayRunner:
                 self._lock_fd = None
                 return {"ok": False, "status": "another_runner_owns_runtime"}
             original_state = dict(self.state)
+            self._reset_flow_steps("resume")
             try:
                 invalidate = getattr(self.adapters, "invalidate_observations", None)
                 if callable(invalidate):
                     invalidate("resume")
-                with self._browser_op("resume-verify"):
+                self._mark_flow_step("verify", "active")
+                identity = {}
+                if reverify:
+                    with self._browser_op("resume-verify"):
+                        if self._planner_is_opencode():
+                            identity = self.adapters.verify_sessions(
+                                self.planner_session, self.worker_session)
+                        else:
+                            identity = self.adapters.verify(self.planner_url, self.worker_session)
                     if self._planner_is_opencode():
-                        identity = self.adapters.verify_sessions(
-                            self.planner_session, self.worker_session)
-                    else:
-                        identity = self.adapters.verify(self.planner_url, self.worker_session)
-                if self._planner_is_opencode():
-                    if (identity.get("planner_session") != self.planner_session
-                            or identity.get("worker_session") != self.worker_session):
+                        if (identity.get("planner_session") != self.planner_session
+                                or identity.get("worker_session") != self.worker_session):
+                            raise RuntimeError("Resume destination identity did not match the configured pair")
+                    elif (identity.get("worker_session") != self.worker_session
+                            or not identity.get("planner_conversation_id")):
                         raise RuntimeError("Resume destination identity did not match the configured pair")
-                elif (identity.get("worker_session") != self.worker_session
-                        or not identity.get("planner_conversation_id")):
-                    raise RuntimeError("Resume destination identity did not match the configured pair")
+                    self._mark_flow_step("verify", "done")
+                else:
+                    self._mark_flow_step("verify", "skipped", "Skipped by Engine behavior")
+                self._mark_flow_step("baseline", "active")
                 with self._browser_op("resume-baseline"):
                     planner = self._read_planner_message()
-                if (planner and planner.get("conversation_id")
-                        and planner["conversation_id"] != identity["planner_conversation_id"]):
+                if (identity and planner and planner.get("conversation_id")
+                        and planner["conversation_id"] != identity.get("planner_conversation_id")):
                     raise RuntimeError("Resume capture observed a different Planner conversation")
                 worker = self.adapters.worker_state(self.worker_session)
                 planner_busy = bool(planner and planner.get("role") == "assistant" and not planner.get("completed"))
                 worker_busy = bool(worker.get("busy"))
                 if planner_busy and worker_busy:
+                    self._mark_flow_step("baseline", "failed", "Both sessions active")
                     self._event("resume", "Both sessions are active; starting-side selection and bounded capture are unsupported, so the pair remains paused", "warning")
                     self._release_runtime_lock()
                     return {"ok": False, "status": "awaiting_starting_side_selection",
@@ -4104,6 +4234,8 @@ class RelayRunner:
                                            else "waiting_for_planner")
                     if self.state["expected_speaker"] == "planner":
                         self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                self._mark_flow_step("baseline", "done")
+                self._mark_flow_step("launch", "active")
                 self.stop_event.clear()
                 self.manual_stop_requested = False
                 self.pause_requested = False
@@ -4128,8 +4260,12 @@ class RelayRunner:
                 self._event("resume", "Operator resumed after session identity and activity checks")
                 self.thread = threading.Thread(target=self._loop, name="relayx-relay", daemon=True)
                 self.thread.start()
+                self._mark_flow_step("launch", "done", "Running")
                 return {"ok": True, "status": "running"}
-            except Exception:
+            except Exception as exc:
+                for step in (getattr(self, "_flow_steps", {}) or {}).values():
+                    if step.get("state") == "active":
+                        step.update(state="failed", detail=str(exc)[:160])
                 if not self.running:
                     self.state = original_state
                 self._release_runtime_lock()
@@ -4529,7 +4665,8 @@ class RelayRunner:
                             self._event("stop", "Manual stop held automation; unresolved delivery was preserved", "warning")
                             self._save()
                 if self.state.get("phase") == "planner_timeout":
-                    if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
+                    if self._behavior("planner_local_recovery", True) and (
+                            self.master_worker_session or getattr(self.adapters, "refresh_planner", None)):
                         self._trigger_planner_recovery(reason="planner_response_timeout")
                 wake = getattr(self, "_wake_event", None)
                 if wake is None:
@@ -5887,7 +6024,7 @@ class RelayRunner:
             elif (time.time() - self.worker_wait_started_at >= self.worker_wait_timeout
                   and not self.worker_recovery_attempted):
                 self.worker_recovery_attempted = True
-                if self.master_worker_session:
+                if self.master_worker_session and self._behavior("recovery_delegate_master", True):
                     self._recover_stalled_worker(time.time() - self.worker_wait_started_at)
                 else:
                     self._record_recovery_request(
@@ -6554,6 +6691,8 @@ class RelayRunner:
                 if self.state.get("unresolved") or self._unsafe_operation():
                     return {"ok": False,
                             "error": "Delivery is fenced — use Deliver pending payload or Verify receipt"}
+                self._reset_flow_steps("retry")
+                self._mark_flow_step("clear", "active")
                 cleared = []
                 views = [self.state] + [v for v in (self.state.get("endpoint_backoff") or {}).values()
                                         if isinstance(v, dict)]
@@ -6579,20 +6718,26 @@ class RelayRunner:
                     self.worker_wait_started_at = None
                     self.worker_recovery_attempted = False
                     cleared.append("worker stall wait")
+                clear_cooldowns = self._behavior("retry_clear_cooldowns", True)
                 breaker = getattr(self.adapters, "clear_conversation_cooldown", None)
-                if callable(breaker) and self.planner_url:
+                if clear_cooldowns and callable(breaker) and self.planner_url:
                     try:
                         breaker(self.planner_url)
                         cleared.append("conversation cooldown")
                     except Exception:
                         pass
-                if time.time() - getattr(self, "_last_activity", time.time()) >= self.idle_ramp_after:
+                if clear_cooldowns and time.time() - getattr(self, "_last_activity", time.time()) >= self.idle_ramp_after:
                     cleared.append("idle ramp")
-                self._last_activity = time.time()
+                if clear_cooldowns:
+                    self._last_activity = time.time()
+                self._mark_flow_step("clear", "done",
+                                     ", ".join(sorted(set(cleared))) or "nothing to clear")
                 self._save()
+                self._mark_flow_step("wake", "active")
                 wake = getattr(self, "_wake_event", None)
                 if wake is not None:
                     wake.set()
+                self._mark_flow_step("wake", "done")
                 detail = f" (cleared: {', '.join(sorted(set(cleared)))})" if cleared else ""
                 self._event("recovery", f"Operator break-in: retrying the current step now{detail}")
                 return {"ok": True, "status": "running", "cleared": sorted(set(cleared))}
@@ -7572,6 +7717,10 @@ class RelayRunner:
         override = getattr(self, "_kickoff_prompt_override", None)
         if override:
             return override
+        behavior = getattr(self, "engine_behavior", None) or {}
+        standing = behavior.get("kickoff_prompt_text")
+        if standing:
+            return standing
         return self._default_kickoff_text()
 
     def _default_kickoff_text(self):
@@ -7644,6 +7793,15 @@ Based on priorities and queue, prompt please."""
 
     def _trigger_planner_recovery(self, reason="recovery"):
         """Recover Planner locally before escalating to the Recovery Agent."""
+        self._reset_flow_steps("recovery_planner")
+        self._mark_flow_step("recover", "active", reason)
+        try:
+            return self._trigger_planner_recovery_inner(reason)
+        finally:
+            self._mark_flow_step("recover", "done",
+                                 f"phase={self.state.get('phase')}")
+
+    def _trigger_planner_recovery_inner(self, reason="recovery"):
         if self.stop_event.is_set():
             return
         if self._planner_is_opencode():
@@ -7831,14 +7989,19 @@ Based on priorities and queue, prompt please."""
         issue = (f"Worker progress has been unverifiable for {int(elapsed)} seconds. "
                  "Inspect the active Worker session, determine whether it is progressing "
                  "or stalled, and take safe recovery action. Do not discard work.")
+        self._reset_flow_steps("recovery_worker")
+        self._mark_flow_step("delegate", "active")
         with self.lock:
             self.state["phase"] = "master_worker_resolving"
             self._event("recovery", "Worker progress unverifiable for one hour; asking Recovery Agent to inspect", "warning")
             self._save()
         result = self._delegate_to_master(issue, source="worker-stall",
                                           dedup_key=f"worker-stall:{self.worker_session}")
+        self._mark_flow_step("delegate", "done")
+        self._mark_flow_step("decision", "active")
         with self.lock:
             ok = self._master_decision(result) == "RESOLVED"
+            self._mark_flow_step("decision", "done", "RESOLVED" if ok else "not resolved")
             self.master_issues.append({"time": time.time(), "issue": issue,
                                        "resolution": "worker-inspection-complete" if ok else "worker-inspection-failed"})
             self._event("master", "Recovery Agent completed Worker stall inspection" if ok
@@ -8591,6 +8754,9 @@ Based on priorities and queue, prompt please."""
                     "planner_cooldown": self._planner_cooldown_snapshot(),
                     "send_diagnosis": self.state.get("send_diagnosis"),
                     "start_steps": [dict(s) for s in (getattr(self, "_start_steps", {}) or {}).values()],
+                    "flow_kind": getattr(self, "_flow_kind", None),
+                    "flow_steps": [dict(s) for s in (getattr(self, "_flow_steps", {}) or {}).values()],
+                    "engine_behavior": dict(getattr(self, "engine_behavior", None) or ENGINE_BEHAVIOR_DEFAULTS),
                     "kickoff_prompt": self._startup_kickoff_text(),
                     "kickoff_default_prompt": self._default_kickoff_text(),
                     "kickoff_pending": bool(getattr(self, "_kickoff_pending", False)),

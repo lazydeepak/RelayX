@@ -2756,6 +2756,73 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-start-flow
+- id: RELAYX-ENGINE-BEHAVIOR-01
+  milestone: RELAYX-MULTISLOT
+  title: Editable engine behavior for start/resume/stop/recovery/retry flows
+  objective: All lifecycle flows are wired through one persisted engine_behavior
+    setting whose defaults exactly match prior behavior. Start can skip
+    preflight heal or the kickoff send and can use a standing kickoff
+    prompt; Resume can skip destination re-verification; Stop from paused
+    can keep the legacy paused position; Worker-stall recovery can record
+    without delegating and Planner local recovery can be gated; Retry can
+    keep cooldowns and the idle ramp. Worker stall and Planner stall
+    timeouts are editable timers applied to live engines on save. Every
+    flow records step-by-step states (start, resume, stop, worker-stall
+    recovery, planner recovery, retry) exposed in status and rendered in
+    Runtime. Reset restores defaults and named backups can be saved,
+    restored and deleted from the same section.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-ENGINE-BEHAVIOR
+    text: Owner directed on 2026-12-28 that fresh start, resume, stop,
+      recovery and retry should all have step-by-step editable flows with
+      changeable step timers and aware on/off toggles, wired without
+      deteriorating current behavior, with reset-to-default and selectable
+      saved backups.
+    scope_in:
+    - Validated persisted engine_behavior applied live to running engines and at engine build
+    - Flow step tracking for resume, stop, worker-stall recovery, planner recovery and retry
+    - Runtime Engine behavior section with toggles, timers, kickoff text, reset and backups
+    scope_out:
+    - Live dashboard restart to load the backend (separate Owner action)
+    - Changing fixed safety invariants (fences, receipt verification, Pause/Stop-wins)
+  acceptance:
+    criteria:
+    - Defaults preserve current behavior and each toggle/timer actually gates its flow step (runner tests)
+    - Save persists and applies behavior, backups save/restore/delete roundtrip incl. unknown-name failure (dashboard test)
+    - Runtime renders controls and last-flow steps (frontend test, visual verify 2026-12-28)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py test_dashboard.py test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted runner/dashboard/frontend tests
+    pass and the section was visually verified live on refresh (values populate and
+    backend gates apply after the next authorized dashboard restart).
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-engine-behavior
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

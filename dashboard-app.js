@@ -141,6 +141,66 @@ if ($('save_transport_queue')) $('save_transport_queue').onclick = () => {
   }, $('transport_queue_status'));
 };
 
+for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_start_kickoff_toggle',
+  'engine_behavior_resume_reverify_toggle', 'engine_behavior_stop_clear_toggle',
+  'engine_behavior_recovery_delegate_toggle', 'engine_behavior_planner_recovery_toggle',
+  'engine_behavior_retry_clear_toggle']) {
+  const el = $(toggleId);
+  if (el) el.onclick = () => {
+    const on = el.getAttribute('aria-checked') === 'true';
+    el.setAttribute('aria-checked', String(!on));
+    const stateEl = typeof el.querySelector === 'function' ? el.querySelector('.toggle-state') : null;
+    if (stateEl) stateEl.textContent = !on ? 'On' : 'Off';
+  };
+}
+
+if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
+  const toggleOn = (id) => !!($(id) && $(id).getAttribute('aria-checked') === 'true');
+  const num = (id, fallback) => {
+    const el = $(id);
+    const raw = el && el.value;
+    return raw === '' || raw == null ? fallback : Number(raw);
+  };
+  void post('/api/settings', {
+    engine_behavior: {
+      start_heal_preflight: toggleOn('engine_behavior_start_heal_toggle'),
+      start_kickoff_enabled: toggleOn('engine_behavior_start_kickoff_toggle'),
+      kickoff_prompt_text: String(($('engine_behavior_kickoff_text') || {}).value || ''),
+      resume_reverify: toggleOn('engine_behavior_resume_reverify_toggle'),
+      stop_clear_paused_position: toggleOn('engine_behavior_stop_clear_toggle'),
+      recovery_delegate_master: toggleOn('engine_behavior_recovery_delegate_toggle'),
+      planner_local_recovery: toggleOn('engine_behavior_planner_recovery_toggle'),
+      retry_clear_cooldowns: toggleOn('engine_behavior_retry_clear_toggle'),
+      worker_wait_timeout_seconds: num('engine_behavior_worker_wait', 3600),
+      planner_stall_timeout_seconds: num('engine_behavior_planner_stall', 1800),
+    },
+  }, $('engine_behavior_status'));
+};
+
+if ($('reset_engine_behavior')) $('reset_engine_behavior').onclick = () => {
+  void post('/api/settings', { engine_behavior: {} }, $('engine_behavior_status'));
+};
+
+if ($('save_engine_behavior_backup')) $('save_engine_behavior_backup').onclick = () => {
+  const name = String(($('engine_behavior_backup_name') || {}).value || '').trim();
+  if (!name) {
+    const statusEl = $('engine_behavior_status');
+    if (statusEl) statusEl.textContent = 'Save failed: backup name is required';
+    return;
+  }
+  void post('/api/engine_behavior_backup_save', { name }, $('engine_behavior_status'));
+};
+
+const engineBackupsListEl = $('engine_behavior_backups_list');
+if (engineBackupsListEl) engineBackupsListEl.onclick = (event) => {
+  const btn = event.target && typeof event.target.closest === 'function'
+    ? event.target.closest('[data-backup-action]') : null;
+  if (!btn || !btn.dataset || !btn.dataset.backupAction) return;
+  const path = btn.dataset.backupAction === 'restore'
+    ? '/api/engine_behavior_backup_restore' : '/api/engine_behavior_backup_delete';
+  void post(path, { name: btn.dataset.backupName || '' }, $('engine_behavior_status'));
+};
+
 if ($('database_init_btn')) $('database_init_btn').onclick = () => { void databaseAction('/api/database/init', {}, 'Database initialized.'); };
 
 if ($('database_repair_btn')) $('database_repair_btn').onclick = () => {

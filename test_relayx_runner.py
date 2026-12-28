@@ -1063,6 +1063,52 @@ class RelayRunnerTests(unittest.TestCase):
                                                 "turn_count": 7,
                                                 "cycle_leg": "planner_to_worker"})
 
+    def test_stop_clear_paused_position_toggle_off_keeps_paused(self):
+        runner = self.make(FakeAdapters(),
+                           engine_behavior={"stop_clear_paused_position": False})
+        runner.state.update({"phase": "paused", "paused_at": time.time()})
+        result = runner.stop()
+        self.assertTrue(result["ok"])
+        self.assertEqual(runner.state["phase"], "paused")
+        steps = {s["id"]: s["state"] for s in runner.status()["flow_steps"]}
+        self.assertEqual(steps["clear_paused"], "skipped")
+        self.assertEqual(runner.status()["flow_kind"], "stop")
+
+    def test_resume_without_reverify_skips_verify_step(self):
+        adapters = FakeAdapters()
+        def forbidden_verify(*args, **kwargs):
+            raise AssertionError("verify must be skipped")
+        adapters.verify = forbidden_verify
+        runner = self.make(adapters)
+        runner.state["phase"] = "paused"
+        runner.state["expected_speaker"] = "planner"
+        runner.state["last_planner_id"] = adapters.planner["id"]
+        runner.state["last_worker_id"] = adapters.worker["id"]
+        result = runner.resume(reverify=False)
+        self.assertTrue(result["ok"], result)
+        steps = {s["id"]: s["state"] for s in runner.status()["flow_steps"]}
+        self.assertEqual(steps["verify"], "skipped")
+        self.assertEqual(steps["baseline"], "done")
+        self.assertEqual(steps["launch"], "done")
+        runner.stop()
+
+    def test_worker_stall_delegate_toggle_off_records_without_master(self):
+        adapters = FakeAdapters(); adapters.worker_busy = True
+        master_calls = []
+        def master_runner(*args, **kwargs):
+            master_calls.append(args)
+            return SimpleNamespace(returncode=0, stdout="RESOLVED", stderr="")
+        runner = self.make(adapters, master_worker_session="ses_master",
+                           master_runner=master_runner,
+                           engine_behavior={"recovery_delegate_master": False})
+        runner.worker_wait_timeout = 1
+        runner._worker_turn()
+        runner.worker_wait_started_at -= 2
+        runner._worker_turn()
+        self.assertEqual(master_calls, [])
+        self.assertTrue(any(r.get("source") == "worker-stall"
+                            for r in runner.recovery_requests))
+
     def test_feed_last_worker_report_for_stopped_pair_without_awaiting_fence(self):
         # Stopped while the Worker turn was in flight, with no awaiting
         # fence left: the finished report beyond the baseline still feeds

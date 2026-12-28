@@ -581,6 +581,91 @@ function render(data) {
       tqStatus.textContent = `Effective: max queued per project ${tq.max_waiters_per_project} · hold ${tq.hold_timeout_seconds}s · grace ${tq.terminating_grace_seconds}s · excessive ${tq.excessive_wait_seconds}s · coalesce ${tq.coalesce_duplicates ? 'on' : 'off'}`;
     }
   }
+  const eb = data.engine_behavior || null;
+  if (eb) {
+    const setEbToggle = (id, on) => {
+      const el = $(id);
+      if (!el || document.activeElement === el) return;
+      el.setAttribute('aria-checked', String(!!on));
+      const st = typeof el.querySelector === 'function' ? el.querySelector('.toggle-state') : null;
+      if (st) st.textContent = on ? 'On' : 'Off';
+    };
+    setEbToggle('engine_behavior_start_heal_toggle', eb.start_heal_preflight);
+    setEbToggle('engine_behavior_start_kickoff_toggle', eb.start_kickoff_enabled);
+    setEbToggle('engine_behavior_resume_reverify_toggle', eb.resume_reverify);
+    setEbToggle('engine_behavior_stop_clear_toggle', eb.stop_clear_paused_position);
+    setEbToggle('engine_behavior_recovery_delegate_toggle', eb.recovery_delegate_master);
+    setEbToggle('engine_behavior_planner_recovery_toggle', eb.planner_local_recovery);
+    setEbToggle('engine_behavior_retry_clear_toggle', eb.retry_clear_cooldowns);
+    const ebText = $('engine_behavior_kickoff_text');
+    if (ebText && document.activeElement !== ebText) ebText.value = eb.kickoff_prompt_text || '';
+    const setEbInput = (id, value) => {
+      const el = $(id);
+      if (el && document.activeElement !== el && value != null) el.value = value;
+    };
+    setEbInput('engine_behavior_worker_wait', eb.worker_wait_timeout_seconds);
+    setEbInput('engine_behavior_planner_stall', eb.planner_stall_timeout_seconds);
+    const backupsList = $('engine_behavior_backups_list');
+    if (backupsList && typeof backupsList.replaceChildren === 'function'
+        && typeof document.createElement === 'function') {
+      const backups = Array.isArray(data.engine_behavior_backups) ? data.engine_behavior_backups : [];
+      if (!backups.length) {
+        backupsList.replaceChildren(Object.assign(document.createElement('span'),
+          { className: 'sub', textContent: 'No backups saved yet.' }));
+      } else {
+        backupsList.replaceChildren(...backups.map((b) => {
+          const row = document.createElement('div');
+          row.className = 'project-row startup-auto-row';
+          const label = document.createElement('span');
+          label.className = 'sub';
+          label.textContent = `${b.name || 'Backup'}${b.saved_at ? ` · ${new Date(b.saved_at * 1000).toLocaleString()}` : ''}`;
+          const restoreBtn = document.createElement('button');
+          restoreBtn.type = 'button';
+          restoreBtn.className = 'btn small-btn ghost';
+          restoreBtn.textContent = 'Restore';
+          restoreBtn.dataset.backupAction = 'restore';
+          restoreBtn.dataset.backupName = b.name || '';
+          const deleteBtn = document.createElement('button');
+          deleteBtn.type = 'button';
+          deleteBtn.className = 'btn small-btn danger';
+          deleteBtn.textContent = 'Delete';
+          deleteBtn.dataset.backupAction = 'delete';
+          deleteBtn.dataset.backupName = b.name || '';
+          row.append(label, restoreBtn, deleteBtn);
+          return row;
+        }));
+      }
+    }
+    const flowList = $('engine_flow_steps_list');
+    if (flowList && typeof flowList.replaceChildren === 'function'
+        && typeof document.createElement === 'function') {
+      const flowProject = (previewProjects || []).find((p) => p.id === selectedProjectId) || null;
+      const flowPair = flowProject
+        ? ((flowProject.pairs_raw || []).find((x) => x.id === cockpitPairId)
+          || (flowProject.pairs_raw || []).find((x) => x.id === flowProject.active_pair_id) || null)
+        : null;
+      const flowEng = flowProject && flowPair && typeof pairEngFor === 'function'
+        ? pairEngFor(flowProject, flowPair) : null;
+      const flowSteps = flowEng && Array.isArray(flowEng.flow_steps) ? flowEng.flow_steps : [];
+      const flowTitleEl = $('engine_flow_title');
+      if (flowTitleEl) {
+        flowTitleEl.textContent = flowSteps.length
+          ? `Last flow: ${flowEng.flow_kind || ''} (selected slot)` : 'Last flow';
+      }
+      if (flowSteps.length) {
+        const flowIcons = { done: '✓', active: '●', pending: '○', failed: '✗', skipped: '○' };
+        flowList.replaceChildren(...flowSteps.map((s) => {
+          const li = document.createElement('li');
+          li.className = `start-step is-${s.state || 'pending'}`;
+          li.textContent = `${flowIcons[s.state] || '○'} ${s.label || s.id}${s.detail ? ` — ${s.detail}` : ''}`;
+          return li;
+        }));
+      } else {
+        flowList.replaceChildren(Object.assign(document.createElement('li'),
+          { className: 'start-step', textContent: 'No flow recorded yet in this dashboard session.' }));
+      }
+    }
+  }
   const issues = data.master_issues || [];
   $('master_issues').textContent = issues.length
     ? issues.map(i => `${new Date(i.time*1000).toLocaleTimeString()} · ${i.issue}`).join(' | ')

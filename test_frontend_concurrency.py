@@ -1117,6 +1117,10 @@ console.log('background toggle behavior passed');
         self.assertLess(html.index('id="transport_max_waiters"'), html.index('id="cfg-group-agents"'))
         self.assertIn("transport_queue_tuning: {", source)
         self.assertIn("coalesce_duplicates:", source)
+        self.assertIn('id="cfg-engine-behavior"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="engine_behavior_kickoff_text"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("engine_behavior: {", source)
+        self.assertIn("/api/engine_behavior_backup_save", source)
 
     def test_relay_notifications_dedupe_and_phase_label(self):
         source = module_source()
