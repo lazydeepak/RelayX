@@ -2141,6 +2141,63 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-visual-round-6
+- id: RELAYX-PLANNER-RETRY-01
+  milestone: RELAYX-MULTISLOT
+  title: SVG planner retry to fetch a newly-ready Planner message
+  objective: When the relay is waiting for the Planner (including after the Planner
+    declined for authorization and the owner has since talked to it directly), the
+    Planner flow-node menu offers Retry Get Planner message now, pinned to the pair,
+    which posts retry_now. Backend retry_now also clears the shared conversation
+    cooldown and the idle ramp, and wakes the loop thread immediately instead of
+    waiting out the current idle sleep.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-PLANNER-RETRY
+    text: Owner directed on 2026-12-28 that after returning and talking to the Planner
+      themselves, the owner should be able to trigger a retry from the SVG node click
+      to fetch the now-ready Planner message instead of waiting passively.
+    scope_in:
+    - Planner flow-node menu Retry item while running and expected Planner without unresolved delivery
+    - retry_now clears conversation cooldown, resets idle ramp, and wakes the loop thread
+    scope_out:
+    - Live dashboard restart to load the backend wake/cooldown changes (separate Owner action)
+    - Retrying fenced uncertain deliveries (existing deliver/verify paths unchanged)
+  acceptance:
+    criteria:
+    - Planner SVG menu shows Retry Get Planner message now only while running, expected Planner, unresolved false; clicking posts retry_now pinned to the pair (frontend test)
+    - retry_now while running clears conversation cooldown, resets idle ramp, and sets the loop wake event (runner test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py -q -k retry_now
+  - python3 -m pytest test_frontend_concurrency.py -q -k flow_node
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted runner/frontend tests pass and the
+    expected-worker gating was visually verified live (no item). Backend wake/cooldown
+    changes take effect on the next authorized dashboard restart; the SVG item posts
+    retry_now immediately on refresh. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-planner-retry
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

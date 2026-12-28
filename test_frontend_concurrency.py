@@ -1523,10 +1523,12 @@ function pairEngFor() { return engOverride; }
 function isPairPaused(eng) { return !!(eng && eng.counters && eng.counters.paused); }
 function connectionAction(...args) { connectionCalls.push(args); }
 function cockpitPairIdForSelected() { return "slot1"; }
+function pairPayload(projectId, pairId) { return { project_id: projectId, pair_id: pairId }; }
 function persistUi03() {}
 function renderProjectNav() {}
 function renderActiveOverview() {}
-async function post() { return { ok: true }; }
+let postCalls = [];
+async function post(...args) { postCalls.push(args); return { ok: true }; }
 $("cockpit_start").textContent = "Start fresh";
 $("cockpit_pause").textContent = "Pause after current turn";
 $("cockpit_flow_menu").hidden = true;
@@ -1609,6 +1611,18 @@ openFlowNodeMenu("worker", 1, trigger);
 closeFlowNodeMenu(true);
 assert.equal(trigger.focused, true);
 assert.equal(trigger.attrs["aria-expanded"], "false");
+// Waiting on the Planner: SVG planner menu offers an immediate retry
+// that posts retry_now pinned to this pair.
+engOverride = { status: "running", expected_speaker: "planner", unresolved: false };
+openFlowNodeMenu("planner", 0, trigger);
+const retryItem = $("cockpit_flow_menu_items").children.find(
+  (item) => item.textContent === "Retry · Get Planner message now");
+assert.ok(retryItem);
+postCalls = [];
+retryItem.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(postCalls[0][0], "/api/retry_now");
+assert.equal(postCalls[0][1].pair_id, "slot1");
 console.log("flow node menu ok");
 '''
         self.assertIn("flow node menu ok", run_node(script))

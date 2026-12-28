@@ -3212,6 +3212,27 @@ class RelayRunnerTests(unittest.TestCase):
         finally:
             runner.running = False
 
+    def test_retry_now_wakes_loop_resets_idle_ramp_and_clears_cooldown(self):
+        adapters = FakeAdapters()
+        cleared_urls = []
+        adapters.clear_conversation_cooldown = lambda url: cleared_urls.append(url)
+        runner = self.make(adapters)
+        with runner.lock:
+            runner.running = True
+            runner._last_activity = time.time() - 10000
+            runner.state["planner_wait_deadline"] = time.time() + 600
+        try:
+            result = runner.retry_now()
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(cleared_urls, [runner.planner_url])
+            self.assertIn("conversation cooldown", result["cleared"])
+            self.assertIn("idle ramp", result["cleared"])
+            self.assertGreater(runner._last_activity, time.time() - 5)
+            self.assertTrue(runner._wake_event.is_set())
+        finally:
+            runner.running = False
+            runner._wake_event.clear()
+
     def test_retry_now_nothing_to_retry_when_stopped_without_position(self):
         runner = self.make(FakeAdapters())
         result = runner.retry_now()

@@ -2610,6 +2610,7 @@ class RelayRunner:
         self._master_completed_attempts = []
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
+        self._wake_event = threading.Event()
         self.thread = None
         self.running = False
         self._lock_fd = None
@@ -4436,7 +4437,17 @@ class RelayRunner:
                 if self.state.get("phase") == "planner_timeout":
                     if self.master_worker_session or getattr(self.adapters, "refresh_planner", None):
                         self._trigger_planner_recovery(reason="planner_response_timeout")
-                self.stop_event.wait(self._idle_interval())
+                wake = getattr(self, "_wake_event", None)
+                if wake is None:
+                    self.stop_event.wait(self._idle_interval())
+                else:
+                    wake_deadline = time.monotonic() + self._idle_interval()
+                    while not self.stop_event.is_set() and not wake.is_set():
+                        remaining = wake_deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        wake.wait(min(remaining, 0.5))
+                    wake.clear()
         finally:
             with self.lock:
                 if (self.pause_requested and not self.state.get("pending")
@@ -6464,7 +6475,20 @@ class RelayRunner:
                 if self.state.get("planner_tab_unresolved"):
                     self.state["planner_tab_next_check"] = 0
                     cleared.append("parked Planner tab recheck")
+                breaker = getattr(self.adapters, "clear_conversation_cooldown", None)
+                if callable(breaker) and self.planner_url:
+                    try:
+                        breaker(self.planner_url)
+                        cleared.append("conversation cooldown")
+                    except Exception:
+                        pass
+                if time.time() - getattr(self, "_last_activity", time.time()) >= self.idle_ramp_after:
+                    cleared.append("idle ramp")
+                self._last_activity = time.time()
                 self._save()
+                wake = getattr(self, "_wake_event", None)
+                if wake is not None:
+                    wake.set()
                 detail = f" (cleared: {', '.join(sorted(set(cleared)))})" if cleared else ""
                 self._event("recovery", f"Operator break-in: retrying the current step now{detail}")
                 return {"ok": True, "status": "running", "cleared": sorted(set(cleared))}

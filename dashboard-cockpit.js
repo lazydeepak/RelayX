@@ -585,6 +585,29 @@ function openFlowNodeMenu(seat, index, trigger) {
     const label = mirrorLabel && source && source.textContent ? source.textContent : fallback;
     return makeItem(label, id, null, false);
   });
+  // Waiting on the Planner (e.g. it declined for authorization and the
+  // owner has since talked to it directly): offer an immediate retry so
+  // the freshly produced prompt is extracted now, not after backoff.
+  if (seat === 'planner' && project) {
+    const eng = typeof pairEngFor === 'function' ? pairEngFor(project, pair) : null;
+    if (eng && eng.status === 'running' && eng.expected_speaker === 'planner' && !eng.unresolved) {
+      items.push(makeItem('Retry · Get Planner message now', null, () => {
+        closeFlowNodeMenu(false);
+        if (!selectedProjectId || typeof post !== 'function') return;
+        const payload = typeof pairPayload === 'function'
+          ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+          : { project_id: selectedProjectId };
+        const slot = {};
+        void (async () => {
+          const result = await post('/api/retry_now', payload, null, true, slot);
+          projectNotes[selectedProjectId] = result && result.ok
+            ? 'Retry requested — checking the Planner for a new message now.'
+            : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || lastPostError || 'unknown error'}`;
+          if (typeof renderActiveOverview === 'function') renderActiveOverview();
+        })();
+      }, false, '', 'Clear Planner waits/backoffs and check for a new Planner message immediately'));
+    }
+  }
   // Planner-bound templates + free-form custom message. Sending durably
   // queues the text (journaled); the relay submits it (receipt-verified)
   // at the next Planner boundary — including after a later Start when
