@@ -2033,6 +2033,61 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-visual-round-4
+- id: RELAYX-VISUAL-ROUND5-01
+  milestone: RELAYX-MULTISLOT
+  title: Round-5 visual fixes (compact flow, observation TTL, planner-timeout card)
+  objective: Narrow/tablet flow diagram is capped in width (560px tablet, 400px phone)
+    without the phone scale-up, so following content stays reachable; dashboard worker
+    observations use a 10 second adapter cache window instead of 5 seconds to cut
+    repeated live reads; planner_timeout and planner_recovery_wait phases get a
+    dedicated recovering card with Retry now instead of generic waiting text.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REQUEST-2026-12-28-VISUAL-ROUND-5
+    text: Owner asked to continue the visual as-a-user improvement loop (round 5) after
+      the status-latency round, including the noted flow height and loading gaps.
+    scope_in:
+    - CSS compaction of the relay-flow diagram on tablet and phone widths
+    - Worker observation cache window 5s to 10s for dashboard status reads
+    - Planner timeout/recovery card state with Retry now guidance
+    scope_out:
+    - Live dashboard restart to load backend TTL change (separate Owner action)
+    - Stale-while-revalidate background observation refresh (not adopted this round)
+  acceptance:
+    criteria:
+    - Phone flow CSS caps width without scale-up and tablet flow caps at 560px (frontend test)
+    - Dashboard worker observations request a 10 second cache window (transport test)
+    - Planner timeout card titles the recovery, states preserved handoff, and offers Retry now (frontend test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py test_transport_ownership.py test_dashboard.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard.css
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted frontend/transport/dashboard tests pass
+    and the compact flow was visually verified live on refresh. Backend TTL change takes
+    effect on the next authorized dashboard restart. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-request-2026-12-28-visual-round-5
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

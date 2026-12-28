@@ -2057,6 +2057,10 @@ function cockpitNowModel(eng, pair) {
     next = stage === 'waiting_for_planner_ready'
       ? 'Planner ready → submit → confirm receipt'
       : 'Confirm Planner receipt → wait for the next Planner prompt';
+  } else if ((e.phase === 'planner_timeout' || e.phase === 'planner_recovery_wait') && expected === 'planner') {
+    title = 'Planner timed out — recovering';
+    summary = 'The Planner response window expired with no completed reply. RelayX is recovering the Planner connection; the last confirmed handoff stays preserved and nothing is resent automatically.';
+    next = 'Planner replies → prompt captured · or Retry now to accelerate recovery';
   } else if (obs.state === 'busy') {
     title = 'Worker executing';
     summary = 'RelayX is waiting for the Worker to finish this turn. No delivery is in flight.';
@@ -2103,7 +2107,8 @@ function cockpitNowModel(eng, pair) {
   else if (e.status === 'stopped') action = stoppedAction;
   else if (recovery) action = 'Review the Recovery request on the Attention page.';
   return { title, summary, receipt, health, action, next, stuck, unresolved, operationId: unresolvedOperationId,
-           paused, completedText, pendingText, feedCandidate, retryable: paused || !!error,
+           paused, completedText, pendingText, feedCandidate,
+           retryable: paused || !!error || e.phase === 'planner_timeout' || e.phase === 'planner_recovery_wait',
            startable: e.status === 'stopped' && !unresolved && !paused && configured,
            unconfigured: !configured,
            payloadText, payloadBytes, payloadSha, lastMessage };

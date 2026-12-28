@@ -1328,7 +1328,9 @@ main, .active-overview-list { min-width: 0; }
   .coord-mobile-selector__select { display: block; width: 100%; min-width: 0; min-height: 40px; height: 40px; border-radius: var(--radius-control); border: var(--border-width) solid var(--hairline-strong); background: var(--panel-strong); color: var(--text); padding: 0 15px; font-size: var(--text-base); }
   /* Mobile/tablet keeps DOM order (head, current activity, then flow)
      so the primary action card is not pushed below the fold by the
-     flow animation; the diagram follows the card. */
+     flow animation; the diagram follows the card. Cap its width so the
+     diagram stays a diagram, not a poster, on tablet panes too. */
+  .cockpit-flow .tb-flow-svg { max-width: 560px; margin-inline: auto; }
   .ovx-endpoint-item + .ovx-endpoint-item { border-left: 0; padding-left: 0; }
 }
 .slot-chip { width: fit-content; border: var(--border-width) solid var(--accent); color: var(--accent); background: var(--accent-bg); font-family: var(--font-mono); font-size: var(--text-2xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 1px 7px; }
@@ -1355,19 +1357,13 @@ main, .active-overview-list { min-width: 0; }
   .cockpit-flow .tb-flow-svg { max-width: 900px; margin-inline: auto; }
 }
 @media (max-width: 760px) {
-  /* The SVG already fills the card. Scale its artwork inside the flow
-     viewport, clipping only empty horizontal canvas, and reserve the
-     additional vertical room so the following cockpit content stays clear. */
-  .cockpit-flow { overflow-x: clip; overflow-y: visible; padding-bottom: 14px; }
-  .cockpit-flow .tb-flow-svg { transform: scale(1.15); }
-}
-/* On phones the cockpit card has 16px side padding. Let the flow reclaim
-   that inset so its nodes and labels read larger without escaping the card. */
-@media (max-width: 760px) {
+  /* Compact flow on phones: capped width keeps the diagram short so
+     following content stays reachable without a long scroll. */
+  .cockpit-flow { overflow-x: clip; overflow-y: visible; padding-bottom: 8px; }
   .cockpit-flow .tb-flow-svg {
-    width: calc(100% + 32px);
-    max-width: none;
-    margin-inline: -16px;
+    width: 100%;
+    max-width: 400px;
+    margin-inline: auto;
   }
 }
 .tb-flow-halo { fill: url(#tbflow-halo); }

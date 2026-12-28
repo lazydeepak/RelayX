@@ -680,7 +680,7 @@ class DashboardTransportContractTests(unittest.TestCase):
         second = app.status()["transport"]
         self.assertGreater(second["snapshot_seq"], first["snapshot_seq"])
 
-    def test_worker_observation_uses_five_second_cache_window(self):
+    def test_worker_observation_uses_ten_second_cache_window(self):
         calls = []
 
         class CachingFake(FakeAdapters):
@@ -692,7 +692,7 @@ class DashboardTransportContractTests(unittest.TestCase):
         calls.clear()
         app.status()
         self.assertTrue(calls)
-        self.assertTrue(all(value == 5.0 for value in calls), calls)
+        self.assertTrue(all(value == 10.0 for value in calls), calls)
 
     def test_status_prefetches_worker_observations_for_all_pairs(self):
         sessions = []

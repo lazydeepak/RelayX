@@ -1806,7 +1806,7 @@ class App:
     def _worker_observation(self, worker_session):
         """Cached per-session Worker observation for summaries.
 
-        Reuses the adapter singleflight cache (5s freshness): dashboard
+        Reuses the adapter singleflight cache (10s freshness): dashboard
         polling must not multiply live provider reads by project count, and
         a stale observation is reported as unknown rather than current.
         """
@@ -1817,7 +1817,7 @@ class App:
             return unknown
         try:
             try:
-                observed = fn(worker_session, cache_seconds=5.0)
+                observed = fn(worker_session, cache_seconds=10.0)
             except TypeError:
                 observed = fn(worker_session)
         except Exception as exc:

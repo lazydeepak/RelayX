@@ -1261,6 +1261,16 @@ engineState.p1 = { ...engineState.p1,
 updateCockpit();
 assert.match(elements.cockpit_now_summary.textContent, /Completed: Worker report delivered to Planner\./);
 assert.ok(!(elements.cockpit_now_actions.children || []).some((b) => b.textContent === 'Feed Worker report to Planner'));
+// Planner response window expired: card names the recovery and offers Retry now.
+engineState.p1 = { ...engineState.p1, status: 'running', phase: 'planner_timeout',
+  expected_speaker: 'planner',
+  worker_observation: { state: 'idle', busy: false, latest_completed_id: 'worker-new' } };
+updateCockpit();
+assert.equal(elements.cockpit_now_title.textContent, 'Planner timed out — recovering');
+assert.match(elements.cockpit_now_summary.textContent, /window expired with no completed reply/);
+assert.match(elements.cockpit_now_next.textContent, /Retry now to accelerate recovery/);
+assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Retry now'));
+engineState.p1 = { ...engineState.p1, expected_speaker: 'worker' };
 // Soft rotation reminder at ~150 exchanges on the current conversation.
 previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
 updateCockpit();
@@ -2311,13 +2321,14 @@ console.log("recovery session chooser is scoped to RelayX Worker sessions");
         self.assertIn("grid-column: 1 / 3;", css[css.index(".is-expanded .model-variant-input {"):])
         self.assertIn(".is-expanded .model-actions-menu-toggle {\n    grid-column: 3;\n    grid-row: 2;", css)
 
-    def test_phone_cockpit_flow_is_enlarged_without_horizontal_overflow(self):
+    def test_phone_cockpit_flow_is_compact_without_horizontal_overflow(self):
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(
-            ".cockpit-flow { overflow-x: clip; overflow-y: visible; padding-bottom: 14px; }",
+            ".cockpit-flow { overflow-x: clip; overflow-y: visible; padding-bottom: 8px; }",
             css,
         )
-        self.assertIn(".cockpit-flow .tb-flow-svg { transform: scale(1.15); }", css)
+        self.assertIn("max-width: 400px;", css)
+        self.assertNotIn("transform: scale(1.15)", css)
 
     def test_engine_timing_posts_runtime_tuning_into_its_status_line(self):
         source = module_source()
