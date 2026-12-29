@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 65 · fully_accepted: 45 · claimed: 14 · verified: 0 · technically_accepted: 0 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 65 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 2 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -38,8 +38,8 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-LIVE-EVENTS-01** (claimed) — Instant live-events area in the cockpit via SSE push
 - **RELAYX-SESSION-GEN-01** (claimed) — Project-aware session generation and slot-aware rename (step 1)
 - **RELAYX-NEW-SESSION-SWITCH-01** (claimed) — Start-with-new-session with auto-rotate binding and switch
-- **RELAYX-LOOP-DETECTOR-01** (claimed) — Loop detector module over relayed messages
-- **RELAYX-RELAY-MONITORING-01** (claimed) — Relay Monitoring system (stage 1 — slot health from existing status)
+- **RELAYX-LOOP-DETECTOR-01** (technically_accepted) — Loop detector module over relayed messages
+- **RELAYX-RELAY-MONITORING-01** (technically_accepted) — Relay Monitoring system (stage 1 — slot health from existing status)
 
 ## Milestones
 

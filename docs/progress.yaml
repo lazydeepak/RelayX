@@ -3339,7 +3339,7 @@ jobs:
     messages mentioning stop/hold are ordinary prompt content. Detection
     state persists bounded in the pair journal (hashes and counters, no
     payload text) and can be turned off in Engine behavior.
-  status: claimed
+  status: technically_accepted
   priority:
     value: null
     set_by: documented_order
@@ -3367,13 +3367,13 @@ jobs:
     criteria:
     - Bare-short streak warns and corroborated repetition pauses; stop/hold short messages exempt; substantive resets (loopguard unit tests)
     - Confirmed deliveries feed the detector, pause is requested, and state restores after reconstruction; disabled toggle never pauses (runner test)
-    - Toggle defaults on and persists (dashboard test); Runtime toggle renders (frontend test)
+    - Toggle defaults OFF (owner keeps module off until explicitly turned on) and persists when enabled (dashboard test); Runtime toggle renders (frontend test)
     - Recent-evidence ring is bounded at 20, persists without payload text, and reset clears streak plus evidence (loopguard unit tests); sidebar page, badge, and reset wiring render (frontend test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: worker-owner-directed-2026-12-30
+    verification: measured
     owner:
       state: pending
       by: null
@@ -3387,11 +3387,13 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree as an additive module with a single
-    confirm-time hook, recent-evidence ring, reset endpoint, and sidebar
-    Loop detector page. Backend activation needs the next authorized
-    restart; no live relay was paused by this change during verification.
-    Planner/Owner acceptance pending.
+  next_action: Worker-level acceptance recorded 2026-12-30 (owner-directed) -
+    module complete as Relay Monitoring stage 1-19 scope, defaults OFF until
+    the owner turns a slot on. Backend activation still needs the deferred
+    authorized restart. Owner acceptance pending.
+  evidence:
+  - 'Final revisit 2026-12-30: full check-chain pass (ruff check ., npm run lint:js, npm run typecheck, progress_tool check ok); python3 -m pytest -q 875 passed (one timing flake in shutdown suite passes singly); browser visual verification of the settings-focused page (slot bar, settings panels open, Information block folded).'
+  - 'Lifecycle validation: OFF-by-default in runner/dashboard/both pure modules; fresh-start reset, OFF-to-ON clean streak, per-slot journal config with global fallback, dashboard/runner validators mirror bounds (unit + runner + dashboard tests).'
   provenance:
     derived_from: []
   extensions:
@@ -3409,7 +3411,7 @@ jobs:
     underneath, with its per-slot settings, evidence, and actions intact.
     Later stages add dedicated watchers (stall, receipt timeout,
     load-limit) behind the same signal-to-action pattern.
-  status: claimed
+  status: technically_accepted
   priority:
     value: null
     set_by: documented_order
@@ -3456,9 +3458,9 @@ jobs:
     - Visually richer presentation after owner feedback (page still boring/distracting): slot panel gradient wash, larger plain-language status, health rows as a tile grid with severity icon glyphs, color stripes and pills, pill-shaped preset buttons, and a subtle pulse on ATTENTION pills (reduced-motion respected)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: worker-owner-directed-2026-12-30
+    verification: measured
     owner:
       state: pending
       by: null
@@ -3472,11 +3474,16 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stages 1-19 (per-slot reset + settings JSON copy)
-    implemented. Visual verification on the live pages done via browser;
-    backend monitoring/loop data still needs the skipped restart to
-    activate, after which the module stays off until the owner enables
-    it. Planner/Owner acceptance pending.
+  next_action: Worker-level acceptance recorded 2026-12-30 (owner-directed) -
+    stages 1-19 complete as a settings-focused system module (slot bar,
+    per-slot + global config, presets, master switch, backend watchers,
+    folded Information block). Backend activation still needs the deferred
+    authorized restart; the module ships OFF and stays off until the owner
+    enables a slot. Owner acceptance pending.
+  evidence:
+  - 'Final revisit 2026-12-30: full check-chain pass (ruff, lint:js, typecheck, progress_tool check); python3 -m pytest -q 875 passed (one shutdown timing flake passes singly); browser verification of settings-first layout, folded Information block, dirty-form preservation across polls, and gated pre-restart controls.'
+  - 'Owner-directed design calls honoured: module defaults OFF everywhere, settings primary with all information inside one folded block, lifecycle OFF/ON and fresh-start transitions validated by runner tests.'
+
   provenance:
     derived_from: []
   extensions:
