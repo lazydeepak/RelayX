@@ -3170,15 +3170,16 @@ jobs:
     - Adapter rename operation via Chat actions with exact title verification
     - Python LiveAdapters create/rename wrappers failing closed
     - GPT base derivation and next-title numbering helpers with collision skipping
+    - Stored title length cap of 200 chars in the usable-title sanitizer on every ingestion path
     scope_out:
     - Switch UI, user-message to kickstart conversion, and binding rotation (next step)
-    - Title length cap enforcement on stored titles (later hardening)
     - Live dashboard restart to load adapter changes (adapters regenerate at start)
   acceptance:
     criteria:
     - GPT base derivation and per-slot numbering with collision skip (dashboard test)
     - Adapter create/rename ops wired fail-closed (runner test)
     - Live spike created and renamed throwaway Bot GPT conversations with independent title probe confirmation
+    - Giant stored titles cap at 200 chars with ellipsis on coercion, save, and verify paths (dashboard test)
     technical:
       mode: planner_required
       state: pending
@@ -3202,8 +3203,10 @@ jobs:
     Bot-Spike-2 (6b333709-4300-83ec-af16-66bdf7a18e16) were created, renamed,
     and title-probe confirmed; they are throwaway and may be deleted by the
     owner. No binding was touched. Next step is numbering UI, the user
-    message to kickstart conversion, and the switch action. Planner/Owner
-    acceptance pending.
+    message to kickstart conversion, and the switch action. Title cap
+    hardening landed after the spike and applies on settings load coercion,
+    so the stored giant Bot Misc title truncates at the next restart.
+    Planner/Owner acceptance pending.
   provenance:
     derived_from: []
   extensions:

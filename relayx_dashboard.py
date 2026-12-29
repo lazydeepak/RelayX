@@ -538,12 +538,15 @@ def _planner_project(url):
 
 _GENERIC_CONVERSATION_TITLES = {"chatgpt", "new chat"}
 
+_MAX_CONVERSATION_TITLE = 200
+
 
 def _usable_conversation_title(title):
     """Keep only real conversation titles for pair naming.
 
     Drops empties and generic placeholders ("ChatGPT", "New chat") so a
-    pair never takes a non-name; strips a trailing site suffix.
+    pair never takes a non-name; strips a trailing site suffix; caps length
+    at 200 characters with an ellipsis.
     """
     text = " ".join(str(title or "").split())
     lowered = text.lower()
@@ -554,6 +557,11 @@ def _usable_conversation_title(title):
             break
     if not text or lowered in _GENERIC_CONVERSATION_TITLES:
         return None
+    if len(text) > _MAX_CONVERSATION_TITLE:
+        # A pasted multi-paragraph prompt can become a conversation title;
+        # store only a bounded preview so it can never flood slot rows or
+        # status payloads again. The full conversation stays in ChatGPT.
+        text = text[: _MAX_CONVERSATION_TITLE - 1].rstrip() + "…"
     return text
 
 

@@ -752,6 +752,17 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.adapters.verified[-1], ("https://chatgpt.com/c/form", "ses_form"))
         self.assertEqual(app.relay.status()["status"], "stopped")
 
+    def test_usable_conversation_title_caps_giant_titles(self):
+        from relayx_dashboard import _usable_conversation_title
+        self.assertEqual(_usable_conversation_title("Bot-Dev-6"), "Bot-Dev-6")
+        self.assertEqual(_usable_conversation_title("Bot-Dev-6 - ChatGPT"), "Bot-Dev-6")
+        self.assertIsNone(_usable_conversation_title("New chat"))
+        capped = _usable_conversation_title("x" * 300)
+        self.assertEqual(len(capped), 200)
+        self.assertTrue(capped.endswith("…"))
+        capped_suffixed = _usable_conversation_title(("word " * 80).strip() + " - ChatGPT")
+        self.assertEqual(len(capped_suffixed), 200)
+
     def test_gpt_base_url_and_next_session_title_numbering(self):
         from relayx_dashboard import _gpt_base_url, next_session_title
         self.assertEqual(
