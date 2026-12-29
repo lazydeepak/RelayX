@@ -3626,6 +3626,28 @@ class RelayRunner:
             self._event("loopguard", "Loop detector reset by operator; detector state cleared")
         return {"ok": True, "loop_detector": detector.to_dict()}
 
+    def _reset_detection_on_fresh_start(self):
+        """Fresh admission = new disposable session: loop-detector and
+        watcher episode state from a previous session must not carry
+        over (stale streaks would false-trigger in the new session).
+        Monitoring episode history is kept as evidence."""
+        detector = getattr(self, "loop_detector", None)
+        if detector is not None:
+            detector.reset()
+        watcher = getattr(self, "monitoring_watcher", None)
+        if watcher is not None:
+            watcher.clear_active()
+        self._monitor_last_tick = 0.0
+        try:
+            journal = self._read_pair_journal()
+            if detector is not None:
+                journal["loop_detector"] = detector.to_dict()
+            if watcher is not None:
+                journal["monitoring"] = watcher.to_dict()
+            self._write_pair_journal(journal)
+        except Exception:
+            pass
+
     def _restore_monitoring(self):
         try:
             journal = self._read_pair_journal()
@@ -3692,10 +3714,13 @@ class RelayRunner:
                     raise ValueError(f"{key} must be between 0 and 86400")
                 config = {**config, key: int(raw)}
         with self.lock:
+            was_enabled = self._monitoring_effective_config().get("enabled", True)
             # Store only the provided fields: absent fields keep falling
             # back to the global monitoring_* defaults.
             self.monitoring_config = dict(config)
             effective = self._monitoring_effective_config()
+            if not was_enabled and effective.get("enabled", True):
+                self.monitoring_watcher.clear_active()
             try:
                 journal = self._read_pair_journal()
                 journal["monitoring_config"] = dict(config)
@@ -3744,6 +3769,15 @@ class RelayRunner:
             return []
         config = self._monitoring_effective_config()
         if not config.get("enabled", True):
+            if watcher.active:
+                # Disabled means no frozen episodes resume later.
+                watcher.clear_active()
+                try:
+                    journal = self._read_pair_journal()
+                    journal["monitoring"] = watcher.to_dict()
+                    self._write_pair_journal(journal)
+                except Exception:
+                    pass
             return []
         signals = evaluate_signals(self._monitor_snapshot(now), now=now, thresholds=config)
         events, actions, cleared = watcher.observe(signals, config, now)
@@ -3925,6 +3959,10 @@ class RelayRunner:
         if detector is None:
             return
         effective = self._loopguard_config()
+        try:
+            detector.configure(effective)
+        except Exception:
+            pass
         if not effective.get("enabled", True):
             return
         direction = str(operation.get("direction") or "")
@@ -4247,9 +4285,14 @@ class RelayRunner:
         if "action" in config and config["action"] not in ("warn_only", "notify_only", "pause_silent", "pause_notify"):
             raise ValueError("action must be one of warn_only, notify_only, pause_silent, pause_notify")
         with self.lock:
+            was_enabled = self._loopguard_config().get("enabled", True)
             self.loop_detector_slot_config = dict(config)
             effective = self._loopguard_config()
             detector.configure(effective)
+            if not was_enabled and effective.get("enabled", True):
+                # Re-enable starts clean: messages seen while disabled
+                # were never observed, so a stale streak must not resume.
+                detector.reset_streak()
             try:
                 journal = self._read_pair_journal()
                 journal["loop_detector_config"] = dict(config)
@@ -4355,6 +4398,8 @@ class RelayRunner:
         """
         with self.lock:
             self._starting = True
+            if not restore:
+                self._reset_detection_on_fresh_start()
             self._reset_start_steps()
             self._kickoff_prompt_override = (
                 str(kickoff_prompt).strip()[:4000] or None) if kickoff_prompt else None

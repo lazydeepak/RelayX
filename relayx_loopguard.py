@@ -170,6 +170,14 @@ class LoopDetector:
         self.pending_worker_notification = None
         self.last_notification = {}
 
+    def reset_streak(self):
+        """Clear only streak/similarity state (enable transition), keeping
+        observations and recent evidence for the record."""
+        self.streak = 0
+        self._tokens_by_direction = {}
+        self._paused_at_streak = 0
+        self._streak_start_cycle = None
+
     def queue_worker_notification(self, text):
         """Queue one worker-end notification; False if one is already pending."""
         if self.pending_worker_notification:

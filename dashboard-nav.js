@@ -429,6 +429,9 @@ function renderLoopguardPage() {
           if (peng.planner_wait_seconds_remaining != null) parts.push(`planner wait ${Math.max(0, Math.round(peng.planner_wait_seconds_remaining))}s`);
           const wo = peng.worker_observation || {};
           if (wo.state) parts.push(`worker ${wo.state}`);
+          if (peng.monitoring && peng.monitoring.config && peng.monitoring.config.enabled === false) {
+            parts.push('watcher off');
+          }
           if (pdet) parts.push(`loop streak ${pdet.streak || 0} (${pdet.last_action || 'none'})`);
           else if (peng.status === 'running' || peng.status === 'paused') parts.push('loop detector: no data yet');
         } else {

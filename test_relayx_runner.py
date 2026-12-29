@@ -5289,6 +5289,31 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertTrue(any("Signal cleared" in str(row.get("message"))
                             for row in runner.state["activity"]))
 
+    def test_detection_lifecycle_transitions(self):
+        runner = self.make(FakeAdapters())
+        runner.set_loop_detector_config({"enabled": False})
+        runner._observe_loopguard({"operation_id": "op-a", "direction": "planner_to_worker",
+                                   "text": "Continue."})
+        self.assertEqual(runner.loop_detector.streak, 0)
+        runner.loop_detector.streak = 3  # stale state from before disable
+        runner.set_loop_detector_config({"enabled": True})
+        self.assertEqual(runner.loop_detector.streak, 0)  # re-enable starts clean
+        # Fresh-start reset clears detector + watcher active, keeps history.
+        runner.state["phase"] = "planner_timeout"
+        runner.set_monitoring_config({"action": "log_only", "persistent_ticks": 2})
+        runner._monitor_tick(now=3000.0, force=True)
+        self.assertTrue(runner.monitoring_watcher.active)
+        runner._reset_detection_on_fresh_start()
+        self.assertEqual(runner.loop_detector.streak, 0)
+        self.assertEqual(runner.monitoring_watcher.active, {})
+        # Disabled watcher tick drops frozen episodes.
+        runner.set_monitoring_config({"enabled": False})
+        runner.monitoring_watcher.active["x"] = {"level": "ATTENTION", "label": "x",
+                                                 "first_seen": 1, "last_seen": 1,
+                                                 "count": 2, "acted": True}
+        runner._monitor_tick(now=3100.0, force=True)
+        self.assertEqual(runner.monitoring_watcher.active, {})
+
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())
         with runner._browser_op("unit-op"):

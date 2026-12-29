@@ -161,6 +161,10 @@ class WatcherState:
                 del self.history[:-20]
         return events, actions, cleared
 
+    def clear_active(self):
+        """Drop in-flight episodes (history kept)."""
+        self.active = {}
+
     def snapshot(self, config=None):
         return {
             "config": normalize_monitoring_config(config),

@@ -173,6 +173,18 @@ class LoopDetectorTests(unittest.TestCase):
                        text="Stop.", cycle_count=1)
         self.assertEqual(strict.streak, 1)
 
+    def test_reset_streak_keeps_evidence(self):
+        detector = LoopDetector()
+        detector.observe(direction="planner_to_worker", message_id="p1",
+                         text="Continue.", cycle_count=1)
+        detector.observe(direction="planner_to_worker", message_id="p2",
+                         text="Continue.", cycle_count=1)
+        self.assertEqual(detector.streak, 2)
+        detector.reset_streak()
+        self.assertEqual(detector.streak, 0)
+        self.assertEqual(detector.observations, 2)
+        self.assertEqual(len(detector.to_dict()["recent"]), 2)
+
     def test_reset_clears_streak_and_evidence(self):
         detector = LoopDetector()
         detector.observe(direction="planner_to_worker", message_id="p1",

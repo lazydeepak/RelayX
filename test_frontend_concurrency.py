@@ -1249,6 +1249,7 @@ console.log("next session title preview ok");
         self.assertIn('<details class="subpanel" aria-labelledby="monitoring-actions-title">', INDEX.read_text(encoding="utf8"))
         self.assertIn("monitoring-stopped", module_source())
         self.assertIn("Stopped slots (", module_source())
+        self.assertIn("watcher off", module_source())
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
         self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
         self.assertIn("'Confirm feed'", module_source())
