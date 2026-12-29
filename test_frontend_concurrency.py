@@ -1164,6 +1164,10 @@ console.log("next session title preview ok");
         self.assertNotIn('id="cockpit_kickoff_start"', INDEX.read_text(encoding="utf8"))
         self.assertNotIn('id="cockpit_new_session_start"', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_new_session_text"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_kickoff_drawer" class="cockpit-kickoff-drawer" hidden', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_kickoff_summary"', INDEX.read_text(encoding="utf8"))
+        self.assertLess(INDEX.read_text(encoding="utf8").index('id="cockpit_kickoff_drawer"'),
+                        INDEX.read_text(encoding="utf8").index('id="cockpit_kickoff_text"'))
         self.assertIn("/api/start_new_session", module_source())
         self.assertIn("expected_title", module_source())
 
@@ -1649,7 +1653,8 @@ console.log("relay flow svg states ok");
         source = module_source()
         funcs = extract_functions(source, [
             "flowPairFor", "flowEndpointLabel", "flowTitleText",
-            "closeFlowNodeMenu", "openFlowNodeMenu"])
+            "closeFlowNodeMenu", "openFlowNodeMenu",
+            "openKickstartDrawer", "closeKickstartDrawer"])
         script = r'''
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
@@ -1687,6 +1692,7 @@ async function post(...args) { postCalls.push(args); return { ok: true }; }
 $("cockpit_start").textContent = "Start fresh";
 $("cockpit_pause").textContent = "Pause after current turn";
 $("cockpit_flow_menu").hidden = true;
+$("cockpit_kickoff_drawer").hidden = true;
 globalThis.window = { innerWidth: 1200, innerHeight: 800 };
 const trigger = { attrs: {}, focused: false,
   setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; },
@@ -1729,10 +1735,13 @@ assert.equal($("cockpit_flow_menu_title").textContent, "ChatConv");
 const errItems = $("cockpit_flow_menu_items").children;
 assert.deepEqual(errItems.map((item) => item.textContent),
   ["Refresh Planner", "Open Planner", "Configure slot", "Prompts…", "Custom message…",
-   "Copy Planner URL", "View last message",
+   "Copy Planner URL", "View last message", "Edit kickstart prompt…",
    "Close & reopen Planner tab", "Retry · Start fresh",
    "Review on Attention page", "Mark recovery handled"]);
 errItems[7].click();
+assert.equal($("cockpit_kickoff_drawer").hidden, false);
+assert.deepEqual(connectionCalls, []);
+errItems[8].click();
 assert.deepEqual(connectionCalls, [["reopen_planner", "p1", "Planner tab closed and reopened", "slot1"]]);
 // Prompts submenu: fallback list first, Back restores the main menu.
 openFlowNodeMenu("planner", 0, trigger);

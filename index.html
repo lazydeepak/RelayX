@@ -159,19 +159,26 @@
         <div class="sub" id="cockpit_start_title">Start flow</div>
         <ol id="cockpit_start_steps_list" class="start-steps-list"></ol>
         <div class="sub" id="cockpit_start_narration" role="status" aria-live="polite"></div>
-        <div id="cockpit_kickoff_box" hidden>
-          <label class="span-full" for="cockpit_kickoff_text">Kickstart prompt <span class="sub" id="cockpit_kickoff_hint"></span></label>
-          <textarea id="cockpit_kickoff_text" rows="6"></textarea>
-          <label class="span-full" for="cockpit_new_session_text">Message for the new session <span class="sub">fed to the new Planner as its kickstart, with RelayX context added</span></label>
-          <textarea id="cockpit_new_session_text" rows="4" placeholder="e.g. Continue with the login fix from where the last session left off..."></textarea>
-          <div class="form-actions">
-            <button type="button" class="btn small-btn ghost" id="cockpit_kickoff_reset">Reset to default</button>
-            <span class="sub" id="cockpit_kickoff_status" role="status"></span>
-          </div>
-          <div class="project-row startup-auto-row">
-            <button type="button" class="toggle" id="cockpit_autoresume_toggle" role="switch" aria-checked="false" aria-labelledby="cockpit_autoresume_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
-            <span class="sub" id="cockpit_autoresume_label">Auto-resume this slot after restart</span>
-            <span class="sub startup-outcome" id="cockpit_autoresume_outcome"></span>
+        <div class="project-row startup-auto-row">
+          <span class="sub" id="cockpit_kickoff_summary">Kickstart prompt: default</span>
+          <button type="button" class="btn small-btn ghost" id="cockpit_kickoff_edit" aria-expanded="false" aria-controls="cockpit_kickoff_drawer">Edit kickstart prompt…</button>
+        </div>
+        <div class="project-row startup-auto-row">
+          <button type="button" class="toggle" id="cockpit_autoresume_toggle" role="switch" aria-checked="false" aria-labelledby="cockpit_autoresume_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
+          <span class="sub" id="cockpit_autoresume_label">Auto-resume this slot after restart</span>
+          <span class="sub startup-outcome" id="cockpit_autoresume_outcome"></span>
+        </div>
+        <div id="cockpit_kickoff_drawer" class="cockpit-kickoff-drawer" hidden>
+          <div id="cockpit_kickoff_box">
+            <label class="span-full" for="cockpit_kickoff_text">Kickstart prompt <span class="sub" id="cockpit_kickoff_hint"></span></label>
+            <textarea id="cockpit_kickoff_text" rows="6"></textarea>
+            <label class="span-full" for="cockpit_new_session_text">Message for the new session <span class="sub">fed to the new Planner as its kickstart, with RelayX context added</span></label>
+            <textarea id="cockpit_new_session_text" rows="4" placeholder="e.g. Continue with the login fix from where the last session left off..."></textarea>
+            <div class="form-actions">
+              <button type="button" class="btn small-btn ghost" id="cockpit_kickoff_reset">Reset to default</button>
+              <button type="button" class="btn small-btn primary" id="cockpit_kickoff_done">Done</button>
+              <span class="sub" id="cockpit_kickoff_status" role="status"></span>
+            </div>
           </div>
         </div>
       </div>

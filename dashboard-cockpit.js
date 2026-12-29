@@ -713,6 +713,10 @@ function openFlowNodeMenu(seat, index, trigger) {
       'Copy the Planner conversation URL for this slot'));
     items.push(makeItem('View last message', 'cockpit_view_lastmsg', null, false, '',
       'View the last Planner/Worker message for this slot'));
+    items.push(makeItem('Edit kickstart prompt…', null, () => {
+      closeFlowNodeMenu(false);
+      if (typeof openKickstartDrawer === 'function') openKickstartDrawer(false);
+    }, false, '', 'Edit the kickstart prompt and new-session message for this slot'));
   }
   // Error-state recovery controls, only while this slot actually needs
   // attention. Retry never re-sends an unresolved delivery: when one is
@@ -1208,9 +1212,13 @@ function updateCockpit() {
           typeof transportSnapshot !== 'undefined' ? transportSnapshot : null);
         narrationEl.hidden = !narrationEl.textContent;
       }
-      const kickoffBox = $('cockpit_kickoff_box');
       const kickoffTextEl = $('cockpit_kickoff_text');
-      if (kickoffBox) kickoffBox.hidden = !(eng.kickoff_prompt || eng.kickoff_default_prompt);
+      const kickoffSummary = $('cockpit_kickoff_summary');
+      if (kickoffSummary) {
+        kickoffSummary.textContent = eng.kickoff_override
+          ? 'Kickstart prompt: custom text saved for next start'
+          : 'Kickstart prompt: generated default on Start';
+      }
       const editable = eng.status !== 'running' && eng.status !== 'starting';
       if (kickoffTextEl) {
         kickoffTextEl.disabled = !editable;
@@ -1264,10 +1272,8 @@ function updateCockpit() {
           if (statusEl) {
             statusEl.textContent = `New session ${expectedTitle || ''}: write the message below, then Start ▾ → Start with new session again to confirm and switch.`;
           }
-          if (newSessionTextEl && typeof newSessionTextEl.focus === 'function') {
-            if (typeof newSessionTextEl.scrollIntoView === 'function') newSessionTextEl.scrollIntoView({ block: 'center' });
-            newSessionTextEl.focus();
-          }
+          if (typeof openKickstartDrawer === 'function') openKickstartDrawer(true);
+          else if (newSessionTextEl && typeof newSessionTextEl.focus === 'function') newSessionTextEl.focus();
           setTimeout(() => {
             if (startMenuBtn.dataset && startMenuBtn.dataset.armKey === armKey) {
               delete startMenuBtn.dataset.armKey;
@@ -1318,6 +1324,9 @@ function updateCockpit() {
             }, eng.status === 'running' || eng.status === 'starting'));
             items.push(makeStartItem('Start with prompt above', startWithKickoffPrompt,
               !editable || !!requestBusy));
+            items.push(makeStartItem('Edit kickstart prompt…', async () => {
+              if (typeof openKickstartDrawer === 'function') openKickstartDrawer(false);
+            }));
             if (typeof isPairPaused === 'function' && isPairPaused(eng)) {
               items.push(makeStartItem('Resume turn flow', async () => {
                 const b = $('cockpit_pause');
@@ -1337,6 +1346,18 @@ function updateCockpit() {
           }
           startMenu.hidden = !opening;
           startMenuBtn.setAttribute('aria-expanded', String(opening));
+        };
+      }
+      const kickoffEditBtn = $('cockpit_kickoff_edit');
+      if (kickoffEditBtn) {
+        kickoffEditBtn.onclick = () => {
+          if (typeof openKickstartDrawer === 'function') openKickstartDrawer(false);
+        };
+      }
+      const kickoffDoneBtn = $('cockpit_kickoff_done');
+      if (kickoffDoneBtn) {
+        kickoffDoneBtn.onclick = () => {
+          if (typeof closeKickstartDrawer === 'function') closeKickstartDrawer();
         };
       }
       const kickoffResetBtn = $('cockpit_kickoff_reset');
@@ -1736,6 +1757,8 @@ function updateCockpitNow(eng, pair) {
     const viewLastItem = menuItem('View last message', 'btn small-btn ghost', 'Show the last confirmed message text in the card.',
       closeThen(() => { if (typeof openLastMessageViewer === 'function') openLastMessageViewer(); }));
     viewLastItem.disabled = !model.lastMessage;
+    menuItem('Edit kickstart prompt…', 'btn small-btn ghost', 'Edit the kickstart prompt and new-session message for this slot.',
+      closeThen(() => { if (typeof openKickstartDrawer === 'function') openKickstartDrawer(false); }));
     return items;
   };
   const openCockpitMenu = (menuEl, triggerEl) => {
@@ -2536,6 +2559,26 @@ function updateRelayNotifications() {
       return row;
     }));
   }
+}
+
+function openKickstartDrawer(focusNewSession) {
+  const drawer = typeof $ === 'function' ? $('cockpit_kickoff_drawer') : null;
+  if (!drawer) return false;
+  drawer.hidden = false;
+  const editBtn = typeof $ === 'function' ? $('cockpit_kickoff_edit') : null;
+  if (editBtn && typeof editBtn.setAttribute === 'function') editBtn.setAttribute('aria-expanded', 'true');
+  if (typeof drawer.scrollIntoView === 'function') drawer.scrollIntoView({ block: 'center' });
+  const target = typeof $ === 'function'
+    ? $(focusNewSession ? 'cockpit_new_session_text' : 'cockpit_kickoff_text') : null;
+  if (target && typeof target.focus === 'function') target.focus();
+  return true;
+}
+
+function closeKickstartDrawer() {
+  const drawer = typeof $ === 'function' ? $('cockpit_kickoff_drawer') : null;
+  if (drawer) drawer.hidden = true;
+  const editBtn = typeof $ === 'function' ? $('cockpit_kickoff_edit') : null;
+  if (editBtn && typeof editBtn.setAttribute === 'function') editBtn.setAttribute('aria-expanded', 'false');
 }
 
 function nextSessionTitlePreview(project, pair) {

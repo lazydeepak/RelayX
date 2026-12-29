@@ -1266,6 +1266,7 @@ main, .active-overview-list { min-width: 0; }
 .start-split .start-menu-btn { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid var(--hairline-strong); padding: 0 7px; }
 .cockpit-start-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; display: grid; gap: 4px; min-width: 250px; max-width: min(320px, 80vw); padding: 8px; border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius-md); background: var(--panel-solid); box-shadow: var(--shadow-soft); }
 .cockpit-start-menu[hidden] { display: none !important; }
+.cockpit-kickoff-drawer { border-top: 1px dashed var(--hairline); margin-top: 8px; padding-top: 8px; }
 .cockpit-flow-menu[hidden] { display: none !important; }
 .cockpit-flow-menu.is-pos-0 { left: 6px; }
 .cockpit-flow-menu.is-pos-1 { left: 50%; transform: translateX(-50%); }
