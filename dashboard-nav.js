@@ -190,6 +190,42 @@ function applyPageVisibility() {
   }
 }
 
+// Relay Monitoring stage-2 signals: conservative classifications from
+// existing pair status fields only. A busy/generating Planner is never
+// flagged as stalled — only explicit timeout/cooldown/degraded states,
+// long non-generating phases, and idle-while-awaited conditions signal.
+function monitoringSlotSignals(eng, nowSeconds) {
+  const signals = [];
+  if (!eng) return signals;
+  const push = (level, label) => signals.push({ level, label });
+  const det = eng.loop_detector || null;
+  if (eng.unresolved) push('ATTENTION', 'unresolved delivery');
+  if (eng.error) push('ATTENTION', String(eng.error).slice(0, 80));
+  if (eng.recovery_open) push('ATTENTION', 'recovery open');
+  const phase = String(eng.phase || '');
+  if (/timeout/i.test(phase)) push('ATTENTION', 'timeout phase');
+  if (det && Number(det.streak || 0) >= 2) push('WATCH', `loop streak ${det.streak}`);
+  const cooldown = eng.planner_cooldown || {};
+  if (cooldown.active) push('WATCH', `planner cooldown${cooldown.reason ? `: ${cooldown.reason}` : ''}`);
+  const wo = eng.worker_observation || {};
+  if (wo.observation_error) push('WATCH', 'worker read degraded');
+  const elapsed = Number(eng.phase_elapsed_seconds || 0);
+  const running = eng.status === 'running';
+  if (running && elapsed > 1800 && phase !== 'waiting_for_planner_completion') {
+    push('WATCH', `phase long ${Math.round(elapsed / 60)}m (${phase})`);
+  }
+  if (running && phase === 'waiting_for_worker' && wo.state === 'idle' && elapsed > 300) {
+    push('WATCH', 'worker idle while awaiting report');
+  }
+  if (running && eng.pending && elapsed > 600) push('WATCH', 'pending delivery long');
+  const op = eng.current_browser_op || null;
+  if (op && op.started_at && nowSeconds) {
+    const age = Number(nowSeconds) - Number(op.started_at);
+    if (age > 120) push('WATCH', `browser op ${op.name} running ${Math.round(age)}s`);
+  }
+  return signals;
+}
+
 function renderLoopguardPage() {
   const wrap = $('page_loopguard');
   if (!wrap || typeof document.createElement !== 'function') return;
@@ -298,13 +334,15 @@ function renderLoopguardPage() {
         const peng = p ? (pairEngineState || {})[p.id] : null;
         const pdet = peng && peng.loop_detector ? peng.loop_detector : null;
         const counters = peng && peng.counters ? peng.counters : {};
+        const signals = monitoringSlotSignals(peng, Date.now() / 1000);
         let severity = 'STOPPED';
-        if (peng && (peng.unresolved || peng.error || peng.recovery_open)) severity = 'ATTENTION';
-        else if (pdet && Number(pdet.streak || 0) >= 2) severity = 'WATCH · loop streak';
+        if (signals.some((s) => s.level === 'ATTENTION')) severity = 'ATTENTION';
+        else if (signals.length) severity = `WATCH · ${signals[0].label}`;
         else if (peng && peng.status === 'paused') severity = 'PAUSED';
         else if (peng && peng.status === 'running') severity = 'OK';
         else if (peng && peng.status === 'starting') severity = 'STARTING';
         const parts = [severity];
+        for (const sig of signals.slice(1)) parts.push(sig.label);
         if (peng) {
           parts.push(`${peng.status || '—'}/${peng.phase || '—'}`);
           parts.push(`cycle ${counters.cycle_count ?? '—'} · total ${counters.total_cycle_count ?? '—'}`);
@@ -966,12 +1004,8 @@ function renderProjectNav() {
       btn.setAttribute('aria-pressed', String(btn.dataset.displayMode === displayMode));
     });
   }
-  const healthFlags = Object.values(pairEngineState || {}).filter((eng) => {
-    if (!eng) return false;
-    if (eng.unresolved || eng.error || eng.recovery_open) return true;
-    const det = eng.loop_detector;
-    return !!(det && Number(det.streak || 0) >= 2);
-  });
+  const healthFlags = Object.values(pairEngineState || {}).filter((eng) =>
+    !!eng && monitoringSlotSignals(eng, Date.now() / 1000).length > 0);
   const loopBadge = $('sidebar_loopguard_badge');
   if (loopBadge) {
     loopBadge.textContent = healthFlags.length || '';

@@ -3427,12 +3427,14 @@ jobs:
     - Rename sidebar/page to Relay Monitoring (internal page id unchanged)
     - Slot health subpanel from existing pair_engines status fields, rendered on the existing poll loop
     - Sidebar badge counts attention/watch slots (unresolved, error, recovery open, loop streak of 2 or more)
+    - Stage-2 signal classification from existing status fields (monitoringSlotSignals): unresolved, error, recovery open, timeout phase, loop streak, planner cooldown, degraded worker read, long non-generating phase, worker idle while awaited, long pending delivery, long browser op. A generating Planner never signals as stalled. Sidebar badge now counts any signalled slot. No new backend watchers or endpoints; live actions stay with existing loop-detector notify/reset and Attention wiring
     scope_out:
-    - New backend watchers or endpoints (stage 2, separate job)
+    - Dedicated backend watcher modules with their own actions (stage 3, separate job)
     - Live dashboard restart (separate Owner action, currently skipped)
   acceptance:
     criteria:
     - Health rows render per configured slot with severity, phase, counters, wait, worker and loop state (frontend test)
+    - monitoringSlotSignals classifies conservatively: generating planner never signals; timeout/recovery/unresolved are ATTENTION; loop streak, cooldown, degraded read, long phase/op are WATCH (node extraction test)
     - Badge counts attention/watch slots; loop detector settings/evidence/actions unchanged below (frontend test)
     technical:
       mode: planner_required
@@ -3452,9 +3454,9 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stage 1 implemented in working tree (frontend only, reads
-    existing status). Visual verification on the live page done via
-    browser; backend loop_detector data still needs the skipped restart.
+  next_action: Stages 1-2 implemented (frontend only, reads existing
+    status). Visual verification on the live page done via browser;
+    backend loop_detector data still needs the skipped restart.
     Planner/Owner acceptance pending.
   provenance:
     derived_from: []

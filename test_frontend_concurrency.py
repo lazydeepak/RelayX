@@ -1213,7 +1213,8 @@ console.log("next session title preview ok");
         self.assertIn("Relay Monitoring", INDEX.read_text(encoding="utf8"))
         self.assertIn('id="monitoring_health"', INDEX.read_text(encoding="utf8"))
         self.assertIn("Slot health", INDEX.read_text(encoding="utf8"))
-        self.assertIn("WATCH · loop streak", module_source())
+        self.assertIn("WATCH · ${signals[0].label}", module_source())
+        self.assertIn("monitoringSlotSignals", module_source())
         self.assertIn("healthFlags", module_source())
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
         self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
@@ -1221,6 +1222,32 @@ console.log("next session title preview ok");
         self.assertIn("delegateTwice('Deliver pending payload')", module_source())
         self.assertIn("startProject(selectedProjectId, cockpitPairIdForSelected())", module_source())
         self.assertIn("expected_title", module_source())
+
+    def test_monitoring_slot_signals_classify_conservatively(self):
+        funcs = extract_functions(module_source(), ["monitoringSlotSignals"])
+        script = funcs["monitoringSlotSignals"] + r'''
+import assert from "node:assert/strict";
+const labels = (sigs) => sigs.map((s) => s.level + ':' + s.label).join('|');
+// Generating planner: never a stall signal, however long.
+assert.equal(monitoringSlotSignals({status:'running', phase:'waiting_for_planner_completion', phase_elapsed_seconds: 7200}, 0).length, 0);
+// Long non-generating phase signals watch.
+assert.match(labels(monitoringSlotSignals({status:'running', phase:'waiting_for_worker', phase_elapsed_seconds: 2000, worker_observation:{state:'busy'}}, 0)), /WATCH:phase long/);
+// Attention signals.
+assert.match(labels(monitoringSlotSignals({unresolved:true}, 0)), /ATTENTION:unresolved/);
+assert.match(labels(monitoringSlotSignals({phase:'planner_timeout'}, 0)), /ATTENTION:timeout/);
+assert.match(labels(monitoringSlotSignals({recovery_open:1}, 0)), /ATTENTION:recovery open/);
+// Loop streak watch + degraded read + cooldown.
+assert.match(labels(monitoringSlotSignals({loop_detector:{streak:3}}, 0)), /WATCH:loop streak 3/);
+assert.match(labels(monitoringSlotSignals({worker_observation:{observation_error:'x'}}, 0)), /WATCH:worker read degraded/);
+assert.match(labels(monitoringSlotSignals({planner_cooldown:{active:true, reason:'load limited'}}, 0)), /planner cooldown: load limited/);
+// Browser op long only past 120s.
+assert.equal(monitoringSlotSignals({current_browser_op:{name:'extract', started_at: 1000}}, 1100).length, 0);
+assert.match(labels(monitoringSlotSignals({current_browser_op:{name:'extract', started_at: 1000}}, 1300)), /browser op extract running 300s/);
+assert.equal(monitoringSlotSignals(null, 0).length, 0);
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
