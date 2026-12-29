@@ -96,7 +96,11 @@
         <select id="cockpit_slot" class="cockpit-slot-select" aria-label="Cockpit slot"></select>
       </div>
       <div class="cockpit-actions" role="group" aria-label="Quick operator interventions">
-        <button type="button" class="btn small-btn primary" id="cockpit_start">Start</button>
+        <span class="start-split">
+          <button type="button" class="btn small-btn primary" id="cockpit_start">Start</button>
+          <button type="button" class="btn small-btn primary start-menu-btn" id="cockpit_start_menu_btn" aria-haspopup="menu" aria-expanded="false" aria-label="Start options" title="More start options">▾</button>
+          <div class="cockpit-start-menu" id="cockpit_start_menu" role="menu" aria-label="Start options" hidden></div>
+        </span>
         <button type="button" class="btn small-btn danger" id="cockpit_stop">Stop</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_queue">Queue</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
@@ -161,8 +165,6 @@
           <label class="span-full" for="cockpit_new_session_text">Message for the new session <span class="sub">fed to the new Planner as its kickstart, with RelayX context added</span></label>
           <textarea id="cockpit_new_session_text" rows="4" placeholder="e.g. Continue with the login fix from where the last session left off..."></textarea>
           <div class="form-actions">
-            <button type="button" class="btn small-btn primary" id="cockpit_kickoff_start">Start with this prompt</button>
-            <button type="button" class="btn small-btn" id="cockpit_new_session_start" title="Create the next planner session for this slot, rename it slot-aware, feed the message above as its kickstart (with dynamic RelayX context added), and switch the binding">Start with new session</button>
             <button type="button" class="btn small-btn ghost" id="cockpit_kickoff_reset">Reset to default</button>
             <span class="sub" id="cockpit_kickoff_status" role="status"></span>
           </div>

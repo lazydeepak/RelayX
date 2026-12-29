@@ -3245,7 +3245,7 @@ jobs:
     scope_in:
     - Pinned start_new_session action creating, renaming, rotating binding, and switching with consume-existing-prompt admission
     - User-message to kickstart conversion with dynamic project, slot, previous-session, and worker context
-    - Cockpit new-session button with two-click title confirm beside the existing start option
+    - Consolidated Start split-button menu in the cockpit actions row holding every start type with two-click title confirm for the new-session switch
     - Fail-closed errors naming any created-but-unswitched session URL
     - Best-effort live sidebar title enumeration augmenting numbering collision scans, falling back to stored titles
     scope_out:
@@ -3255,6 +3255,7 @@ jobs:
     - New-session action creates, renames, archives old binding, rotates URL, and starts the relay consumed-first-reply (dashboard test)
     - Consume-existing-prompt admission dispatches the first reply instead of baselining it (runner test)
     - Title preview numbering in UI matches backend pattern (frontend node test)
+    - Start types consolidated into one split-button menu with no scattered kickoff-box start buttons (frontend test + live verify)
     - Sidebar titles augment numbering so collisions skip to the next number (dashboard test)
     technical:
       mode: planner_required
@@ -3279,7 +3280,8 @@ jobs:
     the backend action. The start panel stays visible for configured slots
     with a dedicated new-session message field, and running unresolved
     deliveries block the switch until a safe boundary. Sidebar enumeration
-    augments numbering best-effort over the stored scan. Planner/Owner
+    augments numbering best-effort over the stored scan. Start types are
+    consolidated into the Start split-button menu. Planner/Owner
     acceptance pending.
   provenance:
     derived_from: []

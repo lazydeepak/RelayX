@@ -1159,7 +1159,10 @@ assert.equal(nextSessionTitlePreview({ name: 'OdareHub', pairs_raw: [{ slot: 're
 console.log("next session title preview ok");
 '''
         self.assertIn("next session title preview ok", run_node(script))
-        self.assertIn('id="cockpit_new_session_start"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_start_menu_btn"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_start_menu"', INDEX.read_text(encoding="utf8"))
+        self.assertNotIn('id="cockpit_kickoff_start"', INDEX.read_text(encoding="utf8"))
+        self.assertNotIn('id="cockpit_new_session_start"', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_new_session_text"', INDEX.read_text(encoding="utf8"))
         self.assertIn("/api/start_new_session", module_source())
         self.assertIn("expected_title", module_source())

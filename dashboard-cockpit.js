@@ -534,6 +534,19 @@ function flowTitleText(pair) {
   return `${planner} ↔ ${worker}`;
 }
 
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('click', (event) => {
+    const menu = typeof $ === 'function' ? $('cockpit_start_menu') : null;
+    const btn = typeof $ === 'function' ? $('cockpit_start_menu_btn') : null;
+    if (!menu || menu.hidden) return;
+    const target = event && event.target;
+    if (target && ((typeof menu.contains === 'function' && menu.contains(target))
+        || (btn && typeof btn.contains === 'function' && btn.contains(target)))) return;
+    menu.hidden = true;
+    if (btn && typeof btn.setAttribute === 'function') btn.setAttribute('aria-expanded', 'false');
+  });
+}
+
 function closeFlowNodeMenu(restoreFocus) {
   const menu = $('cockpit_flow_menu');
   if (!menu || menu.hidden) return;
@@ -1219,68 +1232,111 @@ function updateCockpit() {
           : kickoffStep && kickoffStep.state === 'pending' && !editable ? 'No kickoff sent on this start — see the start flow above'
           : editable ? 'Sent to the Planner on Start' : 'Prompt being sent';
       }
-      const kickoffStartBtn = $('cockpit_kickoff_start');
-      if (kickoffStartBtn) {
-        kickoffStartBtn.disabled = !editable || !!requestBusy;
-        kickoffStartBtn.onclick = async () => {
-          if (typeof post !== 'function' || !selectedProjectId) return;
-          const payload = typeof pairPayload === 'function'
-            ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
-            : { project_id: selectedProjectId };
-          const promptText = kickoffTextEl ? String(kickoffTextEl.value || '').trim() : '';
-          if (promptText) payload.kickoff_prompt = promptText;
-          const slot = {};
-          const result = await post('/api/start', payload, null, true, slot);
-          const statusEl = $('cockpit_kickoff_status');
-          if (statusEl) {
-            statusEl.textContent = result && result.ok
-              ? 'Starting with this prompt…'
-              : `Start failed: ${slot.error || lastPostError || 'unknown error'}`;
-          }
-          if (typeof refresh === 'function') await refresh();
-        };
-      }
-      const newSessionBtn = $('cockpit_new_session_start');
-      if (newSessionBtn) {
-        const isChatgptPlanner = pair.planner_kind !== 'opencode';
-        newSessionBtn.disabled = !isChatgptPlanner || !!requestBusy;
-        if (!isChatgptPlanner) {
-          newSessionBtn.title = 'New session creation is for ChatGPT planners';
+      const startWithKickoffPrompt = async () => {
+        if (typeof post !== 'function' || !selectedProjectId) return;
+        const payload = typeof pairPayload === 'function'
+          ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+          : { project_id: selectedProjectId };
+        const promptText = kickoffTextEl ? String(kickoffTextEl.value || '').trim() : '';
+        if (promptText) payload.kickoff_prompt = promptText;
+        const slot = {};
+        const result = await post('/api/start', payload, null, true, slot);
+        const statusEl = $('cockpit_kickoff_status');
+        if (statusEl) {
+          statusEl.textContent = result && result.ok
+            ? 'Starting with this prompt…'
+            : `Start failed: ${slot.error || lastPostError || 'unknown error'}`;
         }
-        newSessionBtn.onclick = async () => {
-          if (typeof post !== 'function' || !selectedProjectId) return;
-          const expectedTitle = typeof nextSessionTitlePreview === 'function'
-            ? nextSessionTitlePreview(project, pair) : null;
-          const armKey = `${project.id}:${pair.id || ''}`;
-          if (newSessionBtn.dataset.armKey !== armKey) {
-            newSessionBtn.dataset.armKey = armKey;
-            newSessionBtn.textContent = `Confirm new session ${expectedTitle || ''} and switch?`;
-            setTimeout(() => {
-              if (newSessionBtn.dataset.armKey === armKey) {
-                delete newSessionBtn.dataset.armKey;
-                newSessionBtn.textContent = 'Start with new session';
-              }
-            }, 6000);
-            return;
-          }
-          delete newSessionBtn.dataset.armKey;
-          newSessionBtn.textContent = 'Start with new session';
-          const payload = typeof pairPayload === 'function'
-            ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
-            : { project_id: selectedProjectId };
-          const newSessionTextEl = $('cockpit_new_session_text');
-          const promptText = newSessionTextEl ? String(newSessionTextEl.value || '').trim() : '';
-          if (promptText) payload.message = promptText;
-          if (expectedTitle) payload.expected_title = expectedTitle;
-          const slot = {};
-          const result = await post('/api/start_new_session', payload, null, true, slot);
-          const statusEl = $('cockpit_kickoff_status');
+        if (typeof refresh === 'function') await refresh();
+      };
+      const startMenuBtn = $('cockpit_start_menu_btn');
+      const startMenu = $('cockpit_start_menu');
+      const startNewSession = async () => {
+        if (typeof post !== 'function' || !selectedProjectId || !startMenuBtn) return;
+        if (!startMenuBtn.dataset) startMenuBtn.dataset = {};
+        const expectedTitle = typeof nextSessionTitlePreview === 'function'
+          ? nextSessionTitlePreview(project, pair) : null;
+        const armKey = `${project.id}:${pair.id || ''}`;
+        const statusEl = $('cockpit_kickoff_status');
+        const newSessionTextEl = $('cockpit_new_session_text');
+        if (startMenuBtn.dataset.armKey !== armKey) {
+          startMenuBtn.dataset.armKey = armKey;
           if (statusEl) {
-            statusEl.textContent = result && result.ok
-              ? `Switched to new session ${result.session_title || expectedTitle || ''}...`
-              : `New session failed: ${slot.error || lastPostError || 'unknown error'}`;
+            statusEl.textContent = `New session ${expectedTitle || ''}: write the message below, then Start ▾ → Start with new session again to confirm and switch.`;
           }
-          if (typeof refresh === 'function') await refresh();
+          if (newSessionTextEl && typeof newSessionTextEl.focus === 'function') {
+            if (typeof newSessionTextEl.scrollIntoView === 'function') newSessionTextEl.scrollIntoView({ block: 'center' });
+            newSessionTextEl.focus();
+          }
+          setTimeout(() => {
+            if (startMenuBtn.dataset && startMenuBtn.dataset.armKey === armKey) {
+              delete startMenuBtn.dataset.armKey;
+            }
+          }, 30000);
+          return;
+        }
+        delete startMenuBtn.dataset.armKey;
+        const payload = typeof pairPayload === 'function'
+          ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+          : { project_id: selectedProjectId };
+        const promptText = newSessionTextEl ? String(newSessionTextEl.value || '').trim() : '';
+        if (promptText) payload.message = promptText;
+        if (expectedTitle) payload.expected_title = expectedTitle;
+        const slot = {};
+        const result = await post('/api/start_new_session', payload, null, true, slot);
+        if (statusEl) {
+          statusEl.textContent = result && result.ok
+            ? `Switched to new session ${result.session_title || expectedTitle || ''}...`
+            : `New session failed: ${slot.error || lastPostError || 'unknown error'}`;
+        }
+        if (typeof refresh === 'function') await refresh();
+      };
+      if (startMenuBtn && startMenu) {
+        if (!startMenuBtn.dataset) startMenuBtn.dataset = {};
+        startMenuBtn.disabled = !!requestBusy;
+        startMenuBtn.onclick = () => {
+          const opening = startMenu.hidden;
+          if (opening) {
+            const makeStartItem = (label, handler, disabled) => {
+              const item = document.createElement('button');
+              item.type = 'button';
+              item.className = 'cockpit-flow-menu-item';
+              item.setAttribute('role', 'menuitem');
+              item.textContent = label;
+              item.disabled = !!disabled;
+              item.onclick = async () => {
+                startMenu.hidden = true;
+                startMenuBtn.setAttribute('aria-expanded', 'false');
+                await handler();
+              };
+              return item;
+            };
+            const items = [];
+            items.push(makeStartItem('Start fresh — existing session', async () => {
+              const b = $('cockpit_start');
+              if (b && typeof b.click === 'function') b.click();
+            }, eng.status === 'running' || eng.status === 'starting'));
+            items.push(makeStartItem('Start with prompt above', startWithKickoffPrompt,
+              !editable || !!requestBusy));
+            if (typeof isPairPaused === 'function' && isPairPaused(eng)) {
+              items.push(makeStartItem('Resume turn flow', async () => {
+                const b = $('cockpit_pause');
+                if (b && typeof b.click === 'function') b.click();
+              }));
+            }
+            const isChatgptPlanner = pair.planner_kind !== 'opencode';
+            const armed = startMenuBtn.dataset.armKey === `${project.id}:${pair.id || ''}`;
+            const expectedTitle = typeof nextSessionTitlePreview === 'function'
+              ? nextSessionTitlePreview(project, pair) : null;
+            items.push(makeStartItem(
+              armed ? `Confirm new session ${expectedTitle || ''} and switch` : 'Start with new session…',
+              startNewSession, !isChatgptPlanner || !!requestBusy));
+            if (typeof startMenu.replaceChildren === 'function' && typeof document.createElement === 'function') {
+              startMenu.replaceChildren(...items);
+            }
+          }
+          startMenu.hidden = !opening;
+          startMenuBtn.setAttribute('aria-expanded', String(opening));
         };
       }
       const kickoffResetBtn = $('cockpit_kickoff_reset');
