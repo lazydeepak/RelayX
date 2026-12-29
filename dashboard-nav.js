@@ -427,7 +427,16 @@ function renderLoopguardPage() {
         : selSignals.length ? `WATCH · ${selSignals[0].label}`
         : (eng ? eng.status || '—' : 'no engine state');
       const stoppedNote = eng && eng.status === 'stopped' && selSignals.length ? ' (signals from its last run)' : '';
-      slotBarState.textContent = `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`;
+      const sevBase = String(sev).split(' ')[0];
+      const dot = document.createElement('span');
+      dot.className = `sev-dot sev-${sevBase}`;
+      dot.setAttribute('aria-hidden', 'true');
+      if (typeof slotBarState.replaceChildren === 'function') {
+        slotBarState.replaceChildren(dot, document.createTextNode(
+          `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`));
+      } else {
+        slotBarState.textContent = `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`;
+      }
     }
   }
   const plainEl = $('monitoring_slot_plain');
@@ -477,44 +486,68 @@ function renderLoopguardPage() {
           severity: severity.startsWith('WATCH') ? 'WATCH' : severity,
           signalLabels: signals.map((s) => s.label),
         });
-        const parts = [severity];
-        for (const sig of signals.slice(1)) parts.push(sig.label);
+        const sevBase = severity.startsWith('WATCH') ? 'WATCH' : severity;
+        const signalLines = signals.slice(1).map((s) => s.label);
+        if (peng && peng.monitoring && peng.monitoring.config && peng.monitoring.config.enabled === false) {
+          signalLines.push('watcher off');
+        }
+        if (pdet) signalLines.push(`loop streak ${pdet.streak || 0} (${pdet.last_action || 'none'})`);
+        else if (peng && (peng.status === 'running' || peng.status === 'paused')) signalLines.push('loop detector: no data yet');
+        const metrics = [];
         if (peng) {
           const statusWord = String(peng.status || '—');
-          if (statusWord.toUpperCase() !== String(severity).split(' ')[0]) {
-            parts.push(peng.phase && peng.phase !== peng.status
+          if (statusWord.toUpperCase() !== sevBase) {
+            metrics.push(peng.phase && peng.phase !== peng.status
               ? `${statusWord}/${peng.phase}` : statusWord);
           } else if (peng.phase && peng.phase !== peng.status) {
-            parts.push(peng.phase);
+            metrics.push(peng.phase);
           }
-          parts.push(`cycle ${counters.cycle_count ?? '—'} · total ${counters.total_cycle_count ?? '—'}`);
+          metrics.push(`cycle ${counters.cycle_count ?? '—'} · total ${counters.total_cycle_count ?? '—'}`);
           const rate = p ? monitoringCycleRate(p.id, counters.total_cycle_count, Date.now() / 1000) : null;
-          if (rate != null) parts.push(`rate ${rate}/min`);
-          if (peng.pending) parts.push(`pending ${peng.pending}`);
-          if (peng.planner_wait_seconds_remaining != null) parts.push(`planner wait ${Math.max(0, Math.round(peng.planner_wait_seconds_remaining))}s`);
+          if (rate != null) metrics.push(`rate ${rate}/min`);
+          if (peng.pending) metrics.push(`pending ${peng.pending}`);
+          if (peng.planner_wait_seconds_remaining != null) metrics.push(`planner wait ${Math.max(0, Math.round(peng.planner_wait_seconds_remaining))}s`);
           const wo = peng.worker_observation || {};
-          if (wo.state) parts.push(`worker ${wo.state}`);
-          if (peng.monitoring && peng.monitoring.config && peng.monitoring.config.enabled === false) {
-            parts.push('watcher off');
-          }
-          if (pdet) parts.push(`loop streak ${pdet.streak || 0} (${pdet.last_action || 'none'})`);
-          else if (peng.status === 'running' || peng.status === 'paused') parts.push('loop detector: no data yet');
-        } else {
-          parts.push('no engine state');
+          if (wo.state) metrics.push(`worker ${wo.state}`);
         }
         const div = document.createElement('div');
-        div.className = 'loopguard-kv';
+        div.className = `monitoring-card sev-${sevBase}`;
+        const head = document.createElement('div');
+        head.className = 'monitoring-card-head';
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'btn small-btn ghost';
+        btn.className = 'btn small-btn ghost monitoring-slot-name';
         btn.textContent = formatSlotIdentity(project, p);
         btn.dataset.projectId = project.id;
         btn.dataset.pairId = p ? p.id : '';
         btn.onclick = () => { if (typeof selectSidebarPair === 'function') void selectSidebarPair(btn.dataset.projectId, btn.dataset.pairId || null, 'overview'); };
-        const val = document.createElement('span');
-        val.className = 'lg-value wide';
-        val.textContent = parts.join(' · ');
-        div.append(btn, val);
+        const pill = document.createElement('span');
+        pill.className = `monitoring-pill msev-${sevBase}`;
+        pill.textContent = severity;
+        head.append(btn, pill);
+        div.append(head);
+        if (metrics.length) {
+          const metricsRow = document.createElement('div');
+          metricsRow.className = 'monitoring-metrics';
+          for (const metric of metrics) {
+            const chip = document.createElement('span');
+            chip.className = 'monitoring-chip';
+            chip.textContent = metric;
+            metricsRow.append(chip);
+          }
+          div.append(metricsRow);
+        }
+        if (signalLines.length) {
+          const sigLine = document.createElement('div');
+          sigLine.className = 'monitoring-signals';
+          sigLine.textContent = signalLines.join(' · ');
+          div.append(sigLine);
+        } else if (!peng) {
+          const sigLine = document.createElement('div');
+          sigLine.className = 'monitoring-signals';
+          sigLine.textContent = 'no engine state';
+          div.append(sigLine);
+        }
         if (p && p.id) {
           const quickPost = (path, label) => async (event) => {
             event.stopPropagation();
@@ -533,14 +566,14 @@ function renderLoopguardPage() {
             pauseBtn.className = 'btn small-btn ghost';
             pauseBtn.textContent = 'Pause';
             pauseBtn.onclick = quickPost('/api/pause', 'Pause');
-            div.append(pauseBtn);
+            head.append(pauseBtn);
           } else if (isPaused) {
             const resumeBtn = document.createElement('button');
             resumeBtn.type = 'button';
             resumeBtn.className = 'btn small-btn ghost';
             resumeBtn.textContent = 'Resume';
             resumeBtn.onclick = quickPost('/api/resume', 'Resume');
-            div.append(resumeBtn);
+            head.append(resumeBtn);
           }
           const notifyBtn = document.createElement('button');
           notifyBtn.type = 'button';
@@ -549,7 +582,7 @@ function renderLoopguardPage() {
           notifyBtn.disabled = !backendReady;
           notifyBtn.title = backendReady ? '' : 'Dashboard restart (owner action) required';
           notifyBtn.onclick = quickPost('/api/loop_detector_notify', 'Notify both ends');
-          div.append(notifyBtn);
+          head.append(notifyBtn);
         }
         rows.push({ rank: monitoringSeverityRank(severity), severity,
           div });
@@ -610,7 +643,22 @@ function renderLoopguardPage() {
         mkChip(`Paused ${digest.paused}`, 'all'),
         mkChip(`Stopped ${digest.stopped}`, 'all'));
       chips.append(chipsLabel, chipsWrap);
-      digestEl.replaceChildren(chips, kvRow('Top signals', topText));
+      const bar = document.createElement('div');
+      bar.className = 'monitoring-digest-bar';
+      bar.setAttribute('aria-hidden', 'true');
+      const fleetTotal = digest.attention + digest.watch + digest.running + digest.paused + digest.starting + digest.stopped;
+      if (fleetTotal > 0) {
+        for (const [count, cls] of [[digest.attention, 'mdb-attention'], [digest.watch, 'mdb-watch'],
+                                    [digest.running, 'mdb-ok'], [digest.paused, 'mdb-paused'],
+                                    [digest.starting, 'mdb-starting'], [digest.stopped, 'mdb-stopped']]) {
+          if (!count) continue;
+          const seg = document.createElement('span');
+          seg.className = cls;
+          seg.style.width = `${(count / fleetTotal) * 100}%`;
+          bar.append(seg);
+        }
+      }
+      digestEl.replaceChildren(bar, chips, kvRow('Top signals', topText));
       const summaryBits = [];
       if (digest.attention) summaryBits.push(`${digest.attention} attention`);
       if (digest.watch) summaryBits.push(`${digest.watch} watch`);

@@ -633,6 +633,35 @@ body.relay-starting #runtime::before { background: var(--accent); opacity: 1; }
 details.subpanel > summary.subpanel-title { cursor: pointer; }
 details.monitoring-stopped { margin-top: var(--space-2); }
 details.monitoring-stopped > summary { cursor: pointer; color: var(--muted); font-weight: 600; padding: 4px 0; }
+.monitoring-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; margin: 8px 0; border: 1px solid var(--hairline); border-left: 4px solid var(--track); border-radius: var(--radius-md); background: var(--panel-soft); }
+.monitoring-card.sev-ATTENTION { border-left-color: var(--bad); }
+.monitoring-card.sev-WATCH { border-left-color: var(--warn); }
+.monitoring-card.sev-OK { border-left-color: var(--ok); }
+.monitoring-card.sev-PAUSED, .monitoring-card.sev-STARTING { border-left-color: var(--accent); }
+.monitoring-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.monitoring-slot-name { font-weight: 700; }
+.monitoring-pill { font-size: var(--text-xs); font-weight: 700; padding: 2px 9px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.msev-ATTENTION { color: var(--bad); background: var(--bad-bg); }
+.msev-WATCH { color: var(--warn); background: var(--warn-bg); }
+.msev-OK { color: var(--ok); background: var(--ok-bg); }
+.msev-PAUSED, .msev-STARTING { color: var(--accent-deep); background: var(--accent-bg); }
+.msev-STOPPED { color: var(--faint); }
+.monitoring-metrics { display: flex; flex-wrap: wrap; gap: 6px; }
+.monitoring-chip { font-size: var(--text-xs); padding: 2px 8px; border: 1px solid var(--hairline); border-radius: 999px; color: var(--muted); background: var(--panel-solid); white-space: nowrap; }
+.monitoring-signals { color: var(--muted); font-size: var(--text-sm); }
+.monitoring-digest-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; border: 1px solid var(--hairline); margin: 6px 0; background: var(--track); }
+.mdb-attention { background: var(--bad); }
+.mdb-watch { background: var(--warn); }
+.mdb-ok { background: var(--ok); }
+.mdb-paused { background: var(--accent); }
+.mdb-starting { background: var(--accent-deep); }
+.mdb-stopped { background: var(--track); }
+.sev-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: baseline; }
+.sev-dot.sev-ATTENTION { background: var(--bad); }
+.sev-dot.sev-WATCH { background: var(--warn); }
+.sev-dot.sev-OK { background: var(--ok); }
+.sev-dot.sev-PAUSED, .sev-dot.sev-STARTING { background: var(--accent); }
+.sev-dot.sev-STOPPED { background: var(--faint); }
 .config-grid .span2 { grid-column: 1 / -1; }
 .subpanel { border: var(--border-width) solid var(--hairline); border-radius: 12px; padding: 14px var(--space-4); background: var(--panel-solid); min-width: 0; }
 .subpanel-title { font-size: var(--text-md); font-weight: 700; margin-bottom: 2px; }
