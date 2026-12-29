@@ -3051,6 +3051,7 @@ jobs:
     - Current Activity actions single-sourced in card menus with the floor action row hidden
     - Journal-seeded activity after restart, contextual primary action, single live voice, and strip-as-history dedup
     - Payload-fence revive outranks feed candidacy for the contextual primary and ticker suffix
+    - Menu arm/confirm delegates click the captured floor button twice so relabeling cannot break the second click
     - Manual delivery proceeds when the planner is idle with an unanswered user query instead of waiting for a generation that is not running
     - Contextual primary mode does not hijack programmatic Start fresh delegates, which call start directly
     scope_out:
@@ -3070,6 +3071,7 @@ jobs:
     - Floor action row stays hidden while menus carry every action (frontend test + live verify)
     - Activity persists in the journal and restores after reconstruction; strip expands to full history (runner + frontend tests)
     - Payload fence outranks feed candidacy in ticker and contextual primary (frontend test + live verify)
+    - Menu arm/confirm delegates execute through the captured floor button (frontend test + live menu feed)
     - Idle-unanswered planner readiness lets manual redelivery proceed and confirm (runner test + live revive)
     - Start fresh menu and floor delegates bypass contextual primary mode and truly start (frontend test + live verify)
     technical:
@@ -3104,8 +3106,9 @@ jobs:
     live strip expands to full history instead of a separate section.
     Programmatic Start fresh delegates bypass the contextual primary mode
     so menu and floor starts always start. Idle-unanswered planner
-    readiness no longer stalls manual redelivery. Planner/Owner acceptance
-    pending.
+    readiness no longer stalls manual redelivery. Menu arm/confirm
+    delegates capture their floor button once so relabeling cannot break
+    the confirming second click. Planner/Owner acceptance pending.
   provenance:
     derived_from: []
   extensions:

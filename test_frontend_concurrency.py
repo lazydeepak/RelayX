@@ -1180,6 +1180,8 @@ console.log("next session title preview ok");
                         INDEX.read_text(encoding="utf8").index('id="cockpit_kickoff_text"'))
         self.assertIn("/api/start_new_session", module_source())
         self.assertIn("dataset.primaryMode", module_source())
+        self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
+        self.assertIn("delegateTwice('Deliver pending payload')", module_source())
         self.assertIn("startProject(selectedProjectId, cockpitPairIdForSelected())", module_source())
         self.assertIn("expected_title", module_source())
 
@@ -1358,6 +1360,7 @@ const elements = {};
 function fakeEl(id) {
   if (!elements[id]) elements[id] = { id, hidden: true, textContent: '', title: '', disabled: false,
     children: [], setAttribute() {}, append(...kids) { this.children.push(...kids); },
+    click() { if (typeof this.onclick === 'function') this.onclick(); },
     replaceChildren(...kids) { this.children = kids; } };
   return elements[id];
 }
@@ -1452,6 +1455,18 @@ elements.cockpit_now_receipt.onclick();
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Completed:')));
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Pending:')));
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent === 'Feed Worker report to Planner'));
+const feedMenuItem = elements.cockpit_now_receipt_menu.children.find((b) => b.textContent === 'Feed Worker report to Planner');
+if (typeof document.querySelectorAll !== 'function') {
+  document.querySelectorAll = (sel) => sel === '#cockpit_now_actions .btn'
+    ? (elements['cockpit_now_actions']?.children || []) : [];
+}
+feedMenuItem.click();
+assert.equal(feedMenuItem.textContent, 'Confirm feed Worker report');
+const feedPosts = [];
+globalThis.post = async (...args) => { feedPosts.push(args); return { ok: true }; };
+feedMenuItem.click();
+assert.ok(feedPosts.some((c) => c[0] === '/api/feed_awaiting_report'));
+delete globalThis.post;
 // Last handoff was already Worker -> Planner: no feed candidate is offered
 // and Completed falls back to the last-message direction (restart restore).
 engineState.p1 = { ...engineState.p1,

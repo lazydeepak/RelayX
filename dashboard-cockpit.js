@@ -1682,6 +1682,14 @@ function updateCockpitNow(eng, pair) {
       if (fb && typeof fb.click === 'function') { fb.click(); return true; }
       return false;
     };
+    const delegateTwice = (label) => {
+      // Arm/confirm floor buttons relabel themselves on the first click,
+      // so a second label-based lookup would miss; capture the element
+      // once and click that same element twice.
+      const btn = cardBtn(label);
+      if (btn && typeof btn.click === 'function') { btn.click(); btn.click(); return true; }
+      return false;
+    };
     const menuItem = (label, className, title, handler) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1721,8 +1729,7 @@ function updateCockpitNow(eng, pair) {
               return;
             }
             if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
-            delegate('Deliver pending payload', null);
-            delegate('Deliver pending payload', null);
+            delegateTwice('Deliver pending payload');
           });
         menuItem('Verify receipt', 'btn small-btn ghost',
           'Read-only check of the destination for the pending receipt. Confirms if found — never resends.',
@@ -1745,8 +1752,7 @@ function updateCockpitNow(eng, pair) {
               return;
             }
             if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
-            delegate('Feed Worker report to Planner', null);
-            delegate('Feed Worker report to Planner', null);
+            delegateTwice('Feed Worker report to Planner');
           });
         let discardArmed = false;
         const discardItem = menuItem('Discard awaiting report', 'btn small-btn danger',
@@ -1758,8 +1764,7 @@ function updateCockpitNow(eng, pair) {
               return;
             }
             if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
-            delegate('Discard awaiting report', null);
-            delegate('Discard awaiting report', null);
+            delegateTwice('Discard awaiting report');
           });
       }
       menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
@@ -1787,8 +1792,7 @@ function updateCockpitNow(eng, pair) {
               return;
             }
             if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
-            delegate('Feed Worker report to Planner', null);
-            delegate('Feed Worker report to Planner', null);
+            delegateTwice('Feed Worker report to Planner');
           });
       }
       menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
