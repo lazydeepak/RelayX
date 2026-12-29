@@ -1271,6 +1271,8 @@ console.log("next session title preview ok");
         self.assertIn("monitoring-pill", module_source())
         self.assertIn("monitoring-digest-bar", module_source())
         self.assertIn(".monitoring-card.sev-ATTENTION", (ROOT / "dashboard.css").read_text(encoding="utf8"))
+        self.assertIn("monitoringFormDirty", module_source())
+        self.assertIn("loopFormDirty", module_source())
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
         self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
         self.assertIn("'Confirm feed'", module_source())

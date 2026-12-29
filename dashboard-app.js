@@ -153,7 +153,18 @@ for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_st
     el.setAttribute('aria-checked', String(!on));
     const stateEl = typeof el.querySelector === 'function' ? el.querySelector('.toggle-state') : null;
     if (stateEl) stateEl.textContent = !on ? 'On' : 'Off';
+    if (toggleId.startsWith('lg_')) loopFormDirty = true;
+    if (toggleId.startsWith('mon_')) monitoringFormDirty = true;
   };
+}
+
+for (const dirtyInputId of ['lg_max_chars', 'lg_max_words', 'lg_jaccard', 'lg_warn_streak', 'lg_pause_streak', 'lg_exempt_phrases', 'lg_action_select']) {
+  const dirtyEl = $(dirtyInputId);
+  if (dirtyEl) dirtyEl.addEventListener('input', () => { loopFormDirty = true; });
+}
+for (const dirtyInputId of ['mon_ticks', 'mon_phase_long', 'mon_pending_long', 'mon_browser_op_long', 'mon_worker_idle', 'mon_action_select']) {
+  const dirtyEl = $(dirtyInputId);
+  if (dirtyEl) dirtyEl.addEventListener('input', () => { monitoringFormDirty = true; });
 }
 
 function loopDetectorBackendReady() {
@@ -216,6 +227,7 @@ function monitoringGlobalSettings() {
 }
 
 if ($('mon_preset_apply_btn')) $('mon_preset_apply_btn').onclick = () => {
+  monitoringFormDirty = true;
   const preset = MONITORING_PRESETS[String((($('mon_preset_select') || {}).value) || 'balanced')]
     || MONITORING_PRESETS.balanced;
   const setVal = (id, value) => { const el = $(id); if (el) el.value = value; };
@@ -256,13 +268,14 @@ function loopDetectorGlobalSettings() {
   };
 }
 
-if ($('lg_save_btn')) $('lg_save_btn').onclick = () => {
+if ($('lg_save_btn')) $('lg_save_btn').onclick = async () => {
   const btn = $('loopguard_reset_btn');
   const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
   const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
   if (!projectId || !pairId) return;
   const payload = { project_id: projectId, pair_id: pairId, config: loopDetectorPageSettings() };
-  void post('/api/loop_detector_config_save', payload, $('loopguard_status'));
+  const result = await post('/api/loop_detector_config_save', payload, $('loopguard_status'));
+  if (result) loopFormDirty = false;
 };
 
 if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
@@ -763,7 +776,7 @@ if ($('loopguard_notify_btn')) $('loopguard_notify_btn').onclick = () => {
   void post('/api/loop_detector_notify', payload, $('loopguard_status'));
 };
 
-if ($('mon_save_btn')) $('mon_save_btn').onclick = () => {
+if ($('mon_save_btn')) $('mon_save_btn').onclick = async () => {
   const btn = $('loopguard_reset_btn');
   const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
   const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
@@ -782,7 +795,8 @@ if ($('mon_save_btn')) $('mon_save_btn').onclick = () => {
       browser_op_long_seconds: numVal('mon_browser_op_long', 120),
       worker_idle_seconds: numVal('mon_worker_idle', 300),
       action: String((($('mon_action_select') || {}).value) || 'log_only') } };
-  void post('/api/monitoring_config_save', payload, $('loopguard_status'));
+  const result = await post('/api/monitoring_config_save', payload, $('loopguard_status'));
+  if (result) monitoringFormDirty = false;
 };
 
 if ($('mon_copy_all_btn')) $('mon_copy_all_btn').onclick = async () => {

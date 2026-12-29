@@ -272,6 +272,8 @@ function monitoringFleetDigest(entries) {
 }
 
 let monitoringHealthFilter = 'all';
+let monitoringFormDirty = false;
+let loopFormDirty = false;
 
 function monitoringSeverityRank(severity) {
   const base = String(severity || '').split(' ')[0];
@@ -335,13 +337,15 @@ function renderLoopguardPage() {
   const ebNow = engineBehaviorState || {};
   const eff = (shortKey, globalKey) => (slotCfgEarly && slotCfgEarly[shortKey] != null ? slotCfgEarly[shortKey] : ebNow[globalKey]);
   const setVal = (id, value) => { const el = $(id); if (el && document.activeElement !== el && value != null) el.value = value; };
-  setVal('lg_max_chars', eff('max_bare_chars', 'loop_detector_max_bare_chars'));
-  setVal('lg_max_words', eff('max_bare_words', 'loop_detector_max_bare_words'));
-  setVal('lg_jaccard', eff('near_duplicate_jaccard', 'loop_detector_near_duplicate_jaccard'));
-  setVal('lg_warn_streak', eff('warn_streak', 'loop_detector_warn_streak'));
-  setVal('lg_pause_streak', eff('pause_streak', 'loop_detector_pause_streak'));
-  setVal('lg_exempt_phrases', eff('exempt_phrases', 'loop_detector_exempt_phrases'));
-  setVal('lg_action_select', eff('action', 'loop_detector_action') || 'pause_notify');
+  if (!loopFormDirty) {
+    setVal('lg_max_chars', eff('max_bare_chars', 'loop_detector_max_bare_chars'));
+    setVal('lg_max_words', eff('max_bare_words', 'loop_detector_max_bare_words'));
+    setVal('lg_jaccard', eff('near_duplicate_jaccard', 'loop_detector_near_duplicate_jaccard'));
+    setVal('lg_warn_streak', eff('warn_streak', 'loop_detector_warn_streak'));
+    setVal('lg_pause_streak', eff('pause_streak', 'loop_detector_pause_streak'));
+    setVal('lg_exempt_phrases', eff('exempt_phrases', 'loop_detector_exempt_phrases'));
+    setVal('lg_action_select', eff('action', 'loop_detector_action') || 'pause_notify');
+  }
   const setLgToggle = (id, on) => {
     const el = $(id);
     if (!el || document.activeElement === el) return;
@@ -349,20 +353,24 @@ function renderLoopguardPage() {
     const st = typeof el.querySelector === 'function' ? el.querySelector('.toggle-state') : null;
     if (st) st.textContent = on !== false ? 'On' : 'Off';
   };
-  setLgToggle('lg_use_no_progress_toggle', eff('use_no_progress', 'loop_detector_use_no_progress'));
-  setLgToggle('lg_use_near_toggle', eff('use_near_duplicate', 'loop_detector_use_near_duplicate'));
-  setLgToggle('lg_require_both_toggle', eff('require_both', 'loop_detector_require_both'));
-  setLgToggle('lg_watch_planner_toggle', eff('watch_planner_messages', 'loop_detector_watch_planner_messages'));
-  setLgToggle('lg_watch_worker_toggle', eff('watch_worker_messages', 'loop_detector_watch_worker_messages'));
-  setLgToggle('lg_exempt_stop_hold_toggle', eff('exempt_stop_hold', 'loop_detector_exempt_stop_hold'));
+  if (!loopFormDirty) {
+    setLgToggle('lg_use_no_progress_toggle', eff('use_no_progress', 'loop_detector_use_no_progress'));
+    setLgToggle('lg_use_near_toggle', eff('use_near_duplicate', 'loop_detector_use_near_duplicate'));
+    setLgToggle('lg_require_both_toggle', eff('require_both', 'loop_detector_require_both'));
+    setLgToggle('lg_watch_planner_toggle', eff('watch_planner_messages', 'loop_detector_watch_planner_messages'));
+    setLgToggle('lg_watch_worker_toggle', eff('watch_worker_messages', 'loop_detector_watch_worker_messages'));
+    setLgToggle('lg_exempt_stop_hold_toggle', eff('exempt_stop_hold', 'loop_detector_exempt_stop_hold'));
+  }
   const monCfg = eng && eng.monitoring && eng.monitoring.config ? eng.monitoring.config : null;
-  setVal('mon_ticks', monCfg ? monCfg.persistent_ticks : 3);
-  setVal('mon_phase_long', monCfg ? monCfg.phase_long_seconds : 1800);
-  setVal('mon_pending_long', monCfg ? monCfg.pending_long_seconds : 600);
-  setVal('mon_browser_op_long', monCfg ? monCfg.browser_op_long_seconds : 120);
-  setVal('mon_worker_idle', monCfg ? monCfg.worker_idle_seconds : 300);
-  setVal('mon_action_select', monCfg ? monCfg.action : 'log_only');
-  setLgToggle('mon_enabled_toggle', monCfg ? monCfg.enabled : true);
+  if (monCfg && !monitoringFormDirty) {
+    setVal('mon_ticks', monCfg.persistent_ticks);
+    setVal('mon_phase_long', monCfg.phase_long_seconds);
+    setVal('mon_pending_long', monCfg.pending_long_seconds);
+    setVal('mon_browser_op_long', monCfg.browser_op_long_seconds);
+    setVal('mon_worker_idle', monCfg.worker_idle_seconds);
+    setVal('mon_action_select', monCfg.action);
+    setLgToggle('mon_enabled_toggle', monCfg.enabled);
+  }
   for (const [inputId, hintId] of [['mon_phase_long', 'mon_phase_long_hint'], ['mon_pending_long', 'mon_pending_long_hint'], ['mon_browser_op_long', 'mon_browser_op_long_hint'], ['mon_worker_idle', 'mon_worker_idle_hint']]) {
     const inputEl = $(inputId);
     const hintEl = $(hintId);
@@ -447,6 +455,12 @@ function renderLoopguardPage() {
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
   const backendNote = $('loopguard_backend_note');
   if (backendNote) backendNote.hidden = backendReady;
+  for (const inputId of ['engine_behavior_monitoring_toggle', 'engine_behavior_monitoring_action', 'engine_behavior_monitoring_ticks', 'engine_behavior_monitoring_phase_long', 'engine_behavior_monitoring_pending_long', 'engine_behavior_monitoring_browser_op_long', 'engine_behavior_monitoring_worker_idle']) {
+    const inputEl = $(inputId);
+    if (!inputEl) continue;
+    inputEl.disabled = !backendReady;
+    inputEl.title = backendReady ? '' : 'Dashboard restart (owner action) required to activate monitoring settings';
+  }
   for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn', 'mon_preset_all_btn', 'mon_preset_quick_quiet', 'mon_preset_quick_balanced', 'mon_preset_quick_strict']) {
     const btn = $(btnId);
     if (!btn) continue;
