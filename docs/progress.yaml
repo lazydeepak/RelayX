@@ -3441,6 +3441,7 @@ jobs:
     - Fleet digest strip above Slot health (severity counts plus top signal labels across slots, pure monitoringFleetDigest rollup) and a Recent monitoring actions log for the selected slot from its monitoring-kind activity
     - Per-slot quick actions in health rows (Pause when running, Resume when paused, Notify both ends when the backend is active; all pinned) and one-click copy of the selected slot's loop-detector plus monitoring settings to all slots via the pinned per-slot config endpoints
     - Monitoring presets (strict, balanced, quiet) applied to the page form or expanded by the config endpoint, and global monitoring_* Engine behavior defaults beneath per-slot config (per-field fallback: slot values win, absent fields inherit global)
+    - Global monitoring defaults editable in Runtime Engine behavior (toggle, action, ticks, four thresholds); one-click preset-to-all-slots via the per-slot config endpoints; per-slot cycle-rate trend (total cycles per minute over a trailing 5-minute sample window) in health rows
     technical:
       mode: planner_required
       state: pending
@@ -3459,7 +3460,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stages 1-7 implemented. Visual verification on the live
+  next_action: Stages 1-8 implemented. Visual verification on the live
     pages done via browser; backend monitoring/loop data still needs the
     skipped restart to activate. Planner/Owner acceptance pending.
   provenance:

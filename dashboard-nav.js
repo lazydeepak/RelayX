@@ -190,6 +190,29 @@ function applyPageVisibility() {
   }
 }
 
+const monitoringRateSamples = {};
+
+// Cycles-per-minute from total_cycle_count samples over a trailing
+// 5-minute window. Returns null until a >=30s window exists.
+function monitoringCycleRate(pairId, total, nowSeconds) {
+  if (!pairId || !Number.isFinite(Number(total)) || !nowSeconds) return null;
+  const now = Number(nowSeconds);
+  const totalNum = Number(total);
+  const samples = (monitoringRateSamples[pairId] || []).filter((s) => now - s.at <= 300);
+  const last = samples[samples.length - 1];
+  if (!last || last.total !== totalNum || now - last.at >= 2) {
+    samples.push({ at: now, total: totalNum });
+  }
+  monitoringRateSamples[pairId] = samples.slice(-60);
+  const first = samples[0];
+  if (!first) return null;
+  const elapsedMin = (now - first.at) / 60;
+  if (elapsedMin < 0.5) return null;
+  const delta = totalNum - first.total;
+  if (delta < 0) return null;
+  return Math.round((delta / elapsedMin) * 10) / 10;
+}
+
 // Relay Monitoring stage-2 signals: conservative classifications from
 // existing pair status fields only. A busy/generating Planner is never
 // flagged as stalled — only explicit timeout/cooldown/degraded states,
@@ -341,7 +364,7 @@ function renderLoopguardPage() {
     }
   }
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
-  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn']) {
+  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn', 'mon_preset_all_btn']) {
     const btn = $(btnId);
     if (!btn) continue;
     btn.disabled = !backendReady;
@@ -385,6 +408,8 @@ function renderLoopguardPage() {
         if (peng) {
           parts.push(`${peng.status || '—'}/${peng.phase || '—'}`);
           parts.push(`cycle ${counters.cycle_count ?? '—'} · total ${counters.total_cycle_count ?? '—'}`);
+          const rate = p ? monitoringCycleRate(p.id, counters.total_cycle_count, Date.now() / 1000) : null;
+          if (rate != null) parts.push(`rate ${rate}/min`);
           if (peng.pending) parts.push(`pending ${peng.pending}`);
           if (peng.planner_wait_seconds_remaining != null) parts.push(`planner wait ${Math.max(0, Math.round(peng.planner_wait_seconds_remaining))}s`);
           const wo = peng.worker_observation || {};

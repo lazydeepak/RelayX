@@ -146,7 +146,7 @@ for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_st
   'engine_behavior_recovery_delegate_toggle', 'engine_behavior_planner_recovery_toggle',
   'engine_behavior_retry_clear_toggle', 'engine_behavior_loop_detector_toggle', 'engine_behavior_loop_detector_notify_toggle',
   'lg_use_no_progress_toggle', 'lg_use_near_toggle', 'lg_require_both_toggle',
-  'lg_watch_planner_toggle', 'lg_watch_worker_toggle', 'lg_exempt_stop_hold_toggle', 'mon_enabled_toggle']) {
+  'lg_watch_planner_toggle', 'lg_watch_worker_toggle', 'lg_exempt_stop_hold_toggle', 'mon_enabled_toggle', 'engine_behavior_monitoring_toggle']) {
   const el = $(toggleId);
   if (el) el.onclick = () => {
     const on = el.getAttribute('aria-checked') === 'true';
@@ -198,14 +198,20 @@ const MONITORING_PRESETS = {
 function monitoringGlobalSettings() {
   if (!loopDetectorBackendReady()) return {};
   const eb = (typeof engineBehaviorState !== 'undefined' && engineBehaviorState) || {};
+  const toggleOn = (id) => !!($(id) && $(id).getAttribute('aria-checked') === 'true');
+  const num = (id, fallback) => {
+    const el = $(id);
+    const n = el ? Number(el.value) : NaN;
+    return Number.isFinite(n) ? Math.round(n) : fallback;
+  };
   return {
-    monitoring_enabled: eb.monitoring_enabled !== false,
-    monitoring_action: String(eb.monitoring_action || 'log_only'),
-    monitoring_persistent_ticks: eb.monitoring_persistent_ticks ?? 3,
-    monitoring_phase_long_seconds: eb.monitoring_phase_long_seconds ?? 1800,
-    monitoring_pending_long_seconds: eb.monitoring_pending_long_seconds ?? 600,
-    monitoring_browser_op_long_seconds: eb.monitoring_browser_op_long_seconds ?? 120,
-    monitoring_worker_idle_seconds: eb.monitoring_worker_idle_seconds ?? 300,
+    monitoring_enabled: $('engine_behavior_monitoring_toggle') ? toggleOn('engine_behavior_monitoring_toggle') : eb.monitoring_enabled !== false,
+    monitoring_action: String((($('engine_behavior_monitoring_action') || {}).value) || eb.monitoring_action || 'log_only'),
+    monitoring_persistent_ticks: num('engine_behavior_monitoring_ticks', eb.monitoring_persistent_ticks ?? 3),
+    monitoring_phase_long_seconds: num('engine_behavior_monitoring_phase_long', eb.monitoring_phase_long_seconds ?? 1800),
+    monitoring_pending_long_seconds: num('engine_behavior_monitoring_pending_long', eb.monitoring_pending_long_seconds ?? 600),
+    monitoring_browser_op_long_seconds: num('engine_behavior_monitoring_browser_op_long', eb.monitoring_browser_op_long_seconds ?? 120),
+    monitoring_worker_idle_seconds: num('engine_behavior_monitoring_worker_idle', eb.monitoring_worker_idle_seconds ?? 300),
   };
 }
 
@@ -812,6 +818,25 @@ if ($('mon_copy_all_btn')) $('mon_copy_all_btn').onclick = async () => {
     if (r1 && r2) okCount += 1; else failCount += 1;
   }
   if (statusEl) statusEl.textContent = `Copied settings to ${okCount} slot(s)${failCount ? `, failed ${failCount} (unconfigured slots have no engine)` : ''}.`;
+};
+
+if ($('mon_preset_all_btn')) $('mon_preset_all_btn').onclick = async () => {
+  const statusEl = $('loopguard_status');
+  const preset = String((($('mon_preset_select') || {}).value) || 'balanced');
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm(`Apply the "${preset}" monitoring preset to ALL slots? Loop-detector settings are unchanged.`)) return;
+  let okCount = 0;
+  let failCount = 0;
+  for (const project of (previewProjects || [])) {
+    for (const pair of (project.pairs_raw || [])) {
+      if (!pair || !pair.id) continue;
+      const slot = {};
+      const result = await post('/api/monitoring_config_save',
+        { project_id: project.id, pair_id: pair.id, config: { preset } }, null, true, slot);
+      if (result) okCount += 1; else failCount += 1;
+    }
+  }
+  if (statusEl) statusEl.textContent = `Preset "${preset}" applied to ${okCount} slot(s)${failCount ? `, failed ${failCount}` : ''}.`;
 };
 
 if ($('loopguard_open_slot_btn')) $('loopguard_open_slot_btn').onclick = () => {

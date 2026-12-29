@@ -610,6 +610,16 @@ function render(data) {
     setEbToggle('engine_behavior_retry_clear_toggle', eb.retry_clear_cooldowns);
     setEbToggle('engine_behavior_loop_detector_toggle', eb.loop_detector_enabled);
     setEbToggle('engine_behavior_loop_detector_notify_toggle', eb.loop_detector_notify_ends);
+    setEbToggle('engine_behavior_monitoring_toggle', eb.monitoring_enabled);
+    const monActionEl = $('engine_behavior_monitoring_action');
+    if (monActionEl && document.activeElement !== monActionEl && eb.monitoring_action) {
+      monActionEl.value = eb.monitoring_action;
+    }
+    setEbInput('engine_behavior_monitoring_ticks', eb.monitoring_persistent_ticks);
+    setEbInput('engine_behavior_monitoring_phase_long', eb.monitoring_phase_long_seconds);
+    setEbInput('engine_behavior_monitoring_pending_long', eb.monitoring_pending_long_seconds);
+    setEbInput('engine_behavior_monitoring_browser_op_long', eb.monitoring_browser_op_long_seconds);
+    setEbInput('engine_behavior_monitoring_worker_idle', eb.monitoring_worker_idle_seconds);
     const ebText = $('engine_behavior_kickoff_text');
     if (ebText && document.activeElement !== ebText) ebText.value = eb.kickoff_prompt_text || '';
     const setEbInput = (id, value) => {

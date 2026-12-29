@@ -307,7 +307,8 @@
         <div class="loopguard-kv"><span class="lg-label">Worker idle while awaited after (seconds)</span><span class="lg-value"><input id="mon_worker_idle" type="number" min="0" max="86400" step="30" aria-label="Worker idle threshold seconds"></span></div>
         <div class="loopguard-kv"><span class="lg-label">Preset</span><span class="lg-value"><select id="mon_preset_select" aria-label="Monitoring preset"><option value="balanced">Balanced (defaults)</option><option value="strict">Strict — pause+notify fast</option><option value="quiet">Quiet — log-only slow</option></select> <button type="button" class="btn small-btn ghost" id="mon_preset_apply_btn">Apply to form</button></span></div>
         <div class="project-row"><button type="button" class="btn small-btn primary" id="mon_save_btn">Save monitoring settings (this slot)</button>
-        <button type="button" class="btn small-btn ghost" id="mon_copy_all_btn">Copy this slot's detector + monitoring settings to all slots</button></div>
+        <button type="button" class="btn small-btn ghost" id="mon_copy_all_btn">Copy this slot's detector + monitoring settings to all slots</button>
+        <button type="button" class="btn small-btn ghost" id="mon_preset_all_btn">Apply selected preset to all slots</button></div>
       </section>
       <section class="subpanel" aria-labelledby="loopguard-current-title">
         <h3 class="subpanel-title" id="loopguard-current-title">Selected slot — current state</h3>
@@ -463,6 +464,16 @@
               <button type="button" class="toggle" id="engine_behavior_loop_detector_notify_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_loop_detector_notify_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
               <span class="sub" id="engine_behavior_loop_detector_notify_label">After detection, notify both ends (Planner + Worker) to hold and report status</span>
             </div>
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_monitoring_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_monitoring_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_monitoring_label">Relay Monitoring watcher (global default; per-slot settings override)</span>
+            </div>
+            <label class="span-full">Monitoring default action<select id="engine_behavior_monitoring_action"><option value="log_only">Log only</option><option value="notify">Notify both ends</option><option value="pause_notify">Pause + notify both ends</option></select></label>
+            <label class="span-full">Monitoring persistent ticks<input id="engine_behavior_monitoring_ticks" type="number" min="1" max="20" step="1" aria-describedby="engine_behavior_status"></label>
+            <label class="span-full">Monitoring phase-long threshold (seconds)<input id="engine_behavior_monitoring_phase_long" type="number" min="0" max="86400" step="60" aria-describedby="engine_behavior_status"></label>
+            <label class="span-full">Monitoring pending-long threshold (seconds)<input id="engine_behavior_monitoring_pending_long" type="number" min="0" max="86400" step="60" aria-describedby="engine_behavior_status"></label>
+            <label class="span-full">Monitoring browser-op-long threshold (seconds)<input id="engine_behavior_monitoring_browser_op_long" type="number" min="0" max="86400" step="10" aria-describedby="engine_behavior_status"></label>
+            <label class="span-full">Monitoring worker-idle threshold (seconds)<input id="engine_behavior_monitoring_worker_idle" type="number" min="0" max="86400" step="30" aria-describedby="engine_behavior_status"></label>
             <label class="span-full">Worker stall wait (seconds)<input id="engine_behavior_worker_wait" type="number" min="60" max="86400" step="60" placeholder="3600 (default)" aria-describedby="engine_behavior_status"></label>
             <label class="span-full">Planner stall timeout (seconds)<input id="engine_behavior_planner_stall" type="number" min="60" max="86400" step="60" placeholder="1800 (default)" aria-describedby="engine_behavior_status"></label>
           </div>

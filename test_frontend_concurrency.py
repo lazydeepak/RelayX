@@ -1236,6 +1236,10 @@ console.log("next session title preview ok");
         self.assertIn('id="mon_preset_apply_btn"', INDEX.read_text(encoding="utf8"))
         self.assertIn("MONITORING_PRESETS", module_source())
         self.assertIn("monitoringGlobalSettings", module_source())
+        self.assertIn('id="engine_behavior_monitoring_action"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="engine_behavior_monitoring_toggle"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="mon_preset_all_btn"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("monitoringCycleRate", module_source())
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
         self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
         self.assertIn("'Confirm feed'", module_source())
@@ -1288,6 +1292,20 @@ assert.equal(d.paused, 1);
 assert.equal(d.stopped, 1);
 assert.deepEqual(d.topSignals, [['loop streak 3', 2], ['timeout phase', 1]]);
 assert.deepEqual(monitoringFleetDigest([]).topSignals, []);
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_monitoring_cycle_rate_needs_a_window(self):
+        funcs = extract_functions(module_source(), ["monitoringCycleRate"])
+        script = "const monitoringRateSamples = {};\n" + funcs["monitoringCycleRate"] + r'''
+import assert from "node:assert/strict";
+assert.equal(monitoringCycleRate('p1', 100, 1000), null);
+assert.equal(monitoringCycleRate('p1', 103, 1020), null);
+assert.equal(monitoringCycleRate('p1', 106, 1060), 6);
+assert.equal(monitoringCycleRate('p1', 90, 1120), null);
+assert.equal(monitoringCycleRate(null, 100, 1000), null);
 '''
         result = subprocess.run(["node", "--input-type=module", "-e", script],
                                 capture_output=True, text=True, timeout=30)
