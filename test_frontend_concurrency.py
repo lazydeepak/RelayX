@@ -1550,6 +1550,8 @@ console.log("flow timer ticks and freezes");
         self.assertIn(".cockpit-flow-title {", css)
         self.assertIn(".cockpit-flow-timer {", css)
         self.assertIn(".cockpit-flow-menu-item.is-danger", css)
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", css)
+        self.assertIn(".cockpit-now-menu .btn { width: 100%; justify-content: flex-start; white-space: normal; min-width: 0; }", css)
 
     def test_relay_flow_svg_states_and_edges(self):
         source = module_source()
