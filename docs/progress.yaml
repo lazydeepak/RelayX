@@ -3043,6 +3043,7 @@ jobs:
     - Starting narration reflects queued transport position and active admission step; status fallback merges live steps under lock
     - Current browser operation tracked with elapsed and possibly-stuck flagging; step transitions stream as flow events
     - Flow node menu anchored beside the clicked node in viewport coordinates, flipping above near the bottom
+    - Flow header ticker carries short streamed state plus pinned counters, with full prose only in the activity card
     - Card menus constrained to the viewport with wrapping items and internal scroll instead of overflowing right
     - Current Activity actions single-sourced in card menus with the floor action row hidden
     scope_out:
@@ -3057,6 +3058,7 @@ jobs:
     - Status snapshots during admission expose live steps and activity (runner test)
     - Current-operation tracking and step-transition events stream (runner + frontend node tests)
     - Flow node menu positions beside the clicked node and flips above at the viewport bottom (frontend node test)
+    - Header ticker stays short with counters pinned to the timer line and no summary/next essay duplication (frontend node test + live verify)
     - Card menu items wrap within the viewport with no horizontal page overflow (frontend test + live verify)
     - Floor action row stays hidden while menus carry every action (frontend test + live verify)
     technical:
@@ -3084,8 +3086,9 @@ jobs:
     queued-wait elapsed render immediately. Flow node menu anchors beside
     the clicked node instead of stranding far below it in the tall flow
     section, and card menus no longer overflow the viewport on narrow
-    screens. Card actions live only in the menus now. Planner/Owner
-    acceptance pending.
+    screens. Card actions live only in the menus now, and the flow header
+    ticker carries short streamed state with pinned counters instead of
+    repeating the card essay. Planner/Owner acceptance pending.
   provenance:
     derived_from: []
   extensions:

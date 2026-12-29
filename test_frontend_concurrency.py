@@ -1141,7 +1141,7 @@ console.log('background toggle behavior passed');
         self.assertIn("skipped: '⊘'", source)
         self.assertIn('id="cockpit_start_narration"', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_live_now"', INDEX.read_text(encoding="utf8"))
-        self.assertIn("Now: ${parts.filter(Boolean).join(' — ')}", source)
+        self.assertIn("tickerText(model, eng)", source)
         self.assertIn("function flowNarrationText(steps, eng, transport)", source)
         self.assertIn('id="engine_flow_narration"', INDEX.read_text(encoding="utf8"))
         self.assertIn("open the Planner conversation tab in the browser, then retry (Stop + Start if the relay is already running)", source)
@@ -1178,6 +1178,38 @@ console.log("next session title preview ok");
                         INDEX.read_text(encoding="utf8").index('id="cockpit_kickoff_text"'))
         self.assertIn("/api/start_new_session", module_source())
         self.assertIn("expected_title", module_source())
+
+    def test_ticker_text_is_short_streamed_state_only(self):
+        funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
+        script = r'''
+let transportSnapshot = null;
+function transportLabel(op) { return op; }
+const TRANSPORT_OP_LABELS = {};
+const TRANSPORT_STAGE_LABELS = {};
+function formatDurationHMS(s) { return `${s}s`; }
+''' + funcs["tickerText"] + "\n" + funcs["currentFunctionText"] + r'''
+import assert from "node:assert/strict";
+const now = Math.floor(Date.now() / 1000);
+assert.equal(tickerText({ title: 'Delivery unresolved', feedCandidate: true, unresolved: true }, { status: 'stopped' }),
+  'Delivery unresolved · worker report ready to feed');
+assert.equal(tickerText({ title: 'Delivery unresolved', feedCandidate: true, unresolved: true },
+  { status: 'stopped', counters: { cycle_count: 14, total_cycle_count: 14 } }),
+  'Delivery unresolved · worker report ready to feed · Cycle 14 · Total 14');
+assert.equal(tickerText({ title: 'Delivery unresolved', unresolved: true }, { status: 'running' }),
+  'Delivery unresolved · payload preserved (unconfirmed)');
+assert.equal(tickerText({ title: 'Paused at a safe boundary', paused: true }, { status: 'stopped', phase: 'paused' }),
+  'Paused at a safe boundary · resume ready');
+const running = tickerText({ title: 'Waiting for Planner' },
+  { status: 'running', expected_speaker: 'planner', planner_wait_seconds_remaining: 296,
+    current_browser_op: { name: 'extract', started_at: now } });
+assert.match(running, /^Waiting for Planner · calling extract · \d+s · 296s left$/);
+transportSnapshot = { owner: { project_id: 'other' }, pending: [{ project_id: 'p1', position: 1, wait_seconds: 88 }] };
+assert.match(tickerText({ title: 'Starting relay' }, { project_id: 'p1', status: 'starting', phase: 'starting' }),
+  /queued #1 · waiting 88s/);
+assert.equal(tickerText(null, null), '');
+console.log("ticker text ok");
+'''
+        self.assertIn("ticker text ok", run_node(script))
 
     def test_current_function_text_names_call_and_stuck_elapsed(self):
         funcs = extract_functions(module_source(), ["currentFunctionText"])
@@ -1343,7 +1375,7 @@ assert.match(elements.cockpit_counters.textContent, /Total 9/);
 // Flow timer mirrors the turn counter beside the animation (the stub
 // formatter renders 65s as 00:00:65).
 assert.equal(elements.cockpit_flow_timer.hidden, false);
-assert.match(elements.cockpit_flow_timer.textContent, /^Turn 00:00:65 · Worker · waiting for completion$/);
+assert.match(elements.cockpit_flow_timer.textContent, /^Turn 00:00:65 · Cycle 1 · Total 9 · Worker · waiting for completion$/);
 // Current Activity: normal execution stays compact (no health/action rows).
 assert.equal(elements.cockpit_now_title.textContent, 'Worker executing');
 assert.equal(elements.cockpit_now_receipt.hidden, true);
@@ -1909,7 +1941,7 @@ console.log("database panel ok");
         self.assertIn("/api/projects/pair/activate", source)
         self.assertIn("Make current", source)
         self.assertIn("restoreListFocus(list, focusCapture)", source)
-        self.assertIn('id="cockpit_counters"', html)
+        self.assertNotIn('id="cockpit_counters"', html)
         self.assertIn("counters.turn_elapsed_seconds", source)
         self.assertIn("aria-describedby', plannerErr.id", source)
         self.assertIn("add_project_modal').addEventListener('keydown'", source)

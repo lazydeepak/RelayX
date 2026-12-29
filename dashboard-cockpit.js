@@ -1017,7 +1017,10 @@ function tickFlowTimer() {
   const at = Number(el.dataset.turnAt);
   if (!Number.isFinite(base) || !at) return;
   const elapsed = base + Math.max(0, Math.floor((Date.now() - at) / 1000));
-  el.textContent = `${el.dataset.baseLabel || 'Turn'} ${formatDurationHMS(elapsed)} · ${el.dataset.phaseText || ''}`;
+  const timerParts = [`${el.dataset.baseLabel || 'Turn'} ${formatDurationHMS(elapsed)}`];
+  if (el.dataset.countersText) timerParts.push(el.dataset.countersText);
+  if (el.dataset.phaseText) timerParts.push(el.dataset.phaseText);
+  el.textContent = timerParts.join(' · ');
 }
 
 function updateCockpit() {
@@ -1123,17 +1126,24 @@ function updateCockpit() {
     };
   }
   const countersEl = $('cockpit_counters');
-  if (countersEl) {
+  {
     const counters = eng.counters || {};
     const exchanges = pair.activity && pair.activity.exchanges;
-    countersEl.textContent = [
-      counters.cycle_count ? `Cycle ${counters.cycle_count}` : null,
+    const counterParts = [
+      counters.cycle_count != null ? `Cycle ${counters.cycle_count}` : null,
       counters.total_cycle_count != null ? `Total ${counters.total_cycle_count}` : null,
-      counters.turn_elapsed_seconds != null ? `Turn ${formatDurationHMS(counters.turn_elapsed_seconds)}` : null,
-      counters.run_elapsed_seconds != null ? `Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)}` : null,
-      exchanges ? `${exchanges} exchanges` : null,
-      exchanges >= 150 ? 'Planner rotation due (~150 exchanges)' : null,
-    ].filter(Boolean).join(' · ');
+      exchanges ? `${exchanges} exh` : null,
+    ].filter(Boolean);
+    if (countersEl) {
+      countersEl.textContent = [
+        counters.cycle_count ? `Cycle ${counters.cycle_count}` : null,
+        counters.total_cycle_count != null ? `Total ${counters.total_cycle_count}` : null,
+        counters.turn_elapsed_seconds != null ? `Turn ${formatDurationHMS(counters.turn_elapsed_seconds)}` : null,
+        counters.run_elapsed_seconds != null ? `Elapsed ${formatDurationHMS(counters.run_elapsed_seconds)}` : null,
+        exchanges ? `${exchanges} exchanges` : null,
+        exchanges >= 150 ? 'Planner rotation due (~150 exchanges)' : null,
+      ].filter(Boolean).join(' · ');
+    }
     // Same turn timer, beside the flow animation: snapshot value now,
     // then tickFlowTimer advances it locally while running/starting.
     const flowTimerEl = $('cockpit_flow_timer');
@@ -1149,8 +1159,11 @@ function updateCockpit() {
         flowTimerEl.dataset.turnAt = ticking ? String(Date.now()) : '';
         flowTimerEl.dataset.baseLabel = baseLabel;
         flowTimerEl.dataset.phaseText = phaseLabel(eng.phase || eng.status || '');
+        flowTimerEl.dataset.countersText = counterParts.join(' · ');
         flowTimerEl.hidden = false;
-        flowTimerEl.textContent = `${baseLabel} ${formatDurationHMS(baseSeconds)} · ${flowTimerEl.dataset.phaseText}`;
+        flowTimerEl.textContent = [`${baseLabel} ${formatDurationHMS(baseSeconds)}`,
+          ...(counterParts.length ? [counterParts.join(' · ')] : []),
+          flowTimerEl.dataset.phaseText].filter(Boolean).join(' · ');
       } else {
         flowTimerEl.hidden = true;
         flowTimerEl.dataset.turnAt = '';
@@ -1407,12 +1420,9 @@ function updateCockpit() {
       // a step failed, or the operator toggled them open for this slot.
       const summaryMeta = $('cockpit_start_summary_meta');
       if (summaryMeta) {
-        const countersNow = eng.counters || {};
         const autoText = autoToggle && typeof autoToggle.getAttribute === 'function'
           ? (autoToggle.getAttribute('aria-checked') === 'true' ? 'Auto-resume On' : 'Auto-resume Off') : '';
-        const cycleText = countersNow.total_cycle_count != null
-          ? `Cycle ${countersNow.cycle_count ?? '?'} · Total ${countersNow.total_cycle_count}` : '';
-        summaryMeta.textContent = [cycleText, autoText].filter(Boolean).join(' · ');
+        summaryMeta.textContent = autoText;
       }
       const detailsEl = $('cockpit_start_details');
       const detailsBtn = $('cockpit_start_details_btn');
@@ -1873,9 +1883,7 @@ function updateCockpitNow(eng, pair) {
   // is visible in the cockpit without scrolling to the activity card.
   const liveNow = $('cockpit_live_now');
   if (liveNow) {
-    const parts = [model.title, model.summary, model.next ? `Next: ${model.next}` : ''];
-    liveNow.textContent = parts.filter(Boolean).length
-      ? `Now: ${parts.filter(Boolean).join(' — ')}` : '';
+    liveNow.textContent = typeof tickerText === 'function' ? tickerText(model, eng) : '';
     liveNow.hidden = !liveNow.textContent;
   }
   if (typeof renderCockpitLiveEvents === 'function' && eng && Array.isArray(eng.recent_activity)) {
@@ -2666,6 +2674,39 @@ function nextSessionTitlePreview(project, pair) {
   let n = max + 1;
   while (usedFolded.has(`${prefix}-${n}`.toLowerCase())) n += 1;
   return `${prefix}-${n}`;
+}
+
+function tickerText(model, eng) {
+  // Short streamed header state only. The full Completed/Pending/Next
+  // prose stays permanently in the Current Activity card below.
+  if (!model) return '';
+  let state = model.title || '';
+  if (model.feedCandidate) state += ' · worker report ready to feed';
+  else if (model.unresolved) state += ' · payload preserved (unconfirmed)';
+  else if (model.paused) state += ' · resume ready';
+  const fnText = typeof currentFunctionText === 'function' ? currentFunctionText(eng) : '';
+  const parts = [state, fnText];
+  if (!fnText) {
+    const t = typeof transportSnapshot !== 'undefined' ? transportSnapshot : null;
+    const queued = t && Array.isArray(t.pending)
+      ? t.pending.find((p) => eng && p.project_id === eng.project_id) : null;
+    if (queued) {
+      parts.push(`queued #${queued.position || '?'}${queued.wait_seconds != null ? ` · waiting ${Math.round(Number(queued.wait_seconds) || 0)}s` : ''}`);
+    }
+  }
+  if (eng && eng.status === 'running' && eng.expected_speaker === 'planner'
+      && eng.planner_wait_seconds_remaining != null && typeof formatDurationHMS === 'function') {
+    parts.push(`${formatDurationHMS(eng.planner_wait_seconds_remaining)} left`);
+  }
+  if (eng && eng.status !== 'running' && eng.status !== 'starting') {
+    // No turn timer while stopped/paused: pin counters in the ticker
+    // itself instead of stranding them in a block below the flow.
+    const counters = eng.counters || {};
+    if (counters.total_cycle_count != null) {
+      parts.push(`Cycle ${counters.cycle_count ?? '?'} · Total ${counters.total_cycle_count}`);
+    }
+  }
+  return parts.filter(Boolean).join(' · ');
 }
 
 function currentFunctionText(eng) {
