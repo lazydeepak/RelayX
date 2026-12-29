@@ -2197,6 +2197,8 @@ class App:
             "kickoff_prompt": reported.get("kickoff_prompt"),
             "kickoff_default_prompt": reported.get("kickoff_default_prompt"),
             "kickoff_pending": bool(reported.get("kickoff_pending")),
+            "current_browser_op": (dict(reported.get("current_browser_op"))
+                                   if isinstance(reported.get("current_browser_op"), dict) else None),
             "kickoff_override": bool(reported.get("kickoff_override")),
             "extraction": extraction,
             "delivery": delivery,

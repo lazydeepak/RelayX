@@ -1068,6 +1068,7 @@ class DashboardTests(unittest.TestCase):
         steps = {s["id"]: s["state"] for s in summary["flow_steps"]}
         self.assertEqual(steps["verify"], "done")
         self.assertEqual(steps["launch"], "pending")
+        self.assertIn("current_browser_op", summary)
 
     def test_runtime_my_defaults_become_reset_targets(self):
         app = self.app()

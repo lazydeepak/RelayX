@@ -3016,7 +3016,13 @@ jobs:
     Activity card guidance already narrates now and next per phase and is
     unchanged; the cockpit flow header now also carries that same now/next
     line so the selected slot current happening is visible without scrolling
-    to the card.
+    to the card. Starting-state narration derives from the active admission
+    step and browser-transport queue position instead of static verifying
+    text, and status snapshots taken while admission holds the engine lock
+    still merge the live flow steps and activity. Fine-grained reporting
+    also names the exact browser operation currently being called with its
+    elapsed time (flagged possibly stuck at 60s), and every flow-step
+    transition streams as an activity event into the live-events strip.
   status: claimed
   priority:
     value: null
@@ -3034,6 +3040,8 @@ jobs:
     - Dashboard pair summary exposes flow_kind and flow_steps; Runtime falls back to start_steps pre-restart
     - Kickoff hint handles a legacy pending kickoff step on a running engine
     - Cockpit flow header shows a live Now line from the Current Activity model
+    - Starting narration reflects queued transport position and active admission step; status fallback merges live steps under lock
+    - Current browser operation tracked with elapsed and possibly-stuck flagging; step transitions stream as flow events
     scope_out:
     - Changing Current Activity card guidance wording (already now/next per phase)
     - Live dashboard restart to load the backend summary fields (frontend fallback works on refresh)
@@ -3043,6 +3051,8 @@ jobs:
     - Pair summary exposes flow kind and steps (dashboard test)
     - Runtime Last flow and cockpit narration verified live on refresh for the parked Bot Dev start
     - Cockpit flow header live line renders the selected slot now/next (frontend test + live verify)
+    - Status snapshots during admission expose live steps and activity (runner test)
+    - Current-operation tracking and step-transition events stream (runner + frontend node tests)
     technical:
       mode: planner_required
       state: pending
@@ -3062,8 +3072,11 @@ jobs:
   blockers: []
   next_action: Implemented in working tree; frontend fallback verified live on
     refresh for the parked Bot Dev start in both the cockpit start panel and
-    Runtime Last flow. Backend summary fields apply after the next authorized
-    restart. Planner/Owner acceptance pending.
+    Runtime Last flow. Backend summary fields, the status-fallback step
+    merge, current-operation tracking, and step-transition events apply
+    after the next authorized restart; transport-owner function detail and
+    queued-wait elapsed render immediately. Planner/Owner acceptance
+    pending.
   provenance:
     derived_from: []
   extensions:

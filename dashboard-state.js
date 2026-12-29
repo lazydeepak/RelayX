@@ -685,7 +685,8 @@ function render(data) {
       const flowNarr = $('engine_flow_narration');
       if (flowNarr && typeof flowNarrationText === 'function') {
         flowNarr.textContent = flowNarrationText(flowSteps,
-          flowEng ? { ...flowEng, flow_kind: flowEng.flow_kind || flowKind } : {});
+          flowEng ? { ...flowEng, flow_kind: flowEng.flow_kind || flowKind } : {},
+          data.transport || null);
       }
     }
   }

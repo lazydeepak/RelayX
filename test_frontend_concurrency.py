@@ -1135,15 +1135,35 @@ console.log('background toggle behavior passed');
         # Kickoff hint derives from the recorded kickoff step state.
         self.assertIn("Kickoff sent to the Planner", source)
         self.assertIn("No kickoff sent on this start", source)
+        self.assertIn("Queued for the browser transport at position", source)
         self.assertIn("flowEng.start_steps", source)
         self.assertIn("kickoffStep.state === 'skipped'", source)
         self.assertIn("skipped: '⊘'", source)
         self.assertIn('id="cockpit_start_narration"', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_live_now"', INDEX.read_text(encoding="utf8"))
         self.assertIn("Now: ${parts.filter(Boolean).join(' — ')}", source)
-        self.assertIn("function flowNarrationText(steps, eng)", source)
+        self.assertIn("function flowNarrationText(steps, eng, transport)", source)
         self.assertIn('id="engine_flow_narration"', INDEX.read_text(encoding="utf8"))
         self.assertIn("open the Planner conversation tab in the browser, then retry (Stop + Start if the relay is already running)", source)
+
+    def test_current_function_text_names_call_and_stuck_elapsed(self):
+        funcs = extract_functions(module_source(), ["currentFunctionText"])
+        script = r'''
+let transportSnapshot = null;
+function transportLabel(op) { return op; }
+const TRANSPORT_OP_LABELS = { refresh: 'Refresh' };
+const TRANSPORT_STAGE_LABELS = { executing: 'Executing' };
+''' + funcs["currentFunctionText"] + r'''
+import assert from "node:assert/strict";
+const now = Math.floor(Date.now() / 1000);
+assert.match(currentFunctionText({ project_id: 'p1', current_browser_op: { name: 'start-verify', started_at: now } }), /^calling start-verify · \d+s$/);
+assert.match(currentFunctionText({ project_id: 'p1', current_browser_op: { name: 'open', started_at: now - 90 } }), /calling open · 9\ds — possibly stuck/);
+transportSnapshot = { owner: { project_id: 'p1', operation: 'refresh', stage: 'executing', started_at: now - 5 } };
+assert.match(currentFunctionText({ project_id: 'p1' }), /^calling refresh \(executing\) · \d+s$/);
+assert.equal(currentFunctionText({ project_id: 'p2', current_browser_op: null }), '');
+console.log("current function text ok");
+'''
+        self.assertIn("current function text ok", run_node(script))
 
     def test_cockpit_live_events_strip_helpers(self):
         funcs = extract_functions(module_source(), [
@@ -1198,6 +1218,7 @@ assert.match(flowNarrationText([{ id: 'verify', label: 'Verify', state: 'active'
 assert.equal(flowNarrationText([{ id: 'loop', label: 'Relay loop running', state: 'done' }], { status: 'running', flow_kind: 'start' }), 'Start complete — relay running.');
 assert.equal(flowNarrationText([{ id: 'join', label: 'Join loop thread', state: 'done' }], { status: 'stopped', flow_kind: 'stop' }), 'Stop complete — relay stopped.');
 assert.match(flowNarrationText([], { status: 'running', phase: 'waiting_for_worker' }), /waiting for the Worker/);
+assert.match(flowNarrationText([], { status: 'starting', phase: 'starting', project_id: 'p1' }, { owner: { operation: 'refresh', project_id: 'p2' }, pending: [{ project_id: 'p1', position: 1 }] }), /queued for the browser transport at position 1 behind refresh/);
 assert.match(flowNarrationText([], { status: 'stopped', phase: 'paused' }), /paused at a safe boundary/);
 assert.match(flowNarrationText([], { status: 'running', phase: 'master_worker_resolving' }), /Recovery Agent is inspecting/);
 assert.equal(flowNarrationText([], {}), '');

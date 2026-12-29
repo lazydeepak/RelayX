@@ -1173,7 +1173,8 @@ function updateCockpit() {
       // Live narration (shared helper): now, and what happens next.
       const narrationEl = $('cockpit_start_narration');
       if (narrationEl && typeof flowNarrationText === 'function') {
-        narrationEl.textContent = flowNarrationText(steps, eng);
+        narrationEl.textContent = flowNarrationText(steps, eng,
+          typeof transportSnapshot !== 'undefined' ? transportSnapshot : null);
         narrationEl.hidden = !narrationEl.textContent;
       }
       const kickoffBox = $('cockpit_kickoff_box');
@@ -2186,8 +2187,29 @@ function cockpitNowModel(eng, pair) {
       : 'Resume → continue the remembered turn';
   } else if (e.status === 'starting') {
     title = 'Starting relay';
-    summary = 'Verifying the Planner and Worker connections before the relay loop begins.';
-    next = 'Admission completes → relay begins';
+    const steps = (Array.isArray(e.flow_steps) && e.flow_steps.length ? e.flow_steps : e.start_steps) || [];
+    const activeStep = steps.find((s) => s && s.state === 'active') || null;
+    const pendingStep = steps.find((s) => s && s.state === 'pending') || null;
+    const transport = typeof transportSnapshot !== 'undefined' ? transportSnapshot : null;
+    const queued = transport && Array.isArray(transport.pending)
+      ? transport.pending.find((p) => p.project_id === e.project_id) : null;
+    if (queued) {
+      const owner = transport.owner || null;
+      const ownerName = owner && Array.isArray(previewProjects)
+        ? ((previewProjects.find((p) => p.id === owner.project_id) || {}).name || '')
+        : '';
+      const ownerText = owner
+        ? `${typeof transportLabel === 'function' && typeof TRANSPORT_OP_LABELS !== 'undefined' ? transportLabel(owner.operation, TRANSPORT_OP_LABELS) : (owner.operation || 'operation')}${ownerName ? ` (${ownerName})` : ''}`
+        : 'another operation';
+      summary = `Queued for the browser transport at position ${queued.position || '?'} behind ${ownerText}${queued.wait_seconds != null ? ` · waiting ${Math.round(Number(queued.wait_seconds) || 0)}s${Number(queued.wait_seconds) >= 60 ? ' — possibly stuck' : ''}` : ''}${activeStep ? `; admission step: ${activeStep.label || activeStep.id}` : ''}.`;
+      next = 'Transport frees → admission continues → relay begins';
+    } else if (activeStep) {
+      summary = `${activeStep.label || activeStep.id}${activeStep.detail ? ` — ${activeStep.detail}` : ''} in progress.`;
+      next = pendingStep ? `${pendingStep.label || pendingStep.id} → relay begins` : 'Admission completes → relay begins';
+    } else {
+      summary = 'Verifying the Planner and Worker connections before the relay loop begins.';
+      next = 'Admission completes → relay begins';
+    }
   } else if (e.status === 'stopped') {
     title = obs.state === 'busy' ? 'Relay stopped · Worker still running' : 'Relay stopped';
     pendingText = feedCandidate
@@ -2281,6 +2303,10 @@ function cockpitNowModel(eng, pair) {
   else if (paused) action = pausedAction || 'Resume to continue this turn, or Start fresh to begin a new session.';
   else if (e.status === 'stopped') action = stoppedAction;
   else if (recovery) action = 'Review the Recovery request on the Attention page.';
+  const fnText = typeof currentFunctionText === 'function' ? currentFunctionText(e) : '';
+  if (fnText && (e.status === 'running' || e.status === 'starting')) {
+    summary = `${summary.replace(/\.$/, '')} · ${fnText}.`;
+  }
   return { title, summary, receipt, health, action, next, stuck, unresolved, operationId: unresolvedOperationId,
            paused, completedText, pendingText, feedCandidate,
            retryable: paused || !!error || e.phase === 'planner_timeout' || e.phase === 'planner_recovery_wait',
@@ -2395,7 +2421,29 @@ function updateRelayNotifications() {
   }
 }
 
-function flowNarrationText(steps, eng) {
+function currentFunctionText(eng) {
+  // Exact function-level detail: the browser operation the selected slot
+  // is calling right now, with its elapsed time so a stuck call is obvious.
+  if (!eng) return '';
+  const fmtElapsed = (startedAt) => {
+    if (!startedAt) return '';
+    const elapsed = Math.max(0, Math.round(Date.now() / 1000 - Number(startedAt)));
+    return ` · ${elapsed}s${elapsed >= 60 ? ' — possibly stuck' : ''}`;
+  };
+  const cur = eng.current_browser_op;
+  if (cur && cur.name) return `calling ${cur.name}${fmtElapsed(cur.started_at)}`;
+  const t = typeof transportSnapshot !== 'undefined' ? transportSnapshot : null;
+  if (t && t.owner && t.owner.project_id === eng.project_id) {
+    const op = typeof transportLabel === 'function' && typeof TRANSPORT_OP_LABELS !== 'undefined'
+      ? transportLabel(t.owner.operation, TRANSPORT_OP_LABELS) : (t.owner.operation || 'operation');
+    const stage = t.owner.stage && typeof transportLabel === 'function' && typeof TRANSPORT_STAGE_LABELS !== 'undefined'
+      ? transportLabel(t.owner.stage, TRANSPORT_STAGE_LABELS) : t.owner.stage;
+    return `calling ${op}${stage ? ` (${stage})` : ''}${fmtElapsed(t.owner.started_at)}`;
+  }
+  return '';
+}
+
+function flowNarrationText(steps, eng, transport) {
   // Live reporting shared by every flow surface: what is happening now,
   // and what happens next. Steps win when a flow recorded them; otherwise
   // the engine phase drives an equivalent now/next line.
@@ -2412,7 +2460,9 @@ function flowNarrationText(steps, eng) {
   const active = list.find((s) => s && s.state === 'active') || null;
   const nextPending = list.find((s) => s && s.state === 'pending') || null;
   if (active) {
-    return `Now: ${labelOf(active)}${active.detail ? ` — ${active.detail}` : ''}… Next: ${nextPending ? labelOf(nextPending) : 'finish the current step'}.`;
+    const cur = eng && eng.current_browser_op;
+    const curText = cur && cur.name ? ` · calling ${cur.name}` : '';
+    return `Now: ${labelOf(active)}${active.detail ? ` — ${active.detail}` : ''}${curText}… Next: ${nextPending ? labelOf(nextPending) : 'finish the current step'}.`;
   }
   if (list.length && list.every((s) => s.state === 'done' || s.state === 'skipped')) {
     const kind = (eng && eng.flow_kind) || '';
@@ -2440,6 +2490,14 @@ function flowNarrationText(steps, eng) {
     master_worker_resolving: 'Now: Recovery Agent is inspecting. Next: apply the decision when it arrives.',
     stopped: 'Now: relay stopped. Next: Start fresh to relay again.',
   };
+  if (status === 'starting' || phase === 'starting') {
+    const queued = transport && Array.isArray(transport.pending)
+      ? transport.pending.find((p) => eng && p.project_id === eng.project_id) : null;
+    if (queued) {
+      const ownerOp = transport.owner && transport.owner.operation ? String(transport.owner.operation) : 'another operation';
+      return `Now: starting — queued for the browser transport at position ${queued.position || '?'} behind ${ownerOp}. Next: transport frees, then admission continues.`;
+    }
+  }
   if (phaseText[phase]) return phaseText[phase];
   if (status === 'starting') return phaseText.starting;
   if (status === 'stopped') return phaseText.stopped;

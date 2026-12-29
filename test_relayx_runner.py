@@ -5049,6 +5049,45 @@ class RelayRunnerTests(unittest.TestCase):
                     if r.get("source") == "planner-tab"]
         self.assertEqual(len(requests), 1)
 
+    def test_current_browser_op_and_step_events_stream(self):
+        runner = self.make(FakeAdapters())
+        with runner._browser_op("unit-op"):
+            current = runner.status()["current_browser_op"]
+            self.assertEqual(current["name"], "unit-op")
+            self.assertGreater(current["started_at"], 0)
+        self.assertIsNone(runner.status()["current_browser_op"])
+        runner._reset_start_steps()
+        runner._mark_start_step("verify", "active", "checking")
+        runner._mark_start_step("verify", "active", "checking")
+        runner._mark_start_step("verify", "done")
+        flow_events = [row["message"] for row in runner.state["activity"]
+                       if row.get("kind") == "flow"]
+        self.assertEqual(flow_events, ["Verify Planner + Worker → active — checking",
+                                       "Verify Planner + Worker → done"])
+        runner.stop()
+
+    def test_status_fallback_merges_live_steps_while_lock_held(self):
+        runner = self.make(FakeAdapters())
+        runner._reset_start_steps()
+        runner._mark_start_step("preflight", "active")
+        runner._starting = True
+        runner.state["activity"] = [{"time": "t", "kind": "preflight",
+                                     "message": "working", "level": "info"}]
+        result = {}
+        runner.lock.acquire()
+        try:
+            thread = threading.Thread(
+                target=lambda: result.update(runner.status()), daemon=True)
+            thread.start()
+            thread.join(5)
+        finally:
+            runner.lock.release()
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result["status"], "starting")
+        steps = {s["id"]: s["state"] for s in result["start_steps"]}
+        self.assertEqual(steps["preflight"], "active")
+        self.assertEqual(result["activity"][-1]["message"], "working")
+
     def test_start_with_unverified_fresh_tab_aborts_before_baselines(self):
         adapters = FakeAdapters()
         adapters.planner_reset_ready = False

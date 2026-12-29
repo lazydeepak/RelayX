@@ -2698,6 +2698,7 @@ class RelayRunner:
         self.emergency_stopped = False
         self.relay_id = uuid.uuid4().hex[:12]
         self._kickoff_pending = False
+        self._current_browser_op = None
         self._kickoff_prompt_override = None
         self._start_steps = {}
         self._flow_kind = None
@@ -3531,8 +3532,9 @@ class RelayRunner:
     def _note_activity(self):
         self._last_activity = time.time()
 
-    def _event(self, kind, message, level="info"):
-        self._note_activity()
+    def _event(self, kind, message, level="info", note_activity=True):
+        if note_activity:
+            self._note_activity()
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
                "kind": kind, "message": message, "level": level}
         with self.lock:
@@ -3648,7 +3650,18 @@ class RelayRunner:
     def _mark_flow_step(self, step_id, state, detail=""):
         steps = getattr(self, "_flow_steps", None)
         if steps and step_id in steps:
-            steps[step_id].update(state=state, detail=str(detail or "")[:160])
+            step = steps[step_id]
+            detail = str(detail or "")[:160]
+            changed = step.get("state") != state or step.get("detail") != detail
+            step.update(state=state, detail=detail)
+            if changed and state in ("active", "done", "failed", "skipped"):
+                # Minute-step streaming: every real transition becomes an
+                # activity event, so live surfaces (cockpit strip/SSE)
+                # show steps arriving in real time, fast or stuck.
+                self._event("flow", f"{step.get('label') or step_id} → {state}"
+                            + (f" — {detail}" if detail else ""),
+                            "warning" if state == "failed" else "info",
+                            note_activity=False)
 
     def _reset_start_steps(self):
         self._reset_flow_steps("start")
@@ -7017,7 +7030,12 @@ class RelayRunner:
     def _browser_op(self, operation, operation_id=None, valid=None, stage=None, hold_timeout=None):
         if not self._requires_browser():
             # No ChatGPT endpoint in this pair: no queue, no transport, no tab.
-            yield {"direct": True}
+            previous_op = getattr(self, "_current_browser_op", None)
+            self._current_browser_op = {"name": operation, "started_at": time.time()}
+            try:
+                yield {"direct": True}
+            finally:
+                self._current_browser_op = previous_op
             return
         identity = self._transport_identity(operation, operation_id)
         timeout = (hold_timeout if hold_timeout is not None
@@ -7038,6 +7056,8 @@ class RelayRunner:
                                timeout) as record:
             if stage:
                 self._note_transport_stage(stage)
+            previous_op = getattr(self, "_current_browser_op", None)
+            self._current_browser_op = {"name": operation, "started_at": time.time()}
             try:
                 yield record
             except BrowserTerminationUnverified as exc:
@@ -7046,6 +7066,8 @@ class RelayRunner:
                 if callable(note):
                     note(str(exc), pid=getattr(exc, "pid", None))
                 raise
+            finally:
+                self._current_browser_op = previous_op
 
     def _worker_receipt(self, operation, session=None):
         session = session or self.worker_session
@@ -8688,9 +8710,24 @@ Based on priorities and queue, prompt please."""
                          "turn_count": 0, "turn_elapsed_seconds": None},
             "planner_cooldown": self._planner_cooldown_snapshot(),
             "activity": []}
+        # Admission holds the lock for its whole duration; a snapshot taken
+        # mid-start must still merge the live steps/activity (read here
+        # without the lock as shallow copies) instead of reporting an
+        # empty, static starting state to the operator.
+        merged = {**snapshot,
+                  "start_steps": [dict(s) for s in (getattr(self, "_start_steps", {}) or {}).values()
+                                  if isinstance(s, dict)],
+                  "flow_kind": getattr(self, "_flow_kind", None),
+                  "flow_steps": [dict(s) for s in (getattr(self, "_flow_steps", {}) or {}).values()
+                                 if isinstance(s, dict)],
+                  "activity": [dict(row) for row in list(self.state.get("activity") or [])[-20:]
+                               if isinstance(row, dict)],
+                  "current_browser_op": (dict(self._current_browser_op)
+                                         if isinstance(getattr(self, "_current_browser_op", None), dict)
+                                         else None)}
         if self._starting:
-            return {**snapshot, "status": "starting", "phase": "starting"}
-        return snapshot
+            return {**merged, "status": "starting", "phase": "starting"}
+        return merged
 
     def _status_locked(self):
         with self.lock:
@@ -8770,6 +8807,9 @@ Based on priorities and queue, prompt please."""
                     "kickoff_prompt": self._startup_kickoff_text(),
                     "kickoff_default_prompt": self._default_kickoff_text(),
                     "kickoff_pending": bool(getattr(self, "_kickoff_pending", False)),
+                    "current_browser_op": (dict(self._current_browser_op)
+                                           if isinstance(getattr(self, "_current_browser_op", None), dict)
+                                           else None),
                     "kickoff_override": bool(getattr(self, "_kickoff_prompt_override", None)),
                     "resume": {
                         "available": self.state.get("phase") == "paused",
