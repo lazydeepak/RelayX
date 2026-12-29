@@ -1224,6 +1224,10 @@ console.log("next session title preview ok");
         self.assertIn('id="monitoring_history"', INDEX.read_text(encoding="utf8"))
         self.assertIn("monitoringAttention", module_source())
         self.assertIn("View monitoring", module_source())
+        self.assertIn('id="monitoring_digest"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="monitoring_actions_log"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("monitoringFleetDigest", module_source())
+        self.assertIn("Recent monitoring actions", INDEX.read_text(encoding="utf8"))
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
         self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
         self.assertIn("'Confirm feed'", module_source())
@@ -1252,6 +1256,30 @@ assert.match(labels(monitoringSlotSignals({planner_cooldown:{active:true, reason
 assert.equal(monitoringSlotSignals({current_browser_op:{name:'extract', started_at: 1000}}, 1100).length, 0);
 assert.match(labels(monitoringSlotSignals({current_browser_op:{name:'extract', started_at: 1000}}, 1300)), /browser op extract running 300s/);
 assert.equal(monitoringSlotSignals(null, 0).length, 0);
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_monitoring_fleet_digest_rolls_up_slots(self):
+        funcs = extract_functions(module_source(), ["monitoringFleetDigest"])
+        script = funcs["monitoringFleetDigest"] + r'''
+import assert from "node:assert/strict";
+const d = monitoringFleetDigest([
+  {severity:'ATTENTION', signalLabels:['timeout phase','loop streak 3']},
+  {severity:'WATCH', signalLabels:['loop streak 3']},
+  {severity:'OK', signalLabels:[]},
+  {severity:'PAUSED', signalLabels:[]},
+  {severity:'STOPPED', signalLabels:[]},
+  null,
+]);
+assert.equal(d.attention, 1);
+assert.equal(d.watch, 1);
+assert.equal(d.running, 1);
+assert.equal(d.paused, 1);
+assert.equal(d.stopped, 1);
+assert.deepEqual(d.topSignals, [['loop streak 3', 2], ['timeout phase', 1]]);
+assert.deepEqual(monitoringFleetDigest([]).topSignals, []);
 '''
         result = subprocess.run(["node", "--input-type=module", "-e", script],
                                 capture_output=True, text=True, timeout=30)

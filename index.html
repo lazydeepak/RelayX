@@ -254,10 +254,13 @@
     <div class="config-grid">
       <section class="subpanel subpanel-wide" aria-labelledby="monitoring-health-title">
         <h3 class="subpanel-title" id="monitoring-health-title">Slot health</h3>
+        <div id="monitoring_digest"></div>
         <div id="monitoring_health"></div>
         <p class="sub">Signals: unresolved · error · recovery open · timeout phase · loop streak · planner cooldown · degraded worker read · phase long (non-generating) · worker idle while awaited · pending long · browser op long. Generating Planner never signals.</p>
         <h3 class="subpanel-title">Recent monitoring incidents — selected slot</h3>
         <div id="monitoring_history"></div>
+        <h3 class="subpanel-title">Recent monitoring actions — selected slot</h3>
+        <div id="monitoring_actions_log"></div>
       </section>
       <section class="subpanel" aria-labelledby="loopguard-settings-title">
         <h3 class="subpanel-title" id="loopguard-settings-title">Loop detector settings — this slot</h3>

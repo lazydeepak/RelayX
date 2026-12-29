@@ -226,6 +226,28 @@ function monitoringSlotSignals(eng, nowSeconds) {
   return signals;
 }
 
+// Fleet-wide rollup for the digest strip: pure function of per-slot
+// {severity, signalLabels} entries.
+function monitoringFleetDigest(entries) {
+  const digest = { attention: 0, watch: 0, running: 0, paused: 0, stopped: 0, starting: 0, signalCounts: {} };
+  for (const entry of entries || []) {
+    if (!entry) continue;
+    if (entry.severity === 'ATTENTION') digest.attention += 1;
+    else if (entry.severity === 'WATCH') digest.watch += 1;
+    else if (entry.severity === 'PAUSED') digest.paused += 1;
+    else if (entry.severity === 'STARTING') digest.starting += 1;
+    else if (entry.severity === 'OK') digest.running += 1;
+    else digest.stopped += 1;
+    for (const label of entry.signalLabels || []) {
+      digest.signalCounts[label] = (digest.signalCounts[label] || 0) + 1;
+    }
+  }
+  digest.topSignals = Object.entries(digest.signalCounts)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 5);
+  return digest;
+}
+
 function renderLoopguardPage() {
   const wrap = $('page_loopguard');
   if (!wrap || typeof document.createElement !== 'function') return;
@@ -336,6 +358,7 @@ function renderLoopguardPage() {
   const healthEl = $('monitoring_health');
   if (healthEl && typeof healthEl.replaceChildren === 'function') {
     const rows = [];
+    const digestEntries = [];
     for (const project of (previewProjects || [])) {
       const projectPairs = (project.pairs_raw || []).length ? (project.pairs_raw || []) : [null];
       for (const p of projectPairs) {
@@ -353,6 +376,10 @@ function renderLoopguardPage() {
         else if (peng && peng.status === 'paused') severity = 'PAUSED';
         else if (peng && peng.status === 'running') severity = 'OK';
         else if (peng && peng.status === 'starting') severity = 'STARTING';
+        digestEntries.push({
+          severity: severity.startsWith('WATCH') ? 'WATCH' : severity,
+          signalLabels: signals.map((s) => s.label),
+        });
         const parts = [severity];
         for (const sig of signals.slice(1)) parts.push(sig.label);
         if (peng) {
@@ -384,6 +411,16 @@ function renderLoopguardPage() {
       }
     }
     healthEl.replaceChildren(...(rows.length ? rows : [kvRow('Slots', 'no project slots')]));
+    const digestEl = $('monitoring_digest');
+    if (digestEl && typeof digestEl.replaceChildren === 'function') {
+      const digest = monitoringFleetDigest(digestEntries);
+      const topText = digest.topSignals.length
+        ? digest.topSignals.map(([label, n]) => `${label} ×${n}`).join(' · ')
+        : 'none';
+      digestEl.replaceChildren(
+        kvRow('Fleet', `ATTENTION ${digest.attention} · WATCH ${digest.watch} · OK ${digest.running} · PAUSED ${digest.paused} · STARTING ${digest.starting} · STOPPED ${digest.stopped}`),
+        kvRow('Top signals', topText));
+    }
   }
   const historyEl = $('monitoring_history');
   if (historyEl && typeof historyEl.replaceChildren === 'function') {
@@ -395,6 +432,18 @@ function renderLoopguardPage() {
       historyEl.replaceChildren(...hist.map((row) => kvRow(
         row.label || row.key || 'signal',
         `${row.level || 'WATCH'} · ${row.first_seen ? new Date(row.first_seen * 1000).toLocaleString() : '—'} → ${row.last_seen ? new Date(row.last_seen * 1000).toLocaleString() : '—'} · ${row.ticks || 0} ticks${row.acted ? ' · action fired' : ''}`)));
+    }
+  }
+  const actionsLogEl = $('monitoring_actions_log');
+  if (actionsLogEl && typeof actionsLogEl.replaceChildren === 'function') {
+    const acts = eng && Array.isArray(eng.recent_activity)
+      ? eng.recent_activity.filter((row) => row && row.kind === 'monitoring').slice(0, 10)
+      : [];
+    if (!acts.length) {
+      actionsLogEl.replaceChildren(kvRow('Actions', 'none recorded yet'));
+    } else {
+      actionsLogEl.replaceChildren(...acts.map((row) => kvRow(
+        row.time || '—', row.message || 'monitoring event')));
     }
   }
   const fleet = $('loopguard_fleet');
