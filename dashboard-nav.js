@@ -194,8 +194,9 @@ function renderLoopguardPage() {
   const wrap = $('page_loopguard');
   if (!wrap || typeof document.createElement !== 'function') return;
   const enabled = !(engineBehaviorState && engineBehaviorState.loop_detector_enabled === false);
+  const notifyEnabled = !(engineBehaviorState && engineBehaviorState.loop_detector_notify_ends === false);
   const summaryEl = $('loopguard_summary_state');
-  if (summaryEl) summaryEl.textContent = enabled ? 'Enabled' : 'Off (Runtime → Engine behavior)';
+  if (summaryEl) summaryEl.textContent = enabled ? 'Enabled' : 'Off';
   const selected = (previewProjects || []).find((p) => p.id === selectedProjectId) || null;
   const pairs = selected ? (selected.pairs_raw || []) : [];
   const pair = pairs.find((x) => x.id === cockpitPairId)
@@ -203,19 +204,48 @@ function renderLoopguardPage() {
     || pairs.find((x) => x.slot === 'development') || pairs[0] || null;
   const eng = pair ? (pairEngineState || {})[pair.id] : null;
   const det = eng && eng.loop_detector ? eng.loop_detector : null;
+  const kvRow = (label, value) => {
+    const div = document.createElement('div');
+    div.className = 'loopguard-kv';
+    const l = document.createElement('span');
+    l.className = 'lg-label';
+    l.textContent = label;
+    const v = document.createElement('span');
+    v.className = 'lg-value';
+    v.textContent = value;
+    div.append(l, v);
+    return div;
+  };
+  const setText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+  setText('loopguard_setting_enabled', enabled ? 'On' : 'Off');
+  setText('loopguard_setting_notify', notifyEnabled ? 'On' : 'Off');
+  setText('loopguard_setting_slot', selected && pair ? formatSlotIdentity(selected, pair) : '—');
   const cur = $('loopguard_current');
   if (cur && typeof cur.replaceChildren === 'function') {
-    const span = document.createElement('span');
-    span.className = 'sub';
     if (!selected || !pair) {
-      span.textContent = 'Select a project slot to see its detector state.';
+      cur.replaceChildren(kvRow('Slot', 'select a project slot'));
     } else if (!det) {
-      span.textContent = `${formatSlotIdentity(selected, pair)}: no detector state reported yet (backend not restarted since this module landed, or no relayed message observed).`;
+      cur.replaceChildren(
+        kvRow('Slot', formatSlotIdentity(selected, pair)),
+        kvRow('Detector state', 'no data — restart or no message yet'));
     } else {
       const ln = det.last_notification || null;
-      span.textContent = `${formatSlotIdentity(selected, pair)}: streak ${det.streak || 0} · last action ${det.last_action || 'none'}${det.last_reason ? ` — ${det.last_reason}` : ''} · observations ${det.observations || 0} · last cycle ${det.last_cycle_count == null ? '—' : det.last_cycle_count}${ln ? ` · last notify ${ln.at ? new Date(ln.at * 1000).toLocaleString() : '—'} (planner: ${ln.planner || '—'} · worker: ${ln.worker || '—'})` : ''}${det.pending_worker_notification ? ' · worker notification pending (waiting for idle Worker)' : ''}`;
+      const rows = [
+        kvRow('Slot', formatSlotIdentity(selected, pair)),
+        kvRow('Streak', String(det.streak || 0)),
+        kvRow('Last action', det.last_action || 'none'),
+        kvRow('Reason', det.last_reason || '—'),
+        kvRow('Observations', String(det.observations || 0)),
+        kvRow('Last cycle', det.last_cycle_count == null ? '—' : String(det.last_cycle_count)),
+      ];
+      if (ln) {
+        rows.push(kvRow('Last notify', ln.at ? new Date(ln.at * 1000).toLocaleString() : '—'));
+        rows.push(kvRow('Planner notify', String(ln.planner || '—')));
+        rows.push(kvRow('Worker notify', String(ln.worker || '—')));
+      }
+      if (det.pending_worker_notification) rows.push(kvRow('Worker notification', 'pending — waiting for idle Worker'));
+      cur.replaceChildren(...rows);
     }
-    cur.replaceChildren(span);
   }
   const toggleBtn = $('loopguard_toggle_btn');
   if (toggleBtn) toggleBtn.textContent = enabled ? 'Turn off loop detector' : 'Turn on loop detector';
@@ -283,22 +313,19 @@ function renderLoopguardPage() {
       ['6 · Decision', !last ? `current streak ${det ? det.streak || 0 : 0}`
         : `${last.action || 'none'} — streak ${det ? det.streak || 0 : 0}${det && det.last_reason ? ` (${det.last_reason})` : ''}`],
     ];
-    logicEl.replaceChildren(...steps.map(([label, state]) => {
-      const div = document.createElement('div');
-      div.className = 'project-row';
-      const span = document.createElement('span');
-      span.className = 'sub';
-      span.textContent = `${label}: ${state}`;
-      div.append(span);
-      return div;
-    }));
+    logicEl.replaceChildren(...steps.map(([label, state]) => kvRow(label, state)));
   }
   const thEl = $('loopguard_thresholds');
-  if (thEl) {
+  if (thEl && typeof thEl.replaceChildren === 'function') {
     const th = det && det.thresholds ? det.thresholds : null;
-    thEl.textContent = th
-      ? `Thresholds (read-only v1): bare-short ≤ ${th.max_bare_chars} chars and ≤ ${th.max_bare_words} words, single sentence, unstructured; near-duplicate Jaccard ≥ ${th.near_duplicate_jaccard}; warn at 2 consecutive, pause when corroborated.`
-      : 'Thresholds (read-only v1): bare-short ≤ 200 chars and ≤ 25 words, single sentence, unstructured; warn at 2 consecutive, pause when corroborated.';
+    thEl.replaceChildren(
+      kvRow('Bare-short max chars', String((th && th.max_bare_chars) || 200)),
+      kvRow('Bare-short max words', String((th && th.max_bare_words) || 25)),
+      kvRow('Sentence limit', '1'),
+      kvRow('Structure', 'none (no code/list/table)'),
+      kvRow('Near-duplicate Jaccard ≥', String((th && th.near_duplicate_jaccard) || 0.8)),
+      kvRow('Warn at streak', '2'),
+      kvRow('Pause when', 'near-duplicate or no progress'));
   }
 }
 

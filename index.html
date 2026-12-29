@@ -251,32 +251,52 @@
 
   <section class="panel page-section" id="page_loopguard" aria-labelledby="page-loopguard-title" hidden>
     <div class="tab-panel-heading"><div><span class="panel-label">Loop detector</span><br><h2 class="summary-title" id="page-loopguard-title">Relayed-message loop watch</h2></div><span class="sub" id="loopguard_summary_state"></span></div>
-    <p class="sub">Watches confirmed relayed messages only. After the Relay watermark is stripped, consecutive bare-short messages (watermark plus a single short sentence) warn, and pause the relay at the next safe boundary when repeated with near-duplicate text or no cycle progress. Short stop/hold messages are exempt; longer messages are ordinary prompt content. Evidence shows digests and counters only, never message text.</p>
-    <div id="loopguard_current"></div>
-    <div class="project-row">
-      <button type="button" class="btn small-btn" id="loopguard_toggle_btn">Turn off loop detector</button>
-      <button type="button" class="btn small-btn" id="loopguard_notify_btn">Notify both ends now</button>
-      <button type="button" class="btn small-btn ghost" id="loopguard_reset_btn">Reset detector for selected slot</button>
-      <span class="sub" id="loopguard_status" role="status"></span>
-    </div>
-    <h3 class="subpanel-title">All slots</h3>
-    <div id="loopguard_fleet"></div>
-    <h3 class="subpanel-title">Recent evidence — selected slot</h3>
-    <div id="loopguard_recent"></div>
-    <p class="sub" id="loopguard_thresholds"></p>
-    <h3 class="subpanel-title">Detection logic — selected slot, last relayed message</h3>
-    <div id="loopguard_logic"></div>
-    <h3 class="subpanel-title">After detection — what happens next</h3>
-    <div id="loopguard_after">
-      <div class="project-row"><span class="sub"><strong>Warn (streak ≥ 2):</strong> a <code>loopguard</code> warning event is written to the slot activity/journal and this page plus the sidebar badge light up. Nothing is paused yet — one or two short legitimate replies (“Done”, “Blocked: need X”) stay harmless.</span></div>
-      <div class="project-row"><span class="sub"><strong>Pause + notify both ends:</strong> when bare-short repetition is corroborated — near-duplicate normalized text (Jaccard ≥ 0.8) or the cycle counter has not advanced since the streak started — the detector requests a pause and (unless turned off in Runtime) messages <strong>both ends</strong>: the Planner gets a queued hold message sent at the next Planner boundary, and the Worker gets a hold message delivered asynchronously once it is idle. Each end is asked to stop new work, hold position, and reply with status only (prefix <code>LOOPGUARD-HOLD:</code>); acknowledgements are never counted as loop evidence. The operator can also trigger the same both-ends notification manually with “Notify both ends now” above. The runner applies the existing graceful pause at the next safe boundary; an in-flight delivery is never interrupted mid-confirm.</span></div>
-      <div class="project-row"><span class="sub"><strong>Evidence:</strong> only digests, lengths, streak and counters are kept (bounded 20-row ring in the pair journal, restored on restart). Payload text is never stored by the detector. The paused slot shows its saved position in Current Activity as usual.</span></div>
-      <div class="project-row"><span class="sub"><strong>Operator decides:</strong> Resume the relay if the loop was a false alarm, Reset detector to clear streak/evidence without touching the relay, Start fresh for a clean session, or turn the detector off entirely in Runtime → Engine behavior. The detector never auto-resumes.</span></div>
-      <div class="project-row">
-        <button type="button" class="btn small-btn ghost" data-page-view="attention">View in Attention</button>
-        <button type="button" class="btn small-btn ghost" data-page-view="configuration">Open Runtime toggle</button>
-        <button type="button" class="btn small-btn ghost" id="loopguard_open_slot_btn">Open selected slot</button>
-      </div>
+    <div class="config-grid">
+      <section class="subpanel" aria-labelledby="loopguard-settings-title">
+        <h3 class="subpanel-title" id="loopguard-settings-title">Settings</h3>
+        <div class="loopguard-kv"><span class="lg-label">Detector</span><span class="lg-value" id="loopguard_setting_enabled">—</span></div>
+        <div class="loopguard-kv"><span class="lg-label">Notify both ends on detection</span><span class="lg-value" id="loopguard_setting_notify">—</span></div>
+        <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value" id="loopguard_setting_slot">—</span></div>
+        <div class="project-row">
+          <button type="button" class="btn small-btn" id="loopguard_toggle_btn">Turn off loop detector</button>
+          <button type="button" class="btn small-btn" id="loopguard_notify_btn">Notify both ends now</button>
+          <button type="button" class="btn small-btn ghost" id="loopguard_reset_btn">Reset detector</button>
+          <button type="button" class="btn small-btn ghost" data-page-view="configuration">Runtime toggles</button>
+          <button type="button" class="btn small-btn ghost" id="loopguard_open_slot_btn">Open selected slot</button>
+          <span class="sub" id="loopguard_status" role="status"></span>
+        </div>
+      </section>
+      <section class="subpanel" aria-labelledby="loopguard-current-title">
+        <h3 class="subpanel-title" id="loopguard-current-title">Selected slot — current state</h3>
+        <div id="loopguard_current"></div>
+      </section>
+      <section class="subpanel" aria-labelledby="loopguard-thresholds-title">
+        <h3 class="subpanel-title" id="loopguard-thresholds-title">Thresholds (read-only)</h3>
+        <div id="loopguard_thresholds"></div>
+      </section>
+      <section class="subpanel" aria-labelledby="loopguard-logic-title">
+        <h3 class="subpanel-title" id="loopguard-logic-title">Detection logic — last relayed message</h3>
+        <div id="loopguard_logic"></div>
+      </section>
+      <section class="subpanel subpanel-wide" aria-labelledby="loopguard-after-title">
+        <h3 class="subpanel-title" id="loopguard-after-title">After detection</h3>
+        <div id="loopguard_after">
+          <div class="loopguard-kv"><span class="lg-label">Warn — streak ≥ 2</span><span class="lg-value">activity event + badge · no pause</span></div>
+          <div class="loopguard-kv"><span class="lg-label">Pause — corroborated</span><span class="lg-value">near-duplicate or no cycle progress → graceful pause at boundary</span></div>
+          <div class="loopguard-kv"><span class="lg-label">Notify both ends</span><span class="lg-value">Planner queued hold · Worker async hold when idle · reply prefix LOOPGUARD-HOLD:</span></div>
+          <div class="loopguard-kv"><span class="lg-label">Evidence kept</span><span class="lg-value">digest + length + counters · 20-row ring · no payload text</span></div>
+          <div class="loopguard-kv"><span class="lg-label">Operator decides</span><span class="lg-value">Resume · Reset detector · Start fresh · Off — never auto-resumes</span></div>
+          <div class="project-row">
+            <button type="button" class="btn small-btn ghost" data-page-view="attention">View in Attention</button>
+          </div>
+        </div>
+      </section>
+      <section class="subpanel subpanel-wide" aria-labelledby="loopguard-fleet-title">
+        <h3 class="subpanel-title" id="loopguard-fleet-title">All slots</h3>
+        <div id="loopguard_fleet"></div>
+        <h3 class="subpanel-title">Recent evidence — selected slot</h3>
+        <div id="loopguard_recent"></div>
+      </section>
     </div>
   </section>
 

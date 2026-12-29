@@ -626,6 +626,9 @@ body.relay-starting #runtime::before { background: var(--accent); opacity: 1; }
 .summary-title { font-size: var(--text-lg); font-weight: 700; }
 
 .config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
+.loopguard-kv { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: var(--border-width) solid var(--hairline); flex-wrap: wrap; }
+.loopguard-kv .lg-label { font-weight: 600; }
+.loopguard-kv .lg-value { color: var(--muted); text-align: right; }
 .config-grid .span2 { grid-column: 1 / -1; }
 .subpanel { border: var(--border-width) solid var(--hairline); border-radius: 12px; padding: 14px var(--space-4); background: var(--panel-solid); min-width: 0; }
 .subpanel-title { font-size: var(--text-md); font-weight: 700; margin-bottom: 2px; }
