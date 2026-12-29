@@ -5316,6 +5316,20 @@ class RelayRunnerTests(unittest.TestCase):
         runner._monitor_tick(now=3100.0, force=True)
         self.assertEqual(runner.monitoring_watcher.active, {})
 
+    def test_slot_config_reset_to_global_defaults(self):
+        runner = self.make(FakeAdapters(), engine_behavior={
+            "monitoring_action": "notify", "loop_detector_max_bare_words": 30,
+            "monitoring_enabled": True, "loop_detector_enabled": True})
+        runner.set_loop_detector_config({"max_bare_words": 5})
+        runner.set_monitoring_config({"action": "pause_notify"})
+        self.assertEqual(runner._loopguard_config()["max_bare_words"], 5)
+        self.assertEqual(runner._monitoring_effective_config()["action"], "pause_notify")
+        runner.set_loop_detector_config({})
+        runner.set_monitoring_config({})
+        self.assertEqual(runner.loop_detector_slot_config, {})
+        self.assertEqual(runner._loopguard_config()["max_bare_words"], 30)
+        self.assertEqual(runner._monitoring_effective_config()["action"], "notify")
+
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())
         with runner._browser_op("unit-op"):

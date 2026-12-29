@@ -880,6 +880,53 @@ if ($('monitoring_master_toggle_btn')) $('monitoring_master_toggle_btn').onclick
   }
 };
 
+if ($('lg_reset_btn')) $('lg_reset_btn').onclick = async () => {
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (!projectId || !pairId) return;
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Reset this slot loop-detector settings to the global defaults? Detector state/history is kept; only settings fall back.')) return;
+  const result = await post('/api/loop_detector_config_save',
+    { project_id: projectId, pair_id: pairId, config: {} }, $('loopguard_status'));
+  if (result) loopFormDirty = false;
+};
+
+if ($('mon_reset_btn')) $('mon_reset_btn').onclick = async () => {
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (!projectId || !pairId) return;
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Reset this slot monitoring settings to the global defaults? Episode history is kept; only settings fall back.')) return;
+  const result = await post('/api/monitoring_config_save',
+    { project_id: projectId, pair_id: pairId, config: {} }, $('loopguard_status'));
+  if (result) monitoringFormDirty = false;
+};
+
+if ($('monitoring_copy_json_btn')) $('monitoring_copy_json_btn').onclick = async () => {
+  const btn = $('loopguard_reset_btn');
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  const eng = pairId && typeof pairEngineState !== 'undefined' ? pairEngineState[pairId] : null;
+  const payload = {
+    slot: btn && btn.dataset ? btn.dataset.pairId : '',
+    loop_detector: eng && eng.loop_detector ? eng.loop_detector.config || null : null,
+    monitoring: eng && eng.monitoring ? eng.monitoring.config || null : null,
+  };
+  const text = JSON.stringify(payload, null, 2);
+  const statusEl = $('loopguard_status');
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      throw new Error('clipboard unavailable');
+    }
+    if (statusEl) statusEl.textContent = 'Slot monitoring settings JSON copied to clipboard.';
+  } catch (_) {
+    if (statusEl) statusEl.textContent = text;
+  }
+};
+
 if ($('monitoring_slot_select')) $('monitoring_slot_select').onchange = (event) => {
   const value = String((event.target || {}).value || '');
   const [projectId, pairId] = value.split('|');

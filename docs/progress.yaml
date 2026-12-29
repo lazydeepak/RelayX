@@ -3450,6 +3450,7 @@ jobs:
     - Module ships OFF (owner keeps it off until explicitly turned on): loop_detector_enabled, loop_detector_notify_ends, and monitoring_enabled defaults are false in runner, dashboard validator, loopguard, and monitoring configs; turning the module on from the page enables notify together with detection. Beginner guided controls include one-click Quiet/Balanced/Strict level buttons on the slot bar applying the monitoring preset to the selected slot, and a plain-language status sentence (In plain words) translating the top signal per slot
     - Visually rich slot health: per-slot cards with severity color stripe and pill (theme ok/warn/bad/accent variables), metric chips, signal lines, a proportional fleet digest bar, and a severity dot on the slot-bar state; settings-first layout and folded information blocks unchanged
     - Owner correction: Relay Monitoring is a system settings module, not an information dashboard — the page is settings-focused (slot bar, monitoring actions, loop detector settings) and ALL informational content (slot health cards, digest, incidents, action log, current state, thresholds, detection logic, after-detection, streaks/evidence, glossary) lives inside one single folded Information block at the bottom; informing the user belongs to Overview/Attention/cockpit
+    - Per-slot reset-to-global-defaults buttons for both loop-detector and monitoring settings (empty config save, dirty flags cleared) and a Copy settings JSON button exporting the selected slot effective loop + monitoring config
     - Variable wiring audit fixes: poll-driven renders no longer overwrite unsaved monitoring/loop form edits (dirty flags set on input/toggle/preset-apply, cleared only on successful save) and no longer force default monitoring values when the backend has not reported config yet (typed values survive pre-restart); Runtime monitoring inputs are disabled with an explanatory title until the backend is active instead of silently dropping values on save
     - One-click module master switch on the slot bar (turns loop detector + monitoring watcher on/off together for the selected slot; turning on also enables notify), Runtime loop toggles gated until the backend is active and omitted from saves pre-restart so old-backend saves cannot fail on unknown keys, and the Balanced preset button relabelled to match its log-only default action
     - Visually richer presentation after owner feedback (page still boring/distracting): slot panel gradient wash, larger plain-language status, health rows as a tile grid with severity icon glyphs, color stripes and pills, pill-shaped preset buttons, and a subtle pulse on ATTENTION pills (reduced-motion respected)
@@ -3471,11 +3472,11 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stages 1-18 (settings-focused, information in one folded
-    block) implemented. Visual verification on the live pages done via
-    browser; backend monitoring/loop data still needs the skipped
-    restart to activate, after which the module stays off until the
-    owner enables it. Planner/Owner acceptance pending.
+  next_action: Stages 1-19 (per-slot reset + settings JSON copy)
+    implemented. Visual verification on the live pages done via browser;
+    backend monitoring/loop data still needs the skipped restart to
+    activate, after which the module stays off until the owner enables
+    it. Planner/Owner acceptance pending.
   provenance:
     derived_from: []
   extensions:

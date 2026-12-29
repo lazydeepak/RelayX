@@ -499,7 +499,7 @@ function renderLoopguardPage() {
     inputEl.disabled = !backendReady;
     inputEl.title = backendReady ? '' : 'Dashboard restart (owner action) required to activate monitoring settings';
   }
-  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn', 'mon_preset_all_btn', 'mon_preset_quick_quiet', 'mon_preset_quick_balanced', 'mon_preset_quick_strict', 'monitoring_master_toggle_btn']) {
+  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'lg_reset_btn', 'mon_save_btn', 'mon_reset_btn', 'monitoring_copy_json_btn', 'mon_copy_all_btn', 'mon_preset_all_btn', 'mon_preset_quick_quiet', 'mon_preset_quick_balanced', 'mon_preset_quick_strict', 'monitoring_master_toggle_btn']) {
     const btn = $(btnId);
     if (!btn) continue;
     btn.disabled = !backendReady;

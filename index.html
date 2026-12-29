@@ -282,6 +282,8 @@
         <div class="loopguard-kv"><span class="lg-label">Worker idle while awaited after (seconds)</span><span class="lg-value"><input id="mon_worker_idle" type="number" min="0" max="86400" step="30" aria-label="Worker idle threshold seconds"> <span class="sub" id="mon_worker_idle_hint"></span></span></div>
         <div class="loopguard-kv"><span class="lg-label">Preset</span><span class="lg-value"><select id="mon_preset_select" aria-label="Monitoring preset"><option value="balanced">Balanced (defaults)</option><option value="strict">Strict — pause+notify fast</option><option value="quiet">Quiet — log-only slow</option></select> <button type="button" class="btn small-btn ghost" id="mon_preset_apply_btn">Apply to form</button></span></div>
         <div class="project-row"><button type="button" class="btn small-btn primary" id="mon_save_btn">Save monitoring settings (this slot)</button>
+        <button type="button" class="btn small-btn ghost" id="mon_reset_btn">Reset slot to global defaults</button>
+        <button type="button" class="btn small-btn ghost" id="monitoring_copy_json_btn">Copy settings JSON</button>
         <button type="button" class="btn small-btn ghost" id="mon_copy_all_btn">Copy this slot's detector + monitoring settings to all slots</button>
         <button type="button" class="btn small-btn ghost" id="mon_preset_all_btn">Apply selected preset to all slots</button></div>
       </details>
@@ -309,6 +311,7 @@
         <div class="loopguard-kv"><span class="lg-label">After detection</span><span class="lg-value"><select id="lg_action_select" aria-label="Action after detection"><option value="pause_notify">Pause + notify both ends</option><option value="pause_silent">Pause only</option><option value="notify_only">Notify both ends only</option><option value="warn_only">Warn only</option></select></span></div>
         <div class="project-row">
           <button type="button" class="btn small-btn primary" id="lg_save_btn">Save detection settings (this slot)</button>
+          <button type="button" class="btn small-btn ghost" id="lg_reset_btn">Reset slot to global defaults</button>
         </div>
         <div class="project-row">
           <button type="button" class="btn small-btn" id="loopguard_toggle_btn">Turn off loop detector</button>
