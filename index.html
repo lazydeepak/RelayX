@@ -255,6 +255,7 @@
     <div id="loopguard_current"></div>
     <div class="project-row">
       <button type="button" class="btn small-btn" id="loopguard_toggle_btn">Turn off loop detector</button>
+      <button type="button" class="btn small-btn" id="loopguard_notify_btn">Notify both ends now</button>
       <button type="button" class="btn small-btn ghost" id="loopguard_reset_btn">Reset detector for selected slot</button>
       <span class="sub" id="loopguard_status" role="status"></span>
     </div>
@@ -268,7 +269,7 @@
     <h3 class="subpanel-title">After detection — what happens next</h3>
     <div id="loopguard_after">
       <div class="project-row"><span class="sub"><strong>Warn (streak ≥ 2):</strong> a <code>loopguard</code> warning event is written to the slot activity/journal and this page plus the sidebar badge light up. Nothing is paused yet — one or two short legitimate replies (“Done”, “Blocked: need X”) stay harmless.</span></div>
-      <div class="project-row"><span class="sub"><strong>Pause:</strong> when bare-short repetition is corroborated — near-duplicate normalized text (Jaccard ≥ 0.8) or the cycle counter has not advanced since the streak started — the detector requests a pause. The runner applies the existing graceful pause at the next safe boundary; an in-flight delivery is never interrupted mid-confirm.</span></div>
+      <div class="project-row"><span class="sub"><strong>Pause + notify both ends:</strong> when bare-short repetition is corroborated — near-duplicate normalized text (Jaccard ≥ 0.8) or the cycle counter has not advanced since the streak started — the detector requests a pause and (unless turned off in Runtime) messages <strong>both ends</strong>: the Planner gets a queued hold message sent at the next Planner boundary, and the Worker gets a hold message delivered asynchronously once it is idle. Each end is asked to stop new work, hold position, and reply with status only (prefix <code>LOOPGUARD-HOLD:</code>); acknowledgements are never counted as loop evidence. The operator can also trigger the same both-ends notification manually with “Notify both ends now” above. The runner applies the existing graceful pause at the next safe boundary; an in-flight delivery is never interrupted mid-confirm.</span></div>
       <div class="project-row"><span class="sub"><strong>Evidence:</strong> only digests, lengths, streak and counters are kept (bounded 20-row ring in the pair journal, restored on restart). Payload text is never stored by the detector. The paused slot shows its saved position in Current Activity as usual.</span></div>
       <div class="project-row"><span class="sub"><strong>Operator decides:</strong> Resume the relay if the loop was a false alarm, Reset detector to clear streak/evidence without touching the relay, Start fresh for a clean session, or turn the detector off entirely in Runtime → Engine behavior. The detector never auto-resumes.</span></div>
       <div class="project-row">
@@ -394,6 +395,10 @@
               <button type="button" class="toggle" id="engine_behavior_loop_detector_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_loop_detector_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
               <span class="sub" id="engine_behavior_loop_detector_label">Loop detector: pause repeated bare-short relay exchanges</span>
               <button type="button" class="btn small-btn ghost" data-page-view="loopguard">Open page</button>
+            </div>
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_loop_detector_notify_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_loop_detector_notify_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_loop_detector_notify_label">After detection, notify both ends (Planner + Worker) to hold and report status</span>
             </div>
             <label class="span-full">Worker stall wait (seconds)<input id="engine_behavior_worker_wait" type="number" min="60" max="86400" step="60" placeholder="3600 (default)" aria-describedby="engine_behavior_status"></label>
             <label class="span-full">Planner stall timeout (seconds)<input id="engine_behavior_planner_stall" type="number" min="60" max="86400" step="60" placeholder="1800 (default)" aria-describedby="engine_behavior_status"></label>

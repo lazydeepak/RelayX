@@ -2587,6 +2587,7 @@ ENGINE_BEHAVIOR_DEFAULTS = {
     "planner_local_recovery": True,
     "retry_clear_cooldowns": True,
     "loop_detector_enabled": True,
+    "loop_detector_notify_ends": True,
     "worker_wait_timeout_seconds": 3600.0,
     "planner_stall_timeout_seconds": 1800.0,
 }
@@ -3539,6 +3540,8 @@ class RelayRunner:
         restored = LoopDetector.from_dict(journal.get("loop_detector"))
         if restored is not None:
             self.loop_detector = restored
+            if restored.pending_worker_notification:
+                self._start_loopguard_worker_notify_thread()
 
     def reset_loop_detector(self):
         """Operator reset of detector state only; relay state untouched."""
@@ -3556,6 +3559,137 @@ class RelayRunner:
             self._event("loopguard", "Loop detector reset by operator; detector state cleared")
         return {"ok": True, "loop_detector": detector.to_dict()}
 
+    def notify_loopguard_ends(self, *, reason="", streak=0, manual=False):
+        """Notify both relay ends that a loop was detected (or operator asked).
+
+        Planner: queued through the durable operator-message queue, sent
+        by the running loop at the next Planner boundary. Worker: queued
+        on the detector and delivered asynchronously by a daemon thread
+        once the Worker is idle, so a detection never blocks the loop.
+        Returns per-end status; failures are recorded, never raised into
+        the delivery path.
+        """
+        detector = getattr(self, "loop_detector", None)
+        if detector is None:
+            return {"ok": False, "error": "Loop detector is not available on this engine"}
+        reason_text = str(reason or detector.last_reason or "consecutive bare-short relayed messages")
+        planner_text = (
+            f"[RelayX loop detector] Possible relay loop detected on this slot: {reason_text} "
+            f"(bare-short streak={streak or detector.streak}). Please stop issuing new Worker prompts "
+            "and hold position; reply with status only (prefix LOOPGUARD-HOLD:). "
+            "The operator has been notified and will decide Resume / reset / Start fresh.")
+        worker_text = (
+            f"[RelayX loop detector] Possible relay loop detected on this slot: {reason_text} "
+            f"(bare-short streak={streak or detector.streak}). Please stop starting new work, hold your "
+            "current position, and reply with a short status report only (prefix LOOPGUARD-HOLD:). "
+            "Do not begin new tasks until the operator decides.")
+        planner_status = "queued"
+        try:
+            self.send_operator_planner_message(planner_text)
+        except Exception as exc:
+            planner_status = f"failed: {exc}"
+        worker_status = "queued"
+        queued = detector.queue_worker_notification(worker_text)
+        if not queued:
+            worker_status = "already pending"
+        try:
+            journal = self._read_pair_journal()
+            journal["loop_detector"] = detector.to_dict()
+            self._write_pair_journal(journal)
+        except Exception:
+            pass
+        self._start_loopguard_worker_notify_thread()
+        with self.lock:
+            previous = dict(detector.last_notification or {})
+            note = {
+                "at": time.time(), "streak": streak or detector.streak,
+                "reason": reason_text, "manual": bool(manual),
+                "planner": planner_status, "worker": worker_status}
+            # The worker thread may already have delivered this notification;
+            # do not regress its outcome back to "queued".
+            if str(previous.get("worker") or "").startswith(("delivered", "failed")):
+                note["worker"] = previous["worker"]
+                if previous.get("worker_at"):
+                    note["worker_at"] = previous["worker_at"]
+            detector.last_notification = note
+            try:
+                journal = self._read_pair_journal()
+                journal["loop_detector"] = detector.to_dict()
+                self._write_pair_journal(journal)
+            except Exception:
+                pass
+        self._event("loopguard",
+                    f"Loop detector {'manual' if manual else 'automatic'} notification sent to both ends "
+                    f"(planner: {planner_status}; worker: {worker_status})")
+        return {"ok": True, "planner": planner_status, "worker": worker_status,
+                "loop_detector": detector.to_dict()}
+
+    def _start_loopguard_worker_notify_thread(self):
+        if getattr(self, "_loopguard_notify_thread", None) is not None \
+                and self._loopguard_notify_thread.is_alive():
+            return
+        thread = threading.Thread(target=self._loopguard_worker_notify_loop,
+                                  name="loopguard-worker-notify", daemon=True)
+        self._loopguard_notify_thread = thread
+        thread.start()
+
+    def _loopguard_worker_notify_loop(self):
+        while not getattr(self, "_shutting_down", False):
+            try:
+                if self._deliver_pending_loopguard_worker_notification():
+                    continue
+            except Exception:
+                pass
+            time.sleep(5)
+
+    def _deliver_pending_loopguard_worker_notification(self):
+        """Deliver the queued worker notification once the Worker is idle.
+
+        Returns True when a delivery was attempted (sent or failed and
+        cleared), False when nothing is pending or the Worker is busy.
+        """
+        detector = getattr(self, "loop_detector", None)
+        if detector is None or not detector.pending_worker_notification:
+            return False
+        if getattr(self, "_loopguard_delivering", False):
+            return False
+        self._loopguard_delivering = True
+        try:
+            return self._deliver_pending_loopguard_worker_notification_inner(detector)
+        finally:
+            self._loopguard_delivering = False
+
+    def _deliver_pending_loopguard_worker_notification_inner(self, detector):
+        if not getattr(self, "worker_session", None):
+            return False
+        try:
+            snapshot = self._worker_snapshot()
+        except Exception:
+            return False
+        if isinstance(snapshot, dict) and snapshot.get("busy"):
+            return False
+        text = detector.pending_worker_notification
+        try:
+            self.adapters.deliver_worker(self.worker_session, text,
+                                         message_id=f"loopguard-{int(time.time() * 1000)}")
+            outcome = "delivered"
+        except Exception as exc:
+            outcome = f"failed: {exc}"
+        with self.lock:
+            detector.clear_pending_worker_notification()
+            note = dict(detector.last_notification or {})
+            note["worker"] = outcome
+            note["worker_at"] = time.time()
+            detector.last_notification = note
+            try:
+                journal = self._read_pair_journal()
+                journal["loop_detector"] = detector.to_dict()
+                self._write_pair_journal(journal)
+            except Exception:
+                pass
+            self._event("loopguard", f"Loop detector worker notification {outcome}")
+        return True
+
     def _observe_loopguard(self, operation):
         """Feed one confirmed relayed message to the loop detector.
 
@@ -3571,7 +3705,7 @@ class RelayRunner:
         direction = str(operation.get("direction") or "")
         if direction not in ("planner_to_worker", "worker_to_planner"):
             return
-        if str(operation.get("operation_id") or "").startswith("operator-"):
+        if str(operation.get("operation_id") or "").startswith(("operator-", "loopguard-")):
             return
         try:
             decision = detector.observe(
@@ -3603,6 +3737,11 @@ class RelayRunner:
                 self._record_operator_intent("paused")
             except Exception:
                 pass
+            if self._behavior("loop_detector_notify_ends", True):
+                try:
+                    self.notify_loopguard_ends(reason=decision.reason, streak=decision.streak)
+                except Exception:
+                    pass
 
     def _restore_persisted_activity(self):
         """Seed presentation activity from the journal tail (post-restart)."""

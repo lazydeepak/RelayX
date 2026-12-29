@@ -212,7 +212,8 @@ function renderLoopguardPage() {
     } else if (!det) {
       span.textContent = `${formatSlotIdentity(selected, pair)}: no detector state reported yet (backend not restarted since this module landed, or no relayed message observed).`;
     } else {
-      span.textContent = `${formatSlotIdentity(selected, pair)}: streak ${det.streak || 0} · last action ${det.last_action || 'none'}${det.last_reason ? ` — ${det.last_reason}` : ''} · observations ${det.observations || 0} · last cycle ${det.last_cycle_count == null ? '—' : det.last_cycle_count}`;
+      const ln = det.last_notification || null;
+      span.textContent = `${formatSlotIdentity(selected, pair)}: streak ${det.streak || 0} · last action ${det.last_action || 'none'}${det.last_reason ? ` — ${det.last_reason}` : ''} · observations ${det.observations || 0} · last cycle ${det.last_cycle_count == null ? '—' : det.last_cycle_count}${ln ? ` · last notify ${ln.at ? new Date(ln.at * 1000).toLocaleString() : '—'} (planner: ${ln.planner || '—'} · worker: ${ln.worker || '—'})` : ''}${det.pending_worker_notification ? ' · worker notification pending (waiting for idle Worker)' : ''}`;
     }
     cur.replaceChildren(span);
   }

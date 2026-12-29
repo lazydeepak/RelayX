@@ -251,7 +251,8 @@ def _validate_engine_behavior(value):
     """
     bool_keys = ("start_heal_preflight", "start_kickoff_enabled", "resume_reverify",
                  "stop_clear_paused_position", "recovery_delegate_master",
-                 "planner_local_recovery", "retry_clear_cooldowns", "loop_detector_enabled")
+                 "planner_local_recovery", "retry_clear_cooldowns", "loop_detector_enabled",
+                 "loop_detector_notify_ends")
     result = {key: True for key in bool_keys}
     result["kickoff_prompt_text"] = ""
     result["worker_wait_timeout_seconds"] = 3600.0
@@ -4257,7 +4258,7 @@ class App:
         # retarget a mutation to whichever project is selected (observed
         # live: a Recovery Agent session acting on the selected project
         # started/stopped Bot while resolving an OdareHub escalation).
-        _PINNED = {"start", "start_new_session", "loop_detector_reset", "stop", "pause", "resume", "refresh_planner",
+        _PINNED = {"start", "start_new_session", "loop_detector_reset", "loop_detector_notify", "stop", "pause", "resume", "refresh_planner",
                    "open_planner", "reopen_planner", "allow_duplicate",
                    "send_planner_message", "emergency_stop", "release_emergency_stop",
                    "approve_stop", "recovery_dismiss",
@@ -4368,6 +4369,11 @@ class App:
             if action == "send_planner_message":
                 result = engine.send_operator_planner_message(
                     data.get("message"), data.get("template_id"))
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "loop_detector_notify":
+                result = engine.notify_loopguard_ends(manual=True)
+                if not result.get("ok"):
+                    raise ValueError(result.get("error") or "Loop detector notify failed")
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "loop_detector_reset":
                 result = engine.reset_loop_detector()
@@ -4908,7 +4914,8 @@ class Handler(BaseHTTPRequestHandler):
              "/api/runtime_default_reset",
              "/api/runtime_factory_reset",
              "/api/start_new_session",
-             "/api/loop_detector_reset"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+             "/api/loop_detector_reset",
+             "/api/loop_detector_notify"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

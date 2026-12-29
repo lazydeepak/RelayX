@@ -1178,6 +1178,9 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(app.engine_behavior["loop_detector_enabled"])
         app.save({"engine_behavior": {}})
         self.assertTrue(app.engine_behavior["loop_detector_enabled"])
+        self.assertTrue(app.engine_behavior["loop_detector_notify_ends"])
+        app.save({"engine_behavior": {"loop_detector_notify_ends": False}})
+        self.assertFalse(app.engine_behavior["loop_detector_notify_ends"])
 
     def test_pair_summary_exposes_flow_steps_and_kind(self):
         app = self.app()

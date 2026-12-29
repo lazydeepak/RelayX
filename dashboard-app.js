@@ -144,7 +144,7 @@ if ($('save_transport_queue')) $('save_transport_queue').onclick = () => {
 for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_start_kickoff_toggle',
   'engine_behavior_resume_reverify_toggle', 'engine_behavior_stop_clear_toggle',
   'engine_behavior_recovery_delegate_toggle', 'engine_behavior_planner_recovery_toggle',
-  'engine_behavior_retry_clear_toggle', 'engine_behavior_loop_detector_toggle']) {
+  'engine_behavior_retry_clear_toggle', 'engine_behavior_loop_detector_toggle', 'engine_behavior_loop_detector_notify_toggle']) {
   const el = $(toggleId);
   if (el) el.onclick = () => {
     const on = el.getAttribute('aria-checked') === 'true';
@@ -172,6 +172,7 @@ if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
       planner_local_recovery: toggleOn('engine_behavior_planner_recovery_toggle'),
       retry_clear_cooldowns: toggleOn('engine_behavior_retry_clear_toggle'),
       loop_detector_enabled: toggleOn('engine_behavior_loop_detector_toggle'),
+      loop_detector_notify_ends: toggleOn('engine_behavior_loop_detector_notify_toggle'),
       worker_wait_timeout_seconds: num('engine_behavior_worker_wait', 3600),
       planner_stall_timeout_seconds: num('engine_behavior_planner_stall', 1800),
     },
@@ -631,6 +632,18 @@ if ($('loopguard_toggle_btn')) $('loopguard_toggle_btn').onclick = () => {
   if (statusEl) statusEl.textContent = !on ? 'Loop detector turning on…' : 'Loop detector turning off…';
   const saveBtn = $('save_engine_behavior');
   if (saveBtn) saveBtn.click();
+};
+
+if ($('loopguard_notify_btn')) $('loopguard_notify_btn').onclick = () => {
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (!projectId) return;
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Send a loop-detector hold message to both ends (Planner queue + Worker) for the selected slot? Each end is asked to stop new work and reply with status only.')) return;
+  const payload = { project_id: projectId };
+  if (pairId) payload.pair_id = pairId;
+  void post('/api/loop_detector_notify', payload, $('loopguard_status'));
 };
 
 if ($('loopguard_open_slot_btn')) $('loopguard_open_slot_btn').onclick = () => {

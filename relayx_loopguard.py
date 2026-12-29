@@ -86,6 +86,8 @@ class LoopDetector:
     _paused_at_streak: int = 0
     _streak_start_cycle: object = None
     _recent: list = field(default_factory=list)
+    pending_worker_notification: object = None
+    last_notification: dict = field(default_factory=dict)
 
     def _record_recent(self, *, direction, body, bare, near_duplicate,
                        no_progress, action, exempt, timestamp):
@@ -115,9 +117,34 @@ class LoopDetector:
         self._paused_at_streak = 0
         self._streak_start_cycle = None
         self._recent = []
+        self.pending_worker_notification = None
+        self.last_notification = {}
+
+    def queue_worker_notification(self, text):
+        """Queue one worker-end notification; False if one is already pending."""
+        if self.pending_worker_notification:
+            return False
+        self.pending_worker_notification = str(text or "")
+        return True
+
+    def clear_pending_worker_notification(self):
+        self.pending_worker_notification = None
 
     def observe(self, *, direction, message_id, text, cycle_count=None, timestamp=None):
         body = normalize_relay_body(text)
+        if body.upper().startswith("LOOPGUARD"):
+            # Acknowledgement of a loop-detector notification from either
+            # end: operator-driven, never loop evidence.
+            self.streak = 0
+            self._streak_start_cycle = None
+            self.last_cycle_count = cycle_count
+            self.last_action = "none"
+            self.last_reason = "loopguard acknowledgement"
+            self.observations += 1
+            self._record_recent(direction=direction, body=body, bare=False,
+                                near_duplicate=False, no_progress=False,
+                                action="none", exempt=True, timestamp=timestamp)
+            return LoopDecision("none", "loopguard acknowledgement", 0, exempt_stop_hold=True)
         words = body.split()
         exempt = bool(_STOP_HOLD_RE.search(body)) and len(words) <= MAX_BARE_WORDS
         if exempt:
@@ -201,6 +228,8 @@ class LoopDetector:
             "last_reason": self.last_reason,
             "paused_at_streak": self._paused_at_streak,
             "streak_start_cycle": self._streak_start_cycle,
+            "pending_worker_notification": self.pending_worker_notification,
+            "last_notification": dict(self.last_notification or {}),
             "recent": [dict(row) for row in self._recent[-20:] if isinstance(row, dict)],
             "thresholds": {"max_bare_chars": MAX_BARE_CHARS,
                            "max_bare_words": MAX_BARE_WORDS,
@@ -225,6 +254,10 @@ class LoopDetector:
             detector.last_reason = str(data.get("last_reason") or "")
             detector._paused_at_streak = int(data.get("paused_at_streak") or 0)
             detector._streak_start_cycle = data.get("streak_start_cycle")
+            pending = data.get("pending_worker_notification")
+            detector.pending_worker_notification = pending if isinstance(pending, str) and pending else None
+            last_notif = data.get("last_notification")
+            detector.last_notification = dict(last_notif) if isinstance(last_notif, dict) else {}
             detector._recent = [dict(row) for row in (data.get("recent") or [])
                                 if isinstance(row, dict)][-20:]
         except (TypeError, ValueError):

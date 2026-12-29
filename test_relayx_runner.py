@@ -5147,11 +5147,44 @@ class RelayRunnerTests(unittest.TestCase):
         off._observe_loopguard(op_report)
         off._observe_loopguard(op_prompt2)
         self.assertFalse(off.pause_requested)
+        # Detection also notified both ends: planner queue + worker note
+        # (background thread delivers to the idle fake worker promptly).
+        self.assertIn("LOOPGUARD", str(runner.state.get("queued_operator_planner_message") or {}))
+        adapters = runner.adapters
+        deadline = time.time() + 5
+        while time.time() < deadline and runner.loop_detector.pending_worker_notification:
+            runner._deliver_pending_loopguard_worker_notification()
+            time.sleep(0.05)
+        self.assertTrue(any("LOOPGUARD-HOLD" in str(text) for _s, text in adapters.sent_worker))
+        self.assertIsNone(runner.loop_detector.pending_worker_notification)
+        self.assertEqual(runner.loop_detector.last_notification.get("worker"), "delivered")
         result = runner.reset_loop_detector()
         self.assertTrue(result["ok"])
         self.assertEqual(runner.loop_detector.streak, 0)
         self.assertEqual(result["loop_detector"]["recent"], [])
         self.assertTrue(runner.pause_requested)  # relay pause state untouched by reset
+
+    def test_loop_detector_notify_manual_and_disabled_auto(self):
+        runner = self.make(FakeAdapters())
+        result = runner.notify_loopguard_ends(manual=True, reason="operator test", streak=3)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["planner"], "queued")
+        self.assertEqual(result["worker"], "queued")
+        deadline = time.time() + 5
+        while time.time() < deadline and runner.loop_detector.pending_worker_notification:
+            runner._deliver_pending_loopguard_worker_notification()
+            time.sleep(0.05)
+        self.assertTrue(any("operator test" in str(text) for _s, text in runner.adapters.sent_worker))
+        off = self.make(FakeAdapters(), engine_behavior={"loop_detector_notify_ends": False})
+        off.state["cycle_count"] = 7
+        off.state["queued_operator_planner_message"] = None  # journal shared with runner above
+        for oid, direction in (("op-p1", "planner_to_worker"), ("op-w1", "worker_to_planner"),
+                               ("op-p2", "planner_to_worker")):
+            off._observe_loopguard({"operation_id": oid, "direction": direction,
+                                    "text": "[Relay x 2026-01-01T00:00:00Z] Continue."})
+        self.assertTrue(off.pause_requested)
+        self.assertIsNone(off.loop_detector.pending_worker_notification)
+        self.assertFalse(off.state.get("queued_operator_planner_message"))
 
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())

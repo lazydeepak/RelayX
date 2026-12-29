@@ -103,6 +103,30 @@ class LoopDetectorTests(unittest.TestCase):
         restored = LoopDetector.from_dict(snapshot)
         self.assertEqual(len(restored.to_dict()["recent"]), 20)
 
+    def test_loopguard_acknowledgement_is_neutral(self):
+        detector = LoopDetector()
+        detector.observe(direction="planner_to_worker", message_id="p1",
+                         text="Continue.", cycle_count=1)
+        decision = detector.observe(direction="worker_to_planner", message_id="w1",
+                                    text="[Relay a 2026-01-01T00:00:00Z] LOOPGUARD-HOLD: holding position, no new work started.",
+                                    cycle_count=1)
+        self.assertEqual(decision.action, "none")
+        self.assertEqual(detector.streak, 0)
+        self.assertTrue(decision.exempt_stop_hold)
+
+    def test_worker_notification_queue_persists_and_reset_clears(self):
+        detector = LoopDetector()
+        self.assertTrue(detector.queue_worker_notification("hold please"))
+        self.assertFalse(detector.queue_worker_notification("again"))
+        snapshot = detector.to_dict()
+        self.assertEqual(snapshot["pending_worker_notification"], "hold please")
+        restored = LoopDetector.from_dict(snapshot)
+        self.assertEqual(restored.pending_worker_notification, "hold please")
+        restored.last_notification = {"planner": "queued", "worker": "queued"}
+        restored.reset()
+        self.assertIsNone(restored.pending_worker_notification)
+        self.assertEqual(restored.last_notification, {})
+
     def test_reset_clears_streak_and_evidence(self):
         detector = LoopDetector()
         detector.observe(direction="planner_to_worker", message_id="p1",

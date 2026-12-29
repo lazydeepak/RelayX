@@ -609,6 +609,7 @@ function render(data) {
     setEbToggle('engine_behavior_planner_recovery_toggle', eb.planner_local_recovery);
     setEbToggle('engine_behavior_retry_clear_toggle', eb.retry_clear_cooldowns);
     setEbToggle('engine_behavior_loop_detector_toggle', eb.loop_detector_enabled);
+    setEbToggle('engine_behavior_loop_detector_notify_toggle', eb.loop_detector_notify_ends);
     const ebText = $('engine_behavior_kickoff_text');
     if (ebText && document.activeElement !== ebText) ebText.value = eb.kickoff_prompt_text || '';
     const setEbInput = (id, value) => {
