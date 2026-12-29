@@ -3701,7 +3701,7 @@ class RelayRunner:
         self._mark_flow_step(step_id, state, detail)
 
     def start(self, kickoff=False, heal=False, shared_planner=False, restore=False,
-              kickoff_prompt=None):
+              kickoff_prompt=None, consume_existing_prompt=False):
         with self.lock:
             if self._shutting_down:
                 raise RuntimeError("Host shutdown in progress; no new relay operations")
@@ -3744,7 +3744,8 @@ class RelayRunner:
                 raise RuntimeError("Another RelayX automation loop already owns this runtime")
             try:
                 self._admit_fresh_run(kickoff=kickoff, heal=heal, shared_planner=shared_planner,
-                                          restore=restore, kickoff_prompt=kickoff_prompt)
+                                          restore=restore, kickoff_prompt=kickoff_prompt,
+                                          consume_existing_prompt=consume_existing_prompt)
             except Exception as exc:
                 self._starting = False
                 self._event("error", f"Automation did not start: {exc}", "error")
@@ -3752,7 +3753,7 @@ class RelayRunner:
                 raise
 
     def _admit_fresh_run(self, kickoff=False, heal=False, shared_planner=False,
-                         restore=False, kickoff_prompt=None):
+                         restore=False, kickoff_prompt=None, consume_existing_prompt=False):
         """Verify both destinations, establish baselines, and launch the loop.
 
         Caller must hold the relay lock and the runtime lock. Always begins
@@ -3904,7 +3905,11 @@ class RelayRunner:
                     planner_turns = planner.get("all_turns") or [] if planner else []
                     latest_id = planner.get("id") if planner else None
                     has_prompt = bool(self._planner_prompt_blocks(planner)) if planner else False
-                    if planner and planner.get("role") == "assistant" and planner.get("completed") and not has_prompt:
+                    # consume_existing_prompt: the caller already sent the
+                    # kickstart into this (new) conversation, so its first
+                    # completed reply is pending work to dispatch, not a
+                    # preexisting watermark to baseline away.
+                    if planner and planner.get("role") == "assistant" and planner.get("completed") and (not has_prompt or consume_existing_prompt):
                         previous = next((turn.get("id") for turn in reversed(planner_turns)
                                          if turn.get("id") and turn.get("id") != latest_id), None)
                         self.state["last_planner_id"] = previous
@@ -3948,7 +3953,8 @@ class RelayRunner:
                 self._starting = False
                 raise
 
-    def swap_connection(self, planner_url, worker_session, kickoff=True, heal=True):
+    def swap_connection(self, planner_url, worker_session, kickoff=True, heal=True,
+                        consume_existing_prompt=False):
         """Replace this relay's destinations, live if it is running.
 
         Stopped: rebinds to the new destinations with fresh state (the
@@ -3992,7 +3998,8 @@ class RelayRunner:
             self._supersede_stale_start_blockers()
             self.planner_url, self.worker_session = planner_url, worker_session
             try:
-                self._admit_fresh_run(kickoff=kickoff, heal=heal)
+                self._admit_fresh_run(kickoff=kickoff, heal=heal,
+                                      consume_existing_prompt=consume_existing_prompt)
             except Exception as exc:
                 self.running = False
                 self.state["run_ended_at"] = time.time()

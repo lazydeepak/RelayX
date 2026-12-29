@@ -5113,6 +5113,22 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(steps["preflight"], "active")
         self.assertEqual(result["activity"][-1]["message"], "working")
 
+    def test_start_consume_existing_prompt_dispatches_first_reply(self):
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        adapters.planner = {"id": "planner-new", "text": "Do the thing",
+                            "writing_blocks": ["Do the thing"], "role": "assistant",
+                            "completed": True,
+                            "all_turns": [{"id": "planner-old"}, {"id": "planner-new"}]}
+        runner = RelayRunner(self.tmp.name,
+                             "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/conv-new",
+                             "ses_one", adapters, interval=.01, watermark=False)
+        runner.start(kickoff=False, consume_existing_prompt=True)
+        try:
+            self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) >= 1, timeout=5))
+            self.assertIn("Do the thing", adapters.sent_worker[0][1])
+        finally:
+            runner.stop()
+
     def test_start_with_unverified_fresh_tab_aborts_before_baselines(self):
         adapters = FakeAdapters()
         adapters.planner_reset_ready = False
