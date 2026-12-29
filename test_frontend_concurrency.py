@@ -1180,6 +1180,8 @@ console.log("next session title preview ok");
                         INDEX.read_text(encoding="utf8").index('id="cockpit_kickoff_text"'))
         self.assertIn("/api/start_new_session", module_source())
         self.assertIn("dataset.primaryMode", module_source())
+        self.assertIn('id="engine_behavior_loop_detector_toggle"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("loop_detector_enabled", module_source())
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
         self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
         self.assertIn("'Confirm feed'", module_source())

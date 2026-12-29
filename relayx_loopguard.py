@@ -1,0 +1,192 @@
+"""Loop detection over relayed planner/worker messages (pure logic, no I/O).
+
+The relay loop can degenerate into short, content-free ping-pong (bare
+Relay watermark plus a single sentence, repeated). This detector watches
+only relayed messages (planner prompts and worker reports), normalizes
+away the Relay envelope, and warns/pauses when bare-short messages repeat
+consecutively with near-duplicate or no-progress corroboration.
+
+Stop/hold wording in a short message is an intentional halt, not loop
+evidence, so it is exempt; in longer messages stop/hold words are ordinary
+prompt content and the detector does not apply at all.
+
+The detector is deliberately conservative: one short legitimate message
+("Done", "Blocked: need X") never triggers anything on its own. Decisions
+are advisory objects; the runner owns all state changes (events, pause).
+"""
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+
+_WATERMARK_RE = re.compile(r"^\[Relay\s+[^\]]+\]\s*")
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+_STOP_HOLD_RE = re.compile(r"\b(stop|hold)\b", re.IGNORECASE)
+_STRUCTURED_RE = re.compile(r"(?m)^\s*(```|#{1,6}\s|[-*+]\s|\d+[.)]\s|\|.*\|)")
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+MAX_BARE_CHARS = 200
+MAX_BARE_WORDS = 25
+NEAR_DUPLICATE_JACCARD = 0.8
+
+
+def normalize_relay_body(text):
+    """Strip Relay watermark envelope(s) and collapse whitespace."""
+    body = str(text or "").strip()
+    previous = None
+    while previous != body:
+        previous = body
+        body = _WATERMARK_RE.sub("", body, count=1).strip()
+    return " ".join(body.split())
+
+
+def _tokens(body):
+    return set(_TOKEN_RE.findall(body.lower()))
+
+
+def _sentence_count(body):
+    if not body:
+        return 0
+    return len([part for part in _SENTENCE_RE.split(body) if part.strip()])
+
+
+def is_bare_short(body):
+    """Watermark-only or a single short sentence with no structure."""
+    if not body:
+        return True
+    if len(body) > MAX_BARE_CHARS or len(body.split()) > MAX_BARE_WORDS:
+        return False
+    if _STRUCTURED_RE.search(body):
+        return False
+    return _sentence_count(body) <= 1
+
+
+@dataclass(frozen=True)
+class LoopDecision:
+    action: str  # "none" | "warn" | "pause"
+    reason: str = ""
+    streak: int = 0
+    bare_short: bool = False
+    near_duplicate: bool = False
+    no_progress: bool = False
+    exempt_stop_hold: bool = False
+
+
+@dataclass
+class LoopDetector:
+    """Stateful streak/similarity tracker over relayed messages."""
+
+    streak: int = 0
+    observations: int = 0
+    last_cycle_count: object = None
+    last_action: str = "none"
+    last_reason: str = ""
+    _tokens_by_direction: dict = field(default_factory=dict)
+    _paused_at_streak: int = 0
+    _streak_start_cycle: object = None
+
+    def observe(self, *, direction, message_id, text, cycle_count=None):
+        body = normalize_relay_body(text)
+        words = body.split()
+        exempt = bool(_STOP_HOLD_RE.search(body)) and len(words) <= MAX_BARE_WORDS
+        if exempt:
+            # Intentional halt wording in a short message is handled by
+            # the normal stop/hold flow, not loop detection.
+            self.streak = 0
+            self._streak_start_cycle = None
+            self._tokens_by_direction[direction] = set()
+            self.last_cycle_count = cycle_count
+            self.last_action = "none"
+            self.last_reason = "stop/hold exempt"
+            self.observations += 1
+            return LoopDecision("none", "stop/hold exempt", 0, exempt_stop_hold=True)
+
+        bare = is_bare_short(body)
+        if bare:
+            if self.streak == 0:
+                self._streak_start_cycle = cycle_count
+            self.streak += 1
+        else:
+            self.streak = 0
+            self._streak_start_cycle = None
+
+        tokens = _tokens(body)
+        previous_tokens = self._tokens_by_direction.get(direction) or set()
+        near_duplicate = bool(
+            bare and tokens and previous_tokens
+            and len(tokens & previous_tokens) / len(tokens | previous_tokens)
+            >= NEAR_DUPLICATE_JACCARD
+        )
+        no_progress = bool(
+            cycle_count is not None
+            and self._streak_start_cycle is not None
+            and cycle_count == self._streak_start_cycle
+        )
+
+        if bare:
+            self._tokens_by_direction[direction] = tokens
+        else:
+            self._tokens_by_direction.pop(direction, None)
+
+        if self.streak >= 2 and near_duplicate and no_progress:
+            action = "pause"
+            reason = "repeated bare-short messages with no progress"
+        elif self.streak >= 3 and no_progress:
+            action = "pause"
+            reason = "repeated bare-short messages with no progress"
+        elif self.streak >= 2:
+            action = "warn"
+            reason = "consecutive bare-short relayed messages"
+        else:
+            action = "none"
+            reason = ""
+
+        if action == "pause" and self.streak <= self._paused_at_streak:
+            # Already paused for this streak; do not re-fire every message.
+            action = "warn"
+            reason = "loop already paused for this streak"
+        if action == "pause":
+            self._paused_at_streak = self.streak
+
+        self.last_cycle_count = cycle_count
+        self.last_action = action
+        self.last_reason = reason
+        self.observations += 1
+        return LoopDecision(action, reason, self.streak, bare,
+                            near_duplicate, no_progress)
+
+    def to_dict(self):
+        return {
+            "streak": self.streak,
+            "observations": self.observations,
+            "last_cycle_count": self.last_cycle_count,
+            "last_action": self.last_action,
+            "last_reason": self.last_reason,
+            "paused_at_streak": self._paused_at_streak,
+            "streak_start_cycle": self._streak_start_cycle,
+            "token_digests": {
+                direction: hashlib.sha256(
+                    " ".join(sorted(tokens)).encode("utf8")).hexdigest()[:16]
+                for direction, tokens in self._tokens_by_direction.items()
+            },
+        }
+
+    @classmethod
+    def from_dict(cls, data):
+        detector = cls()
+        if not isinstance(data, dict):
+            return detector
+        try:
+            detector.streak = int(data.get("streak") or 0)
+            detector.observations = int(data.get("observations") or 0)
+            detector.last_cycle_count = data.get("last_cycle_count")
+            detector.last_action = str(data.get("last_action") or "none")
+            detector.last_reason = str(data.get("last_reason") or "")
+            detector._paused_at_streak = int(data.get("paused_at_streak") or 0)
+            detector._streak_start_cycle = data.get("streak_start_cycle")
+        except (TypeError, ValueError):
+            return cls()
+        # Token sets themselves are not persisted (content hygiene); the
+        # first observation after a restart simply has no near-duplicate
+        # comparison for its direction.
+        return detector

@@ -144,7 +144,7 @@ if ($('save_transport_queue')) $('save_transport_queue').onclick = () => {
 for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_start_kickoff_toggle',
   'engine_behavior_resume_reverify_toggle', 'engine_behavior_stop_clear_toggle',
   'engine_behavior_recovery_delegate_toggle', 'engine_behavior_planner_recovery_toggle',
-  'engine_behavior_retry_clear_toggle']) {
+  'engine_behavior_retry_clear_toggle', 'engine_behavior_loop_detector_toggle']) {
   const el = $(toggleId);
   if (el) el.onclick = () => {
     const on = el.getAttribute('aria-checked') === 'true';
@@ -171,6 +171,7 @@ if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
       recovery_delegate_master: toggleOn('engine_behavior_recovery_delegate_toggle'),
       planner_local_recovery: toggleOn('engine_behavior_planner_recovery_toggle'),
       retry_clear_cooldowns: toggleOn('engine_behavior_retry_clear_toggle'),
+      loop_detector_enabled: toggleOn('engine_behavior_loop_detector_toggle'),
       worker_wait_timeout_seconds: num('engine_behavior_worker_wait', 3600),
       planner_stall_timeout_seconds: num('engine_behavior_planner_stall', 1800),
     },

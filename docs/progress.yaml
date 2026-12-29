@@ -3326,6 +3326,71 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-direction-2026-12-29-new-session-switch
+- id: RELAYX-LOOP-DETECTOR-01
+  milestone: RELAYX-MULTISLOT
+  title: Loop detector module over relayed messages
+  objective: A core module (not a plugin) watches only relayed planner and
+    worker messages for bare-short loop patterns. After stripping the Relay
+    watermark, two or more consecutive bare-short messages (watermark plus
+    a single short sentence, no structure) warn; repetition with
+    near-duplicate or no-progress corroboration pauses the relay at the
+    next safe boundary through the existing pause machinery. Short
+    stop/hold messages are exempt as intentional halts, and longer
+    messages mentioning stop/hold are ordinary prompt content. Detection
+    state persists bounded in the pair journal (hashes and counters, no
+    payload text) and can be turned off in Engine behavior.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTION-2026-12-29-LOOP-DETECTOR
+    text: Owner directed a loop detector module watching relayed messages
+      for consecutive bare-short patterns, exempting short stop/hold
+      messages and longer prompt content, as a core module with a user
+      off toggle, without disturbing the core engine.
+    scope_in:
+    - Pure relayx_loopguard detector with watermark normalization, bare-short classification, streak, near-duplicate, and no-progress signals
+    - Additive confirm_delivery observation hook with warn events and boundary pause request only
+    - Journal persistence and restore of bounded detector state, status exposure
+    - Engine behavior loop_detector_enabled toggle in Runtime and cockpit save wiring
+    scope_out:
+    - Live dashboard restart to load the backend hook (separate Owner action)
+    - Changing delivery, receipt, or turn-order semantics in the core loop
+  acceptance:
+    criteria:
+    - Bare-short streak warns and corroborated repetition pauses; stop/hold short messages exempt; substantive resets (loopguard unit tests)
+    - Confirmed deliveries feed the detector, pause is requested, and state restores after reconstruction; disabled toggle never pauses (runner test)
+    - Toggle defaults on and persists (dashboard test); Runtime toggle renders (frontend test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_loopguard.py test_relayx_runner.py test_dashboard.py test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_loopguard.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree as an additive module with a single
+    confirm-time hook. Backend activation needs the next authorized restart;
+    no live relay was paused by this change during verification.
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-direction-2026-12-29-loop-detector-module
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

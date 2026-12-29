@@ -23,6 +23,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote, urlparse, urlunparse
 
+from relayx_loopguard import LoopDetector
 from relayx_store import RelayxStore
 
 
@@ -2585,6 +2586,7 @@ ENGINE_BEHAVIOR_DEFAULTS = {
     "recovery_delegate_master": True,
     "planner_local_recovery": True,
     "retry_clear_cooldowns": True,
+    "loop_detector_enabled": True,
     "worker_wait_timeout_seconds": 3600.0,
     "planner_stall_timeout_seconds": 1800.0,
 }
@@ -2748,6 +2750,7 @@ class RelayRunner:
         self.relay_id = uuid.uuid4().hex[:12]
         self._kickoff_pending = False
         self._current_browser_op = None
+        self.loop_detector = LoopDetector()
         self._kickoff_prompt_override = None
         self._start_steps = {}
         self._flow_kind = None
@@ -2787,6 +2790,7 @@ class RelayRunner:
         self._restore_queued_operator_messages()
         self._restore_total_cycle_count()
         self._restore_persisted_activity()
+        self._restore_loop_detector()
         self.recovery_requests = self._load_recovery_requests()
         # FH-CLOSE-03: stash a journal-preserved, never-submitted queued
         # Worker report for post-restart continuation. Only
@@ -3526,6 +3530,62 @@ class RelayRunner:
         journal = self._read_pair_journal()
         journal[key] = value
         self._write_pair_journal(journal)
+
+    def _restore_loop_detector(self):
+        try:
+            journal = self._read_pair_journal()
+        except Exception:
+            return
+        restored = LoopDetector.from_dict(journal.get("loop_detector"))
+        if restored is not None:
+            self.loop_detector = restored
+
+    def _observe_loopguard(self, operation):
+        """Feed one confirmed relayed message to the loop detector.
+
+        Additive hook only: the detector may warn (event) or request a
+        boundary pause; it never alters delivery, receipts, or turn
+        advancement decided by the caller.
+        """
+        detector = getattr(self, "loop_detector", None)
+        if detector is None:
+            return
+        if not self._behavior("loop_detector_enabled", True):
+            return
+        direction = str(operation.get("direction") or "")
+        if direction not in ("planner_to_worker", "worker_to_planner"):
+            return
+        if str(operation.get("operation_id") or "").startswith("operator-"):
+            return
+        try:
+            decision = detector.observe(
+                direction=direction,
+                message_id=str(operation.get("operation_id") or ""),
+                text=str(operation.get("text") or ""),
+                cycle_count=self.state.get("cycle_count"),
+            )
+        except Exception:
+            return
+        try:
+            journal = self._read_pair_journal()
+            journal["loop_detector"] = detector.to_dict()
+            self._write_pair_journal(journal)
+        except Exception:
+            pass
+        if decision.action == "warn":
+            self._event("loopguard",
+                        f"Possible relay loop: {decision.reason} (streak={decision.streak})",
+                        "warning")
+        elif decision.action == "pause":
+            self._event("loopguard",
+                        f"Relay loop detected: {decision.reason} (streak={decision.streak}); "
+                        "pausing at the next safe boundary",
+                        "warning")
+            self.pause_requested = True
+            try:
+                self._record_operator_intent("paused")
+            except Exception:
+                pass
 
     def _restore_persisted_activity(self):
         """Seed presentation activity from the journal tail (post-restart)."""
@@ -7842,6 +7902,7 @@ class RelayRunner:
                        else "RelayX → Planner prompt request confirmed" if operation["direction"] == "terminalbot_to_planner"
                        else "Worker → Planner delivery confirmed; turn advanced")
             self._event("delivery", message)
+            self._observe_loopguard(operation)
 
     @staticmethod
     def _project_name_from_url(url):
@@ -8836,7 +8897,9 @@ Based on priorities and queue, prompt please."""
                                if isinstance(row, dict)],
                   "current_browser_op": (dict(self._current_browser_op)
                                          if isinstance(getattr(self, "_current_browser_op", None), dict)
-                                         else None)}
+                                         else None),
+                  "loop_detector": (self.loop_detector.to_dict()
+                                    if getattr(self, "loop_detector", None) is not None else None)}
         if self._starting:
             return {**merged, "status": "starting", "phase": "starting"}
         return merged
@@ -8916,6 +8979,8 @@ Based on priorities and queue, prompt please."""
                     "flow_kind": getattr(self, "_flow_kind", None),
                     "flow_steps": [dict(s) for s in (getattr(self, "_flow_steps", {}) or {}).values()],
                     "engine_behavior": dict(getattr(self, "engine_behavior", None) or ENGINE_BEHAVIOR_DEFAULTS),
+                    "loop_detector": (self.loop_detector.to_dict()
+                                      if getattr(self, "loop_detector", None) is not None else None),
                     "kickoff_prompt": self._startup_kickoff_text(),
                     "kickoff_default_prompt": self._default_kickoff_text(),
                     "kickoff_pending": bool(getattr(self, "_kickoff_pending", False)),

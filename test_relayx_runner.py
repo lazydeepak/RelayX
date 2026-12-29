@@ -5124,6 +5124,30 @@ class RelayRunnerTests(unittest.TestCase):
         messages = [row.get("message") for row in restored.state.get("activity") or []]
         self.assertIn("persisted hello", messages)
 
+    def test_loop_detector_pauses_after_repeated_bare_short_confirms(self):
+        runner = self.make(FakeAdapters())
+        runner.state["cycle_count"] = 7
+        op_prompt = {"operation_id": "op-p1", "direction": "planner_to_worker",
+                     "text": "[Relay x 2026-01-01T00:00:00Z] Continue."}
+        op_report = {"operation_id": "op-w1", "direction": "worker_to_planner",
+                     "text": "[Relay y 2026-01-01T00:00:01Z] Continue."}
+        op_prompt2 = {"operation_id": "op-p2", "direction": "planner_to_worker",
+                      "text": "[Relay z 2026-01-01T00:00:02Z] Continue."}
+        runner._observe_loopguard(op_prompt)
+        self.assertFalse(runner.pause_requested)
+        runner._observe_loopguard(op_report)
+        runner._observe_loopguard(op_prompt2)
+        self.assertTrue(runner.pause_requested)
+        self.assertTrue(any(row.get("kind") == "loopguard"
+                            for row in runner.state["activity"]))
+        restored = self.make(FakeAdapters())
+        self.assertGreaterEqual(restored.loop_detector.streak, 3)
+        off = self.make(FakeAdapters(), engine_behavior={"loop_detector_enabled": False})
+        off._observe_loopguard(op_prompt)
+        off._observe_loopguard(op_report)
+        off._observe_loopguard(op_prompt2)
+        self.assertFalse(off.pause_requested)
+
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())
         with runner._browser_op("unit-op"):

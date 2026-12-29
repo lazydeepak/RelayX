@@ -251,7 +251,7 @@ def _validate_engine_behavior(value):
     """
     bool_keys = ("start_heal_preflight", "start_kickoff_enabled", "resume_reverify",
                  "stop_clear_paused_position", "recovery_delegate_master",
-                 "planner_local_recovery", "retry_clear_cooldowns")
+                 "planner_local_recovery", "retry_clear_cooldowns", "loop_detector_enabled")
     result = {key: True for key in bool_keys}
     result["kickoff_prompt_text"] = ""
     result["worker_wait_timeout_seconds"] = 3600.0
@@ -2315,6 +2315,8 @@ class App:
             "kickoff_pending": bool(reported.get("kickoff_pending")),
             "current_browser_op": (dict(reported.get("current_browser_op"))
                                    if isinstance(reported.get("current_browser_op"), dict) else None),
+            "loop_detector": (dict(reported.get("loop_detector"))
+                              if isinstance(reported.get("loop_detector"), dict) else None),
             "kickoff_override": bool(reported.get("kickoff_override")),
             "extraction": extraction,
             "delivery": delivery,

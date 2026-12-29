@@ -359,6 +359,10 @@
               <button type="button" class="toggle" id="engine_behavior_retry_clear_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_retry_clear_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
               <span class="sub" id="engine_behavior_retry_clear_label">Retry now clears cooldowns and idle ramp</span>
             </div>
+            <div class="span-full project-row">
+              <button type="button" class="toggle" id="engine_behavior_loop_detector_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_loop_detector_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
+              <span class="sub" id="engine_behavior_loop_detector_label">Loop detector: pause repeated bare-short relay exchanges</span>
+            </div>
             <label class="span-full">Worker stall wait (seconds)<input id="engine_behavior_worker_wait" type="number" min="60" max="86400" step="60" placeholder="3600 (default)" aria-describedby="engine_behavior_status"></label>
             <label class="span-full">Planner stall timeout (seconds)<input id="engine_behavior_planner_stall" type="number" min="60" max="86400" step="60" placeholder="1800 (default)" aria-describedby="engine_behavior_status"></label>
           </div>

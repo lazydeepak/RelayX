@@ -1171,6 +1171,14 @@ class DashboardTests(unittest.TestCase):
                                 {"kind": "x", "message": "nobody listening"})
         self.assertTrue(subscriber.empty())
 
+    def test_engine_behavior_loop_detector_defaults_on_and_persists(self):
+        app = self.app()
+        self.assertTrue(app.engine_behavior["loop_detector_enabled"])
+        app.save({"engine_behavior": {"loop_detector_enabled": False}})
+        self.assertFalse(app.engine_behavior["loop_detector_enabled"])
+        app.save({"engine_behavior": {}})
+        self.assertTrue(app.engine_behavior["loop_detector_enabled"])
+
     def test_pair_summary_exposes_flow_steps_and_kind(self):
         app = self.app()
         app.relay._reset_flow_steps("resume")
