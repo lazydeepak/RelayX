@@ -262,8 +262,8 @@
         <h3 class="subpanel-title">Recent monitoring actions — selected slot</h3>
         <div id="monitoring_actions_log"></div>
       </section>
-      <section class="subpanel" aria-labelledby="loopguard-settings-title">
-        <h3 class="subpanel-title" id="loopguard-settings-title">Loop detector settings — this slot (message-loop detection)</h3>
+      <details class="subpanel" aria-labelledby="loopguard-settings-title">
+        <summary class="subpanel-title" id="loopguard-settings-title">Loop detector settings — this slot (message-loop detection)</summary>
         <div class="loopguard-kv"><span class="lg-label">Detector</span><span class="lg-value" id="loopguard_setting_enabled">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Notify both ends on detection</span><span class="lg-value" id="loopguard_setting_notify">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value" id="loopguard_setting_slot">—</span></div>
@@ -295,9 +295,9 @@
           <button type="button" class="btn small-btn ghost" id="loopguard_open_slot_btn">Open selected slot</button>
           <span class="sub" id="loopguard_status" role="status"></span>
         </div>
-      </section>
-      <section class="subpanel" aria-labelledby="monitoring-actions-title">
-        <h3 class="subpanel-title" id="monitoring-actions-title">Monitoring actions — this slot (slot health watchers)</h3>
+      </details>
+      <details class="subpanel" aria-labelledby="monitoring-actions-title">
+        <summary class="subpanel-title" id="monitoring-actions-title">Monitoring actions — this slot (slot health watchers)</summary>
         <div class="loopguard-kv" id="loopguard_backend_note" hidden><span class="lg-label">Backend</span><span class="lg-value wide">Not activated yet — dashboard restart (owner) required. This page shows live status only until then.</span></div>
         <div class="loopguard-kv"><span class="lg-label">Watcher</span><span class="lg-value"><button type="button" class="toggle" id="mon_enabled_toggle" role="switch" aria-checked="true" aria-label="Monitoring watcher enabled"><span class="toggle-knob"></span><span class="toggle-state">On</span></button></span></div>
         <div class="loopguard-kv"><span class="lg-label">Confirm after (checks, ~30s each)</span><span class="lg-value"><input id="mon_ticks" type="number" min="1" max="20" step="1" aria-label="Persistent ticks before action"></span></div>
@@ -310,21 +310,21 @@
         <div class="project-row"><button type="button" class="btn small-btn primary" id="mon_save_btn">Save monitoring settings (this slot)</button>
         <button type="button" class="btn small-btn ghost" id="mon_copy_all_btn">Copy this slot's detector + monitoring settings to all slots</button>
         <button type="button" class="btn small-btn ghost" id="mon_preset_all_btn">Apply selected preset to all slots</button></div>
-      </section>
-      <section class="subpanel" aria-labelledby="loopguard-current-title">
-        <h3 class="subpanel-title" id="loopguard-current-title">Selected slot — current state</h3>
+      </details>
+      <details class="subpanel" aria-labelledby="loopguard-current-title">
+        <summary class="subpanel-title" id="loopguard-current-title">Selected slot — current state</summary>
         <div id="loopguard_current"></div>
-      </section>
-      <section class="subpanel" aria-labelledby="loopguard-thresholds-title">
-        <h3 class="subpanel-title" id="loopguard-thresholds-title">Thresholds — active</h3>
+      </details>
+      <details class="subpanel" aria-labelledby="loopguard-thresholds-title">
+        <summary class="subpanel-title" id="loopguard-thresholds-title">Thresholds — active</summary>
         <div id="loopguard_thresholds"></div>
-      </section>
-      <section class="subpanel" aria-labelledby="loopguard-logic-title">
-        <h3 class="subpanel-title" id="loopguard-logic-title">Detection logic — last relayed message</h3>
+      </details>
+      <details class="subpanel" aria-labelledby="loopguard-logic-title">
+        <summary class="subpanel-title" id="loopguard-logic-title">Detection logic — last relayed message</summary>
         <div id="loopguard_logic"></div>
-      </section>
-      <section class="subpanel subpanel-wide" aria-labelledby="loopguard-after-title">
-        <h3 class="subpanel-title" id="loopguard-after-title">After detection</h3>
+      </details>
+      <details class="subpanel subpanel-wide" aria-labelledby="loopguard-after-title">
+        <summary class="subpanel-title" id="loopguard-after-title">After detection</summary>
         <div id="loopguard_after">
           <div class="loopguard-kv"><span class="lg-label">Warn — streak ≥ 2</span><span class="lg-value">activity event + badge · no pause</span></div>
           <div class="loopguard-kv"><span class="lg-label">Pause — corroborated</span><span class="lg-value">near-duplicate or no cycle progress → graceful pause at boundary</span></div>
@@ -335,13 +335,13 @@
             <button type="button" class="btn small-btn ghost" data-page-view="attention">View in Attention</button>
           </div>
         </div>
-      </section>
-      <section class="subpanel subpanel-wide" aria-labelledby="loopguard-fleet-title">
-        <h3 class="subpanel-title" id="loopguard-fleet-title">Loop detector streaks — all slots</h3>
+      </details>
+      <details class="subpanel subpanel-wide" aria-labelledby="loopguard-fleet-title">
+        <summary class="subpanel-title" id="loopguard-fleet-title">Loop detector streaks + evidence — all slots</summary>
         <div id="loopguard_fleet"></div>
         <h3 class="subpanel-title">Recent evidence — selected slot</h3>
         <div id="loopguard_recent"></div>
-      </section>
+      </details>
     </div>
   </section>
 

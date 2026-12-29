@@ -3443,6 +3443,7 @@ jobs:
     - Monitoring presets (strict, balanced, quiet) applied to the page form or expanded by the config endpoint, and global monitoring_* Engine behavior defaults beneath per-slot config (per-field fallback: slot values win, absent fields inherit global)
     - Global monitoring defaults editable in Runtime Engine behavior (toggle, action, ticks, four thresholds); one-click preset-to-all-slots via the per-slot config endpoints; per-slot cycle-rate trend (total cycles per minute over a trailing 5-minute sample window) in health rows
     - New-user pass: health rows sorted severity-first (ATTENTION at top), clickable digest filter chips (All/Attention/Watch), page summary reflects fleet attention/watch counts instead of a bare Enabled, visible backend-not-activated note replaces hover-only disabled reasons, plainer labels (confirm-after checks ~30s each; which settings panel does what), and de-duplicated severity/status wording in rows
+    - Slot details and large blocks folded by default: loop-detector settings, monitoring actions, selected-slot current state, thresholds, detection logic, after-detection, and streaks/evidence are native details blocks (closed); Slot health stays open with STOPPED slots grouped in a closed disclosure
     technical:
       mode: planner_required
       state: pending
@@ -3461,10 +3462,10 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stages 1-9 (new-user pass) implemented. Visual verification
-    on the live pages done via browser; backend monitoring/loop data
-    still needs the skipped restart to activate. Planner/Owner
-    acceptance pending.
+  next_action: Stages 1-10 (folded blocks) implemented. Visual
+    verification on the live pages done via browser; backend
+    monitoring/loop data still needs the skipped restart to activate.
+    Planner/Owner acceptance pending.
   provenance:
     derived_from: []
   extensions:

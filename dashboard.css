@@ -630,6 +630,9 @@ body.relay-starting #runtime::before { background: var(--accent); opacity: 1; }
 .loopguard-kv .lg-label { font-weight: 600; flex: 0 1 auto; }
 .loopguard-kv .lg-value { color: var(--muted); text-align: right; flex: 1 1 180px; }
 .loopguard-kv .lg-value.wide { text-align: left; flex: 1 1 260px; }
+details.subpanel > summary.subpanel-title { cursor: pointer; }
+details.monitoring-stopped { margin-top: var(--space-2); }
+details.monitoring-stopped > summary { cursor: pointer; color: var(--muted); font-weight: 600; padding: 4px 0; }
 .config-grid .span2 { grid-column: 1 / -1; }
 .subpanel { border: var(--border-width) solid var(--hairline); border-radius: 12px; padding: 14px var(--space-4); background: var(--panel-solid); min-width: 0; }
 .subpanel-title { font-size: var(--text-md); font-weight: 700; margin-bottom: 2px; }

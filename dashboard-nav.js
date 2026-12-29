@@ -493,8 +493,19 @@ function renderLoopguardPage() {
       if (monitoringHealthFilter === 'watch') return String(row.severity).startsWith('WATCH');
       return true;
     });
-    healthEl.replaceChildren(...(visibleRows.length
-      ? visibleRows.map((row) => row.div)
+    const activeRows = visibleRows.filter((row) => !String(row.severity).startsWith('STOPPED'));
+    const stoppedRows = visibleRows.filter((row) => String(row.severity).startsWith('STOPPED'));
+    const healthChildren = activeRows.map((row) => row.div);
+    if (stoppedRows.length) {
+      const stoppedDetails = document.createElement('details');
+      stoppedDetails.className = 'monitoring-stopped';
+      const stoppedSummary = document.createElement('summary');
+      stoppedSummary.textContent = `Stopped slots (${stoppedRows.length}) — show`;
+      stoppedDetails.append(stoppedSummary, ...stoppedRows.map((row) => row.div));
+      healthChildren.push(stoppedDetails);
+    }
+    healthEl.replaceChildren(...(healthChildren.length
+      ? healthChildren
       : [kvRow('Slots', monitoringHealthFilter === 'all' ? 'no project slots' : `no slots match the ${monitoringHealthFilter} filter`)]));
     const digestEl = $('monitoring_digest');
     if (digestEl && typeof digestEl.replaceChildren === 'function') {
