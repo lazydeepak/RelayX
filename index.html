@@ -54,7 +54,7 @@
       <div class="section-label">Monitor</div>
       <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
       <button type="button" class="sidebar-nav-btn" data-page-view="attention"><span class="nav-icon" aria-hidden="true">△</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
-      <button type="button" class="sidebar-nav-btn" data-page-view="loopguard"><span class="nav-icon" aria-hidden="true">◉</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Loop detector</span><span class="nav-badge" id="sidebar_loopguard_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="loopguard"><span class="nav-icon" aria-hidden="true">◉</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Relay Monitoring</span><span class="nav-badge" id="sidebar_loopguard_badge" hidden>0</span></button>
       <div class="section-label">Resources</div>
       <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-icon" aria-hidden="true">▥</span><span class="nav-label">Projects</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
       <div class="section-label">Setup</div>
@@ -250,10 +250,14 @@
   </section>
 
   <section class="panel page-section" id="page_loopguard" aria-labelledby="page-loopguard-title" hidden>
-    <div class="tab-panel-heading"><div><span class="panel-label">Loop detector</span><br><h2 class="summary-title" id="page-loopguard-title">Relayed-message loop watch</h2></div><span class="sub" id="loopguard_summary_state"></span></div>
+    <div class="tab-panel-heading"><div><span class="panel-label">Relay Monitoring</span><br><h2 class="summary-title" id="page-loopguard-title">Relay health — all slots</h2></div><span class="sub" id="loopguard_summary_state"></span></div>
     <div class="config-grid">
+      <section class="subpanel subpanel-wide" aria-labelledby="monitoring-health-title">
+        <h3 class="subpanel-title" id="monitoring-health-title">Slot health</h3>
+        <div id="monitoring_health"></div>
+      </section>
       <section class="subpanel" aria-labelledby="loopguard-settings-title">
-        <h3 class="subpanel-title" id="loopguard-settings-title">Settings — this slot</h3>
+        <h3 class="subpanel-title" id="loopguard-settings-title">Loop detector settings — this slot</h3>
         <div class="loopguard-kv"><span class="lg-label">Detector</span><span class="lg-value" id="loopguard_setting_enabled">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Notify both ends on detection</span><span class="lg-value" id="loopguard_setting_notify">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value" id="loopguard_setting_slot">—</span></div>
@@ -312,7 +316,7 @@
         </div>
       </section>
       <section class="subpanel subpanel-wide" aria-labelledby="loopguard-fleet-title">
-        <h3 class="subpanel-title" id="loopguard-fleet-title">All slots</h3>
+        <h3 class="subpanel-title" id="loopguard-fleet-title">Loop detector streaks — all slots</h3>
         <div id="loopguard_fleet"></div>
         <h3 class="subpanel-title">Recent evidence — selected slot</h3>
         <div id="loopguard_recent"></div>

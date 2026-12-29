@@ -289,6 +289,52 @@ function renderLoopguardPage() {
     resetBtn.dataset.projectId = selected ? selected.id : '';
     resetBtn.dataset.pairId = pair ? pair.id : '';
   }
+  const healthEl = $('monitoring_health');
+  if (healthEl && typeof healthEl.replaceChildren === 'function') {
+    const rows = [];
+    for (const project of (previewProjects || [])) {
+      const projectPairs = (project.pairs_raw || []).length ? (project.pairs_raw || []) : [null];
+      for (const p of projectPairs) {
+        const peng = p ? (pairEngineState || {})[p.id] : null;
+        const pdet = peng && peng.loop_detector ? peng.loop_detector : null;
+        const counters = peng && peng.counters ? peng.counters : {};
+        let severity = 'STOPPED';
+        if (peng && (peng.unresolved || peng.error || peng.recovery_open)) severity = 'ATTENTION';
+        else if (pdet && Number(pdet.streak || 0) >= 2) severity = 'WATCH · loop streak';
+        else if (peng && peng.status === 'paused') severity = 'PAUSED';
+        else if (peng && peng.status === 'running') severity = 'OK';
+        else if (peng && peng.status === 'starting') severity = 'STARTING';
+        const parts = [severity];
+        if (peng) {
+          parts.push(`${peng.status || '—'}/${peng.phase || '—'}`);
+          parts.push(`cycle ${counters.cycle_count ?? '—'} · total ${counters.total_cycle_count ?? '—'}`);
+          if (peng.pending) parts.push(`pending ${peng.pending}`);
+          if (peng.planner_wait_seconds_remaining != null) parts.push(`planner wait ${Math.max(0, Math.round(peng.planner_wait_seconds_remaining))}s`);
+          const wo = peng.worker_observation || {};
+          if (wo.state) parts.push(`worker ${wo.state}`);
+          if (pdet) parts.push(`loop streak ${pdet.streak || 0} (${pdet.last_action || 'none'})`);
+          else parts.push('loop detector: no data');
+        } else {
+          parts.push('no engine state');
+        }
+        const div = document.createElement('div');
+        div.className = 'loopguard-kv';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn small-btn ghost';
+        btn.textContent = formatSlotIdentity(project, p);
+        btn.dataset.projectId = project.id;
+        btn.dataset.pairId = p ? p.id : '';
+        btn.onclick = () => { if (typeof selectSidebarPair === 'function') void selectSidebarPair(btn.dataset.projectId, btn.dataset.pairId || null, 'overview'); };
+        const val = document.createElement('span');
+        val.className = 'lg-value';
+        val.textContent = parts.join(' · ');
+        div.append(btn, val);
+        rows.push(div);
+      }
+    }
+    healthEl.replaceChildren(...(rows.length ? rows : [kvRow('Slots', 'no project slots')]));
+  }
   const fleet = $('loopguard_fleet');
   if (fleet && typeof fleet.replaceChildren === 'function') {
     const rows = [];
@@ -920,13 +966,16 @@ function renderProjectNav() {
       btn.setAttribute('aria-pressed', String(btn.dataset.displayMode === displayMode));
     });
   }
-  const loopStreaks = Object.values(pairEngineState || {})
-    .map((eng) => eng && eng.loop_detector ? Number(eng.loop_detector.streak || 0) : 0)
-    .filter((n) => n >= 2);
+  const healthFlags = Object.values(pairEngineState || {}).filter((eng) => {
+    if (!eng) return false;
+    if (eng.unresolved || eng.error || eng.recovery_open) return true;
+    const det = eng.loop_detector;
+    return !!(det && Number(det.streak || 0) >= 2);
+  });
   const loopBadge = $('sidebar_loopguard_badge');
   if (loopBadge) {
-    loopBadge.textContent = loopStreaks.length || '';
-    loopBadge.hidden = !loopStreaks.length;
+    loopBadge.textContent = healthFlags.length || '';
+    loopBadge.hidden = !healthFlags.length;
   }
   const attentionCount = counts.attention || 0;
   for (const badgeId of ['sidebar_attention_badge', 'attention_badge']) {
@@ -957,7 +1006,7 @@ function renderProjectNav() {
     : ({ all: 'Projects', running: 'Running', inactive: 'Inactive' }[view] || null));
   const crumb = $('titlebar_crumb');
   if (crumb && !['overview', 'projects'].includes(pageView)) {
-    crumb.textContent = { attention: 'Attention', configuration: 'Configuration', loopguard: 'Loop detector' }[pageView] || 'Overview';
+    crumb.textContent = { attention: 'Attention', configuration: 'Configuration', loopguard: 'Relay Monitoring' }[pageView] || 'Overview';
   } else if (crumb) {
     if (navView && navView.startsWith('project:')) {
       const byId = (previewProjects || []).find((project) => project.id === navView.slice('project:'.length));
@@ -980,7 +1029,7 @@ function renderProjectNav() {
       : null;
     const mobileIdentity = selectedProject ? formatSlotIdentity(selectedProject, mobileCurrentPair) : 'Overview';
     mobileCurrent.textContent = pageView !== 'projects'
-      ? ({ overview: mobileIdentity, attention: 'Attention', configuration: 'Configuration', loopguard: 'Loop detector' }[pageView] || 'Overview')
+      ? ({ overview: mobileIdentity, attention: 'Attention', configuration: 'Configuration', loopguard: 'Relay Monitoring' }[pageView] || 'Overview')
       : (selectedProject && navView === 'all' ? `${crumbViewLabel('all') || 'Projects'} · ${mobileIdentity}`
         : ({ all: 'Overview', running: crumbViewLabel('running') || 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
   }

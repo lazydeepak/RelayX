@@ -3396,6 +3396,70 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-direction-2026-12-29-loop-detector-module
+- id: RELAYX-RELAY-MONITORING-01
+  milestone: RELAYX-MULTISLOT
+  title: Relay Monitoring system (stage 1 — slot health from existing status)
+  objective: Upgrade the Loop detector page into Relay Monitoring, a
+    per-slot health view built from existing /api/status pair_engines data
+    (status, phase, pending, unresolved, error, recovery, counters,
+    planner wait remaining, worker observation, loop detector streak)
+    with a severity classification (ATTENTION, WATCH, PAUSED, STARTING,
+    OK, STOPPED), clickable slot rows, and a sidebar badge counting
+    attention/watch slots. The loop detector remains the first module
+    underneath, with its per-slot settings, evidence, and actions intact.
+    Later stages add dedicated watchers (stall, receipt timeout,
+    load-limit) behind the same signal-to-action pattern.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on:
+  - id: RELAYX-LOOP-DETECTOR-01
+    min_level: claimed
+  authorization:
+    ref: OWNER-DIRECTION-2026-12-29-RELAY-MONITORING
+    text: Owner directed upgrading the loop detector module into a Relay
+      Monitoring system, starting with a per-slot health view; loop
+      detector stays as the first module, core engine undisturbed.
+    scope_in:
+    - Rename sidebar/page to Relay Monitoring (internal page id unchanged)
+    - Slot health subpanel from existing pair_engines status fields, rendered on the existing poll loop
+    - Sidebar badge counts attention/watch slots (unresolved, error, recovery open, loop streak of 2 or more)
+    scope_out:
+    - New backend watchers or endpoints (stage 2, separate job)
+    - Live dashboard restart (separate Owner action, currently skipped)
+  acceptance:
+    criteria:
+    - Health rows render per configured slot with severity, phase, counters, wait, worker and loop state (frontend test)
+    - Badge counts attention/watch slots; loop detector settings/evidence/actions unchanged below (frontend test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-nav.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Stage 1 implemented in working tree (frontend only, reads
+    existing status). Visual verification on the live page done via
+    browser; backend loop_detector data still needs the skipped restart.
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-direction-2026-12-29-relay-monitoring-stage-1
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
