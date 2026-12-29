@@ -5089,6 +5089,14 @@ class RelayRunnerTests(unittest.TestCase):
                     if r.get("source") == "planner-tab"]
         self.assertEqual(len(requests), 1)
 
+    def test_activity_persists_in_journal_and_restores_on_reconstruction(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        runner._event("extract", "persisted hello")
+        restored = self.make(FakeAdapters())
+        messages = [row.get("message") for row in restored.state.get("activity") or []]
+        self.assertIn("persisted hello", messages)
+
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())
         with runner._browser_op("unit-op"):

@@ -1168,7 +1168,9 @@ console.log("next session title preview ok");
         self.assertIn('id="cockpit_start_summary_meta"', INDEX.read_text(encoding="utf8"))
         html_now = INDEX.read_text(encoding="utf8")
         self.assertLess(html_now.index('id="cockpit_start_panel"'), html_now.index('id="cockpit_now_payload"'))
-        self.assertLess(html_now.index('id="cockpit_now_payload"'), html_now.index('id="cockpit_activity_label"'))
+        self.assertLess(html_now.index('id="cockpit_now_payload"'), html_now.index('id="cockpit_details_disclosure"'))
+        self.assertNotIn('id="cockpit_activity_label"', html_now)
+        self.assertIn('id="cockpit_live_events_more"', html_now)
         self.assertIn(".cockpit-panel > .cockpit-flow-section { order: -1; }",
                       (ROOT / "dashboard.css").read_text(encoding="utf8"))
         self.assertIn("Hide details ▴", module_source())
@@ -1265,6 +1267,11 @@ assert.equal(strip.children.length, 3);
 assert.equal(strip.children[0].children[2].textContent, 'm5');
 assert.equal(strip.children[1].children[2].textContent, 'm4');
 assert.equal(selectedCockpitPairId(), 'pair-cockpit');
+strip.dataset = { expanded: 'true' };
+renderCockpitLiveEvents([{ time: 't4', kind: 'k4', message: 'm4' }, { time: 't3', kind: 'k3', message: 'm3' },
+  { time: 't2', kind: 'k2', message: 'm2' }, { time: 't1', kind: 'k1', message: 'm1' }]);
+assert.equal(strip.children.length, 4);
+assert.equal($('cockpit_live_events_more').textContent, 'Show less');
 console.log("live events strip ok");
 '''
         self.assertIn("live events strip ok", run_node(script))

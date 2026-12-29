@@ -1221,7 +1221,11 @@ function updateCockpit() {
       // Live narration (shared helper): now, and what happens next.
       const narrationEl = $('cockpit_start_narration');
       if (narrationEl && typeof flowNarrationText === 'function') {
-        narrationEl.textContent = flowNarrationText(steps, eng,
+        // Single live voice in the flow area: the ticker speaks for
+        // unresolved/paused states; start narration stays for flow steps.
+        const suppressNarration = Boolean(eng.unresolved
+          || (typeof isPairPaused === 'function' && isPairPaused(eng)));
+        narrationEl.textContent = suppressNarration ? '' : flowNarrationText(steps, eng,
           typeof transportSnapshot !== 'undefined' ? transportSnapshot : null);
         narrationEl.hidden = !narrationEl.textContent;
       }
@@ -1888,6 +1892,16 @@ function updateCockpitNow(eng, pair) {
   }
   if (typeof renderCockpitLiveEvents === 'function' && eng && Array.isArray(eng.recent_activity)) {
     renderCockpitLiveEvents(eng.recent_activity);
+    const moreBtn = $('cockpit_live_events_more');
+    if (moreBtn) {
+      moreBtn.onclick = () => {
+        const strip = $('cockpit_live_events');
+        if (!strip) return;
+        if (!strip.dataset) strip.dataset = {};
+        strip.dataset.expanded = strip.dataset.expanded === 'true' ? 'false' : 'true';
+        renderCockpitLiveEvents(eng.recent_activity);
+      };
+    }
   }
   const actionsEl = $('cockpit_now_actions');
   if (actionsEl) {
@@ -2205,6 +2219,33 @@ function updateCockpitNow(eng, pair) {
         if (typeof actionsEl.replaceChildren === 'function') actionsEl.replaceChildren();
         actionsEl.hidden = true;
       }
+    }
+  }
+  // Contextual primary action in the actions row: feed-ready and
+  // revive-ready states get their safe recovery action as the primary
+  // button instead of a Start fresh that would discard the work.
+  const startBtnCtx = $('cockpit_start');
+  if (startBtnCtx) {
+    if (!startBtnCtx._defaultOnclick) startBtnCtx._defaultOnclick = startBtnCtx.onclick || null;
+    if (model.feedCandidate) {
+      const feedBtnEl = actionsEl && typeof actionsEl.querySelectorAll === 'function'
+        ? [...actionsEl.querySelectorAll('button')]
+          .find((b) => (b.textContent || '').trim().startsWith('Feed Worker report')) : null;
+      startBtnCtx.textContent = 'Feed report';
+      startBtnCtx.title = 'Deliver the finished Worker report to the Planner and continue the relay (instead of discarding it with Start fresh)';
+      startBtnCtx.disabled = !!(feedBtnEl && feedBtnEl.disabled) || !!requestBusy;
+      startBtnCtx.onclick = () => {
+        if (feedBtnEl && typeof feedBtnEl.click === 'function') feedBtnEl.click();
+      };
+    } else if (model.unresolved && model.operationId) {
+      startBtnCtx.textContent = 'Revive turn';
+      startBtnCtx.title = 'Guided revive: pause at the fence, deliver the pending payload receipt-checked, then resume.';
+      startBtnCtx.disabled = !!requestBusy;
+      startBtnCtx.onclick = () => {
+        if (typeof reviveUnresolvedTurn === 'function') void reviveUnresolvedTurn(startBtnCtx);
+      };
+    } else if (startBtnCtx._defaultOnclick) {
+      startBtnCtx.onclick = startBtnCtx._defaultOnclick;
     }
   }
   // Actions live in the card menus only; the floor button row stays
@@ -2815,9 +2856,16 @@ function liveEventRow(entry) {
 function renderCockpitLiveEvents(entries) {
   const el = typeof $ === 'function' ? $('cockpit_live_events') : null;
   if (!el || typeof el.replaceChildren !== 'function' || typeof document.createElement !== 'function') return;
-  const rows = (Array.isArray(entries) ? entries : []).slice(0, 3);
+  const expanded = Boolean(el.dataset && el.dataset.expanded === 'true');
+  const all = Array.isArray(entries) ? entries : [];
+  const rows = all.slice(0, expanded ? 12 : 3);
   el.replaceChildren(...rows.map(liveEventRow));
   el.hidden = !rows.length;
+  const moreBtn = typeof $ === 'function' ? $('cockpit_live_events_more') : null;
+  if (moreBtn) {
+    moreBtn.hidden = all.length <= 3;
+    moreBtn.textContent = expanded ? 'Show less' : 'Show full history';
+  }
 }
 
 function appendCockpitLiveEvent(entry) {
@@ -2827,7 +2875,8 @@ function appendCockpitLiveEvent(entry) {
   if (typeof el.prepend === 'function') el.prepend(row);
   else if (typeof el.appendChild === 'function') el.appendChild(row);
   else return false;
-  while (el.children && el.children.length > 3 && typeof el.removeChild === 'function') {
+  const cap = el.dataset && el.dataset.expanded === 'true' ? 12 : 3;
+  while (el.children && el.children.length > cap && typeof el.removeChild === 'function') {
     el.removeChild(el.lastChild);
   }
   el.hidden = false;

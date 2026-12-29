@@ -152,9 +152,10 @@
       <div class="cockpit-flow-timer" id="cockpit_flow_timer" hidden></div>
       <div class="cockpit-live-now" id="cockpit_live_now" role="status" aria-live="polite"></div>
       <div class="cockpit-live-events" id="cockpit_live_events" aria-label="Live events" hidden></div>
+      <button type="button" class="btn small-btn ghost" id="cockpit_live_events_more" hidden>Show full history</button>
       <div id="cockpit_start_panel" hidden>
         <div class="sub" id="cockpit_start_title">Start flow</div>
-        <div class="sub" id="cockpit_start_narration" role="status" aria-live="polite"></div>
+        <div class="sub" id="cockpit_start_narration"></div>
         <div class="project-row startup-auto-row" id="cockpit_start_summary_bar">
           <span class="sub" id="cockpit_kickoff_summary">Kickstart prompt: default</span>
           <button type="button" class="btn small-btn ghost" id="cockpit_kickoff_edit" aria-expanded="false" aria-controls="cockpit_kickoff_drawer">Edit kickstart prompt…</button>
@@ -186,8 +187,6 @@
       <div id="cockpit_now_payload" hidden></div>
       <div id="cockpit_now_lastmsg" hidden></div>
     </section>
-    <div class="cockpit-history-head"><div class="cockpit-section-label" id="cockpit_activity_label">Activity history</div><button type="button" class="btn small-btn ghost" id="cockpit_history_refresh">Refresh</button></div>
-    <div class="cockpit-activity" id="cockpit_activity" aria-labelledby="cockpit_activity_label"></div>
     <details class="cockpit-details-disclosure" id="cockpit_details_disclosure">
       <summary><span>Relay Details</span><span class="sub">phase · IDs · endpoint snapshot</span></summary>
       <div class="cockpit-details-body">

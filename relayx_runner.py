@@ -2786,6 +2786,7 @@ class RelayRunner:
         self.state["prompt_recovery_source_id"] = recovery.get("source_id")
         self._restore_queued_operator_messages()
         self._restore_total_cycle_count()
+        self._restore_persisted_activity()
         self.recovery_requests = self._load_recovery_requests()
         # FH-CLOSE-03: stash a journal-preserved, never-submitted queued
         # Worker report for post-restart continuation. Only
@@ -3526,6 +3527,17 @@ class RelayRunner:
         journal[key] = value
         self._write_pair_journal(journal)
 
+    def _restore_persisted_activity(self):
+        """Seed presentation activity from the journal tail (post-restart)."""
+        try:
+            journal = self._read_pair_journal()
+        except Exception:
+            return
+        rows = [dict(row) for row in (journal.get("activity") or [])
+                if isinstance(row, dict)]
+        if rows:
+            self.state["activity"] = rows[-50:]
+
     def _restore_queued_operator_messages(self, journal=None):
         """Reload queued operator messages from the journal into state.
 
@@ -3590,6 +3602,16 @@ class RelayRunner:
             self.state.setdefault("activity", []).append(row)
             self.state["activity"] = self.state["activity"][-self.history_retention:]
             self._save()
+            try:
+                # Presentation activity is otherwise in-memory only and
+                # vanishes on dashboard restart; persist a bounded tail in
+                # the pair journal so history/strip seed after relaunch.
+                journal = self._read_pair_journal()
+                journal["activity"] = [dict(r) for r in self.state["activity"][-50:]
+                                       if isinstance(r, dict)]
+                self._write_pair_journal(journal)
+            except Exception:
+                pass
         if self.on_event: self.on_event(row)
 
     def _idle_interval(self):
