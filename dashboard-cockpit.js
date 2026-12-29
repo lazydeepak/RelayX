@@ -1672,8 +1672,17 @@ function updateCockpitNow(eng, pair) {
     const items = [];
     const cardBtn = (label) => {
       if (typeof document.querySelectorAll !== 'function') return null;
-      return [...document.querySelectorAll('#cockpit_now_actions .btn')]
-        .find((b) => (b.innerText || b.textContent || '').trim() === label) || null;
+      const buttons = [...document.querySelectorAll('#cockpit_now_actions .btn')];
+      const exact = buttons.find((b) => (b.innerText || b.textContent || '').trim() === label);
+      if (exact) return exact;
+      // Already-armed floor buttons relabel to their Confirm text; match
+      // those too so a second delegate attempt still finds its button.
+      const armedPrefix = label.startsWith('Deliver') ? 'Confirm delivery'
+        : label.startsWith('Feed') ? 'Confirm feed'
+        : label.startsWith('Discard') ? 'Confirm discard' : null;
+      return armedPrefix
+        ? buttons.find((b) => (b.textContent || '').trim().startsWith(armedPrefix)) || null
+        : null;
     };
     const delegate = (label, fallbackId) => {
       const card = cardBtn(label);
@@ -1689,6 +1698,11 @@ function updateCockpitNow(eng, pair) {
       const btn = cardBtn(label);
       if (btn && typeof btn.click === 'function') { btn.click(); btn.click(); return true; }
       return false;
+    };
+    const mirrorFloorDisabled = (item, label) => {
+      const target = cardBtn(label);
+      if (item && target) item.disabled = !!target.disabled;
+      return item;
     };
     const menuItem = (label, className, title, handler) => {
       const btn = document.createElement('button');
@@ -1731,9 +1745,11 @@ function updateCockpitNow(eng, pair) {
             if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
             delegateTwice('Deliver pending payload');
           });
-        menuItem('Verify receipt', 'btn small-btn ghost',
+        mirrorFloorDisabled(deliverItem, 'Deliver pending payload');
+        const verifyItem = menuItem('Verify receipt', 'btn small-btn ghost',
           'Read-only check of the destination for the pending receipt. Confirms if found — never resends.',
           closeThen(() => delegate('Verify receipt', null)));
+        mirrorFloorDisabled(verifyItem, 'Verify receipt');
       } else {
         const infoItem = (label) => {
           const it = menuItem(label, 'btn small-btn ghost', 'Current delivery state', () => {});
@@ -1754,6 +1770,7 @@ function updateCockpitNow(eng, pair) {
             if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
             delegateTwice('Feed Worker report to Planner');
           });
+        mirrorFloorDisabled(feedItem, 'Feed Worker report to Planner');
         let discardArmed = false;
         const discardItem = menuItem('Discard awaiting report', 'btn small-btn danger',
           'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.',
@@ -1766,9 +1783,10 @@ function updateCockpitNow(eng, pair) {
             if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
             delegateTwice('Discard awaiting report');
           });
+        mirrorFloorDisabled(discardItem, 'Discard awaiting report');
       }
       menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
-        closeThen(() => delegate('Start fresh', 'cockpit_start')));
+        closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
       menuItem('Review on Attention', 'btn small-btn ghost', 'Open the Attention page for this slot’s full history.',
         closeThen(() => delegate('Review on Attention', null)));
       menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation to inspect the connection.',
@@ -1794,9 +1812,10 @@ function updateCockpitNow(eng, pair) {
             if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
             delegateTwice('Feed Worker report to Planner');
           });
+        mirrorFloorDisabled(feedItemStartable, 'Feed Worker report to Planner');
       }
       menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
-        closeThen(() => delegate('Start fresh', 'cockpit_start')));
+        closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
     } else if (model.retryable) {
       if (model.paused) {
         const infoItem = (label) => {
@@ -1806,13 +1825,15 @@ function updateCockpitNow(eng, pair) {
         };
         if (model.completedText) infoItem(`Completed: ${model.completedText}`);
         if (model.pendingText) infoItem(`Pending: ${model.pendingText}`);
-        menuItem('Resume turn flow', 'btn small-btn primary', 'Resume the remembered paused turn — no fresh kickstart.',
+        const resumeItem = menuItem('Resume turn flow', 'btn small-btn primary', 'Resume the remembered paused turn — no fresh kickstart.',
           closeThen(() => delegate('Resume turn flow', 'cockpit_pause')));
+        mirrorFloorDisabled(resumeItem, 'Resume turn flow');
         menuItem('Start fresh — discard paused turn', 'btn small-btn ghost', 'Discard the paused turn position and begin a new session with a fresh Planner kickoff.',
-          closeThen(() => delegate('Start fresh', 'cockpit_start')));
+          closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
       }
-      menuItem('Retry now', model.paused ? 'btn small-btn ghost' : 'btn small-btn primary', 'Break in and retry the current step immediately.',
+      const retryItem = menuItem('Retry now', model.paused ? 'btn small-btn ghost' : 'btn small-btn primary', 'Break in and retry the current step immediately.',
         closeThen(() => delegate('Retry now', null)));
+      mirrorFloorDisabled(retryItem, 'Retry now');
     } else {
       menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation.',
         closeThen(() => delegate('Open Planner', 'cockpit_open')));

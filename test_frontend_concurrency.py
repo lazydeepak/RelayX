@@ -1181,6 +1181,8 @@ console.log("next session title preview ok");
         self.assertIn("/api/start_new_session", module_source())
         self.assertIn("dataset.primaryMode", module_source())
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
+        self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
+        self.assertIn("'Confirm feed'", module_source())
         self.assertIn("delegateTwice('Deliver pending payload')", module_source())
         self.assertIn("startProject(selectedProjectId, cockpitPairIdForSelected())", module_source())
         self.assertIn("expected_title", module_source())
