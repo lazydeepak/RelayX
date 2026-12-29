@@ -3439,6 +3439,7 @@ jobs:
     - Backend watcher: persistent ATTENTION fires the slot action once per episode, log_only never pauses, config persists in the pair journal and restores (monitoring unit + runner tests); generating planner never signals backend-side either
     - Completed signal episodes are kept as a bounded 20-row history (persisted, restored, shown as recent incidents on the page) with a cleared event when an episode ends; signal thresholds (phase long, pending long, browser op long, worker idle) are per-slot editable; active backend ATTENTION signals surface as Attention items with View monitoring, Notify both ends, and Pause slot actions
     - Fleet digest strip above Slot health (severity counts plus top signal labels across slots, pure monitoringFleetDigest rollup) and a Recent monitoring actions log for the selected slot from its monitoring-kind activity
+    - Per-slot quick actions in health rows (Pause when running, Resume when paused, Notify both ends when the backend is active; all pinned) and one-click copy of the selected slot's loop-detector plus monitoring settings to all slots via the pinned per-slot config endpoints
     technical:
       mode: planner_required
       state: pending
@@ -3457,7 +3458,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stages 1-5 implemented. Visual verification on the live
+  next_action: Stages 1-6 implemented. Visual verification on the live
     pages done via browser; backend monitoring/loop data still needs the
     skipped restart to activate. Planner/Owner acceptance pending.
   provenance:

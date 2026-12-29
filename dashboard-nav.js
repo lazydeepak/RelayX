@@ -341,7 +341,7 @@ function renderLoopguardPage() {
     }
   }
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
-  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn']) {
+  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn']) {
     const btn = $(btnId);
     if (!btn) continue;
     btn.disabled = !backendReady;
@@ -407,6 +407,42 @@ function renderLoopguardPage() {
         val.className = 'lg-value';
         val.textContent = parts.join(' · ');
         div.append(btn, val);
+        if (p && p.id) {
+          const quickPost = (path, label) => async (event) => {
+            event.stopPropagation();
+            const payload = { project_id: project.id, pair_id: p.id };
+            const slot = {};
+            const result = await post(path, payload, null, true, slot);
+            projectNotes[project.id] = result
+              ? `${label} for ${formatSlotIdentity(project, p)} accepted.`
+              : `${label} failed: ${slot.error || lastPostError || 'unknown error'}`;
+            renderActiveOverview();
+          };
+          const isPaused = typeof isPairPaused === 'function' ? isPairPaused(peng) : (peng && peng.status === 'paused');
+          if (peng && (peng.status === 'running' || peng.status === 'starting')) {
+            const pauseBtn = document.createElement('button');
+            pauseBtn.type = 'button';
+            pauseBtn.className = 'btn small-btn ghost';
+            pauseBtn.textContent = 'Pause';
+            pauseBtn.onclick = quickPost('/api/pause', 'Pause');
+            div.append(pauseBtn);
+          } else if (isPaused) {
+            const resumeBtn = document.createElement('button');
+            resumeBtn.type = 'button';
+            resumeBtn.className = 'btn small-btn ghost';
+            resumeBtn.textContent = 'Resume';
+            resumeBtn.onclick = quickPost('/api/resume', 'Resume');
+            div.append(resumeBtn);
+          }
+          const notifyBtn = document.createElement('button');
+          notifyBtn.type = 'button';
+          notifyBtn.className = 'btn small-btn ghost';
+          notifyBtn.textContent = 'Notify ends';
+          notifyBtn.disabled = !backendReady;
+          notifyBtn.title = backendReady ? '' : 'Dashboard restart (owner action) required';
+          notifyBtn.onclick = quickPost('/api/loop_detector_notify', 'Notify both ends');
+          div.append(notifyBtn);
+        }
         rows.push(div);
       }
     }

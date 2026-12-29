@@ -738,6 +738,41 @@ if ($('mon_save_btn')) $('mon_save_btn').onclick = () => {
   void post('/api/monitoring_config_save', payload, $('loopguard_status'));
 };
 
+if ($('mon_copy_all_btn')) $('mon_copy_all_btn').onclick = async () => {
+  const statusEl = $('loopguard_status');
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Copy the selected slot\'s loop-detector and monitoring settings to ALL slots? Each slot keeps its own detector state/history; only settings are copied.')) return;
+  const targets = [];
+  for (const project of (previewProjects || [])) {
+    for (const pair of (project.pairs_raw || [])) {
+      if (pair && pair.id) targets.push({ project_id: project.id, pair_id: pair.id });
+    }
+  }
+  if (!targets.length) return;
+  const numVal = (id, fallback) => {
+    const el = $(id);
+    const n = el ? Number(el.value) : NaN;
+    return Number.isFinite(n) ? Math.round(n) : fallback;
+  };
+  const monConfig = { enabled: !!($('mon_enabled_toggle') && $('mon_enabled_toggle').getAttribute('aria-checked') === 'true'),
+    persistent_ticks: Math.round(Number(($('mon_ticks') || {}).value) || 3),
+    phase_long_seconds: numVal('mon_phase_long', 1800),
+    pending_long_seconds: numVal('mon_pending_long', 600),
+    browser_op_long_seconds: numVal('mon_browser_op_long', 120),
+    worker_idle_seconds: numVal('mon_worker_idle', 300),
+    action: String((($('mon_action_select') || {}).value) || 'log_only') };
+  const loopConfig = loopDetectorPageSettings();
+  let okCount = 0;
+  let failCount = 0;
+  for (const target of targets) {
+    const slot = {};
+    const r1 = await post('/api/loop_detector_config_save', { ...target, config: loopConfig }, null, true, slot);
+    const r2 = r1 ? await post('/api/monitoring_config_save', { ...target, config: monConfig }, null, true, slot) : null;
+    if (r1 && r2) okCount += 1; else failCount += 1;
+  }
+  if (statusEl) statusEl.textContent = `Copied settings to ${okCount} slot(s)${failCount ? `, failed ${failCount} (unconfigured slots have no engine)` : ''}.`;
+};
+
 if ($('loopguard_open_slot_btn')) $('loopguard_open_slot_btn').onclick = () => {
   const btn = $('loopguard_reset_btn');
   const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
