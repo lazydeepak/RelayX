@@ -134,8 +134,6 @@
         <div class="cockpit-now-fact"><dt>Next</dt><dd id="cockpit_now_next"></dd></div>
       </dl>
       <div class="cockpit-now-actions" id="cockpit_now_actions" hidden></div>
-      <div id="cockpit_now_payload" hidden></div>
-      <div id="cockpit_now_lastmsg" hidden></div>
       <div class="cockpit-now-menu cockpit-card-menu" id="cockpit_now_card_menu" role="menu" aria-label="Card actions" hidden></div>
     </section>
     <div class="transport-panel" id="transport_panel" aria-label="Browser transport queue">
@@ -157,16 +155,20 @@
       <div class="cockpit-live-events" id="cockpit_live_events" aria-label="Live events" hidden></div>
       <div id="cockpit_start_panel" hidden>
         <div class="sub" id="cockpit_start_title">Start flow</div>
-        <ol id="cockpit_start_steps_list" class="start-steps-list"></ol>
         <div class="sub" id="cockpit_start_narration" role="status" aria-live="polite"></div>
-        <div class="project-row startup-auto-row">
+        <div class="project-row startup-auto-row" id="cockpit_start_summary_bar">
           <span class="sub" id="cockpit_kickoff_summary">Kickstart prompt: default</span>
           <button type="button" class="btn small-btn ghost" id="cockpit_kickoff_edit" aria-expanded="false" aria-controls="cockpit_kickoff_drawer">Edit kickstart prompt…</button>
+          <span class="sub" id="cockpit_start_summary_meta"></span>
+          <button type="button" class="btn small-btn ghost" id="cockpit_start_details_btn" aria-expanded="false" aria-controls="cockpit_start_details">Details ▾</button>
         </div>
-        <div class="project-row startup-auto-row">
-          <button type="button" class="toggle" id="cockpit_autoresume_toggle" role="switch" aria-checked="false" aria-labelledby="cockpit_autoresume_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
-          <span class="sub" id="cockpit_autoresume_label">Auto-resume this slot after restart</span>
-          <span class="sub startup-outcome" id="cockpit_autoresume_outcome"></span>
+        <div id="cockpit_start_details" hidden>
+          <ol id="cockpit_start_steps_list" class="start-steps-list"></ol>
+          <div class="project-row startup-auto-row">
+            <button type="button" class="toggle" id="cockpit_autoresume_toggle" role="switch" aria-checked="false" aria-labelledby="cockpit_autoresume_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
+            <span class="sub" id="cockpit_autoresume_label">Auto-resume this slot after restart</span>
+            <span class="sub startup-outcome" id="cockpit_autoresume_outcome"></span>
+          </div>
         </div>
         <div id="cockpit_kickoff_drawer" class="cockpit-kickoff-drawer" hidden>
           <div id="cockpit_kickoff_box">
@@ -182,6 +184,8 @@
           </div>
         </div>
       </div>
+      <div id="cockpit_now_payload" hidden></div>
+      <div id="cockpit_now_lastmsg" hidden></div>
     </section>
     <div class="cockpit-history-head"><div class="cockpit-section-label" id="cockpit_activity_label">Activity history</div><button type="button" class="btn small-btn ghost" id="cockpit_history_refresh">Refresh</button></div>
     <div class="cockpit-activity" id="cockpit_activity" aria-labelledby="cockpit_activity_label"></div>

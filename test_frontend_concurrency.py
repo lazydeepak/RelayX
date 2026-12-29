@@ -1164,6 +1164,14 @@ console.log("next session title preview ok");
         self.assertNotIn('id="cockpit_kickoff_start"', INDEX.read_text(encoding="utf8"))
         self.assertNotIn('id="cockpit_new_session_start"', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_new_session_text"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_start_details"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_start_summary_meta"', INDEX.read_text(encoding="utf8"))
+        html_now = INDEX.read_text(encoding="utf8")
+        self.assertLess(html_now.index('id="cockpit_start_panel"'), html_now.index('id="cockpit_now_payload"'))
+        self.assertLess(html_now.index('id="cockpit_now_payload"'), html_now.index('id="cockpit_activity_label"'))
+        self.assertIn(".cockpit-panel > .cockpit-flow-section { order: -1; }",
+                      (ROOT / "dashboard.css").read_text(encoding="utf8"))
+        self.assertIn("Hide details ▴", module_source())
         self.assertIn('id="cockpit_kickoff_drawer" class="cockpit-kickoff-drawer" hidden', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_kickoff_summary"', INDEX.read_text(encoding="utf8"))
         self.assertLess(INDEX.read_text(encoding="utf8").index('id="cockpit_kickoff_drawer"'),

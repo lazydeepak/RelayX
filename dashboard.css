@@ -1247,6 +1247,9 @@ main, .active-overview-list { min-width: 0; }
 }
 /* Cockpit (selected-pair coordination surface, adapted from Relay Beacon overview) */
 .cockpit-panel { display: grid; gap: var(--space-3); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md); background: var(--panel); padding: var(--space-3) var(--space-4); box-shadow: var(--shadow-soft); }
+/* Flow first at every width: SVG + live line + folded start details +
+   promoted payload stay above identity/activity/transport panels. */
+.cockpit-panel > .cockpit-flow-section { order: -1; }
 .cockpit-panel[hidden] { display: none !important; }
 .cockpit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
 .cockpit-identity { min-width: 0; }
@@ -1341,11 +1344,7 @@ main, .active-overview-list { min-width: 0; }
 @media (max-width: 1020px) {
   .coord-mobile-selector__label { display: block; font-size: var(--text-2xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .coord-mobile-selector__select { display: block; width: 100%; min-width: 0; min-height: 40px; height: 40px; border-radius: var(--radius-control); border: var(--border-width) solid var(--hairline-strong); background: var(--panel-strong); color: var(--text); padding: 0 15px; font-size: var(--text-base); }
-  /* Relay-flow animation first under the slot tabs on mobile/tablet;
-     desktop keeps DOM order (head, current activity, then flow). The
-     flow has no focusable controls, so visual/DOM order divergence here
-     does not affect keyboard traversal. */
-  .cockpit-panel > .cockpit-flow-section { order: -1; }
+  /* Flow-first ordering is base-level now (see .cockpit-panel above). */
   .ovx-endpoint-item + .ovx-endpoint-item { border-left: 0; padding-left: 0; }
 }
 .slot-chip { width: fit-content; border: var(--border-width) solid var(--accent); color: var(--accent); background: var(--accent-bg); font-family: var(--font-mono); font-size: var(--text-2xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 1px 7px; }

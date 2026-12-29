@@ -3247,6 +3247,7 @@ jobs:
     - User-message to kickstart conversion with dynamic project, slot, previous-session, and worker context
     - Consolidated Start split-button menu in the cockpit actions row holding every start type with two-click title confirm for the new-session switch
     - Kickstart editors live in a shared drawer linked from the start panel summary, Start menu, Planner node menu, and activity card menu instead of permanent panel textareas
+    - Compact folded cockpit order with flow first, pending payload promoted below start flow, and start details behind a summary bar auto-opening on failure or active start
     - Fail-closed errors naming any created-but-unswitched session URL
     - Best-effort live sidebar title enumeration augmenting numbering collision scans, falling back to stored titles
     scope_out:
@@ -3259,6 +3260,7 @@ jobs:
     - Start types consolidated into one split-button menu with no scattered kickoff-box start buttons (frontend test + live verify)
     - Kickstart drawer opens from start summary, Start menu, Planner node menu, and activity menu (frontend test + live verify)
     - Sidebar titles augment numbering so collisions skip to the next number (dashboard test)
+    - Folded start details and promoted payload ordering at all widths (frontend test + live verify)
     technical:
       mode: planner_required
       state: pending
@@ -3285,7 +3287,8 @@ jobs:
     augments numbering best-effort over the stored scan. Start types are
     consolidated into the Start split-button menu, and the kickstart
     editors moved from permanent panel textareas into a linked drawer.
-    Planner/Owner acceptance pending.
+    Cockpit layout is compact and folded by default with the payload
+    promoted below the start flow. Planner/Owner acceptance pending.
   provenance:
     derived_from: []
   extensions:

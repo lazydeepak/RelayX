@@ -1402,6 +1402,41 @@ function updateCockpit() {
           if (typeof refresh === 'function') await refresh();
         };
       }
+      // Folded start details: the summary bar stays visible; steps and the
+      // auto-resume row fold behind Details unless a start is in progress,
+      // a step failed, or the operator toggled them open for this slot.
+      const summaryMeta = $('cockpit_start_summary_meta');
+      if (summaryMeta) {
+        const countersNow = eng.counters || {};
+        const autoText = autoToggle && typeof autoToggle.getAttribute === 'function'
+          ? (autoToggle.getAttribute('aria-checked') === 'true' ? 'Auto-resume On' : 'Auto-resume Off') : '';
+        const cycleText = countersNow.total_cycle_count != null
+          ? `Cycle ${countersNow.cycle_count ?? '?'} · Total ${countersNow.total_cycle_count}` : '';
+        summaryMeta.textContent = [cycleText, autoText].filter(Boolean).join(' · ');
+      }
+      const detailsEl = $('cockpit_start_details');
+      const detailsBtn = $('cockpit_start_details_btn');
+      if (detailsEl && detailsBtn) {
+        if (!startPanel.dataset) startPanel.dataset = {};
+        const pairKeyNow = `${project.id}:${pair.id || ''}`;
+        if (startPanel.dataset.pairKey !== pairKeyNow) {
+          startPanel.dataset.pairKey = pairKeyNow;
+          delete startPanel.dataset.detailsOverride;
+        }
+        const hasFailed = steps.some((s) => s && s.state === 'failed');
+        const override = startPanel.dataset.detailsOverride;
+        const showDetails = override ? override === 'open' : (startingNow || hasFailed);
+        detailsEl.hidden = !showDetails;
+        detailsBtn.setAttribute('aria-expanded', String(showDetails));
+        detailsBtn.textContent = showDetails ? 'Hide details ▴' : 'Details ▾';
+        detailsBtn.onclick = () => {
+          const nowOpen = detailsEl.hidden;
+          startPanel.dataset.detailsOverride = nowOpen ? 'open' : 'closed';
+          detailsEl.hidden = !nowOpen;
+          detailsBtn.setAttribute('aria-expanded', String(nowOpen));
+          detailsBtn.textContent = nowOpen ? 'Hide details ▴' : 'Details ▾';
+        };
+      }
     }
   }
   const configureBtn = $('cockpit_configure');
