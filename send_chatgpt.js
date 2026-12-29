@@ -15,12 +15,14 @@ let browser;
 let submissionAttempted = false;
 
 try {
-  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title', 'draft', 'clear-draft'].includes(operation) || !url) {
-    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title|draft|clear-draft and a Planner conversation URL');
+  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title', 'draft', 'clear-draft', 'create', 'rename'].includes(operation) || !url) {
+    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title|draft|clear-draft|create|rename and a Planner URL');
   }
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
-  if (!expectedId) throw new Error('Planner URL must identify a conversation');
+  // Create is project-aware session generation: url is the GPT base derived
+  // from a bound conversation, so no conversation id exists yet.
+  if (!expectedId && operation !== 'create') throw new Error('Planner URL must identify a conversation');
   const profile = path.resolve(resolveChromeProfile(process.env, os.homedir()));
   // RelayX uses its own dedicated automation browser on CDP port 9223.
   const cdpPort = 9223;
@@ -29,8 +31,10 @@ try {
   const commandLine = await cdp.send('Browser.getBrowserCommandLine');
   if (!browserOwnershipMatches(commandLine.arguments, profile, cdpPort)) throw new Error('CDP browser ownership could not be verified');
   const context = browser.contexts()[0];
-  const pageCandidates = context.pages().filter((item) => conversationIdFromUrl(item.url()) === expectedId);
-  const selection = await selectPlannerTab(pageCandidates, url);
+  const pageCandidates = operation === 'create' ? []
+    : context.pages().filter((item) => conversationIdFromUrl(item.url()) === expectedId);
+  const selection = operation === 'create' ? { page: null, probed: [] }
+    : await selectPlannerTab(pageCandidates, url);
   let page = selection.page;
   if (!page && pageCandidates.length) {
     // Never fall back to an arbitrary duplicate: a broken exact-URL tab or
@@ -51,7 +55,47 @@ try {
   }
   if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity mismatch');
 
-  if (operation === 'verify' || operation === 'verify-refresh' || operation === 'verify-reopen') {
+  if (operation === 'create') {
+    // Session generation: the tab above opened the GPT base page. The
+    // optional text is the first message; ChatGPT assigns the conversation
+    // id only once it is sent, so without text this reports
+    // materialized:false instead of inventing an identity.
+    let conversationId = conversationIdFromUrl(page.url());
+    if (text) {
+      // The GPT landing page hydrates its composer after domcontentloaded;
+      // wait for a textbox to exist before resolving it by fallback rules.
+      await page.locator('[contenteditable="true"][role="textbox"], #prompt-textarea').first()
+        .waitFor({ state: 'visible', timeout: 30000 });
+      await fillPlannerComposer({ page, conversationId: '', text, transport: async (composer) => {
+        const send = await findPlannerSendButton(page, '');
+        const ready = await waitForPlannerSendReady(send);
+        if (!ready.visible || !ready.enabled) {
+          throw new Error('Planner send control not ready in created session; no send attempted');
+        }
+        await clickPlannerSendButton(send, composer, page, text);
+        return true;
+      } });
+      // The first id ChatGPT assigns is a provisional local-chatgpt id; the
+      // server uuid replaces it once the thread syncs. Only the stable
+      // uuid URL is safe to bind/rename later, so wait for that shape.
+      const serverId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const deadline = Date.now() + 90000;
+      while (!(conversationId && serverId.test(conversationId)) && Date.now() < deadline) {
+        await page.waitForTimeout(500);
+        conversationId = conversationIdFromUrl(page.url());
+      }
+      if (!conversationId || !serverId.test(conversationId)) {
+        throw new Error('Created conversation did not materialize a stable server conversation id after the first message');
+      }
+      // A background-created tab stays unhydrated (no sidebar/composer
+      // probes) until activated; hydrate it now so later rename/title
+      // operations on this conversation can select it healthily.
+      await page.bringToFront().catch(() => {});
+      await page.waitForTimeout(2000);
+    }
+    out({ ok: true, materialized: Boolean(conversationId), conversation_id: conversationId,
+      url: page.url(), opened: openedTab });
+  } else if (operation === 'verify' || operation === 'verify-refresh' || operation === 'verify-reopen') {
     if (operation === 'verify-refresh') {
       passiveHttp = observePassiveHttp(page, expectedId);
       await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -78,6 +122,54 @@ try {
     if (foreground) await page.bringToFront();
     if (passiveHttp.length) await page.waitForTimeout(300);
     out({ ok: true, conversation_id: expectedId, opened: openedTab, url: page.url(), passive_http: passiveHttp });
+  } else if (operation === 'rename') {
+    // Rename via the sidebar Chat actions menu for this exact conversation,
+    // then verify the resulting tab title exactly. Any mismatch fails
+    // closed and cancels the rename input.
+    const target = (text || '').trim();
+    if (!target) throw new Error('Rename target title is required');
+    await page.bringToFront().catch(() => {});
+    await page.locator(`a[href*="/c/${expectedId}"]`).first()
+      .waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
+    const opened = await page.evaluate((convId) => {
+      const link = document.querySelector(`a[href*="/c/${convId}"]`);
+      if (!link) return false;
+      let scope = link.parentElement;
+      while (scope && !scope.querySelector('button[aria-label="Chat actions"]')) scope = scope.parentElement;
+      if (!scope) return false;
+      scope.querySelector('button[aria-label="Chat actions"]').click();
+      return true;
+    }, expectedId);
+    if (!opened) throw new Error('Chat actions control not found for this conversation');
+    await page.waitForTimeout(800);
+    const renameClicked = await page.evaluate(() => {
+      const items = [...document.querySelectorAll('[role="menu"] button, [role="menuitem"], [data-radix-popper-content-wrapper] button')];
+      const item = items.find((el) => /^Rename(\s|$)/.test((el.innerText || '').trim()));
+      if (!item) return false;
+      item.click();
+      return true;
+    });
+    if (!renameClicked) throw new Error('Rename menu item not found for this conversation');
+    const input = page.locator('input[aria-label="Chat title"]');
+    await input.waitFor({ state: 'visible', timeout: 10000 });
+    const previousTitle = await input.inputValue().catch(() => '');
+    await input.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText(target);
+    await page.keyboard.press('Enter');
+    const normalizeTitle = (value) => String(value || '').replace(/\s+/g, ' ').trim()
+      .replace(/\s*-\s*ChatGPT$/i, '').trim();
+    let actual = '';
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      actual = normalizeTitle(await page.title().catch(() => ''));
+      if (actual === target || Date.now() >= deadline) break;
+      await page.waitForTimeout(500);
+    }
+    const renamed = actual === target;
+    if (!renamed) await page.keyboard.press('Escape').catch(() => {});
+    out({ ok: renamed, renamed, conversation_id: expectedId, title: actual,
+      previous_title: previousTitle }, renamed ? 0 : 1);
   } else if (operation === 'title') {
     // Read-only: report the bound conversation's tab title (the real
     // project name). A freshly opened tab may not have settled its title

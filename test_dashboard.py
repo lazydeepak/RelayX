@@ -752,6 +752,28 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self.adapters.verified[-1], ("https://chatgpt.com/c/form", "ses_form"))
         self.assertEqual(app.relay.status()["status"], "stopped")
 
+    def test_gpt_base_url_and_next_session_title_numbering(self):
+        from relayx_dashboard import _gpt_base_url, next_session_title
+        self.assertEqual(
+            _gpt_base_url("https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot/c/abc-123"),
+            "https://chatgpt.com/g/g-p-6ab749f725548191934d1e5c4da00f2a-bot")
+        with self.assertRaises(ValueError):
+            _gpt_base_url("https://chatgpt.com/c/abc-123")
+        self.assertEqual(
+            next_session_title("Bot", "development", "Development",
+                               ["Bot-Dev-6", "Bot-Dev-2"]), "Bot-Dev-7")
+        self.assertEqual(
+            next_session_title("Bot", "misc", "Misc works", ["Bot-Misc-1"]), "Bot-Misc-2")
+        self.assertEqual(
+            next_session_title("OdareHub", "reviewer", "Reviewer",
+                               ["odarehub-rev-1"]), "OdareHub-Rev-2")
+        self.assertEqual(
+            next_session_title("Bot", "development", "Development",
+                               ["Bot-Dev-7"]), "Bot-Dev-8")
+        self.assertEqual(next_session_title("Bot", "master", "Master", []), "Bot-Master-1")
+        self.assertEqual(
+            next_session_title("Bot", "deep", "Deep Research", []), "Bot-Deep-1")
+
     def test_verify_title_only_probe_loads_conversation_title(self):
         app = self.app()
         result = app.verify({"planner_url": "https://chatgpt.com/c/candidate-123",

@@ -4081,6 +4081,31 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual([row["status"] for row in adapter.last_refresh_http], [429])
         self.assertGreater(adapter._load_limit_remaining(url), 80)
 
+    def test_create_and_rename_planner_session_adapter_ops(self):
+        calls = []
+
+        def fake_process(command, **kwargs):
+            calls.append(command)
+            if "create" in command:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "ok": True, "materialized": True, "conversation_id": "abc",
+                    "url": "https://chatgpt.com/g/g-p-x-bot/c/abc"}), stderr="")
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "ok": True, "renamed": True, "conversation_id": "abc",
+                "title": "Bot-Dev-7", "previous_title": "New chat"}), stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        created = adapter.create_planner_session(
+            "https://chatgpt.com/g/g-p-x-bot", "hello planner")
+        self.assertEqual(created["conversation_id"], "abc")
+        renamed = adapter.rename_planner_session(created["url"], "Bot-Dev-7")
+        self.assertTrue(renamed["renamed"])
+        self.assertEqual([call[2] for call in calls], ["create", "rename"])
+        failing = LiveAdapters(self.tmp.name, runner=lambda *args, **kwargs: SimpleNamespace(
+            returncode=1, stdout=json.dumps({"ok": False, "reason": "nope"}), stderr=""))
+        with self.assertRaisesRegex(RuntimeError, "nope"):
+            failing.rename_planner_session("https://chatgpt.com/c/abc", "Bot-Dev-7")
+
     def test_reset_adapter_propagates_passive_http_429(self):
         def fake_process(command, **kwargs):
             if "planner_tabs.mjs" in str(command):

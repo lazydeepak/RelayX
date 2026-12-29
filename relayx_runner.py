@@ -1510,6 +1510,37 @@ class LiveAdapters:
             return None
         return (self._json(result).get("title") or "").strip() or None
 
+    def create_planner_session(self, gpt_url, initial_text=None):
+        """Create a conversation in a GPT; return the adapter payload.
+
+        gpt_url must be a GPT base derived from a bound conversation in
+        that project (project-aware generation). With initial_text the new
+        conversation materializes with an id; fails closed otherwise.
+        """
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "create",
+                              gpt_url, initial_text or ""],
+                             capture_output=True, text=True, timeout=180,
+                             env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or not payload.get("ok"):
+            raise RuntimeError(
+                "Planner session creation failed: "
+                + str(payload.get("reason") or payload.get("error") or "adapter error"))
+        return payload
+
+    def rename_planner_session(self, url, title):
+        """Rename one conversation and verify the exact resulting title."""
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "rename",
+                              url, title],
+                             capture_output=True, text=True, timeout=120,
+                             env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or not payload.get("renamed"):
+            raise RuntimeError(
+                "Planner session rename failed: "
+                + str(payload.get("reason") or payload.get("title") or "adapter error"))
+        return payload
+
     def worker_session_identity(self, session):
         """Project-grade identity for one Worker session: the OpenCode
         project it belongs to and the working directory it runs in.

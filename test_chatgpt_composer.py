@@ -357,8 +357,11 @@ console.log('payload mismatch withheld');'''
         self.assertIn("submitted: submissionAttempted", source_tail)
         self.assertIn("submission_attempted: submissionAttempted", source_tail)
         # Background branch precedes the click path, and activation is only
-        # skipped for background (foreground stays the default).
-        self.assertLess(start, source.index("await clickPlannerSendButton("))
+        # skipped for background (foreground stays the default). Scope the
+        # click search to the submit transport (the create operation above
+        # also clicks Send, in its own branch).
+        receipt_at = source.index("const receipt = await fillPlannerComposer")
+        self.assertLess(start, source.index("await clickPlannerSendButton(", receipt_at))
         self.assertIn("if (!background) {", source)
 
     def test_background_submit_methods_are_independent(self):

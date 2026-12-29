@@ -3140,6 +3140,74 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-direction-2026-12-29-live-events-cockpit
+- id: RELAYX-SESSION-GEN-01
+  milestone: RELAYX-MULTISLOT
+  title: Project-aware session generation and slot-aware rename (step 1)
+  objective: Prove and wire the two primitives the next-session switch needs,
+    without touching any binding. Generation is project-aware — the create
+    operation derives the GPT base URL from a bound conversation in that
+    project and materializes a new conversation there, waiting for the
+    stable server uuid (the provisional local-chatgpt id is upgraded by
+    ChatGPT sync and must not be bound). Rename is project and slot aware —
+    a pure helper generates dash-pattern titles <Project>-<SlotCode>-<N>
+    scoped per project+slot with collision skipping over current, archived,
+    and supplied used titles, and the adapter renames via the sidebar Chat
+    actions menu verifying the exact resulting title fail-closed.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTION-2026-12-29-SESSION-GEN-STEP1
+    text: Owner approved the session-generation plan and directed step 1,
+      project-aware generation, and project+slot-aware rename pattern with
+      dash separator before saying ready to go.
+    scope_in:
+    - Adapter create operation inside a bound GPT with stable-uuid materialization wait
+    - Adapter rename operation via Chat actions with exact title verification
+    - Python LiveAdapters create/rename wrappers failing closed
+    - GPT base derivation and next-title numbering helpers with collision skipping
+    scope_out:
+    - Switch UI, user-message to kickstart conversion, and binding rotation (next step)
+    - Title length cap enforcement on stored titles (later hardening)
+    - Live dashboard restart to load adapter changes (adapters regenerate at start)
+  acceptance:
+    criteria:
+    - GPT base derivation and per-slot numbering with collision skip (dashboard test)
+    - Adapter create/rename ops wired fail-closed (runner test)
+    - Live spike created and renamed throwaway Bot GPT conversations with independent title probe confirmation
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_relayx_runner.py test_chatgpt_composer.py -q
+  - npm run lint:js
+  - python3 scripts/progress_tool.py check
+  records:
+    record: send_chatgpt.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented with live spike proof on 2026-12-29 in the Bot GPT.
+    Spike conversations Bot-Spike-1 (6b3336ce-b818-83ec-b5a4-26b34ce0af5a) and
+    Bot-Spike-2 (6b333709-4300-83ec-af16-66bdf7a18e16) were created, renamed,
+    and title-probe confirmed; they are throwaway and may be deleted by the
+    owner. No binding was touched. Next step is numbering UI, the user
+    message to kickstart conversion, and the switch action. Planner/Owner
+    acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-direction-2026-12-29-session-generation-step1
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

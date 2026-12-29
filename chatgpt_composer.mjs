@@ -230,8 +230,12 @@ export async function expandCollapsedPlannerUserMessages(page) {
 }
 
 export async function findPlannerComposer(page, conversationId) {
-  const exact = page.locator(plannerComposerSelector(conversationId));
-  if (await exact.count() === 1) return exact;
+  // Empty/invalid id (a not-yet-materialized GPT page at session creation):
+  // skip the id-scoped selector entirely and use the generic fallbacks.
+  if (conversationId && /^[A-Za-z0-9_-]+$/.test(conversationId)) {
+    const exact = page.locator(plannerComposerSelector(conversationId));
+    if (await exact.count() === 1) return exact;
+  }
   // Fallback for ChatGPT DOM drift in the conversation-id attribute. The
   // caller has already verified the page URL identifies this exact
   // conversation, so the page's single composer form is unambiguous.
@@ -255,9 +259,11 @@ export async function findPlannerComposer(page, conversationId) {
 /** The Send control for a composer: form-scoped when the form exists,
  * otherwise the page-level send button (URL identity already verified). */
 export async function findPlannerSendButton(page, conversationId) {
-  const scoped = page.locator(plannerComposerFormSelector(conversationId))
-    .locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
-  if (await scoped.count().catch(() => 0)) return scoped;
+  if (conversationId && /^[A-Za-z0-9_-]+$/.test(conversationId)) {
+    const scoped = page.locator(plannerComposerFormSelector(conversationId))
+      .locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
+    if (await scoped.count().catch(() => 0)) return scoped;
+  }
   return page.locator('button[data-testid="send-button"], button[aria-label*="Send" i]').last();
 }
 

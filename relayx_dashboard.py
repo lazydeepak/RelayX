@@ -557,6 +557,65 @@ def _usable_conversation_title(title):
     return text
 
 
+def _gpt_base_url(planner_url):
+    """GPT base URL for a bound conversation URL (project-aware creation).
+
+    Session generation must stay inside the project GPT the current binding
+    already uses, so the base is derived from that binding: everything in
+    the path before the conversation segment.
+    """
+    parsed = urlparse(str(planner_url or ""))
+    parts = [part for part in parsed.path.split("/") if part]
+    if not parsed.scheme or not parsed.netloc or "c" not in parts:
+        raise ValueError("Planner URL must identify a GPT conversation")
+    base_parts = parts[:parts.index("c")]
+    if not any(part.startswith("g-p-") for part in base_parts):
+        raise ValueError("Planner URL is not inside a GPT")
+    return f"{parsed.scheme}://{parsed.netloc}/{'/'.join(base_parts)}"
+
+
+_SLOT_TITLE_CODES = {"development": "Dev", "misc": "Misc",
+                     "reviewer": "Rev", "master": "Master"}
+
+
+def _slot_title_code(slot, name=None):
+    code = _SLOT_TITLE_CODES.get(str(slot or "").strip().lower())
+    if code:
+        return code
+    words = re.findall(r"[A-Za-z0-9]+", str(name or slot or ""))
+    if not words:
+        return "Slot"
+    token = words[0]
+    return token[:1].upper() + token[1:]
+
+
+def next_session_title(project_name, slot, slot_name, used_titles):
+    """Next dash-pattern session title for one project+slot.
+
+    Pattern: <Project>-<SlotCode>-<N> (e.g. Bot-Dev-7). Numbering is scoped
+    to this project+slot; numbers already present in used_titles (current,
+    archived, or live sidebar titles, matched case-insensitively) are
+    skipped, so a colliding candidate rolls to the next number.
+    """
+    words = re.findall(r"[A-Za-z0-9]+", str(project_name or ""))
+    project_token = "-".join(words) or "Project"
+    prefix = f"{project_token}-{_slot_title_code(slot, slot_name)}"
+    used_numbers = set()
+    used_folded = set()
+    for used in used_titles or []:
+        clean = _usable_conversation_title(used) or ""
+        if not clean:
+            continue
+        used_folded.add(clean.casefold())
+        match = re.fullmatch(re.escape(prefix) + r"-(\d+)", clean, re.IGNORECASE)
+        if match:
+            used_numbers.add(int(match.group(1)))
+    number = max(used_numbers) + 1 if used_numbers else 1
+    while f"{prefix}-{number}".casefold() in used_folded:
+        number += 1
+    return f"{prefix}-{number}"
+
+
 def _archive_pair_binding(project, reason, pair=None):
     """Move one slot's binding into read-only history.
 
