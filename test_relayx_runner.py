@@ -5220,6 +5220,32 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertTrue(silent.pause_requested)
         self.assertFalse(silent.state.get("queued_operator_planner_message"))
 
+    def test_per_slot_loop_detector_config_persists_and_overrides_global(self):
+        runner = self.make(FakeAdapters(), engine_behavior={"loop_detector_max_bare_words": 25})
+        result = runner.set_loop_detector_config({"max_bare_words": 5, "action": "warn_only"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(runner.loop_detector_slot_config["max_bare_words"], 5)
+        restored = self.make(FakeAdapters(), engine_behavior={"loop_detector_max_bare_words": 25})
+        self.assertEqual(restored.loop_detector_slot_config.get("max_bare_words"), 5)
+        self.assertEqual(restored._loopguard_config()["action"], "warn_only")
+        self.assertEqual(restored._loopguard_config()["max_bare_words"], 5)
+        restored.state["cycle_count"] = 7
+        for oid, direction in (("op-p1", "planner_to_worker"), ("op-w1", "worker_to_planner"),
+                               ("op-p2", "planner_to_worker")):
+            restored._observe_loopguard({"operation_id": oid, "direction": direction,
+                                         "text": "[Relay x 2026-01-01T00:00:00Z] Continue."})
+        self.assertFalse(restored.pause_requested)  # per-slot warn_only wins
+        with self.assertRaises(ValueError):
+            runner.set_loop_detector_config({"bogus_key": 1})
+        with self.assertRaises(ValueError):
+            runner.set_loop_detector_config({"warn_streak": 99})
+        off = self.make(FakeAdapters())
+        off.set_loop_detector_config({"enabled": False})
+        off.loop_detector.reset()  # journal shared with runners above
+        off._observe_loopguard({"operation_id": "op-x", "direction": "planner_to_worker",
+                                "text": "Continue."})
+        self.assertEqual(off.loop_detector.streak, 0)
+
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())
         with runner._browser_op("unit-op"):

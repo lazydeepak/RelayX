@@ -156,7 +156,14 @@ for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_st
   };
 }
 
+function loopDetectorBackendReady() {
+  const eb = (typeof engineBehaviorState !== 'undefined' && engineBehaviorState) || {};
+  return Object.prototype.hasOwnProperty.call(eb, 'loop_detector_enabled');
+}
+
 function loopDetectorPageSettings() {
+  // Short per-slot config keys read from the Loop detector page controls.
+  if (!loopDetectorBackendReady()) return {};
   const toggleOn = (id) => !!($(id) && $(id).getAttribute('aria-checked') === 'true');
   const num = (id, fallback) => {
     const el = $(id);
@@ -166,29 +173,50 @@ function loopDetectorPageSettings() {
   };
   const eb = (typeof engineBehaviorState !== 'undefined' && engineBehaviorState) || {};
   return {
-    loop_detector_max_bare_chars: Math.round(num('lg_max_chars', eb.loop_detector_max_bare_chars || 200)),
-    loop_detector_max_bare_words: Math.round(num('lg_max_words', eb.loop_detector_max_bare_words || 25)),
-    loop_detector_near_duplicate_jaccard: num('lg_jaccard', eb.loop_detector_near_duplicate_jaccard || 0.8),
-    loop_detector_warn_streak: Math.round(num('lg_warn_streak', eb.loop_detector_warn_streak || 2)),
-    loop_detector_pause_streak: Math.round(num('lg_pause_streak', eb.loop_detector_pause_streak || 2)),
-    loop_detector_use_no_progress: $('lg_use_no_progress_toggle') ? toggleOn('lg_use_no_progress_toggle') : eb.loop_detector_use_no_progress !== false,
-    loop_detector_use_near_duplicate: $('lg_use_near_toggle') ? toggleOn('lg_use_near_toggle') : eb.loop_detector_use_near_duplicate !== false,
-    loop_detector_require_both: $('lg_require_both_toggle') ? toggleOn('lg_require_both_toggle') : eb.loop_detector_require_both !== false,
-    loop_detector_exempt_stop_hold: $('lg_exempt_stop_hold_toggle') ? toggleOn('lg_exempt_stop_hold_toggle') : eb.loop_detector_exempt_stop_hold !== false,
-    loop_detector_watch_planner_messages: $('lg_watch_planner_toggle') ? toggleOn('lg_watch_planner_toggle') : eb.loop_detector_watch_planner_messages !== false,
-    loop_detector_watch_worker_messages: $('lg_watch_worker_toggle') ? toggleOn('lg_watch_worker_toggle') : eb.loop_detector_watch_worker_messages !== false,
-    loop_detector_exempt_phrases: String((($('lg_exempt_phrases') || {}).value) || eb.loop_detector_exempt_phrases || ''),
-    loop_detector_action: String((($('lg_action_select') || {}).value) || eb.loop_detector_action || 'pause_notify'),
+    max_bare_chars: Math.round(num('lg_max_chars', eb.loop_detector_max_bare_chars || 200)),
+    max_bare_words: Math.round(num('lg_max_words', eb.loop_detector_max_bare_words || 25)),
+    near_duplicate_jaccard: num('lg_jaccard', eb.loop_detector_near_duplicate_jaccard || 0.8),
+    warn_streak: Math.round(num('lg_warn_streak', eb.loop_detector_warn_streak || 2)),
+    pause_streak: Math.round(num('lg_pause_streak', eb.loop_detector_pause_streak || 2)),
+    use_no_progress: $('lg_use_no_progress_toggle') ? toggleOn('lg_use_no_progress_toggle') : true,
+    use_near_duplicate: $('lg_use_near_toggle') ? toggleOn('lg_use_near_toggle') : true,
+    require_both: $('lg_require_both_toggle') ? toggleOn('lg_require_both_toggle') : true,
+    exempt_stop_hold: $('lg_exempt_stop_hold_toggle') ? toggleOn('lg_exempt_stop_hold_toggle') : true,
+    watch_planner_messages: $('lg_watch_planner_toggle') ? toggleOn('lg_watch_planner_toggle') : true,
+    watch_worker_messages: $('lg_watch_worker_toggle') ? toggleOn('lg_watch_worker_toggle') : true,
+    exempt_phrases: String((($('lg_exempt_phrases') || {}).value) || ''),
+    action: String((($('lg_action_select') || {}).value) || 'pause_notify'),
+  };
+}
+
+function loopDetectorGlobalSettings() {
+  // Global Engine-behavior loop fields preserved verbatim on Runtime save.
+  if (!loopDetectorBackendReady()) return {};
+  const eb = (typeof engineBehaviorState !== 'undefined' && engineBehaviorState) || {};
+  return {
+    loop_detector_max_bare_chars: eb.loop_detector_max_bare_chars ?? 200,
+    loop_detector_max_bare_words: eb.loop_detector_max_bare_words ?? 25,
+    loop_detector_near_duplicate_jaccard: eb.loop_detector_near_duplicate_jaccard ?? 0.8,
+    loop_detector_warn_streak: eb.loop_detector_warn_streak ?? 2,
+    loop_detector_pause_streak: eb.loop_detector_pause_streak ?? 2,
+    loop_detector_use_near_duplicate: eb.loop_detector_use_near_duplicate !== false,
+    loop_detector_use_no_progress: eb.loop_detector_use_no_progress !== false,
+    loop_detector_require_both: eb.loop_detector_require_both !== false,
+    loop_detector_exempt_stop_hold: eb.loop_detector_exempt_stop_hold !== false,
+    loop_detector_watch_planner_messages: eb.loop_detector_watch_planner_messages !== false,
+    loop_detector_watch_worker_messages: eb.loop_detector_watch_worker_messages !== false,
+    loop_detector_exempt_phrases: String(eb.loop_detector_exempt_phrases || ''),
+    loop_detector_action: String(eb.loop_detector_action || 'pause_notify'),
   };
 }
 
 if ($('lg_save_btn')) $('lg_save_btn').onclick = () => {
-  const toggleOn = (id) => !!($(id) && $(id).getAttribute('aria-checked') === 'true');
-  const merged = { ...(typeof engineBehaviorState !== 'undefined' ? engineBehaviorState : {}),
-    ...loopDetectorPageSettings(),
-    loop_detector_enabled: $('engine_behavior_loop_detector_toggle') ? toggleOn('engine_behavior_loop_detector_toggle') : true,
-    loop_detector_notify_ends: $('engine_behavior_loop_detector_notify_toggle') ? toggleOn('engine_behavior_loop_detector_notify_toggle') : true };
-  void post('/api/settings', { engine_behavior: merged }, $('loopguard_status'));
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (!projectId || !pairId) return;
+  const payload = { project_id: projectId, pair_id: pairId, config: loopDetectorPageSettings() };
+  void post('/api/loop_detector_config_save', payload, $('loopguard_status'));
 };
 
 if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
@@ -210,7 +238,7 @@ if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
       retry_clear_cooldowns: toggleOn('engine_behavior_retry_clear_toggle'),
       loop_detector_enabled: toggleOn('engine_behavior_loop_detector_toggle'),
       loop_detector_notify_ends: toggleOn('engine_behavior_loop_detector_notify_toggle'),
-      ...loopDetectorPageSettings(),
+      ...loopDetectorGlobalSettings(),
       worker_wait_timeout_seconds: num('engine_behavior_worker_wait', 3600),
       planner_stall_timeout_seconds: num('engine_behavior_planner_stall', 1800),
     },
@@ -660,16 +688,20 @@ if (typeof document.querySelectorAll === 'function') {
 }
 
 if ($('loopguard_toggle_btn')) $('loopguard_toggle_btn').onclick = () => {
-  const toggle = $('engine_behavior_loop_detector_toggle');
-  if (!toggle) return;
-  const on = toggle.getAttribute('aria-checked') === 'true';
-  toggle.setAttribute('aria-checked', String(!on));
-  const stateEl = typeof toggle.querySelector === 'function' ? toggle.querySelector('.toggle-state') : null;
-  if (stateEl) stateEl.textContent = !on ? 'On' : 'Off';
-  const statusEl = $('loopguard_status');
-  if (statusEl) statusEl.textContent = !on ? 'Loop detector turning on…' : 'Loop detector turning off…';
-  const saveBtn = $('save_engine_behavior');
-  if (saveBtn) saveBtn.click();
+  // Per-slot enable/disable for the selected slot (Runtime toggle stays
+  // the global default/fallback).
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (!projectId || !pairId) return;
+  const pairEng = (typeof pairEngineState !== 'undefined' && pairEngineState) ? pairEngineState[pairId] : null;
+  const slotCfg = pairEng && pairEng.loop_detector ? pairEng.loop_detector.config : null;
+  const currentlyOn = slotCfg ? slotCfg.enabled !== false
+    : !((typeof engineBehaviorState !== 'undefined' && engineBehaviorState) || {}).loop_detector_enabled === false;
+  const payload = { project_id: projectId, pair_id: pairId,
+    config: { ...loopDetectorPageSettings(), enabled: !currentlyOn,
+      notify_ends: slotCfg ? slotCfg.notify_ends !== false : true } };
+  void post('/api/loop_detector_config_save', payload, $('loopguard_status'));
 };
 
 if ($('loopguard_notify_btn')) $('loopguard_notify_btn').onclick = () => {

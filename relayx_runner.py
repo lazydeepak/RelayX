@@ -2786,6 +2786,7 @@ class RelayRunner:
         self._kickoff_pending = False
         self._current_browser_op = None
         self.loop_detector = LoopDetector()
+        self.loop_detector_slot_config = None
         self._kickoff_prompt_override = None
         self._start_steps = {}
         self._flow_kind = None
@@ -3574,6 +3575,13 @@ class RelayRunner:
         restored = LoopDetector.from_dict(journal.get("loop_detector"))
         if restored is not None:
             self.loop_detector = restored
+            slot_config = journal.get("loop_detector_config")
+            if isinstance(slot_config, dict) and slot_config:
+                self.loop_detector_slot_config = dict(slot_config)
+                try:
+                    restored.configure(self._loopguard_config())
+                except Exception:
+                    pass
             if restored.pending_worker_notification:
                 self._start_loopguard_worker_notify_thread()
 
@@ -3734,7 +3742,8 @@ class RelayRunner:
         detector = getattr(self, "loop_detector", None)
         if detector is None:
             return
-        if not self._behavior("loop_detector_enabled", True):
+        effective = self._loopguard_config()
+        if not effective.get("enabled", True):
             return
         direction = str(operation.get("direction") or "")
         if direction not in ("planner_to_worker", "worker_to_planner"):
@@ -3742,12 +3751,12 @@ class RelayRunner:
         if str(operation.get("operation_id") or "").startswith(("operator-", "loopguard-")):
             return
         # User ignore rules: a direction can be excluded from watching.
-        if direction == "planner_to_worker" and not self._behavior("loop_detector_watch_planner_messages", True):
+        if direction == "planner_to_worker" and not effective.get("watch_planner_messages", True):
             return
-        if direction == "worker_to_planner" and not self._behavior("loop_detector_watch_worker_messages", True):
+        if direction == "worker_to_planner" and not effective.get("watch_worker_messages", True):
             return
         try:
-            detector.configure(self._loopguard_config())
+            detector.configure(effective)
         except Exception:
             pass
         try:
@@ -3768,7 +3777,7 @@ class RelayRunner:
             pass
         # User-chosen after-detection action:
         # warn_only | notify_only | pause_silent | pause_notify (default).
-        configured_action = str(self._behavior_value("loop_detector_action", "pause_notify") or "pause_notify")
+        configured_action = str(effective.get("action") or "pause_notify")
         if configured_action not in ("warn_only", "notify_only", "pause_silent", "pause_notify"):
             configured_action = "pause_notify"
         if decision.action == "warn" or (decision.action == "pause" and configured_action == "warn_only"):
@@ -3792,7 +3801,7 @@ class RelayRunner:
                 except Exception:
                     pass
             if configured_action in ("notify_only", "pause_notify") \
-                    and self._behavior("loop_detector_notify_ends", True):
+                    and effective.get("notify_ends", True):
                 try:
                     self.notify_loopguard_ends(reason=decision.reason, streak=decision.streak)
                 except Exception:
@@ -3984,10 +3993,12 @@ class RelayRunner:
         return behavior.get(key, default)
 
     def _loopguard_config(self):
+        """Effective detector config: per-slot journal config wins per-field
+        over the global Engine behavior loop_detector_* settings."""
         def num(key, fallback):
             value = self._behavior_value(key, fallback)
             return value if isinstance(value, (int, float)) and not isinstance(value, bool) else fallback
-        return {
+        effective = {
             "max_bare_chars": num("loop_detector_max_bare_chars", 200),
             "max_bare_words": num("loop_detector_max_bare_words", 25),
             "near_duplicate_jaccard": num("loop_detector_near_duplicate_jaccard", 0.8),
@@ -3998,7 +4009,74 @@ class RelayRunner:
             "require_both": self._behavior("loop_detector_require_both", True),
             "exempt_stop_hold": self._behavior("loop_detector_exempt_stop_hold", True),
             "exempt_phrases": str(self._behavior_value("loop_detector_exempt_phrases", "") or ""),
+            "enabled": self._behavior("loop_detector_enabled", True),
+            "notify_ends": self._behavior("loop_detector_notify_ends", True),
+            "watch_planner_messages": self._behavior("loop_detector_watch_planner_messages", True),
+            "watch_worker_messages": self._behavior("loop_detector_watch_worker_messages", True),
+            "action": str(self._behavior_value("loop_detector_action", "pause_notify") or "pause_notify"),
         }
+        slot_config = getattr(self, "loop_detector_slot_config", None)
+        if isinstance(slot_config, dict):
+            for key, value in slot_config.items():
+                if key in effective and value is not None:
+                    effective[key] = value
+        return effective
+
+    def set_loop_detector_config(self, config):
+        """Persist this slot's detector config in its pair journal."""
+        detector = getattr(self, "loop_detector", None)
+        if detector is None:
+            return {"ok": False, "error": "Loop detector is not available on this engine"}
+        if not isinstance(config, dict):
+            raise ValueError("Loop detector config must be an object")
+        allowed = {"max_bare_chars", "max_bare_words", "near_duplicate_jaccard",
+                   "warn_streak", "pause_streak", "use_near_duplicate", "use_no_progress",
+                   "require_both", "exempt_stop_hold", "exempt_phrases", "enabled",
+                   "notify_ends", "watch_planner_messages", "watch_worker_messages", "action"}
+        unknown = sorted(str(k) for k in config if k not in allowed)
+        if unknown:
+            raise ValueError("Unknown loop detector config field(s): " + ", ".join(unknown))
+        ranges = {"max_bare_chars": (50, 1000), "max_bare_words": (5, 100),
+                  "warn_streak": (1, 10), "pause_streak": (1, 10)}
+        for key, (low, high) in ranges.items():
+            if key in config:
+                raw = config[key]
+                if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                    raise ValueError(f"{key} must be a number")
+                if not low <= int(raw) <= high:
+                    raise ValueError(f"{key} must be between {low} and {high}")
+                config = {**config, key: int(raw)}
+        if "near_duplicate_jaccard" in config:
+            raw = config["near_duplicate_jaccard"]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise ValueError("near_duplicate_jaccard must be a number")
+            if not 0.5 <= float(raw) <= 1.0:
+                raise ValueError("near_duplicate_jaccard must be between 0.5 and 1.0")
+            config = {**config, "near_duplicate_jaccard": float(raw)}
+        for key in ("use_near_duplicate", "use_no_progress", "require_both", "exempt_stop_hold",
+                    "enabled", "notify_ends", "watch_planner_messages", "watch_worker_messages"):
+            if key in config and not isinstance(config[key], bool):
+                raise ValueError(f"{key} must be true or false")
+        if "exempt_phrases" in config:
+            phrases = config["exempt_phrases"]
+            if not isinstance(phrases, str) or len(phrases.strip()) > 500:
+                raise ValueError("exempt_phrases must be text of at most 500 characters")
+            config = {**config, "exempt_phrases": phrases.strip()}
+        if "action" in config and config["action"] not in ("warn_only", "notify_only", "pause_silent", "pause_notify"):
+            raise ValueError("action must be one of warn_only, notify_only, pause_silent, pause_notify")
+        with self.lock:
+            self.loop_detector_slot_config = dict(config)
+            effective = self._loopguard_config()
+            detector.configure(effective)
+            try:
+                journal = self._read_pair_journal()
+                journal["loop_detector_config"] = dict(config)
+                journal["loop_detector"] = detector.to_dict()
+                self._write_pair_journal(journal)
+            except Exception:
+                pass
+            self._event("loopguard", "Loop detector settings updated for this slot")
+        return {"ok": True, "loop_detector_config": dict(config), "loop_detector": detector.to_dict()}
 
     def _reset_flow_steps(self, kind):
         defs = self._FLOW_STEP_DEFS.get(kind) or self._FLOW_STEP_DEFS["start"]

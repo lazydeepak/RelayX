@@ -253,7 +253,7 @@
     <div class="tab-panel-heading"><div><span class="panel-label">Loop detector</span><br><h2 class="summary-title" id="page-loopguard-title">Relayed-message loop watch</h2></div><span class="sub" id="loopguard_summary_state"></span></div>
     <div class="config-grid">
       <section class="subpanel" aria-labelledby="loopguard-settings-title">
-        <h3 class="subpanel-title" id="loopguard-settings-title">Settings</h3>
+        <h3 class="subpanel-title" id="loopguard-settings-title">Settings — this slot</h3>
         <div class="loopguard-kv"><span class="lg-label">Detector</span><span class="lg-value" id="loopguard_setting_enabled">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Notify both ends on detection</span><span class="lg-value" id="loopguard_setting_notify">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value" id="loopguard_setting_slot">—</span></div>
@@ -275,7 +275,7 @@
         <div class="loopguard-kv"><span class="lg-label">Ignore phrases (comma-separated)</span><span class="lg-value"><input id="lg_exempt_phrases" type="text" maxlength="500" placeholder="e.g. waiting for deploy, ack" aria-label="Ignore phrases"></span></div>
         <div class="loopguard-kv"><span class="lg-label">After detection</span><span class="lg-value"><select id="lg_action_select" aria-label="Action after detection"><option value="pause_notify">Pause + notify both ends</option><option value="pause_silent">Pause only</option><option value="notify_only">Notify both ends only</option><option value="warn_only">Warn only</option></select></span></div>
         <div class="project-row">
-          <button type="button" class="btn small-btn primary" id="lg_save_btn">Save detection settings</button>
+          <button type="button" class="btn small-btn primary" id="lg_save_btn">Save detection settings (this slot)</button>
         </div>
         <div class="project-row">
           <button type="button" class="btn small-btn" id="loopguard_toggle_btn">Turn off loop detector</button>

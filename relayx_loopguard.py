@@ -44,6 +44,11 @@ DEFAULT_LOOP_CONFIG = {
     "require_both": True,
     "exempt_stop_hold": True,
     "exempt_phrases": [],
+    "enabled": True,
+    "notify_ends": True,
+    "watch_planner_messages": True,
+    "watch_worker_messages": True,
+    "action": "pause_notify",
 }
 
 
@@ -58,9 +63,12 @@ def normalize_loop_config(value):
     raw = value.get("near_duplicate_jaccard")
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         config["near_duplicate_jaccard"] = float(raw)
-    for key in ("use_near_duplicate", "use_no_progress", "require_both", "exempt_stop_hold"):
+    for key in ("use_near_duplicate", "use_no_progress", "require_both", "exempt_stop_hold",
+                "enabled", "notify_ends", "watch_planner_messages", "watch_worker_messages"):
         if isinstance(value.get(key), bool):
             config[key] = value[key]
+    if value.get("action") in ("warn_only", "notify_only", "pause_silent", "pause_notify"):
+        config["action"] = value["action"]
     phrases = value.get("exempt_phrases")
     if isinstance(phrases, (list, tuple)):
         config["exempt_phrases"] = [str(p).strip().lower() for p in phrases if str(p).strip()]
@@ -303,6 +311,7 @@ class LoopDetector:
                            "require_both": (self.config or {}).get("require_both", True),
                            "exempt_stop_hold": (self.config or {}).get("exempt_stop_hold", True),
                            "exempt_phrases": list((self.config or {}).get("exempt_phrases") or [])},
+            "config": dict(self.config or DEFAULT_LOOP_CONFIG),
             "token_digests": {
                 direction: hashlib.sha256(
                     " ".join(sorted(tokens)).encode("utf8")).hexdigest()[:16]
