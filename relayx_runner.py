@@ -3763,16 +3763,26 @@ class RelayRunner:
                     planner_was_streaming = False
                 # Start-only tab cleanup: close this pair's stale duplicates
                 # and open one fresh tab from the saved URL before baselining.
-                # An unverified fresh tab parks the relay below instead of
-                # sending any Planner request.
+                # An unverified fresh tab aborts admission BEFORE verify and
+                # baselines: capturing baselines against an unverified tab
+                # could watermark the wrong conversation, and parking there
+                # left the operator with a silent no-kickoff stall. The
+                # operator fixes/opens the tab and retries Start.
                 self._mark_start_step("planner_tab", "active")
                 tab_ready = self._reset_planner_tabs(shared=shared_planner)
                 if tab_ready is False:
-                    kickoff = False
-                    self._mark_start_step("planner_tab", "failed",
-                                          "Fresh tab not verified — parked without kickoff")
-                else:
-                    self._mark_start_step("planner_tab", "done")
+                    observed_429 = any(
+                        isinstance(row, dict) and row.get("status") == 429
+                        for row in (getattr(self.adapters, "last_refresh_http", None) or []))
+                    detail = ("Fresh Planner tab not verified — Start aborted before baselines"
+                              + ("; Planner is load-limited (HTTP 429), wait for it to clear, then Start again"
+                                 if observed_429 else
+                                 "; open the Planner conversation tab, then Start again"))
+                    self._mark_start_step("planner_tab", "failed", detail)
+                    self._mark_start_step("kickoff", "skipped",
+                                          "Skipped — Start aborted at Planner tab step")
+                    raise RuntimeError(detail)
+                self._mark_start_step("planner_tab", "done")
                 self._mark_start_step("verify", "active")
                 with self._browser_op("start-verify"):
                     if self._planner_is_opencode():
@@ -3816,8 +3826,9 @@ class RelayRunner:
                 if preflight_rows:
                     self.state.setdefault("activity", []).extend(preflight_rows)
                 latest_worker = worker_state.get("latest_completed")
+                kickoff_skip_reason = None
                 if restore and self._restore_continuity(planner, worker_state):
-                    pass
+                    kickoff_skip_reason = "Skipped — continuity restored"
                 elif worker_busy:
                     # Continue an already-running Worker turn after its completion.
                     self.state["expected_speaker"] = "worker"
@@ -3825,6 +3836,7 @@ class RelayRunner:
                     self.state["last_planner_id"] = planner.get("id") if planner else None
                     self.state["last_worker_id"] = latest_worker.get("id") if latest_worker else None
                     self.state["worker_response_baseline_id"] = latest_worker.get("id") if latest_worker else None
+                    kickoff_skip_reason = "Skipped — continuing busy Worker turn"
                 elif planner_active:
                     # The latest Planner assistant turn is still generating. Use
                     # the preceding turn as watermark so this one is consumed once complete.
@@ -3837,6 +3849,7 @@ class RelayRunner:
                     self.state["expected_speaker"] = "planner"
                     self.state["phase"] = "waiting_for_planner_completion"
                     self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
+                    kickoff_skip_reason = "Skipped — Planner reply still in flight"
                 else:
                     # Idle/ambiguous non-active snapshots: park without a timer
                     # (no expectation exists yet) and kick off a fresh automation
@@ -3857,20 +3870,14 @@ class RelayRunner:
                     self.state["phase"] = "waiting_for_planner"
                     self.state["planner_wait_deadline"] = None
                     self._kickoff_pending = bool(kickoff)
+                    if not kickoff:
+                        kickoff_skip_reason = "Skipped — disabled for this start"
                 self._mark_start_step("baselines", "done")
-                if tab_ready is False and not worker_busy and not planner_active:
-                    # Fresh tab could not be verified: park without a kickoff
-                    # or any Planner request. The loop's extraction path
-                    # reports/parks further and the Planner's next usable
-                    # message resumes the relay.
-                    self._planner_tab_opened = True
-                    self.state["planner_tab_unresolved"] = True
-                    self.state["phase"] = "waiting_for_planner"
-                    self.state["planner_wait_deadline"] = None
-                    self._event(
-                        "wait",
-                        "Fresh Planner tab is not verified ready; relay parked without sending a Planner request",
-                        "warning")
+                if kickoff_skip_reason:
+                    # Never leave the kickoff step bare-pending when this
+                    # start will not send one; the loop only marks the
+                    # step when it actually sends or defers at send time.
+                    self._mark_start_step("kickoff", "skipped", kickoff_skip_reason)
                 journal["emergency_stopped"] = False
                 journal["operator_intent"] = {"value": "running", "updated_at": time.time()}
                 self._write_pair_journal(journal)
@@ -3887,7 +3894,9 @@ class RelayRunner:
                 self._event("start", "New session started; Planner and Worker baselines established")
                 self.thread = threading.Thread(target=self._loop, name="relayx-relay", daemon=True)
                 self.thread.start()
-                self._mark_start_step("loop", "done", "Running")
+                self._mark_start_step("loop", "done",
+                                      "Running — parked without kickoff"
+                                      if self.state.get("planner_tab_unresolved") else "Running")
             except Exception as exc:
                 for step in (getattr(self, "_start_steps", {}) or {}).values():
                     if step.get("state") == "active":
@@ -5449,8 +5458,9 @@ class RelayRunner:
         """Start-only Planner tab lifecycle: one fresh tab for this pair.
 
         Returns True when the resulting tab is verified ready, False when it
-        is not (the relay then parks without sending a Planner request), or
-        None when the adapters do not support tab lifecycle operations.
+        is not (admission then aborts before verify/baselines so the operator
+        can fix the tab and retry), or None when the adapters do not support
+        tab lifecycle operations.
 
         A Planner conversation shared with another configured slot is never
         closed: tabs cannot be attributed to a slot, so cleanup would close

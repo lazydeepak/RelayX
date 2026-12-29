@@ -2931,6 +2931,76 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-request-2026-12-28-runtime-defaults
+- id: RELAYX-START-FLOW-HONESTY-01
+  milestone: RELAYX-MULTISLOT
+  title: Abort unverified-tab starts before baselines with honest reporting
+  objective: When the fresh Planner tab cannot be verified at Start, admission
+    now aborts before destination verify and baseline capture instead of
+    baselining against the unverified tab and parking without a kickoff. The
+    Planner tab step fails with the corrective next action (open the
+    conversation tab then Start again, or wait out a load limit), the kickoff
+    step records skipped, and the cockpit start panel narrates what is
+    happening now and what happens next from the recorded steps. Starts that
+    will not send a kickoff for other reasons (disabled, busy Worker, Planner
+    reply in flight, restored continuity) likewise record kickoff skipped
+    with the reason, and the cockpit kickoff hint derives from the recorded
+    step instead of reading Prompt being sent indefinitely. In-loop Planner
+    tab parking after a verified start is unchanged.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REPORT-2026-12-29-START-FLOW
+    text: Owner pasted the Bot Dev start flow on 2026-12-29 showing a failed
+      Planner tab step beside done verify/baselines/loop steps, a pending
+      kickoff step, and a Prompt being sent hint while no kickoff was sent.
+      Follow-up direction the same day required live reporting of what is
+      happening and what next, an operator-visible retry path when the
+      Planner tab cannot be verified, and questioned how baselines were
+      captured on an unverified tab.
+    scope_in:
+    - Admission aborts on unverified fresh Planner tab before verify and baselines, with actionable failure detail
+    - Kickoff skipped marking with reasons on every no-kickoff admission branch
+    - Cockpit start narration (now and next) plus step-derived kickoff hint and skipped icon
+    scope_out:
+    - Changing in-loop Planner tab parking and recovery after a verified start
+    - Live dashboard restart to load the backend (separate Owner action)
+  acceptance:
+    criteria:
+    - Unverified-tab and load-limited starts raise before baselines with failed tab step, skipped kickoff, and no Planner request (runner tests)
+    - Start with kickoff disabled records kickoff skipped disabled reasoning (runner test)
+    - Cockpit narration and kickoff hint derive from recorded step states incl skipped icon (frontend test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; targeted runner and frontend tests
+    pass. Live Bot Dev remains parked without kickoff from the pre-fix start
+    until the operator prompts the Planner manually now, or stops and starts
+    again after the backend restart to get the abort-and-retry reporting.
+    Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-report-2026-12-29-start-flow-honesty
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

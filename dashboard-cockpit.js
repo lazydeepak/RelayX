@@ -1162,13 +1162,38 @@ function updateCockpit() {
       const stepsList = $('cockpit_start_steps_list');
       if (stepsList && typeof stepsList.replaceChildren === 'function'
           && typeof document.createElement === 'function') {
-        const stepIcons = { done: '✓', active: '●', pending: '○', failed: '✗' };
+        const stepIcons = { done: '✓', active: '●', pending: '○', failed: '✗', skipped: '⊘' };
         stepsList.replaceChildren(...steps.map((s) => {
           const li = document.createElement('li');
           li.className = `start-step is-${s.state || 'pending'}`;
           li.textContent = `${stepIcons[s.state] || '○'} ${s.label || s.id}${s.detail ? ` — ${s.detail}` : ''}`;
           return li;
         }));
+      }
+      // Live narration: what is happening now, and what happens next.
+      const narrationEl = $('cockpit_start_narration');
+      if (narrationEl) {
+        const failedStep = steps.find((s) => s && s.state === 'failed') || null;
+        const activeStep = steps.find((s) => s && s.state === 'active') || null;
+        const nextPending = steps.find((s) => s && s.state === 'pending') || null;
+        let narration = '';
+        if (startingNow && activeStep) {
+          narration = `Now: ${activeStep.label || activeStep.id}${activeStep.detail ? ` — ${activeStep.detail}` : ''}…`
+            + ` Next: ${nextPending ? nextPending.label || nextPending.id : 'finish starting'}.`;
+        } else if (failedStep) {
+          narration = `Stopped at ${failedStep.label || failedStep.id}`
+            + `${failedStep.detail ? ` — ${failedStep.detail}` : ''}.`
+            + ` Next: ${failedStep.id === 'planner_tab'
+              ? 'open the Planner conversation tab in the browser, then press Start again'
+              : 'fix the failed step, then press Start again'}.`;
+        } else if (steps.length
+            && steps.every((s) => s.state === 'done' || s.state === 'skipped')) {
+          narration = `Start complete — relay ${eng.status || 'running'}.`;
+        } else if (nextPending) {
+          narration = `Next: ${nextPending.label || nextPending.id}.`;
+        }
+        narrationEl.textContent = narration;
+        narrationEl.hidden = !narration;
       }
       const kickoffBox = $('cockpit_kickoff_box');
       const kickoffTextEl = $('cockpit_kickoff_text');
@@ -1182,9 +1207,15 @@ function updateCockpit() {
       }
       const kickoffHint = $('cockpit_kickoff_hint');
       if (kickoffHint) {
+        // Derive from the recorded kickoff step so a parked/skipped or
+        // long-finished kickoff never reads as still being sent.
+        const kickoffStep = steps.find((s) => s && s.id === 'kickoff') || null;
         kickoffHint.textContent = eng.kickoff_override
           ? 'Custom prompt — used on next start'
-          : eng.kickoff_pending ? 'Sending…'
+          : kickoffStep && kickoffStep.state === 'done' ? 'Kickoff sent to the Planner'
+          : kickoffStep && kickoffStep.state === 'skipped' ? (kickoffStep.detail || 'Kickoff skipped on this start')
+          : kickoffStep && kickoffStep.state === 'failed' ? 'Kickoff failed — see Last start flow'
+          : eng.kickoff_pending || (kickoffStep && kickoffStep.state === 'active') ? 'Sending…'
           : editable ? 'Sent to the Planner on Start' : 'Prompt being sent';
       }
       const kickoffStartBtn = $('cockpit_kickoff_start');

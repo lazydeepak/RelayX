@@ -2372,6 +2372,9 @@ class RelayRunnerTests(unittest.TestCase):
         runner.start()
         time.sleep(.1)
         self.assertEqual(adapters.sent_planner, [])
+        steps = {s["id"]: s for s in runner.status()["start_steps"]}
+        self.assertEqual(steps["kickoff"]["state"], "skipped")
+        self.assertIn("disabled for this start", steps["kickoff"]["detail"])
         runner.stop()
 
     def test_start_heals_via_preflight_and_logs_actions(self):
@@ -4093,18 +4096,19 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(adapter.last_refresh_http[0]["status"], 429)
         self.assertGreater(adapter._load_limit_remaining(url), 40)
 
-    def test_start_tab_open_429_parks_without_kickoff(self):
+    def test_start_tab_open_429_aborts_before_baselines(self):
         adapters = FakeAdapters()
         adapters.last_refresh_http = [{"source": "response", "status": 429, "retry_after": "90"}]
         runner = self.make(adapters)
-        runner.start(kickoff=True)
-        try:
-            self.assertFalse(runner._kickoff_pending)
-            self.assertTrue(runner.state.get("planner_tab_unresolved"))
-            self.assertEqual(runner.state.get("phase"), "waiting_for_planner")
-            self.assertEqual(adapters.sent_planner, [])
-        finally:
-            runner.stop()
+        with self.assertRaisesRegex(RuntimeError, "load-limited"):
+            runner.start(kickoff=True)
+        self.assertFalse(runner.running)
+        self.assertFalse(runner._kickoff_pending)
+        self.assertEqual(adapters.sent_planner, [])
+        steps = {s["id"]: s for s in runner.status()["start_steps"]}
+        self.assertEqual(steps["planner_tab"]["state"], "failed")
+        self.assertIn("429", steps["planner_tab"]["detail"])
+        self.assertEqual(steps["baselines"]["state"], "pending")
 
     def test_open_adapter_requests_foreground_only_when_asked(self):
         calls = []
@@ -5045,19 +5049,23 @@ class RelayRunnerTests(unittest.TestCase):
                     if r.get("source") == "planner-tab"]
         self.assertEqual(len(requests), 1)
 
-    def test_start_with_unverified_fresh_tab_parks_without_planner_request(self):
+    def test_start_with_unverified_fresh_tab_aborts_before_baselines(self):
         adapters = FakeAdapters()
         adapters.planner_reset_ready = False
         runner = self.make(adapters)
-        runner.start(kickoff=True)
-        try:
-            self.assertFalse(runner._kickoff_pending)
-            self.assertTrue(runner.state.get("planner_tab_unresolved"))
-            self.assertEqual(runner.state.get("phase"), "waiting_for_planner")
-            self.assertIsNone(runner.state.get("planner_wait_deadline"))
-            self.assertEqual(adapters.sent_planner, [])
-        finally:
-            runner.stop()
+        with self.assertRaisesRegex(RuntimeError, "aborted before baselines"):
+            runner.start(kickoff=True)
+        self.assertFalse(runner.running)
+        self.assertFalse(runner._kickoff_pending)
+        self.assertEqual(adapters.sent_planner, [])
+        steps = {s["id"]: s for s in runner.status()["start_steps"]}
+        self.assertEqual(steps["planner_tab"]["state"], "failed")
+        self.assertIn("open the Planner conversation tab", steps["planner_tab"]["detail"])
+        self.assertEqual(steps["verify"]["state"], "pending")
+        self.assertEqual(steps["baselines"]["state"], "pending")
+        self.assertEqual(steps["kickoff"]["state"], "skipped")
+        self.assertIn("aborted at Planner tab", steps["kickoff"]["detail"])
+        self.assertEqual(steps["loop"]["state"], "pending")
 
     def test_start_with_shared_planner_conversation_skips_tab_cleanup(self):
         adapters = FakeAdapters()

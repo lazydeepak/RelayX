@@ -1132,6 +1132,14 @@ console.log('background toggle behavior passed');
         self.assertIn("/api/runtime_default_reset", source)
         self.assertIn("section: 'transport_queue_tuning'", source)
         self.assertIn("section: 'engine_behavior'", source)
+        # Kickoff hint derives from the recorded kickoff step state.
+        self.assertIn("Kickoff sent to the Planner", source)
+        self.assertIn("kickoffStep.state === 'skipped'", source)
+        self.assertIn("skipped: '⊘'", source)
+        self.assertIn('id="cockpit_start_narration"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("Now: ${activeStep.label", source)
+        self.assertIn("Stopped at ${failedStep.label", source)
+        self.assertIn("open the Planner conversation tab in the browser, then press Start again", source)
 
     def test_relay_notifications_dedupe_and_phase_label(self):
         source = module_source()
