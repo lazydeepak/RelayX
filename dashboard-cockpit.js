@@ -2241,7 +2241,14 @@ function updateCockpitNow(eng, pair) {
   const startBtnCtx = $('cockpit_start');
   if (startBtnCtx) {
     if (!startBtnCtx.dataset) startBtnCtx.dataset = {};
-    if (model.feedCandidate) {
+    if (model.unresolved && model.operationId) {
+      // A fenced payload outranks a feed candidate: the backend refuses
+      // feeding while an uncertain delivery exists, so Revive is primary.
+      startBtnCtx.dataset.primaryMode = 'revive';
+      startBtnCtx.textContent = 'Revive turn';
+      startBtnCtx.title = 'Guided revive: pause at the fence, deliver the pending payload receipt-checked, then resume.';
+      startBtnCtx.disabled = !!requestBusy;
+    } else if (model.feedCandidate) {
       const feedBtnEl = actionsEl && typeof actionsEl.querySelectorAll === 'function'
         ? [...actionsEl.querySelectorAll('button')]
           .find((b) => (b.textContent || '').trim().startsWith('Feed Worker report')) : null;
@@ -2249,11 +2256,6 @@ function updateCockpitNow(eng, pair) {
       startBtnCtx.textContent = 'Feed report';
       startBtnCtx.title = 'Deliver the finished Worker report to the Planner and continue the relay (instead of discarding it with Start fresh)';
       startBtnCtx.disabled = !!(feedBtnEl && feedBtnEl.disabled) || !!requestBusy;
-    } else if (model.unresolved && model.operationId) {
-      startBtnCtx.dataset.primaryMode = 'revive';
-      startBtnCtx.textContent = 'Revive turn';
-      startBtnCtx.title = 'Guided revive: pause at the fence, deliver the pending payload receipt-checked, then resume.';
-      startBtnCtx.disabled = !!requestBusy;
     } else {
       delete startBtnCtx.dataset.primaryMode;
     }
@@ -2732,7 +2734,8 @@ function tickerText(model, eng) {
   // prose stays permanently in the Current Activity card below.
   if (!model) return '';
   let state = model.title || '';
-  if (model.feedCandidate) state += ' · worker report ready to feed';
+  if (model.unresolved && model.operationId) state += ' · payload preserved (unconfirmed)';
+  else if (model.feedCandidate) state += ' · worker report ready to feed';
   else if (model.unresolved) state += ' · payload preserved (unconfirmed)';
   else if (model.paused) state += ' · resume ready';
   const fnText = typeof currentFunctionText === 'function' ? currentFunctionText(eng) : '';

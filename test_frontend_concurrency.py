@@ -1201,6 +1201,8 @@ assert.equal(tickerText({ title: 'Delivery unresolved', feedCandidate: true, unr
   'Delivery unresolved · worker report ready to feed · Cycle 14 · Total 14');
 assert.equal(tickerText({ title: 'Delivery unresolved', unresolved: true }, { status: 'running' }),
   'Delivery unresolved · payload preserved (unconfirmed)');
+assert.equal(tickerText({ title: 'Delivery unresolved', feedCandidate: true, unresolved: true, operationId: 'op-1' }, { status: 'stopped' }),
+  'Delivery unresolved · payload preserved (unconfirmed)');
 assert.equal(tickerText({ title: 'Paused at a safe boundary', paused: true }, { status: 'stopped', phase: 'paused' }),
   'Paused at a safe boundary · resume ready');
 const running = tickerText({ title: 'Waiting for Planner' },
@@ -1214,6 +1216,9 @@ assert.equal(tickerText(null, null), '');
 console.log("ticker text ok");
 '''
         self.assertIn("ticker text ok", run_node(script))
+        cockpit_src = (ROOT / "dashboard-cockpit.js").read_text(encoding="utf8")
+        self.assertLess(cockpit_src.index("primaryMode = 'revive'"),
+                        cockpit_src.index("primaryMode = 'feed'"))
 
     def test_current_function_text_names_call_and_stuck_elapsed(self):
         funcs = extract_functions(module_source(), ["currentFunctionText"])
