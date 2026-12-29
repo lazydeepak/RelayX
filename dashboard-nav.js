@@ -219,6 +219,28 @@ function renderLoopguardPage() {
   const setText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
   setText('loopguard_setting_enabled', enabled ? 'On' : 'Off');
   setText('loopguard_setting_notify', notifyEnabled ? 'On' : 'Off');
+  const ebNow = engineBehaviorState || {};
+  const setVal = (id, value) => { const el = $(id); if (el && document.activeElement !== el && value != null) el.value = value; };
+  setVal('lg_max_chars', ebNow.loop_detector_max_bare_chars);
+  setVal('lg_max_words', ebNow.loop_detector_max_bare_words);
+  setVal('lg_jaccard', ebNow.loop_detector_near_duplicate_jaccard);
+  setVal('lg_warn_streak', ebNow.loop_detector_warn_streak);
+  setVal('lg_pause_streak', ebNow.loop_detector_pause_streak);
+  setVal('lg_exempt_phrases', ebNow.loop_detector_exempt_phrases);
+  setVal('lg_action_select', ebNow.loop_detector_action || 'pause_notify');
+  const setLgToggle = (id, on) => {
+    const el = $(id);
+    if (!el || document.activeElement === el) return;
+    el.setAttribute('aria-checked', String(on !== false));
+    const st = typeof el.querySelector === 'function' ? el.querySelector('.toggle-state') : null;
+    if (st) st.textContent = on !== false ? 'On' : 'Off';
+  };
+  setLgToggle('lg_use_no_progress_toggle', ebNow.loop_detector_use_no_progress);
+  setLgToggle('lg_use_near_toggle', ebNow.loop_detector_use_near_duplicate);
+  setLgToggle('lg_require_both_toggle', ebNow.loop_detector_require_both);
+  setLgToggle('lg_watch_planner_toggle', ebNow.loop_detector_watch_planner_messages);
+  setLgToggle('lg_watch_worker_toggle', ebNow.loop_detector_watch_worker_messages);
+  setLgToggle('lg_exempt_stop_hold_toggle', ebNow.loop_detector_exempt_stop_hold);
   setText('loopguard_setting_slot', selected && pair ? formatSlotIdentity(selected, pair) : '—');
   const cur = $('loopguard_current');
   if (cur && typeof cur.replaceChildren === 'function') {
@@ -317,15 +339,25 @@ function renderLoopguardPage() {
   }
   const thEl = $('loopguard_thresholds');
   if (thEl && typeof thEl.replaceChildren === 'function') {
-    const th = det && det.thresholds ? det.thresholds : null;
+    const th = det && det.thresholds ? det.thresholds : {};
+    const ebT = engineBehaviorState || {};
+    const pick = (key, fallback) => (ebT[key] != null ? ebT[key] : (th[key.replace('loop_detector_', '')] != null ? th[key.replace('loop_detector_', '')] : fallback));
+    const onOff = (v) => (v === false ? 'Off' : 'On');
     thEl.replaceChildren(
-      kvRow('Bare-short max chars', String((th && th.max_bare_chars) || 200)),
-      kvRow('Bare-short max words', String((th && th.max_bare_words) || 25)),
+      kvRow('Bare-short max chars', String(pick('loop_detector_max_bare_chars', (th && th.max_bare_chars) || 200))),
+      kvRow('Bare-short max words', String(pick('loop_detector_max_bare_words', (th && th.max_bare_words) || 25))),
       kvRow('Sentence limit', '1'),
       kvRow('Structure', 'none (no code/list/table)'),
-      kvRow('Near-duplicate Jaccard ≥', String((th && th.near_duplicate_jaccard) || 0.8)),
-      kvRow('Warn at streak', '2'),
-      kvRow('Pause when', 'near-duplicate or no progress'));
+      kvRow('Near-duplicate Jaccard ≥', String(pick('loop_detector_near_duplicate_jaccard', (th && th.near_duplicate_jaccard) || 0.8))),
+      kvRow('Warn at streak', String(pick('loop_detector_warn_streak', (th && th.warn_streak) || 2))),
+      kvRow('Pause at streak', String(pick('loop_detector_pause_streak', (th && th.pause_streak) || 2))),
+      kvRow('Priority: no-progress', onOff(ebT.loop_detector_use_no_progress)),
+      kvRow('Priority: near-duplicate', onOff(ebT.loop_detector_use_near_duplicate)),
+      kvRow('Require both signals', onOff(ebT.loop_detector_require_both)),
+      kvRow('Watch Planner→Worker', onOff(ebT.loop_detector_watch_planner_messages)),
+      kvRow('Watch Worker→Planner', onOff(ebT.loop_detector_watch_worker_messages)),
+      kvRow('Ignore short stop/hold', onOff(ebT.loop_detector_exempt_stop_hold)),
+      kvRow('After detection', String(ebT.loop_detector_action || 'pause_notify')));
   }
 }
 

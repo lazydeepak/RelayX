@@ -5186,6 +5186,40 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIsNone(off.loop_detector.pending_worker_notification)
         self.assertFalse(off.state.get("queued_operator_planner_message"))
 
+    def test_loop_detector_action_and_ignore_settings(self):
+        ops = [{"operation_id": "op-p1", "direction": "planner_to_worker",
+                "text": "[Relay x 2026-01-01T00:00:00Z] Continue."},
+               {"operation_id": "op-w1", "direction": "worker_to_planner",
+                "text": "[Relay y 2026-01-01T00:00:01Z] Continue."},
+               {"operation_id": "op-p2", "direction": "planner_to_worker",
+                "text": "[Relay z 2026-01-01T00:00:02Z] Continue."}]
+        warn_only = self.make(FakeAdapters(), engine_behavior={"loop_detector_action": "warn_only"})
+        warn_only.state["cycle_count"] = 7
+        for op in ops:
+            warn_only._observe_loopguard(op)
+        self.assertFalse(warn_only.pause_requested)
+        notify_only = self.make(FakeAdapters(), engine_behavior={"loop_detector_action": "notify_only"})
+        notify_only.state["cycle_count"] = 7
+        notify_only.state["queued_operator_planner_message"] = None
+        for op in ops:
+            notify_only._observe_loopguard(op)
+        self.assertFalse(notify_only.pause_requested)
+        self.assertIn("LOOPGUARD", str(notify_only.state.get("queued_operator_planner_message") or {}))
+        ignore_worker = self.make(FakeAdapters(), engine_behavior={"loop_detector_watch_worker_messages": False})
+        ignore_worker.loop_detector.reset()  # journal shared with runners above
+        ignore_worker.state["cycle_count"] = 7
+        for op in ops:
+            ignore_worker._observe_loopguard(op)
+        self.assertLessEqual(ignore_worker.loop_detector.streak, 2)
+        silent = self.make(FakeAdapters(), engine_behavior={"loop_detector_action": "pause_silent"})
+        silent.loop_detector.reset()
+        silent.state["cycle_count"] = 7
+        silent.state["queued_operator_planner_message"] = None
+        for op in ops:
+            silent._observe_loopguard(op)
+        self.assertTrue(silent.pause_requested)
+        self.assertFalse(silent.state.get("queued_operator_planner_message"))
+
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())
         with runner._browser_op("unit-op"):

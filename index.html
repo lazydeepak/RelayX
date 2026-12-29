@@ -257,6 +257,26 @@
         <div class="loopguard-kv"><span class="lg-label">Detector</span><span class="lg-value" id="loopguard_setting_enabled">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Notify both ends on detection</span><span class="lg-value" id="loopguard_setting_notify">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value" id="loopguard_setting_slot">—</span></div>
+        <div class="loopguard-kv"><span class="lg-label">Bare-short max chars</span><span class="lg-value"><input id="lg_max_chars" type="number" min="50" max="1000" step="10" aria-label="Bare-short maximum characters"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Bare-short max words</span><span class="lg-value"><input id="lg_max_words" type="number" min="5" max="100" step="1" aria-label="Bare-short maximum words"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Near-duplicate similarity (Jaccard)</span><span class="lg-value"><input id="lg_jaccard" type="number" min="0.5" max="1" step="0.05" aria-label="Near-duplicate Jaccard threshold"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Warn at streak</span><span class="lg-value"><input id="lg_warn_streak" type="number" min="1" max="10" step="1" aria-label="Warn streak"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Pause at streak (with priority rule)</span><span class="lg-value"><input id="lg_pause_streak" type="number" min="1" max="10" step="1" aria-label="Pause streak"></span></div>
+        <div class="project-row">
+          <button type="button" class="toggle" id="lg_use_no_progress_toggle" role="switch" aria-checked="true" aria-label="Prioritize no-progress signal"><span class="toggle-knob"></span><span class="toggle-state">On</span></button><span class="sub">Priority: no-progress</span>
+          <button type="button" class="toggle" id="lg_use_near_toggle" role="switch" aria-checked="true" aria-label="Prioritize near-duplicate signal"><span class="toggle-knob"></span><span class="toggle-state">On</span></button><span class="sub">Priority: near-duplicate</span>
+          <button type="button" class="toggle" id="lg_require_both_toggle" role="switch" aria-checked="true" aria-label="Require both priority signals"><span class="toggle-knob"></span><span class="toggle-state">On</span></button><span class="sub">Require both signals (off = any one)</span>
+        </div>
+        <div class="project-row">
+          <button type="button" class="toggle" id="lg_watch_planner_toggle" role="switch" aria-checked="true" aria-label="Watch Planner messages"><span class="toggle-knob"></span><span class="toggle-state">On</span></button><span class="sub">Watch Planner→Worker</span>
+          <button type="button" class="toggle" id="lg_watch_worker_toggle" role="switch" aria-checked="true" aria-label="Watch Worker messages"><span class="toggle-knob"></span><span class="toggle-state">On</span></button><span class="sub">Watch Worker→Planner</span>
+          <button type="button" class="toggle" id="lg_exempt_stop_hold_toggle" role="switch" aria-checked="true" aria-label="Exempt short stop/hold messages"><span class="toggle-knob"></span><span class="toggle-state">On</span></button><span class="sub">Ignore short stop/hold</span>
+        </div>
+        <div class="loopguard-kv"><span class="lg-label">Ignore phrases (comma-separated)</span><span class="lg-value"><input id="lg_exempt_phrases" type="text" maxlength="500" placeholder="e.g. waiting for deploy, ack" aria-label="Ignore phrases"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">After detection</span><span class="lg-value"><select id="lg_action_select" aria-label="Action after detection"><option value="pause_notify">Pause + notify both ends</option><option value="pause_silent">Pause only</option><option value="notify_only">Notify both ends only</option><option value="warn_only">Warn only</option></select></span></div>
+        <div class="project-row">
+          <button type="button" class="btn small-btn primary" id="lg_save_btn">Save detection settings</button>
+        </div>
         <div class="project-row">
           <button type="button" class="btn small-btn" id="loopguard_toggle_btn">Turn off loop detector</button>
           <button type="button" class="btn small-btn" id="loopguard_notify_btn">Notify both ends now</button>
@@ -271,7 +291,7 @@
         <div id="loopguard_current"></div>
       </section>
       <section class="subpanel" aria-labelledby="loopguard-thresholds-title">
-        <h3 class="subpanel-title" id="loopguard-thresholds-title">Thresholds (read-only)</h3>
+        <h3 class="subpanel-title" id="loopguard-thresholds-title">Thresholds — active</h3>
         <div id="loopguard_thresholds"></div>
       </section>
       <section class="subpanel" aria-labelledby="loopguard-logic-title">

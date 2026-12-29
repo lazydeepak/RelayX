@@ -30,6 +30,44 @@ MAX_BARE_CHARS = 200
 MAX_BARE_WORDS = 25
 NEAR_DUPLICATE_JACCARD = 0.8
 
+# User-adjustable detection configuration (Engine behavior settings feed
+# these through the runner on every observation). Defaults preserve the
+# original fixed behaviour exactly.
+DEFAULT_LOOP_CONFIG = {
+    "max_bare_chars": MAX_BARE_CHARS,
+    "max_bare_words": MAX_BARE_WORDS,
+    "near_duplicate_jaccard": NEAR_DUPLICATE_JACCARD,
+    "warn_streak": 2,
+    "pause_streak": 2,
+    "use_near_duplicate": True,
+    "use_no_progress": True,
+    "require_both": True,
+    "exempt_stop_hold": True,
+    "exempt_phrases": [],
+}
+
+
+def normalize_loop_config(value):
+    config = dict(DEFAULT_LOOP_CONFIG)
+    if not isinstance(value, dict):
+        return config
+    for key in ("max_bare_chars", "max_bare_words", "warn_streak", "pause_streak"):
+        raw = value.get(key)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            config[key] = int(raw)
+    raw = value.get("near_duplicate_jaccard")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        config["near_duplicate_jaccard"] = float(raw)
+    for key in ("use_near_duplicate", "use_no_progress", "require_both", "exempt_stop_hold"):
+        if isinstance(value.get(key), bool):
+            config[key] = value[key]
+    phrases = value.get("exempt_phrases")
+    if isinstance(phrases, (list, tuple)):
+        config["exempt_phrases"] = [str(p).strip().lower() for p in phrases if str(p).strip()]
+    elif isinstance(phrases, str):
+        config["exempt_phrases"] = [p.strip().lower() for p in phrases.split(",") if p.strip()]
+    return config
+
 
 def normalize_relay_body(text):
     """Strip Relay watermark envelope(s) and collapse whitespace."""
@@ -51,11 +89,11 @@ def _sentence_count(body):
     return len([part for part in _SENTENCE_RE.split(body) if part.strip()])
 
 
-def is_bare_short(body):
+def is_bare_short(body, max_chars=MAX_BARE_CHARS, max_words=MAX_BARE_WORDS):
     """Watermark-only or a single short sentence with no structure."""
     if not body:
         return True
-    if len(body) > MAX_BARE_CHARS or len(body.split()) > MAX_BARE_WORDS:
+    if len(body) > max_chars or len(body.split()) > max_words:
         return False
     if _STRUCTURED_RE.search(body):
         return False
@@ -88,6 +126,10 @@ class LoopDetector:
     _recent: list = field(default_factory=list)
     pending_worker_notification: object = None
     last_notification: dict = field(default_factory=dict)
+    config: dict = field(default_factory=lambda: dict(DEFAULT_LOOP_CONFIG))
+
+    def configure(self, value):
+        self.config = normalize_loop_config(value)
 
     def _record_recent(self, *, direction, body, bare, near_duplicate,
                        no_progress, action, exempt, timestamp):
@@ -145,8 +187,12 @@ class LoopDetector:
                                 near_duplicate=False, no_progress=False,
                                 action="none", exempt=True, timestamp=timestamp)
             return LoopDecision("none", "loopguard acknowledgement", 0, exempt_stop_hold=True)
+        config = self.config or DEFAULT_LOOP_CONFIG
         words = body.split()
-        exempt = bool(_STOP_HOLD_RE.search(body)) and len(words) <= MAX_BARE_WORDS
+        lowered = body.lower()
+        exempt = any(phrase in lowered for phrase in config.get("exempt_phrases") or [])
+        if not exempt and config.get("exempt_stop_hold", True):
+            exempt = bool(_STOP_HOLD_RE.search(body)) and len(words) <= config.get("max_bare_words", MAX_BARE_WORDS)
         if exempt:
             # Intentional halt wording in a short message is handled by
             # the normal stop/hold flow, not loop detection.
@@ -162,7 +208,8 @@ class LoopDetector:
                                 action="none", exempt=True, timestamp=timestamp)
             return LoopDecision("none", "stop/hold exempt", 0, exempt_stop_hold=True)
 
-        bare = is_bare_short(body)
+        bare = is_bare_short(body, config.get("max_bare_chars", MAX_BARE_CHARS),
+                             config.get("max_bare_words", MAX_BARE_WORDS))
         if bare:
             if self.streak == 0:
                 self._streak_start_cycle = cycle_count
@@ -176,7 +223,7 @@ class LoopDetector:
         near_duplicate = bool(
             bare and tokens and previous_tokens
             and len(tokens & previous_tokens) / len(tokens | previous_tokens)
-            >= NEAR_DUPLICATE_JACCARD
+            >= float(config.get("near_duplicate_jaccard", NEAR_DUPLICATE_JACCARD))
         )
         no_progress = bool(
             cycle_count is not None
@@ -189,13 +236,28 @@ class LoopDetector:
         else:
             self._tokens_by_direction.pop(direction, None)
 
-        if self.streak >= 2 and near_duplicate and no_progress:
+        enabled_signals = []
+        if config.get("use_near_duplicate", True):
+            enabled_signals.append(near_duplicate)
+        if config.get("use_no_progress", True):
+            enabled_signals.append(no_progress)
+        if not enabled_signals:
+            corroborated = bare
+        elif config.get("require_both", True):
+            corroborated = all(enabled_signals)
+        else:
+            corroborated = any(enabled_signals)
+        pause_streak = int(config.get("pause_streak", 2) or 2)
+        warn_streak = int(config.get("warn_streak", 2) or 2)
+        extended = bool(
+            (no_progress if config.get("use_no_progress", True) else corroborated))
+        if self.streak >= pause_streak and corroborated:
             action = "pause"
             reason = "repeated bare-short messages with no progress"
-        elif self.streak >= 3 and no_progress:
+        elif self.streak >= pause_streak + 1 and extended:
             action = "pause"
             reason = "repeated bare-short messages with no progress"
-        elif self.streak >= 2:
+        elif self.streak >= warn_streak:
             action = "warn"
             reason = "consecutive bare-short relayed messages"
         else:
@@ -231,9 +293,16 @@ class LoopDetector:
             "pending_worker_notification": self.pending_worker_notification,
             "last_notification": dict(self.last_notification or {}),
             "recent": [dict(row) for row in self._recent[-20:] if isinstance(row, dict)],
-            "thresholds": {"max_bare_chars": MAX_BARE_CHARS,
-                           "max_bare_words": MAX_BARE_WORDS,
-                           "near_duplicate_jaccard": NEAR_DUPLICATE_JACCARD},
+            "thresholds": {"max_bare_chars": (self.config or {}).get("max_bare_chars", MAX_BARE_CHARS),
+                           "max_bare_words": (self.config or {}).get("max_bare_words", MAX_BARE_WORDS),
+                           "near_duplicate_jaccard": (self.config or {}).get("near_duplicate_jaccard", NEAR_DUPLICATE_JACCARD),
+                           "warn_streak": (self.config or {}).get("warn_streak", 2),
+                           "pause_streak": (self.config or {}).get("pause_streak", 2),
+                           "use_near_duplicate": (self.config or {}).get("use_near_duplicate", True),
+                           "use_no_progress": (self.config or {}).get("use_no_progress", True),
+                           "require_both": (self.config or {}).get("require_both", True),
+                           "exempt_stop_hold": (self.config or {}).get("exempt_stop_hold", True),
+                           "exempt_phrases": list((self.config or {}).get("exempt_phrases") or [])},
             "token_digests": {
                 direction: hashlib.sha256(
                     " ".join(sorted(tokens)).encode("utf8")).hexdigest()[:16]

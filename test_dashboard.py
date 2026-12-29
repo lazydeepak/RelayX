@@ -1181,6 +1181,22 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(app.engine_behavior["loop_detector_notify_ends"])
         app.save({"engine_behavior": {"loop_detector_notify_ends": False}})
         self.assertFalse(app.engine_behavior["loop_detector_notify_ends"])
+        eb = app.engine_behavior
+        self.assertEqual(eb["loop_detector_max_bare_chars"], 200)
+        self.assertEqual(eb["loop_detector_action"], "pause_notify")
+        app.save({"engine_behavior": {"loop_detector_max_bare_words": 10,
+                                      "loop_detector_action": "warn_only",
+                                      "loop_detector_require_both": False,
+                                      "loop_detector_exempt_phrases": "ack, waiting"}})
+        eb = app.engine_behavior
+        self.assertEqual(eb["loop_detector_max_bare_words"], 10)
+        self.assertEqual(eb["loop_detector_action"], "warn_only")
+        self.assertFalse(eb["loop_detector_require_both"])
+        self.assertEqual(eb["loop_detector_exempt_phrases"], "ack, waiting")
+        with self.assertRaises(Exception):
+            app.save({"engine_behavior": {"loop_detector_action": "explode"}})
+        with self.assertRaises(Exception):
+            app.save({"engine_behavior": {"loop_detector_warn_streak": 99}})
 
     def test_pair_summary_exposes_flow_steps_and_kind(self):
         app = self.app()

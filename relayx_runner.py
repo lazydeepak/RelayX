@@ -2588,6 +2588,19 @@ ENGINE_BEHAVIOR_DEFAULTS = {
     "retry_clear_cooldowns": True,
     "loop_detector_enabled": True,
     "loop_detector_notify_ends": True,
+    "loop_detector_max_bare_chars": 200,
+    "loop_detector_max_bare_words": 25,
+    "loop_detector_near_duplicate_jaccard": 0.8,
+    "loop_detector_warn_streak": 2,
+    "loop_detector_pause_streak": 2,
+    "loop_detector_use_near_duplicate": True,
+    "loop_detector_use_no_progress": True,
+    "loop_detector_require_both": True,
+    "loop_detector_exempt_stop_hold": True,
+    "loop_detector_exempt_phrases": "",
+    "loop_detector_watch_planner_messages": True,
+    "loop_detector_watch_worker_messages": True,
+    "loop_detector_action": "pause_notify",
     "worker_wait_timeout_seconds": 3600.0,
     "planner_stall_timeout_seconds": 1800.0,
 }
@@ -2611,6 +2624,27 @@ def _normalize_engine_behavior(value):
             if not isinstance(raw, str) or len(raw.strip()) > 4000:
                 raise ValueError("kickoff_prompt_text must be text of at most 4000 characters")
             result[key] = raw.strip()
+        elif key == "loop_detector_exempt_phrases":
+            if not isinstance(raw, str) or len(raw.strip()) > 500:
+                raise ValueError("loop_detector_exempt_phrases must be text of at most 500 characters")
+            result[key] = raw.strip()
+        elif key == "loop_detector_action":
+            if raw not in ("warn_only", "notify_only", "pause_silent", "pause_notify"):
+                raise ValueError("loop_detector_action must be one of warn_only, notify_only, pause_silent, pause_notify")
+            result[key] = raw
+        elif key in ("loop_detector_max_bare_chars", "loop_detector_max_bare_words",
+                     "loop_detector_warn_streak", "loop_detector_pause_streak",
+                     "loop_detector_near_duplicate_jaccard"):
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise ValueError(f"{key} must be a number")
+            bounds = {"loop_detector_max_bare_chars": (50, 1000),
+                      "loop_detector_max_bare_words": (5, 100),
+                      "loop_detector_warn_streak": (1, 10),
+                      "loop_detector_pause_streak": (1, 10),
+                      "loop_detector_near_duplicate_jaccard": (0.5, 1.0)}[key]
+            if not bounds[0] <= float(raw) <= bounds[1]:
+                raise ValueError(f"{key} must be between {bounds[0]} and {bounds[1]}")
+            result[key] = int(raw) if key != "loop_detector_near_duplicate_jaccard" else float(raw)
         elif key.endswith("_seconds"):
             if isinstance(raw, bool):
                 raise ValueError(f"{key} must be a number of seconds")
@@ -3707,6 +3741,15 @@ class RelayRunner:
             return
         if str(operation.get("operation_id") or "").startswith(("operator-", "loopguard-")):
             return
+        # User ignore rules: a direction can be excluded from watching.
+        if direction == "planner_to_worker" and not self._behavior("loop_detector_watch_planner_messages", True):
+            return
+        if direction == "worker_to_planner" and not self._behavior("loop_detector_watch_worker_messages", True):
+            return
+        try:
+            detector.configure(self._loopguard_config())
+        except Exception:
+            pass
         try:
             decision = detector.observe(
                 direction=direction,
@@ -3723,21 +3766,33 @@ class RelayRunner:
             self._write_pair_journal(journal)
         except Exception:
             pass
-        if decision.action == "warn":
+        # User-chosen after-detection action:
+        # warn_only | notify_only | pause_silent | pause_notify (default).
+        configured_action = str(self._behavior_value("loop_detector_action", "pause_notify") or "pause_notify")
+        if configured_action not in ("warn_only", "notify_only", "pause_silent", "pause_notify"):
+            configured_action = "pause_notify"
+        if decision.action == "warn" or (decision.action == "pause" and configured_action == "warn_only"):
             self._event("loopguard",
                         f"Possible relay loop: {decision.reason} (streak={decision.streak})",
                         "warning")
         elif decision.action == "pause":
-            self._event("loopguard",
-                        f"Relay loop detected: {decision.reason} (streak={decision.streak}); "
-                        "pausing at the next safe boundary",
-                        "warning")
-            self.pause_requested = True
-            try:
-                self._record_operator_intent("paused")
-            except Exception:
-                pass
-            if self._behavior("loop_detector_notify_ends", True):
+            if configured_action == "notify_only":
+                self._event("loopguard",
+                            f"Relay loop detected: {decision.reason} (streak={decision.streak}); "
+                            "notifying both ends (pause disabled by settings)",
+                            "warning")
+            else:
+                self._event("loopguard",
+                            f"Relay loop detected: {decision.reason} (streak={decision.streak}); "
+                            "pausing at the next safe boundary",
+                            "warning")
+                self.pause_requested = True
+                try:
+                    self._record_operator_intent("paused")
+                except Exception:
+                    pass
+            if configured_action in ("notify_only", "pause_notify") \
+                    and self._behavior("loop_detector_notify_ends", True):
                 try:
                     self.notify_loopguard_ends(reason=decision.reason, streak=decision.streak)
                 except Exception:
@@ -3923,6 +3978,27 @@ class RelayRunner:
         behavior = getattr(self, "engine_behavior", None) or {}
         value = behavior.get(key, default)
         return value if isinstance(value, bool) else default
+
+    def _behavior_value(self, key, default=None):
+        behavior = getattr(self, "engine_behavior", None) or {}
+        return behavior.get(key, default)
+
+    def _loopguard_config(self):
+        def num(key, fallback):
+            value = self._behavior_value(key, fallback)
+            return value if isinstance(value, (int, float)) and not isinstance(value, bool) else fallback
+        return {
+            "max_bare_chars": num("loop_detector_max_bare_chars", 200),
+            "max_bare_words": num("loop_detector_max_bare_words", 25),
+            "near_duplicate_jaccard": num("loop_detector_near_duplicate_jaccard", 0.8),
+            "warn_streak": num("loop_detector_warn_streak", 2),
+            "pause_streak": num("loop_detector_pause_streak", 2),
+            "use_near_duplicate": self._behavior("loop_detector_use_near_duplicate", True),
+            "use_no_progress": self._behavior("loop_detector_use_no_progress", True),
+            "require_both": self._behavior("loop_detector_require_both", True),
+            "exempt_stop_hold": self._behavior("loop_detector_exempt_stop_hold", True),
+            "exempt_phrases": str(self._behavior_value("loop_detector_exempt_phrases", "") or ""),
+        }
 
     def _reset_flow_steps(self, kind):
         defs = self._FLOW_STEP_DEFS.get(kind) or self._FLOW_STEP_DEFS["start"]

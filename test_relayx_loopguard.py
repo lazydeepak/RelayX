@@ -127,6 +127,52 @@ class LoopDetectorTests(unittest.TestCase):
         self.assertIsNone(restored.pending_worker_notification)
         self.assertEqual(restored.last_notification, {})
 
+    def test_custom_thresholds_change_bare_short(self):
+        detector = LoopDetector()
+        detector.configure({"max_bare_words": 5})
+        longish = detector.observe(direction="planner_to_worker", message_id="p1",
+                                   text="One two three four five six.", cycle_count=1)
+        self.assertFalse(longish.bare_short)
+        short = detector.observe(direction="planner_to_worker", message_id="p2",
+                                 text="One two three.", cycle_count=1)
+        self.assertTrue(short.bare_short)
+
+    def test_priority_signals_can_be_ignored(self):
+        detector = LoopDetector()
+        detector.configure({"use_near_duplicate": False, "use_no_progress": False,
+                            "warn_streak": 2, "pause_streak": 2})
+        detector.observe(direction="planner_to_worker", message_id="p1",
+                         text="Continue.", cycle_count=1)
+        decision = detector.observe(direction="worker_to_planner", message_id="w1",
+                                    text="Different words entirely now.", cycle_count=9)
+        self.assertEqual(decision.action, "pause")
+
+    def test_require_both_off_pauses_on_single_signal(self):
+        detector = LoopDetector()
+        detector.configure({"require_both": False, "pause_streak": 2, "warn_streak": 2})
+        detector.observe(direction="planner_to_worker", message_id="p1",
+                         text="Continue.", cycle_count=5)
+        decision = detector.observe(direction="planner_to_worker", message_id="p2",
+                                    text="Continue.", cycle_count=6)
+        self.assertTrue(decision.near_duplicate)
+        self.assertFalse(decision.no_progress)
+        self.assertEqual(decision.action, "pause")
+
+    def test_custom_exempt_phrase_and_stop_hold_toggle_off(self):
+        detector = LoopDetector()
+        detector.configure({"exempt_phrases": "waiting for deploy"})
+        detector.observe(direction="planner_to_worker", message_id="p1",
+                         text="Continue.", cycle_count=1)
+        decision = detector.observe(direction="worker_to_planner", message_id="w1",
+                                    text="Waiting for deploy.", cycle_count=1)
+        self.assertEqual(decision.action, "none")
+        self.assertEqual(detector.streak, 0)
+        strict = LoopDetector()
+        strict.configure({"exempt_stop_hold": False})
+        strict.observe(direction="worker_to_planner", message_id="w1",
+                       text="Stop.", cycle_count=1)
+        self.assertEqual(strict.streak, 1)
+
     def test_reset_clears_streak_and_evidence(self):
         detector = LoopDetector()
         detector.observe(direction="planner_to_worker", message_id="p1",

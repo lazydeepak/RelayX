@@ -144,7 +144,9 @@ if ($('save_transport_queue')) $('save_transport_queue').onclick = () => {
 for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_start_kickoff_toggle',
   'engine_behavior_resume_reverify_toggle', 'engine_behavior_stop_clear_toggle',
   'engine_behavior_recovery_delegate_toggle', 'engine_behavior_planner_recovery_toggle',
-  'engine_behavior_retry_clear_toggle', 'engine_behavior_loop_detector_toggle', 'engine_behavior_loop_detector_notify_toggle']) {
+  'engine_behavior_retry_clear_toggle', 'engine_behavior_loop_detector_toggle', 'engine_behavior_loop_detector_notify_toggle',
+  'lg_use_no_progress_toggle', 'lg_use_near_toggle', 'lg_require_both_toggle',
+  'lg_watch_planner_toggle', 'lg_watch_worker_toggle', 'lg_exempt_stop_hold_toggle']) {
   const el = $(toggleId);
   if (el) el.onclick = () => {
     const on = el.getAttribute('aria-checked') === 'true';
@@ -153,6 +155,41 @@ for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_st
     if (stateEl) stateEl.textContent = !on ? 'On' : 'Off';
   };
 }
+
+function loopDetectorPageSettings() {
+  const toggleOn = (id) => !!($(id) && $(id).getAttribute('aria-checked') === 'true');
+  const num = (id, fallback) => {
+    const el = $(id);
+    const raw = el && el.value;
+    const n = raw === '' || raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const eb = (typeof engineBehaviorState !== 'undefined' && engineBehaviorState) || {};
+  return {
+    loop_detector_max_bare_chars: Math.round(num('lg_max_chars', eb.loop_detector_max_bare_chars || 200)),
+    loop_detector_max_bare_words: Math.round(num('lg_max_words', eb.loop_detector_max_bare_words || 25)),
+    loop_detector_near_duplicate_jaccard: num('lg_jaccard', eb.loop_detector_near_duplicate_jaccard || 0.8),
+    loop_detector_warn_streak: Math.round(num('lg_warn_streak', eb.loop_detector_warn_streak || 2)),
+    loop_detector_pause_streak: Math.round(num('lg_pause_streak', eb.loop_detector_pause_streak || 2)),
+    loop_detector_use_no_progress: $('lg_use_no_progress_toggle') ? toggleOn('lg_use_no_progress_toggle') : eb.loop_detector_use_no_progress !== false,
+    loop_detector_use_near_duplicate: $('lg_use_near_toggle') ? toggleOn('lg_use_near_toggle') : eb.loop_detector_use_near_duplicate !== false,
+    loop_detector_require_both: $('lg_require_both_toggle') ? toggleOn('lg_require_both_toggle') : eb.loop_detector_require_both !== false,
+    loop_detector_exempt_stop_hold: $('lg_exempt_stop_hold_toggle') ? toggleOn('lg_exempt_stop_hold_toggle') : eb.loop_detector_exempt_stop_hold !== false,
+    loop_detector_watch_planner_messages: $('lg_watch_planner_toggle') ? toggleOn('lg_watch_planner_toggle') : eb.loop_detector_watch_planner_messages !== false,
+    loop_detector_watch_worker_messages: $('lg_watch_worker_toggle') ? toggleOn('lg_watch_worker_toggle') : eb.loop_detector_watch_worker_messages !== false,
+    loop_detector_exempt_phrases: String((($('lg_exempt_phrases') || {}).value) || eb.loop_detector_exempt_phrases || ''),
+    loop_detector_action: String((($('lg_action_select') || {}).value) || eb.loop_detector_action || 'pause_notify'),
+  };
+}
+
+if ($('lg_save_btn')) $('lg_save_btn').onclick = () => {
+  const toggleOn = (id) => !!($(id) && $(id).getAttribute('aria-checked') === 'true');
+  const merged = { ...(typeof engineBehaviorState !== 'undefined' ? engineBehaviorState : {}),
+    ...loopDetectorPageSettings(),
+    loop_detector_enabled: $('engine_behavior_loop_detector_toggle') ? toggleOn('engine_behavior_loop_detector_toggle') : true,
+    loop_detector_notify_ends: $('engine_behavior_loop_detector_notify_toggle') ? toggleOn('engine_behavior_loop_detector_notify_toggle') : true };
+  void post('/api/settings', { engine_behavior: merged }, $('loopguard_status'));
+};
 
 if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
   const toggleOn = (id) => !!($(id) && $(id).getAttribute('aria-checked') === 'true');
@@ -173,6 +210,7 @@ if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
       retry_clear_cooldowns: toggleOn('engine_behavior_retry_clear_toggle'),
       loop_detector_enabled: toggleOn('engine_behavior_loop_detector_toggle'),
       loop_detector_notify_ends: toggleOn('engine_behavior_loop_detector_notify_toggle'),
+      ...loopDetectorPageSettings(),
       worker_wait_timeout_seconds: num('engine_behavior_worker_wait', 3600),
       planner_stall_timeout_seconds: num('engine_behavior_planner_stall', 1800),
     },

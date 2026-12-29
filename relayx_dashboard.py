@@ -252,11 +252,23 @@ def _validate_engine_behavior(value):
     bool_keys = ("start_heal_preflight", "start_kickoff_enabled", "resume_reverify",
                  "stop_clear_paused_position", "recovery_delegate_master",
                  "planner_local_recovery", "retry_clear_cooldowns", "loop_detector_enabled",
-                 "loop_detector_notify_ends")
+                 "loop_detector_notify_ends", "loop_detector_use_near_duplicate",
+                 "loop_detector_use_no_progress", "loop_detector_require_both",
+                 "loop_detector_exempt_stop_hold", "loop_detector_watch_planner_messages",
+                 "loop_detector_watch_worker_messages")
     result = {key: True for key in bool_keys}
     result["kickoff_prompt_text"] = ""
     result["worker_wait_timeout_seconds"] = 3600.0
     result["planner_stall_timeout_seconds"] = 1800.0
+    result.update({
+        "loop_detector_max_bare_chars": 200,
+        "loop_detector_max_bare_words": 25,
+        "loop_detector_near_duplicate_jaccard": 0.8,
+        "loop_detector_warn_streak": 2,
+        "loop_detector_pause_streak": 2,
+        "loop_detector_exempt_phrases": "",
+        "loop_detector_action": "pause_notify",
+    })
     if value is None or value == "":
         return result
     if not isinstance(value, dict):
@@ -286,6 +298,37 @@ def _validate_engine_behavior(value):
             if not 60.0 <= number <= 86400.0:
                 raise ValueError(f"{key} must be between 60 and 86400 seconds")
             result[key] = number
+    int_ranges = {
+        "loop_detector_max_bare_chars": (50, 1000),
+        "loop_detector_max_bare_words": (5, 100),
+        "loop_detector_warn_streak": (1, 10),
+        "loop_detector_pause_streak": (1, 10),
+    }
+    for key, (low, high) in int_ranges.items():
+        if key in value:
+            raw = value[key]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise ValueError(f"{key} must be a number")
+            if not low <= int(raw) <= high:
+                raise ValueError(f"{key} must be between {low} and {high}")
+            result[key] = int(raw)
+    if "loop_detector_near_duplicate_jaccard" in value:
+        raw = value["loop_detector_near_duplicate_jaccard"]
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise ValueError("loop_detector_near_duplicate_jaccard must be a number")
+        if not 0.5 <= float(raw) <= 1.0:
+            raise ValueError("loop_detector_near_duplicate_jaccard must be between 0.5 and 1.0")
+        result["loop_detector_near_duplicate_jaccard"] = float(raw)
+    if "loop_detector_exempt_phrases" in value:
+        phrases = value["loop_detector_exempt_phrases"]
+        if not isinstance(phrases, str) or len(phrases.strip()) > 500:
+            raise ValueError("loop_detector_exempt_phrases must be text of at most 500 characters")
+        result["loop_detector_exempt_phrases"] = phrases.strip()
+    if "loop_detector_action" in value:
+        action = value["loop_detector_action"]
+        if action not in ("warn_only", "notify_only", "pause_silent", "pause_notify"):
+            raise ValueError("loop_detector_action must be one of warn_only, notify_only, pause_silent, pause_notify")
+        result["loop_detector_action"] = action
     return result
 
 
