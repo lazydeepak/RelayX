@@ -1240,6 +1240,11 @@ console.log("next session title preview ok");
         self.assertIn('id="engine_behavior_monitoring_toggle"', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="mon_preset_all_btn"', INDEX.read_text(encoding="utf8"))
         self.assertIn("monitoringCycleRate", module_source())
+        self.assertIn("monitoringSeverityRank", module_source())
+        self.assertIn("monitoringHealthFilter", module_source())
+        self.assertIn('id="loopguard_backend_note"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("Not activated yet", INDEX.read_text(encoding="utf8"))
+        self.assertIn("Confirm after (checks, ~30s each)", INDEX.read_text(encoding="utf8"))
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
         self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
         self.assertIn("'Confirm feed'", module_source())
@@ -1306,6 +1311,20 @@ assert.equal(monitoringCycleRate('p1', 103, 1020), null);
 assert.equal(monitoringCycleRate('p1', 106, 1060), 6);
 assert.equal(monitoringCycleRate('p1', 90, 1120), null);
 assert.equal(monitoringCycleRate(null, 100, 1000), null);
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_monitoring_severity_rank_orders_attention_first(self):
+        funcs = extract_functions(module_source(), ["monitoringSeverityRank"])
+        script = funcs["monitoringSeverityRank"] + r'''
+import assert from "node:assert/strict";
+assert.equal(monitoringSeverityRank('ATTENTION'), 0);
+assert.equal(monitoringSeverityRank('WATCH · loop streak 3'), 1);
+assert.ok(monitoringSeverityRank('PAUSED') < monitoringSeverityRank('OK'));
+assert.ok(monitoringSeverityRank('OK') < monitoringSeverityRank('STOPPED'));
+assert.equal(monitoringSeverityRank('whatever'), 6);
 '''
         result = subprocess.run(["node", "--input-type=module", "-e", script],
                                 capture_output=True, text=True, timeout=30)

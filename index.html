@@ -263,7 +263,7 @@
         <div id="monitoring_actions_log"></div>
       </section>
       <section class="subpanel" aria-labelledby="loopguard-settings-title">
-        <h3 class="subpanel-title" id="loopguard-settings-title">Loop detector settings — this slot</h3>
+        <h3 class="subpanel-title" id="loopguard-settings-title">Loop detector settings — this slot (message-loop detection)</h3>
         <div class="loopguard-kv"><span class="lg-label">Detector</span><span class="lg-value" id="loopguard_setting_enabled">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Notify both ends on detection</span><span class="lg-value" id="loopguard_setting_notify">—</span></div>
         <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value" id="loopguard_setting_slot">—</span></div>
@@ -297,9 +297,10 @@
         </div>
       </section>
       <section class="subpanel" aria-labelledby="monitoring-actions-title">
-        <h3 class="subpanel-title" id="monitoring-actions-title">Monitoring actions — this slot</h3>
+        <h3 class="subpanel-title" id="monitoring-actions-title">Monitoring actions — this slot (slot health watchers)</h3>
+        <div class="loopguard-kv" id="loopguard_backend_note" hidden><span class="lg-label">Backend</span><span class="lg-value wide">Not activated yet — dashboard restart (owner) required. This page shows live status only until then.</span></div>
         <div class="loopguard-kv"><span class="lg-label">Watcher</span><span class="lg-value"><button type="button" class="toggle" id="mon_enabled_toggle" role="switch" aria-checked="true" aria-label="Monitoring watcher enabled"><span class="toggle-knob"></span><span class="toggle-state">On</span></button></span></div>
-        <div class="loopguard-kv"><span class="lg-label">Persistent ticks before action</span><span class="lg-value"><input id="mon_ticks" type="number" min="1" max="20" step="1" aria-label="Persistent ticks before action"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Confirm after (checks, ~30s each)</span><span class="lg-value"><input id="mon_ticks" type="number" min="1" max="20" step="1" aria-label="Persistent ticks before action"></span></div>
         <div class="loopguard-kv"><span class="lg-label">Action on persistent ATTENTION</span><span class="lg-value"><select id="mon_action_select" aria-label="Monitoring action"><option value="log_only">Log only</option><option value="notify">Notify both ends</option><option value="pause_notify">Pause + notify both ends</option></select></span></div>
         <div class="loopguard-kv"><span class="lg-label">Phase long after (seconds)</span><span class="lg-value"><input id="mon_phase_long" type="number" min="0" max="86400" step="60" aria-label="Phase long threshold seconds"></span></div>
         <div class="loopguard-kv"><span class="lg-label">Pending long after (seconds)</span><span class="lg-value"><input id="mon_pending_long" type="number" min="0" max="86400" step="60" aria-label="Pending long threshold seconds"></span></div>

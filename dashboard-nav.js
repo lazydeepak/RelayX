@@ -271,6 +271,13 @@ function monitoringFleetDigest(entries) {
   return digest;
 }
 
+let monitoringHealthFilter = 'all';
+
+function monitoringSeverityRank(severity) {
+  const base = String(severity || '').split(' ')[0];
+  return { ATTENTION: 0, WATCH: 1, PAUSED: 2, STARTING: 3, OK: 4, STOPPED: 5 }[base] ?? 6;
+}
+
 function renderLoopguardPage() {
   const wrap = $('page_loopguard');
   if (!wrap || typeof document.createElement !== 'function') return;
@@ -343,7 +350,7 @@ function renderLoopguardPage() {
     } else if (!det) {
       cur.replaceChildren(
         kvRow('Slot', formatSlotIdentity(selected, pair)),
-        kvRow('Detector state', 'no data — restart or no message yet'));
+        kvRow('Detector state', 'nothing yet — activates after dashboard restart'));
     } else {
       const ln = det.last_notification || null;
       const rows = [
@@ -364,6 +371,8 @@ function renderLoopguardPage() {
     }
   }
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
+  const backendNote = $('loopguard_backend_note');
+  if (backendNote) backendNote.hidden = backendReady;
   for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn', 'mon_preset_all_btn']) {
     const btn = $(btnId);
     if (!btn) continue;
@@ -406,7 +415,13 @@ function renderLoopguardPage() {
         const parts = [severity];
         for (const sig of signals.slice(1)) parts.push(sig.label);
         if (peng) {
-          parts.push(`${peng.status || '—'}/${peng.phase || '—'}`);
+          const statusWord = String(peng.status || '—');
+          if (statusWord.toUpperCase() !== String(severity).split(' ')[0]) {
+            parts.push(peng.phase && peng.phase !== peng.status
+              ? `${statusWord}/${peng.phase}` : statusWord);
+          } else if (peng.phase && peng.phase !== peng.status) {
+            parts.push(peng.phase);
+          }
           parts.push(`cycle ${counters.cycle_count ?? '—'} · total ${counters.total_cycle_count ?? '—'}`);
           const rate = p ? monitoringCycleRate(p.id, counters.total_cycle_count, Date.now() / 1000) : null;
           if (rate != null) parts.push(`rate ${rate}/min`);
@@ -415,7 +430,7 @@ function renderLoopguardPage() {
           const wo = peng.worker_observation || {};
           if (wo.state) parts.push(`worker ${wo.state}`);
           if (pdet) parts.push(`loop streak ${pdet.streak || 0} (${pdet.last_action || 'none'})`);
-          else parts.push('loop detector: no data');
+          else if (peng.status === 'running' || peng.status === 'paused') parts.push('loop detector: no data yet');
         } else {
           parts.push('no engine state');
         }
@@ -429,7 +444,7 @@ function renderLoopguardPage() {
         btn.dataset.pairId = p ? p.id : '';
         btn.onclick = () => { if (typeof selectSidebarPair === 'function') void selectSidebarPair(btn.dataset.projectId, btn.dataset.pairId || null, 'overview'); };
         const val = document.createElement('span');
-        val.className = 'lg-value';
+        val.className = 'lg-value wide';
         val.textContent = parts.join(' · ');
         div.append(btn, val);
         if (p && p.id) {
@@ -468,19 +483,58 @@ function renderLoopguardPage() {
           notifyBtn.onclick = quickPost('/api/loop_detector_notify', 'Notify both ends');
           div.append(notifyBtn);
         }
-        rows.push(div);
+        rows.push({ rank: monitoringSeverityRank(severity), severity,
+          div });
       }
     }
-    healthEl.replaceChildren(...(rows.length ? rows : [kvRow('Slots', 'no project slots')]));
+    rows.sort((a, b) => a.rank - b.rank);
+    const visibleRows = rows.filter((row) => {
+      if (monitoringHealthFilter === 'attention') return String(row.severity).startsWith('ATTENTION');
+      if (monitoringHealthFilter === 'watch') return String(row.severity).startsWith('WATCH');
+      return true;
+    });
+    healthEl.replaceChildren(...(visibleRows.length
+      ? visibleRows.map((row) => row.div)
+      : [kvRow('Slots', monitoringHealthFilter === 'all' ? 'no project slots' : `no slots match the ${monitoringHealthFilter} filter`)]));
     const digestEl = $('monitoring_digest');
     if (digestEl && typeof digestEl.replaceChildren === 'function') {
       const digest = monitoringFleetDigest(digestEntries);
       const topText = digest.topSignals.length
         ? digest.topSignals.map(([label, n]) => `${label} ×${n}`).join(' · ')
         : 'none';
-      digestEl.replaceChildren(
-        kvRow('Fleet', `ATTENTION ${digest.attention} · WATCH ${digest.watch} · OK ${digest.running} · PAUSED ${digest.paused} · STARTING ${digest.starting} · STOPPED ${digest.stopped}`),
-        kvRow('Top signals', topText));
+      const chips = document.createElement('div');
+      chips.className = 'loopguard-kv';
+      const chipsLabel = document.createElement('span');
+      chipsLabel.className = 'lg-label';
+      chipsLabel.textContent = 'Fleet';
+      const chipsWrap = document.createElement('span');
+      chipsWrap.className = 'lg-value wide';
+      const mkChip = (label, value) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'btn small-btn ghost';
+        chip.textContent = label;
+        chip.setAttribute('aria-pressed', String(monitoringHealthFilter === value));
+        chip.onclick = () => {
+          monitoringHealthFilter = monitoringHealthFilter === value && value !== 'all' ? 'all' : value;
+          renderLoopguardPage();
+        };
+        return chip;
+      };
+      chipsWrap.append(
+        mkChip(`All`, 'all'),
+        mkChip(`Attention ${digest.attention}`, 'attention'),
+        mkChip(`Watch ${digest.watch}`, 'watch'),
+        mkChip(`OK ${digest.running}`, 'all'),
+        mkChip(`Paused ${digest.paused}`, 'all'),
+        mkChip(`Stopped ${digest.stopped}`, 'all'));
+      chips.append(chipsLabel, chipsWrap);
+      digestEl.replaceChildren(chips, kvRow('Top signals', topText));
+      const summaryBits = [];
+      if (digest.attention) summaryBits.push(`${digest.attention} attention`);
+      if (digest.watch) summaryBits.push(`${digest.watch} watch`);
+      if (!summaryBits.length) summaryBits.push(digest.running ? 'running normally' : 'no slot needs attention');
+      if (summaryEl) summaryEl.textContent = summaryBits.join(' · ');
     }
   }
   const historyEl = $('monitoring_history');
