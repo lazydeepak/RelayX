@@ -3068,6 +3068,65 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-direction-2026-12-29-live-reporting-everywhere
+- id: RELAYX-LIVE-EVENTS-01
+  milestone: RELAYX-MULTISLOT
+  title: Instant live-events area in the cockpit via SSE push
+  objective: The cockpit flow header now carries a live-events area for the
+    selected session showing the newest engine events as they happen. The
+    dashboard exposes a Server-Sent Events stream at /api/events seeded with
+    the latest recorded activity per pair and then pushing every new engine
+    event through the runner on_event hook fanned out to subscribers. The
+    frontend EventSource appends matching events instantly and triggers a
+    throttled status refresh; the existing poll seeds and refreshes the same
+    strip as fallback until the backend restart loads the stream.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTION-2026-12-29-LIVE-EVENTS-AREA
+    text: Owner directed on 2026-12-29 that at least one session should show
+      live events in a fully instantaneous refresh area, clarifying that the
+      cockpit is that area.
+    scope_in:
+    - SSE /api/events seeded from recorded activity with per-subscriber fan-out from engine on_event
+    - Cockpit live-events strip for the selected session fed instantly by the stream and seeded by poll renders
+    - Throttled status refresh triggered by pushed events
+    scope_out:
+    - Live dashboard restart to load the SSE backend (separate Owner action)
+    - Changing the 2s status poll cadence for other surfaces
+  acceptance:
+    criteria:
+    - Subscribers receive published engine activity and unsubscribe stops delivery (dashboard test)
+    - Strip helpers seed, prepend, trim to three, and resolve the selected pair (frontend node test)
+    - Live-events strip visible in cockpit flow header on refresh (visual verify 2026-12-29)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_dashboard.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; strip verified live on refresh via
+    poll seeding. Instant SSE push activates after the next authorized
+    dashboard restart loads /api/events. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-direction-2026-12-29-live-events-cockpit
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

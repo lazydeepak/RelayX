@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import json
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -1397,6 +1398,8 @@ class App:
         self._host_lock_fd = None
         self._host_admissions = set()
         self.csrf = secrets.token_urlsafe(32)
+        self._live_event_subscribers = []
+        self._live_subscribers_lock = threading.Lock()
         self.last_error = None
         self.master_worker_session = "ses_e34da61ecffe4PcKzQQtuYp64P"
         self._proc_runner = runner
@@ -1900,6 +1903,7 @@ class App:
                 engine.engine_behavior = dict(behavior)
                 engine.worker_wait_timeout = behavior["worker_wait_timeout_seconds"]
                 engine.planner_stall_timeout = behavior["planner_stall_timeout_seconds"]
+                self._attach_live_events(engine)
                 return engine
             if rebuild and engine is not None and key in self._host_admissions:
                 raise ValueError("Admission in progress for this pair; retry")
@@ -1923,6 +1927,7 @@ class App:
                                        getattr(self, "engine_behavior", None))),
                                    **dict(self.runtime_tuning))
             self.engines[key] = engine
+            self._attach_live_events(engine)
             return engine
 
     def _host_lock_path(self):
@@ -1981,6 +1986,62 @@ class App:
 
     def _record_event(self, row):
         if row.get("level") == "error": self.last_error = row.get("message")
+
+    @staticmethod
+    def _live_event_payload(project_id, pair_id, row):
+        return {"project_id": project_id, "pair_id": pair_id,
+                "time": row.get("time"), "kind": row.get("kind"),
+                "message": row.get("message"), "level": row.get("level")}
+
+    def _subscribe_live_events(self):
+        subscriber = queue.Queue(maxsize=2000)
+        with self._live_subscribers_lock:
+            self._live_event_subscribers.append(subscriber)
+        return subscriber
+
+    def _unsubscribe_live_events(self, subscriber):
+        with self._live_subscribers_lock:
+            try:
+                self._live_event_subscribers.remove(subscriber)
+            except ValueError:
+                pass
+
+    def _publish_live_event(self, project_id, pair_id, row):
+        payload = self._live_event_payload(project_id, pair_id, row)
+        with self._live_subscribers_lock:
+            subscribers = list(self._live_event_subscribers)
+        for subscriber in subscribers:
+            try:
+                subscriber.put_nowait(payload)
+            except queue.Full:
+                pass
+        return payload
+
+    def _on_engine_event(self, engine, row):
+        self._record_event(row)
+        self._publish_live_event(getattr(engine, "project_id", None),
+                                 getattr(engine, "pair_id", None), row)
+
+    def _attach_live_events(self, engine):
+        def _publish(row, _engine=engine):
+            self._on_engine_event(_engine, row)
+        try:
+            engine.on_event = _publish
+        except Exception:
+            pass
+
+    def _live_event_seed(self, limit=5):
+        seeded = []
+        for pair_id, engine in list((getattr(self, "engines", {}) or {}).items()):
+            try:
+                activity = list((getattr(engine, "state", None) or {}).get("activity") or [])[-limit:]
+            except Exception:
+                continue
+            for row in activity:
+                if isinstance(row, dict):
+                    seeded.append(self._live_event_payload(
+                        getattr(engine, "project_id", None), pair_id, row))
+        return seeded
 
     def _binding_fields(self, project_id, engine=None, pair=None):
         """Binding identity + execution generation for t2b correlation.
@@ -4436,9 +4497,47 @@ class Handler(BaseHTTPRequestHandler):
             if cleanup is not None:
                 try: Path(cleanup).unlink(missing_ok=True)
                 except OSError: pass
+    def _stream_live_events(self):
+        """SSE stream of engine activity events for the cockpit live area.
+
+        Seeds with the latest recorded activity per pair, then pushes each
+        new engine event as it happens; a comment heartbeat keeps proxies
+        and browsers from timing the idle connection out.
+        """
+        app = self.app()
+        subscriber = app._subscribe_live_events()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            def send(payload):
+                line = f"event: activity\ndata: {json.dumps(payload)}\n\n"
+                self.wfile.write(line.encode())
+                self.wfile.flush()
+            for entry in app._live_event_seed():
+                send(entry)
+            last_beat = time.time()
+            while True:
+                try:
+                    payload = subscriber.get(timeout=1.0)
+                except queue.Empty:
+                    if time.time() - last_beat >= 10:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                        last_beat = time.time()
+                    continue
+                last_beat = time.time()
+                send(payload)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            app._unsubscribe_live_events(subscriber)
     def do_GET(self):
         path = urlparse(self.path).path
         try:
+            if path == "/api/events": return self._stream_live_events()
             if path == "/api/status": return self.json(200, self.app().status())
             if path == "/api/worker_sessions":
                 query = dict(parse_qsl(urlparse(self.path).query))

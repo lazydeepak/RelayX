@@ -1043,6 +1043,22 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown engine behavior backup"):
             app.mutate("engine_behavior_backup_restore", {"name": "calm"})
 
+    def test_live_event_subscribers_receive_engine_activity(self):
+        app = self.app()
+        subscriber = app._subscribe_live_events()
+        app._on_engine_event(app.relay, {"time": "2026-12-29 10:00:00",
+                                         "kind": "extract", "message": "hello live",
+                                         "level": "info"})
+        payload = subscriber.get(timeout=2)
+        self.assertEqual(payload["kind"], "extract")
+        self.assertEqual(payload["message"], "hello live")
+        self.assertEqual(payload["pair_id"], app.relay.pair_id)
+        self.assertIsInstance(app._live_event_seed(), list)
+        app._unsubscribe_live_events(subscriber)
+        app._publish_live_event("proj", "pair",
+                                {"kind": "x", "message": "nobody listening"})
+        self.assertTrue(subscriber.empty())
+
     def test_pair_summary_exposes_flow_steps_and_kind(self):
         app = self.app()
         app.relay._reset_flow_steps("resume")

@@ -835,6 +835,29 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
   };
   await poll();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  // Instant live events for the selected cockpit session: the SSE stream
+  // pushes engine activity as it happens; the 2s poll remains the fallback
+  // and keeps seeding the strip when the stream is unavailable.
+  if (typeof EventSource === 'function') {
+    try {
+      const liveSource = new EventSource('/api/events');
+      let lastLiveRefresh = 0;
+      liveSource.addEventListener('activity', (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          const selectedId = typeof selectedCockpitPairId === 'function' ? selectedCockpitPairId() : null;
+          if (selectedId && data.pair_id === selectedId && typeof appendCockpitLiveEvent === 'function') {
+            appendCockpitLiveEvent(data);
+          }
+          const now = Date.now();
+          if (now - lastLiveRefresh > 1000 && typeof refresh === 'function') {
+            lastLiveRefresh = now;
+            void refresh();
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
 })();
 
 (function () {

@@ -1145,6 +1145,47 @@ console.log('background toggle behavior passed');
         self.assertIn('id="engine_flow_narration"', INDEX.read_text(encoding="utf8"))
         self.assertIn("open the Planner conversation tab in the browser, then retry (Stop + Start if the relay is already running)", source)
 
+    def test_cockpit_live_events_strip_helpers(self):
+        funcs = extract_functions(module_source(), [
+            "liveEventRow", "renderCockpitLiveEvents", "appendCockpitLiveEvent",
+            "selectedCockpitPairId"])
+        script = r'''
+const els = {};
+function $(id) {
+  if (!els[id]) els[id] = { children: [], hidden: true, textContent: '',
+    replaceChildren(...kids) { this.children = kids; },
+    prepend(kid) { this.children.unshift(kid); },
+    appendChild(kid) { this.children.push(kid); },
+    removeChild(kid) { const i = this.children.indexOf(kid); if (i >= 0) this.children.splice(i, 1); },
+    get lastChild() { return this.children[this.children.length - 1] || null; } };
+  return els[id];
+}
+const document = { createElement(tag) { return { tagName: tag.toUpperCase(), className: '', textContent: '', children: [],
+  append(...kids) { this.children.push(...kids); } }; } };
+let previewProjects = [{ id: 'p1', active_pair_id: 'pair-active', pairs_raw: [] }];
+let selectedProjectId = 'p1';
+function cockpitPairIdForSelected() { return 'pair-cockpit'; }
+''' + "\n".join(str(funcs[name]) for name in (
+            "liveEventRow", "renderCockpitLiveEvents", "appendCockpitLiveEvent",
+            "selectedCockpitPairId")) + r'''
+import assert from "node:assert/strict";
+renderCockpitLiveEvents([{ time: 't4', kind: 'k4', message: 'm4' }, { time: 't3', kind: 'k3', message: 'm3' },
+  { time: 't2', kind: 'k2', message: 'm2' }, { time: 't1', kind: 'k1', message: 'm1' }]);
+const strip = $('cockpit_live_events');
+assert.equal(strip.children.length, 3);
+assert.equal(strip.hidden, false);
+assert.equal(strip.children[0].children[2].textContent, 'm4');
+appendCockpitLiveEvent({ time: 't5', kind: 'k5', message: 'm5' });
+assert.equal(strip.children.length, 3);
+assert.equal(strip.children[0].children[2].textContent, 'm5');
+assert.equal(strip.children[1].children[2].textContent, 'm4');
+assert.equal(selectedCockpitPairId(), 'pair-cockpit');
+console.log("live events strip ok");
+'''
+        self.assertIn("live events strip ok", run_node(script))
+        self.assertIn("new EventSource('/api/events')", module_source())
+        self.assertIn('id="cockpit_live_events"', INDEX.read_text(encoding="utf8"))
+
     def test_flow_narration_covers_every_flow(self):
         funcs = extract_functions(module_source(), ["flowNarrationText"])
         script = STUB_PRELUDE + "\n" + funcs["flowNarrationText"] + r'''

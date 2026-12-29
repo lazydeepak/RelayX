@@ -1685,6 +1685,9 @@ function updateCockpitNow(eng, pair) {
       ? `Now: ${parts.filter(Boolean).join(' — ')}` : '';
     liveNow.hidden = !liveNow.textContent;
   }
+  if (typeof renderCockpitLiveEvents === 'function' && eng && Array.isArray(eng.recent_activity)) {
+    renderCockpitLiveEvents(eng.recent_activity);
+  }
   const actionsEl = $('cockpit_now_actions');
   if (actionsEl) {
     // Unresolved deliveries used to dead-end in this card (text only, no
@@ -2445,6 +2448,54 @@ function flowNarrationText(steps, eng) {
     return `Now: ${label || 'relay running'}. Next: continue the turn cycle.`;
   }
   return '';
+}
+
+function liveEventRow(entry) {
+  const wrap = document.createElement('div');
+  wrap.className = 'cockpit-activity-row';
+  const time = document.createElement('span');
+  time.className = 'cockpit-activity-time';
+  time.textContent = (entry && entry.time) || '';
+  const kind = document.createElement('span');
+  kind.className = 'cockpit-activity-kind';
+  kind.textContent = (entry && entry.kind) || 'Event';
+  const msg = document.createElement('span');
+  msg.className = 'cockpit-activity-msg';
+  msg.textContent = (entry && entry.message) || '';
+  wrap.append(time, kind, msg);
+  return wrap;
+}
+
+function renderCockpitLiveEvents(entries) {
+  const el = typeof $ === 'function' ? $('cockpit_live_events') : null;
+  if (!el || typeof el.replaceChildren !== 'function' || typeof document.createElement !== 'function') return;
+  const rows = (Array.isArray(entries) ? entries : []).slice(0, 3);
+  el.replaceChildren(...rows.map(liveEventRow));
+  el.hidden = !rows.length;
+}
+
+function appendCockpitLiveEvent(entry) {
+  const el = typeof $ === 'function' ? $('cockpit_live_events') : null;
+  if (!el || typeof document.createElement !== 'function') return false;
+  const row = liveEventRow(entry);
+  if (typeof el.prepend === 'function') el.prepend(row);
+  else if (typeof el.appendChild === 'function') el.appendChild(row);
+  else return false;
+  while (el.children && el.children.length > 3 && typeof el.removeChild === 'function') {
+    el.removeChild(el.lastChild);
+  }
+  el.hidden = false;
+  return true;
+}
+
+function selectedCockpitPairId() {
+  const project = (previewProjects || []).find((p) => p.id === selectedProjectId) || null;
+  if (!project) return null;
+  if (typeof cockpitPairIdForSelected === 'function') {
+    const id = cockpitPairIdForSelected();
+    if (id) return id;
+  }
+  return project.active_pair_id || null;
 }
 
 function renderActiveOverview() {
