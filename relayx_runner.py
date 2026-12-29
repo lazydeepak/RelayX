@@ -6324,6 +6324,28 @@ class RelayRunner:
         with self._browser_op(operation):
             return loader()
 
+    @staticmethod
+    def _readiness_idle_unanswered(readiness):
+        """Planner idle with an unanswered user query (not generating).
+
+        busy is True solely because the latest message is a user query,
+        while streaming is False and the composer is visible/editable:
+        no generation is running to finish, so waiting for an assistant
+        message would stall forever (observed live on OdareHub Dev,
+        2026-12-29, manual redelivery queued behind an old unanswered
+        manual message). Submitting is safe: baseline capture and
+        receipt verification still guard the delivery.
+        """
+        if not isinstance(readiness, dict):
+            return False
+        return bool(readiness.get("busy")
+                    and readiness.get("streaming") is False
+                    and readiness.get("composer_visible")
+                    and readiness.get("composer_editable")
+                    and readiness.get("composer_count") == 1
+                    and not readiness.get("composer_has_draft")
+                    and not readiness.get("max_length"))
+
     def _planner_readiness(self, expected_text=None, url=None):
         target = url or self.planner_url
         if self._planner_is_opencode() and url in (None, self.planner_url):
@@ -7250,6 +7272,8 @@ class RelayRunner:
                 if snapshot != probe_snapshot:
                     probe_snapshot = snapshot
                     last_change = time.monotonic()
+                if not readiness.get("ready") and self._readiness_idle_unanswered(readiness):
+                    readiness = {**readiness, "ready": True, "busy": False}
                 if readiness.get("ready") is True:
                     # Owned phases below: Phase A baseline/pre-receipt under a
                     # short receipt hold, Phase B submit+immediate under the

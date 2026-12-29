@@ -3209,6 +3209,33 @@ class RelayRunnerTests(unittest.TestCase):
                          for row in runner._read_pair_journal().get("confirmed_deliveries") or []}
         self.assertIn(operation["operation_id"], confirmed_ids)
 
+    def test_operator_deliver_proceeds_when_planner_idle_unanswered(self):
+        self.assertFalse(RelayRunner._readiness_idle_unanswered(
+            {"busy": True, "streaming": True, "composer_visible": True,
+             "composer_editable": True, "composer_count": 1}))
+        self.assertTrue(RelayRunner._readiness_idle_unanswered(
+            {"busy": True, "streaming": False, "composer_visible": True,
+             "composer_editable": True, "composer_count": 1,
+             "composer_has_draft": False, "max_length": False}))
+        adapters = FakeAdapters()
+        runner, operation = self._fenced_runner(adapters)
+        submits = len(adapters.sent_planner)
+        runner.stop()
+        adapters.fail_after_submit = False
+        adapters.delay_receipt_polls = 0
+        adapters.auto_ack = True
+        adapters.planner_readiness = lambda url, expected_text=None: {
+            "ready": False, "busy": True, "streaming": False,
+            "latest_message_is_assistant": False, "composer_count": 1,
+            "composer_visible": True, "composer_editable": True,
+            "composer_has_draft": False, "max_length": False,
+            "reason": "Planner has a user query awaiting a response"}
+        result = runner.deliver_unresolved(operation["operation_id"])
+        self.assertTrue(result["ok"], result)
+        runner._manual_delivery_thread.join(5)
+        self.assertEqual(len(adapters.sent_planner), submits + 1)
+        self.assertIsNone(runner._read_pair_journal().get("uncertain"))
+
     def test_operator_deliver_refused_while_running_and_refences_on_failure(self):
         adapters = FakeAdapters()
         fresh = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
