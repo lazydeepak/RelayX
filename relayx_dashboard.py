@@ -616,6 +616,55 @@ def next_session_title(project_name, slot, slot_name, used_titles):
     return f"{prefix}-{number}"
 
 
+_SLOT_ROLE_LINES = {
+    "development": "This slot is Development: the main implementation work stream for this project.",
+    "misc": "This slot is Misc works: miscellaneous, non-core tasks for this project as defined in this conversation. Keep to misc scope unless the owner directs otherwise.",
+    "reviewer": "This slot is Reviewer: the review work stream for this project. Direct the worker to review, verify, and test changes; do not start new implementation work unless the owner directs it here.",
+}
+
+
+def _new_session_kickoff_text(user_message, project_name, slot, slot_label,
+                              previous_title, previous_total, worker_label):
+    """Kickstart text for a brand-new planner session.
+
+    The operator's own message goes first, verbatim; RelayX appends the
+    dynamic context a fresh conversation cannot know on its own (project,
+    slot, where the previous session left off, the unchanged worker, the
+    slot role line, and the relay rules — mirroring the generated kickoff).
+    """
+    lines = []
+    message = str(user_message or "").strip()
+    if message:
+        lines.append(message)
+        lines.append("")
+    lines.append("[RelayX new-session handoff]")
+    lines.append(f"Project: {project_name or 'this project'} · "
+                 f"Slot: {slot_label or 'slot'} ({_slot_title_code(slot, slot_label)})")
+    if previous_title:
+        total = previous_total if isinstance(previous_total, int) else 0
+        lines.append(f"Previous planner session: {previous_title} ({total} exchanges recorded there). "
+                     "This is a fresh conversation continuing the same slot work; "
+                     "do not repeat completed work unless asked.")
+    if worker_label:
+        lines.append(f"Worker session is unchanged: {worker_label}.")
+    role_line = _SLOT_ROLE_LINES.get(str(slot or "").strip().lower())
+    if role_line:
+        lines.append(role_line)
+    lines += [
+        "Follow rules for being in relay automation with worker.",
+        "1. Don't fall into loops with worker.",
+        "2. Answer with prompt only for worker report.",
+        "3. Manage job queues and priorities.",
+        "4. Decide git handling and time to commit and push.",
+        "5. Working folder and permissions assign to worker as per your contract with owner.",
+        "6. Don't try to invent unnecessary features or subsystems that does not solve the real problems.",
+        "7. Keep aligned to goal and milestones.",
+        "",
+        "Based on priorities and queue, prompt please.",
+    ]
+    return "\n".join(lines)
+
+
 def _archive_pair_binding(project, reason, pair=None):
     """Move one slot's binding into read-only history.
 
@@ -4043,6 +4092,119 @@ class App:
                         {"name": b.get("name"), "saved_at": b.get("saved_at")} for b in backups],
                     "message": message}
 
+    def _start_new_session(self, project, pair, engine, data):
+        """Create the next planner session for this slot and switch to it.
+
+        Pinned by mutate() on project+pair. The converted kickstart (the
+        operator message plus dynamic RelayX context) is the created
+        conversation's first message; admission then consumes its reply
+        (consume_existing_prompt) instead of baselining it away. Failures
+        before the binding write leave the current binding untouched; the
+        created URL is named in the error either way.
+        """
+        project_id = project.get("id")
+        pair_key = pair.get("id") or project_id
+        if getattr(engine, "planner_kind", "chatgpt") != "chatgpt" or not engine.planner_url:
+            raise ValueError("New session creation requires a ChatGPT planner on this slot")
+        create_fn = getattr(self.adapters, "create_planner_session", None)
+        rename_fn = getattr(self.adapters, "rename_planner_session", None)
+        if not callable(create_fn) or not callable(rename_fn):
+            raise ValueError("Planner session creation is not available in this runtime")
+        if getattr(engine, "running", False):
+            try:
+                live_status = engine.status() or {}
+            except Exception:
+                live_status = {}
+            if live_status.get("pending") or live_status.get("unresolved"):
+                raise ValueError("Pause or stop this slot first; a running delivery must reach a safe boundary before switching sessions")
+        message = str((data or {}).get("message") or "").strip()
+        if len(message) > 4000:
+            raise ValueError("message must be text of at most 4000 characters")
+        expected_title = str((data or {}).get("expected_title") or "").strip() or None
+        used_titles = []
+        for entry in project.get("pairs") or []:
+            if isinstance(entry, dict):
+                used_titles += [entry.get("title"), entry.get("conversation_title")]
+        for entry in project.get("archived_pairs") or []:
+            if isinstance(entry, dict):
+                used_titles += [entry.get("title"), entry.get("conversation_title")]
+        title = next_session_title(project.get("name"), pair.get("slot"),
+                                   pair.get("name"), used_titles)
+        if expected_title and expected_title != title:
+            raise ValueError(f"Proposed next session title changed (now {title}); retry to confirm")
+        behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
+        try:
+            counters = (engine.status() or {}).get("counters") or {}
+        except Exception:
+            counters = {}
+        previous_title = _usable_conversation_title(
+            pair.get("title") or pair.get("conversation_title"))
+        slot_label = pair.get("name") or pair.get("slot") or "slot"
+        if message:
+            kickstart = _new_session_kickoff_text(
+                message, project.get("name"), pair.get("slot"), slot_label,
+                previous_title, counters.get("total_cycle_count"),
+                pair.get("worker_title") or pair.get("worker_session"))
+        elif behavior.get("kickoff_prompt_text"):
+            kickstart = behavior["kickoff_prompt_text"]
+        else:
+            kickstart = _new_session_kickoff_text(
+                "", project.get("name"), pair.get("slot"), slot_label,
+                previous_title, counters.get("total_cycle_count"),
+                pair.get("worker_title") or pair.get("worker_session"))
+        gpt_base = _gpt_base_url(engine.planner_url)
+        worker_session = pair.get("worker_session") or engine.worker_session
+        heal = bool(behavior.get("start_heal_preflight", True))
+        self._host_begin_admission(pair_key)
+        created_url = None
+        rotated = False
+        try:
+            with engine._browser_op("session-create"):
+                created = create_fn(gpt_base, kickstart)
+                created_url = str((created or {}).get("url") or "")
+                if not created_url:
+                    raise ValueError("Planner session creation returned no conversation URL")
+                if _gpt_base_url(created_url) != gpt_base:
+                    raise ValueError("Created session is outside the project GPT; binding unchanged")
+                renamed = rename_fn(created_url, title)
+                actual = _usable_conversation_title((renamed or {}).get("title"))
+                if actual != title:
+                    raise ValueError(f"Session rename did not verify exact title {title} (got {actual or 'none'})")
+            with self.lock:
+                stored_project = next((p for p in self.projects if p.get("id") == project_id), project)
+                stored_pair = self._pair_for(stored_project, pair_id=pair_key) or pair
+                _archive_pair_binding(stored_project, "new session start", stored_pair)
+                stored_pair["planner_url"] = created_url
+                stored_pair["title"] = title
+                stored_pair["conversation_title"] = title
+                self._write_projects(self.projects, self.selected_project_id,
+                                     self.master_worker_session, self.model_allowlist,
+                                     self.history_retention_days,
+                                     self.background_submission, self.background_method)
+            rotated = True
+            if engine.running:
+                engine.swap_connection(created_url, worker_session, kickoff=False,
+                                       heal=heal, consume_existing_prompt=True)
+            else:
+                engine.swap_connection(created_url, worker_session, kickoff=False,
+                                       heal=heal, consume_existing_prompt=True)
+                shared = self._planner_shared_with_other_pair(project_id, pair_key)
+                engine.start(kickoff=False, heal=heal, shared_planner=shared,
+                             consume_existing_prompt=True)
+        except Exception as exc:
+            if created_url and not rotated:
+                raise ValueError(f"New session created at {created_url} but switch failed ({exc}); binding unchanged")
+            if rotated:
+                raise ValueError(f"Binding rotated to {created_url or title} but relay switch failed ({exc}); press Start to admit the new session")
+            raise
+        finally:
+            self._host_end_admission(pair_key)
+        self.last_error = None
+        return {"ok": True, "status": "running", "project_id": project_id,
+                "pair_id": pair_key, "session_title": title,
+                "planner_url": created_url,
+                "message": f"Switched to new planner session {title}"}
+
     def mutate(self, action, data=None):
         # Every mutating dashboard action targets one explicit project
         # and, when pair_id is given, one explicit slot of that project,
@@ -4073,7 +4235,7 @@ class App:
         # retarget a mutation to whichever project is selected (observed
         # live: a Recovery Agent session acting on the selected project
         # started/stopped Bot while resolving an OdareHub escalation).
-        _PINNED = {"start", "stop", "pause", "resume", "refresh_planner",
+        _PINNED = {"start", "start_new_session", "stop", "pause", "resume", "refresh_planner",
                    "open_planner", "reopen_planner", "allow_duplicate",
                    "send_planner_message", "emergency_stop", "release_emergency_stop",
                    "approve_stop", "recovery_dismiss",
@@ -4185,6 +4347,8 @@ class App:
                 result = engine.send_operator_planner_message(
                     data.get("message"), data.get("template_id"))
                 return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "start_new_session":
+                return self._start_new_session(project, pair, engine, data)
             if action == "start":
                 kickoff_prompt = data.get("kickoff_prompt")
                 if kickoff_prompt is not None:
@@ -4715,7 +4879,8 @@ class Handler(BaseHTTPRequestHandler):
              "/api/engine_behavior_backup_delete",
              "/api/runtime_default_save", "/api/runtime_default_clear",
              "/api/runtime_default_reset",
-             "/api/runtime_factory_reset"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+             "/api/runtime_factory_reset",
+             "/api/start_new_session"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})

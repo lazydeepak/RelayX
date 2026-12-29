@@ -1146,6 +1146,24 @@ console.log('background toggle behavior passed');
         self.assertIn('id="engine_flow_narration"', INDEX.read_text(encoding="utf8"))
         self.assertIn("open the Planner conversation tab in the browser, then retry (Stop + Start if the relay is already running)", source)
 
+    def test_next_session_title_preview_and_wiring(self):
+        funcs = extract_functions(module_source(), ["nextSessionTitlePreview"])
+        script = STUB_PRELUDE + "\n" + funcs["nextSessionTitlePreview"] + r'''
+import assert from "node:assert/strict";
+const project = { name: 'Bot', pairs_raw: [{ slot: 'development', name: 'Development', title: 'Bot-Dev-6', conversation_title: 'Bot-Dev-6' }],
+  archived_pairs: [{ slot: 'development', title: 'Bot-Dev-2' }, { slot: 'misc', title: 'Bot-Misc-1' }] };
+assert.equal(nextSessionTitlePreview(project, { slot: 'development', name: 'Development' }), 'Bot-Dev-7');
+assert.equal(nextSessionTitlePreview(project, { slot: 'misc', name: 'Misc works' }), 'Bot-Misc-2');
+assert.equal(nextSessionTitlePreview(project, { slot: 'master', name: 'Master' }), 'Bot-Master-1');
+assert.equal(nextSessionTitlePreview({ name: 'OdareHub', pairs_raw: [{ slot: 'reviewer', title: 'odarehub-rev-1' }], archived_pairs: [] }, { slot: 'reviewer', name: 'Reviewer' }), 'OdareHub-Rev-2');
+console.log("next session title preview ok");
+'''
+        self.assertIn("next session title preview ok", run_node(script))
+        self.assertIn('id="cockpit_new_session_start"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_new_session_text"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("/api/start_new_session", module_source())
+        self.assertIn("expected_title", module_source())
+
     def test_current_function_text_names_call_and_stuck_elapsed(self):
         funcs = extract_functions(module_source(), ["currentFunctionText"])
         script = r'''

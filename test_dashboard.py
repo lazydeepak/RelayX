@@ -1065,6 +1065,58 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown engine behavior backup"):
             app.mutate("engine_behavior_backup_restore", {"name": "calm"})
 
+    def test_start_new_session_creates_renames_rotates_and_switches(self):
+        app = self.app()
+        project = app.projects[0]
+        project["name"] = "Bot"
+        pair = app._active_pair(project)
+        pair["planner_url"] = "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/old-conv"
+        pair["title"] = "Bot-Dev-6"
+        pair["conversation_title"] = "Bot-Dev-6"
+        pair["planner_kind"] = "chatgpt"
+        created_texts = []
+
+        def fake_create(gpt_url, text):
+            created_texts.append(text)
+            return {"ok": True, "materialized": True, "conversation_id": "new-uuid",
+                    "url": gpt_url + "/c/new-uuid"}
+
+        app.adapters.create_planner_session = fake_create
+        app.adapters.rename_planner_session = (
+            lambda url, title: {"ok": True, "renamed": True, "title": title})
+        with self.assertRaisesRegex(ValueError, "title changed"):
+            app.mutate("start_new_session",
+                       {"project_id": project["id"], "pair_id": pair["id"],
+                        "message": "hi", "expected_title": "Bot-Dev-99"})
+        self.assertEqual(created_texts, [])
+        engine0 = app._engine_for_pair(project["id"], pair_id=pair["id"])
+        engine0.running = True
+        engine0.state["unresolved"] = {"operation_id": "op-1", "reason": "test fence"}
+        with self.assertRaisesRegex(ValueError, "safe boundary"):
+            app.mutate("start_new_session",
+                       {"project_id": project["id"], "pair_id": pair["id"],
+                        "message": "hi"})
+        self.assertEqual(created_texts, [])
+        engine0.running = False
+        engine0.state["unresolved"] = None
+        result = app.mutate("start_new_session",
+                            {"project_id": project["id"], "pair_id": pair["id"],
+                             "message": "Please continue the login fix."})
+        engine = app.engines[pair["id"]]
+        try:
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["session_title"], "Bot-Dev-7")
+            self.assertTrue(created_texts[0].startswith("Please continue the login fix."))
+            self.assertIn("Previous planner session: Bot-Dev-6", created_texts[0])
+            self.assertTrue(pair["planner_url"].endswith("/c/new-uuid"))
+            self.assertEqual(pair["title"], "Bot-Dev-7")
+            archived = project.get("archived_pairs") or []
+            self.assertTrue(any(str(a.get("planner_url") or "").endswith("/c/old-conv")
+                                for a in archived))
+            self.assertTrue(engine.running)
+        finally:
+            engine.stop()
+
     def test_live_event_subscribers_receive_engine_activity(self):
         app = self.app()
         subscriber = app._subscribe_live_events()

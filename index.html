@@ -158,8 +158,11 @@
         <div id="cockpit_kickoff_box" hidden>
           <label class="span-full" for="cockpit_kickoff_text">Kickstart prompt <span class="sub" id="cockpit_kickoff_hint"></span></label>
           <textarea id="cockpit_kickoff_text" rows="6"></textarea>
+          <label class="span-full" for="cockpit_new_session_text">Message for the new session <span class="sub">fed to the new Planner as its kickstart, with RelayX context added</span></label>
+          <textarea id="cockpit_new_session_text" rows="4" placeholder="e.g. Continue with the login fix from where the last session left off..."></textarea>
           <div class="form-actions">
             <button type="button" class="btn small-btn primary" id="cockpit_kickoff_start">Start with this prompt</button>
+            <button type="button" class="btn small-btn" id="cockpit_new_session_start" title="Create the next planner session for this slot, rename it slot-aware, feed the message above as its kickstart (with dynamic RelayX context added), and switch the binding">Start with new session</button>
             <button type="button" class="btn small-btn ghost" id="cockpit_kickoff_reset">Reset to default</button>
             <span class="sub" id="cockpit_kickoff_status" role="status"></span>
           </div>

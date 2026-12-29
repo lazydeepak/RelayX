@@ -3208,6 +3208,75 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-direction-2026-12-29-session-generation-step1
+- id: RELAYX-NEW-SESSION-SWITCH-01
+  milestone: RELAYX-MULTISLOT
+  title: Start-with-new-session with auto-rotate binding and switch
+  objective: The cockpit start panel now offers both start options side by
+    side. Start with existing session keeps current behavior. Start with
+    new session asks the operator for a message, converts it into a
+    kickstart prompt with dynamic RelayX context added (project, slot role,
+    previous session title and exchange total, unchanged worker, relay
+    rules), creates the next project-aware session in the same GPT with the
+    slot-aware dash title from the numbering helper, renames and verifies
+    it, then automatically rotates the binding (old binding archived) and
+    switches the relay over, consuming the new session first reply instead
+    of baselining it. A two-click confirm shows the proposed title first
+    and the backend refuses if the proposed title changed since confirm.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTION-2026-12-29-NEW-SESSION-SWITCH
+    text: Owner directed on 2026-12-29 that start should offer start with
+      existing session and start with new session together, that the new
+      session option asks for a user message converted to a kickstart
+      prompt with dynamic information added, and that it auto-rotates the
+      binding and switches to the new session.
+    scope_in:
+    - Pinned start_new_session action creating, renaming, rotating binding, and switching with consume-existing-prompt admission
+    - User-message to kickstart conversion with dynamic project, slot, previous-session, and worker context
+    - Cockpit new-session button with two-click title confirm beside the existing start option
+    - Fail-closed errors naming any created-but-unswitched session URL
+    scope_out:
+    - Live sidebar title enumeration for numbering (stored current and archived titles are scanned)
+    - Live dashboard restart to load the backend action (separate Owner action)
+  acceptance:
+    criteria:
+    - New-session action creates, renames, archives old binding, rotates URL, and starts the relay consumed-first-reply (dashboard test)
+    - Consume-existing-prompt admission dispatches the first reply instead of baselining it (runner test)
+    - Title preview numbering in UI matches backend pattern (frontend node test)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_relayx_runner.py test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: relayx_dashboard.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree with fake-adapter tests. No live
+    switch was performed during verification; the first real switch happens
+    only on the owner cockpit click after the next authorized restart loads
+    the backend action. The start panel stays visible for configured slots
+    with a dedicated new-session message field, and running unresolved
+    deliveries block the switch until a safe boundary. Planner/Owner
+    acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-direction-2026-12-29-new-session-switch
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

@@ -1154,11 +1154,15 @@ function updateCockpit() {
   const startPanel = $('cockpit_start_panel');
   if (startPanel) {
     const steps = Array.isArray(eng.start_steps) ? eng.start_steps : [];
-    startPanel.hidden = !steps.length;
-    if (steps.length) {
+    // Keep the start options reachable for every configured slot even
+    // before any flow was recorded this session (steps list then empty,
+    // narration falls back to phase text).
+    const slotConfigured = typeof pairConfigured === 'function' && pairConfigured(pair);
+    startPanel.hidden = !steps.length && !slotConfigured;
+    {
       const startTitle = $('cockpit_start_title');
       const startingNow = eng.status === 'starting' || eng.phase === 'starting';
-      if (startTitle) startTitle.textContent = startingNow ? 'Start flow — in progress' : 'Last start flow';
+      if (startTitle) startTitle.textContent = startingNow ? 'Start flow — in progress' : steps.length ? 'Last start flow' : 'Start flow';
       const stepsList = $('cockpit_start_steps_list');
       if (stepsList && typeof stepsList.replaceChildren === 'function'
           && typeof document.createElement === 'function') {
@@ -1218,6 +1222,49 @@ function updateCockpit() {
             statusEl.textContent = result && result.ok
               ? 'Starting with this prompt…'
               : `Start failed: ${slot.error || lastPostError || 'unknown error'}`;
+          }
+          if (typeof refresh === 'function') await refresh();
+        };
+      }
+      const newSessionBtn = $('cockpit_new_session_start');
+      if (newSessionBtn) {
+        const isChatgptPlanner = pair.planner_kind !== 'opencode';
+        newSessionBtn.disabled = !isChatgptPlanner || !!requestBusy;
+        if (!isChatgptPlanner) {
+          newSessionBtn.title = 'New session creation is for ChatGPT planners';
+        }
+        newSessionBtn.onclick = async () => {
+          if (typeof post !== 'function' || !selectedProjectId) return;
+          const expectedTitle = typeof nextSessionTitlePreview === 'function'
+            ? nextSessionTitlePreview(project, pair) : null;
+          const armKey = `${project.id}:${pair.id || ''}`;
+          if (newSessionBtn.dataset.armKey !== armKey) {
+            newSessionBtn.dataset.armKey = armKey;
+            newSessionBtn.textContent = `Confirm new session ${expectedTitle || ''} and switch?`;
+            setTimeout(() => {
+              if (newSessionBtn.dataset.armKey === armKey) {
+                delete newSessionBtn.dataset.armKey;
+                newSessionBtn.textContent = 'Start with new session';
+              }
+            }, 6000);
+            return;
+          }
+          delete newSessionBtn.dataset.armKey;
+          newSessionBtn.textContent = 'Start with new session';
+          const payload = typeof pairPayload === 'function'
+            ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
+            : { project_id: selectedProjectId };
+          const newSessionTextEl = $('cockpit_new_session_text');
+          const promptText = newSessionTextEl ? String(newSessionTextEl.value || '').trim() : '';
+          if (promptText) payload.message = promptText;
+          if (expectedTitle) payload.expected_title = expectedTitle;
+          const slot = {};
+          const result = await post('/api/start_new_session', payload, null, true, slot);
+          const statusEl = $('cockpit_kickoff_status');
+          if (statusEl) {
+            statusEl.textContent = result && result.ok
+              ? `Switched to new session ${result.session_title || expectedTitle || ''}...`
+              : `New session failed: ${slot.error || lastPostError || 'unknown error'}`;
           }
           if (typeof refresh === 'function') await refresh();
         };
@@ -2419,6 +2466,38 @@ function updateRelayNotifications() {
       return row;
     }));
   }
+}
+
+function nextSessionTitlePreview(project, pair) {
+  // Client preview of the backend numbering (dash pattern, per project+slot,
+  // collision-skipping over current + archived titles). The backend
+  // recomputes authoritatively and refuses when the confirmed title moved.
+  if (!project || !pair) return null;
+  const codes = { development: 'Dev', misc: 'Misc', reviewer: 'Rev', master: 'Master' };
+  let code = codes[String(pair.slot || '').toLowerCase()] || null;
+  if (!code) {
+    const words = String(pair.name || pair.slot || 'Slot').match(/[A-Za-z0-9]+/g) || ['Slot'];
+    const token = words[0];
+    code = token.charAt(0).toUpperCase() + token.slice(1);
+  }
+  const projectToken = (String(project.name || 'Project').match(/[A-Za-z0-9]+/g) || []).join('-') || 'Project';
+  const prefix = `${projectToken}-${code}`;
+  const usedTitles = [];
+  for (const entry of project.pairs_raw || []) usedTitles.push(entry.title, entry.conversation_title);
+  for (const entry of project.archived_pairs || []) usedTitles.push(entry.title, entry.conversation_title);
+  const usedFolded = new Set(usedTitles
+    .filter((t) => t && String(t).trim())
+    .map((t) => String(t).trim().toLowerCase()));
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^${escaped}-(\\d+)$`, 'i');
+  let max = 0;
+  for (const used of usedTitles) {
+    const match = re.exec(String(used || '').trim());
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  let n = max + 1;
+  while (usedFolded.has(`${prefix}-${n}`.toLowerCase())) n += 1;
+  return `${prefix}-${n}`;
 }
 
 function currentFunctionText(eng) {

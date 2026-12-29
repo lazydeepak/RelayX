@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 62 · fully_accepted: 45 · claimed: 11 · verified: 0 · technically_accepted: 0 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 63 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 0 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -37,10 +37,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-LIVE-REPORTING-01** (claimed) — Live now/next narration on every flow surface
 - **RELAYX-LIVE-EVENTS-01** (claimed) — Instant live-events area in the cockpit via SSE push
 - **RELAYX-SESSION-GEN-01** (claimed) — Project-aware session generation and slot-aware rename (step 1)
+- **RELAYX-NEW-SESSION-SWITCH-01** (claimed) — Start-with-new-session with auto-rotate binding and switch
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/31
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/32
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.
