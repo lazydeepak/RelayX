@@ -332,6 +332,8 @@ console.log('payload mismatch withheld');'''
 
     def test_background_submit_uses_one_independent_method_without_activation(self):
         source = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
+        self.assertIn("readinessIdleUnanswered(readiness)", source)
+        self.assertIn("readinessIdleUnanswered(afterFill)", source)
         self.assertIn("const background = process.argv.includes('--background');", source)
         self.assertIn("--background-method", source)
         start = source.index("if (background) {", source.index("const receipt = await fillPlannerComposer"))

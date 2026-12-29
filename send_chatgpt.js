@@ -267,7 +267,7 @@ try {
     await page.locator(plannerComposerSelector(expectedId)).first()
       .waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
     const readiness = await plannerReadiness(page, expectedId, { allowDraft: true, expectedText: text });
-    if (!readiness.ready) {
+    if (!readiness.ready && !readinessIdleUnanswered(readiness)) {
       out({ ok: false, not_ready: true, submitted: false, submission_attempted: false,
         reason: readiness.reason, ...readiness }, 1);
     } else {
@@ -290,7 +290,7 @@ try {
             : 'Planner send control not visible after complete fill; submission deferred' };
       }
       const afterFill = await plannerReadiness(page, expectedId, { allowDraft: true, expectedText: text });
-      if (!afterFill.ready) {
+      if (!afterFill.ready && !readinessIdleUnanswered(afterFill)) {
         await clearComposerIfOurs(composer, page, text, { allowActivate: !background }).catch(() => {});
         return { ok: false, not_ready: true, submitted: false, submission_attempted: false,
           reason: afterFill.reason || 'Planner became busy before send; no send was attempted' };
@@ -414,6 +414,19 @@ try {
     ...(error && typeof error === 'object' && error.evidence ? { evidence: error.evidence } : {}) }, 1);
 } finally {
   await browser?.close().catch(() => {});
+}
+
+function readinessIdleUnanswered(readiness) {
+  // Planner idle with an unanswered user query: not streaming, single
+  // visible editable composer, no foreign draft, not max-length. No
+  // generation is running to finish, so submitting is safe; baseline
+  // and receipt verification in the caller still guard delivery.
+  return Boolean(readiness && !readiness.ready && readiness.busy
+    && readiness.streaming === false
+    && readiness.composer_visible && readiness.composer_editable
+    && readiness.composer_count === 1
+    && (!readiness.composer_has_draft || readiness.composer_matches_expected)
+    && !readiness.max_length);
 }
 
 async function plannerReadiness(page, conversationId, { allowDraft = false, expectedText = '' } = {}) {  if (conversationIdFromUrl(page.url()) !== conversationId) {

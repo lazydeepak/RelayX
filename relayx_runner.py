@@ -6343,7 +6343,8 @@ class RelayRunner:
                     and readiness.get("composer_visible")
                     and readiness.get("composer_editable")
                     and readiness.get("composer_count") == 1
-                    and not readiness.get("composer_has_draft")
+                    and (not readiness.get("composer_has_draft")
+                         or readiness.get("composer_matches_expected"))
                     and not readiness.get("max_length"))
 
     def _planner_readiness(self, expected_text=None, url=None):
