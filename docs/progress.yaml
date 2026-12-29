@@ -3357,7 +3357,7 @@ jobs:
     - Additive confirm_delivery observation hook with warn events and boundary pause request only
     - Journal persistence and restore of bounded detector state, status exposure
     - Engine behavior loop_detector_enabled toggle in Runtime and cockpit save wiring
-    - Sidebar Loop detector page (Monitor menu) with badge, per-slot fleet rows, bounded recent evidence (digests only), enable/disable via the same Runtime toggle, and a pinned loop_detector_reset endpoint clearing detector state only
+    - Sidebar Loop detector page (Monitor menu) with badge, per-slot fleet rows, bounded recent evidence (digests only), live detection-logic pipeline for the last relayed message, an after-detection flow section (warn, boundary pause, evidence, operator Resume/Reset/Start fresh/off) with wired links to Attention, Runtime toggle, and the selected slot, Attention items for streaks of 2 or more with View detector and Reset actions, enable/disable via the same Runtime toggle, and a pinned loop_detector_reset endpoint clearing detector state only
     scope_out:
     - Live dashboard restart to load the backend hook (separate Owner action)
     - Changing delivery, receipt, or turn-order semantics in the core loop

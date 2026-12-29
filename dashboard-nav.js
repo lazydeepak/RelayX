@@ -267,6 +267,31 @@ function renderLoopguardPage() {
       }));
     }
   }
+  const logicEl = $('loopguard_logic');
+  if (logicEl && typeof logicEl.replaceChildren === 'function') {
+    const list = det && Array.isArray(det.recent) ? det.recent : [];
+    const last = list.length ? list[list.length - 1] : null;
+    const thNow = det && det.thresholds ? det.thresholds : {};
+    const steps = [
+      ['1 · Relayed message confirmed', last ? 'observed' : 'no relayed message observed yet'],
+      ['2 · Watermark stripped', last ? 'Relay envelope removed, whitespace normalized' : '—'],
+      [`3 · Bare-short check (≤ ${thNow.max_bare_chars || 200} chars, ≤ ${thNow.max_bare_words || 25} words, 1 sentence, unstructured)`,
+        !last ? '—' : last.bare_short ? 'bare-short — streak grows' : 'substantive — streak reset to 0'],
+      ['4 · Stop/hold exemption', !last ? '—' : last.exempt_stop_hold ? 'exempt — intentional halt, not loop evidence' : 'not exempt'],
+      ['5 · Corroboration', !last ? '—' : `near-duplicate: ${last.near_duplicate ? 'yes' : 'no'} · no cycle progress in streak: ${last.no_progress ? 'yes' : 'no'}`],
+      ['6 · Decision', !last ? `current streak ${det ? det.streak || 0 : 0}`
+        : `${last.action || 'none'} — streak ${det ? det.streak || 0 : 0}${det && det.last_reason ? ` (${det.last_reason})` : ''}`],
+    ];
+    logicEl.replaceChildren(...steps.map(([label, state]) => {
+      const div = document.createElement('div');
+      div.className = 'project-row';
+      const span = document.createElement('span');
+      span.className = 'sub';
+      span.textContent = `${label}: ${state}`;
+      div.append(span);
+      return div;
+    }));
+  }
   const thEl = $('loopguard_thresholds');
   if (thEl) {
     const th = det && det.thresholds ? det.thresholds : null;
@@ -342,6 +367,12 @@ function updateAttentionPage() {
       if (eng.error) {
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', retryable: true,
           title: `${titlePrefix} — ${eng.error}`, detail: 'Runtime error on this slot.' });
+      }
+      const ldet = eng.loop_detector || null;
+      if (ldet && Number(ldet.streak || 0) >= 2) {
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'warning', loopguard: true,
+          title: `${titlePrefix} — Possible relay loop (bare-short streak ${ldet.streak})`,
+          detail: `${ldet.last_reason || 'consecutive bare-short relayed messages'} · last action: ${ldet.last_action || 'none'}. Open the Loop detector page for evidence; reset clears detector state only.` });
       }
     }
   }
@@ -505,6 +536,40 @@ function updateAttentionPage() {
         if (typeof connectionAction === 'function') connectionAction('open_planner', item.projectId, 'Planner tab opened', item.pairId || null);
       };
       actions.append(plannerBtn);
+    }
+    if (item.loopguard) {
+      const viewBtn = document.createElement('button');
+      viewBtn.type = 'button';
+      viewBtn.className = 'btn small-btn';
+      viewBtn.textContent = 'View detector';
+      viewBtn.onclick = (event) => {
+        event.stopPropagation();
+        pageView = 'loopguard';
+        if (typeof persistUi03 === 'function') persistUi03('tb-ui03-page', pageView);
+        if (typeof selectSidebarPair === 'function') void selectSidebarPair(item.projectId, item.pairId || '', 'loopguard').catch(() => {});
+        if (typeof renderLoopguardPage === 'function') renderLoopguardPage();
+      };
+      actions.append(viewBtn);
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'btn ghost small-btn';
+      resetBtn.textContent = 'Reset detector';
+      resetBtn.title = 'Clear loop-detector streak/evidence for this slot only; the relay itself is untouched.';
+      resetBtn.onclick = async (event) => {
+        event.stopPropagation();
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+            && !window.confirm('Reset the loop detector for this slot? Detector state only; the relay is untouched.')) return;
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        const slot = {};
+        const result = await post('/api/loop_detector_reset', payload, null, true, slot);
+        projectNotes[item.projectId] = result
+          ? 'Loop detector reset for this slot — detector state cleared.'
+          : `Loop detector reset failed: ${slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(resetBtn);
     }
     if (item.retryable) {
       const retryBtn = document.createElement('button');

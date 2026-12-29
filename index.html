@@ -263,6 +263,20 @@
     <h3 class="subpanel-title">Recent evidence — selected slot</h3>
     <div id="loopguard_recent"></div>
     <p class="sub" id="loopguard_thresholds"></p>
+    <h3 class="subpanel-title">Detection logic — selected slot, last relayed message</h3>
+    <div id="loopguard_logic"></div>
+    <h3 class="subpanel-title">After detection — what happens next</h3>
+    <div id="loopguard_after">
+      <div class="project-row"><span class="sub"><strong>Warn (streak ≥ 2):</strong> a <code>loopguard</code> warning event is written to the slot activity/journal and this page plus the sidebar badge light up. Nothing is paused yet — one or two short legitimate replies (“Done”, “Blocked: need X”) stay harmless.</span></div>
+      <div class="project-row"><span class="sub"><strong>Pause:</strong> when bare-short repetition is corroborated — near-duplicate normalized text (Jaccard ≥ 0.8) or the cycle counter has not advanced since the streak started — the detector requests a pause. The runner applies the existing graceful pause at the next safe boundary; an in-flight delivery is never interrupted mid-confirm.</span></div>
+      <div class="project-row"><span class="sub"><strong>Evidence:</strong> only digests, lengths, streak and counters are kept (bounded 20-row ring in the pair journal, restored on restart). Payload text is never stored by the detector. The paused slot shows its saved position in Current Activity as usual.</span></div>
+      <div class="project-row"><span class="sub"><strong>Operator decides:</strong> Resume the relay if the loop was a false alarm, Reset detector to clear streak/evidence without touching the relay, Start fresh for a clean session, or turn the detector off entirely in Runtime → Engine behavior. The detector never auto-resumes.</span></div>
+      <div class="project-row">
+        <button type="button" class="btn small-btn ghost" data-page-view="attention">View in Attention</button>
+        <button type="button" class="btn small-btn ghost" data-page-view="configuration">Open Runtime toggle</button>
+        <button type="button" class="btn small-btn ghost" id="loopguard_open_slot_btn">Open selected slot</button>
+      </div>
+    </div>
   </section>
 
   <!-- Unified activity and operator guidance -->

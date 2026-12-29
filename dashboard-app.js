@@ -633,6 +633,13 @@ if ($('loopguard_toggle_btn')) $('loopguard_toggle_btn').onclick = () => {
   if (saveBtn) saveBtn.click();
 };
 
+if ($('loopguard_open_slot_btn')) $('loopguard_open_slot_btn').onclick = () => {
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (projectId && typeof selectSidebarPair === 'function') void selectSidebarPair(projectId, pairId || null, 'overview');
+};
+
 if ($('loopguard_reset_btn')) $('loopguard_reset_btn').onclick = () => {
   const btn = $('loopguard_reset_btn');
   const projectId = btn.dataset.projectId || '';
