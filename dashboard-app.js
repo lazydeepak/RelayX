@@ -189,6 +189,46 @@ function loopDetectorPageSettings() {
   };
 }
 
+const MONITORING_PRESETS = {
+  strict: { enabled: true, action: 'pause_notify', persistent_ticks: 2, phase_long_seconds: 900, pending_long_seconds: 300, browser_op_long_seconds: 60, worker_idle_seconds: 180 },
+  balanced: { enabled: true, action: 'log_only', persistent_ticks: 3, phase_long_seconds: 1800, pending_long_seconds: 600, browser_op_long_seconds: 120, worker_idle_seconds: 300 },
+  quiet: { enabled: true, action: 'log_only', persistent_ticks: 5, phase_long_seconds: 3600, pending_long_seconds: 1200, browser_op_long_seconds: 300, worker_idle_seconds: 600 },
+};
+
+function monitoringGlobalSettings() {
+  if (!loopDetectorBackendReady()) return {};
+  const eb = (typeof engineBehaviorState !== 'undefined' && engineBehaviorState) || {};
+  return {
+    monitoring_enabled: eb.monitoring_enabled !== false,
+    monitoring_action: String(eb.monitoring_action || 'log_only'),
+    monitoring_persistent_ticks: eb.monitoring_persistent_ticks ?? 3,
+    monitoring_phase_long_seconds: eb.monitoring_phase_long_seconds ?? 1800,
+    monitoring_pending_long_seconds: eb.monitoring_pending_long_seconds ?? 600,
+    monitoring_browser_op_long_seconds: eb.monitoring_browser_op_long_seconds ?? 120,
+    monitoring_worker_idle_seconds: eb.monitoring_worker_idle_seconds ?? 300,
+  };
+}
+
+if ($('mon_preset_apply_btn')) $('mon_preset_apply_btn').onclick = () => {
+  const preset = MONITORING_PRESETS[String((($('mon_preset_select') || {}).value) || 'balanced')]
+    || MONITORING_PRESETS.balanced;
+  const setVal = (id, value) => { const el = $(id); if (el) el.value = value; };
+  setVal('mon_ticks', preset.persistent_ticks);
+  setVal('mon_phase_long', preset.phase_long_seconds);
+  setVal('mon_pending_long', preset.pending_long_seconds);
+  setVal('mon_browser_op_long', preset.browser_op_long_seconds);
+  setVal('mon_worker_idle', preset.worker_idle_seconds);
+  setVal('mon_action_select', preset.action);
+  const toggle = $('mon_enabled_toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-checked', String(preset.enabled));
+    const st = typeof toggle.querySelector === 'function' ? toggle.querySelector('.toggle-state') : null;
+    if (st) st.textContent = preset.enabled ? 'On' : 'Off';
+  }
+  const statusEl = $('loopguard_status');
+  if (statusEl) statusEl.textContent = 'Preset applied to form — Save monitoring settings to persist for this slot.';
+};
+
 function loopDetectorGlobalSettings() {
   // Global Engine-behavior loop fields preserved verbatim on Runtime save.
   if (!loopDetectorBackendReady()) return {};
@@ -239,6 +279,7 @@ if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
       loop_detector_enabled: toggleOn('engine_behavior_loop_detector_toggle'),
       loop_detector_notify_ends: toggleOn('engine_behavior_loop_detector_notify_toggle'),
       ...loopDetectorGlobalSettings(),
+      ...monitoringGlobalSettings(),
       worker_wait_timeout_seconds: num('engine_behavior_worker_wait', 3600),
       planner_stall_timeout_seconds: num('engine_behavior_planner_stall', 1800),
     },

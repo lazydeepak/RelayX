@@ -1197,6 +1197,13 @@ class DashboardTests(unittest.TestCase):
             app.save({"engine_behavior": {"loop_detector_action": "explode"}})
         with self.assertRaises(Exception):
             app.save({"engine_behavior": {"loop_detector_warn_streak": 99}})
+        self.assertEqual(app.engine_behavior["monitoring_action"], "log_only")
+        app.save({"engine_behavior": {"monitoring_action": "pause_notify",
+                                      "monitoring_phase_long_seconds": 900}})
+        self.assertEqual(app.engine_behavior["monitoring_action"], "pause_notify")
+        self.assertEqual(app.engine_behavior["monitoring_phase_long_seconds"], 900)
+        with self.assertRaises(Exception):
+            app.save({"engine_behavior": {"monitoring_action": "explode"}})
 
     def test_pair_summary_exposes_flow_steps_and_kind(self):
         app = self.app()

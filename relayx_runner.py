@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse, urlunparse
 
 from relayx_loopguard import LoopDetector
-from relayx_monitoring import WatcherState, evaluate_signals, normalize_monitoring_config
+from relayx_monitoring import MONITORING_PRESETS, WatcherState, evaluate_signals, normalize_monitoring_config
 from relayx_store import RelayxStore
 
 
@@ -2602,6 +2602,13 @@ ENGINE_BEHAVIOR_DEFAULTS = {
     "loop_detector_watch_planner_messages": True,
     "loop_detector_watch_worker_messages": True,
     "loop_detector_action": "pause_notify",
+    "monitoring_enabled": True,
+    "monitoring_action": "log_only",
+    "monitoring_persistent_ticks": 3,
+    "monitoring_phase_long_seconds": 1800,
+    "monitoring_pending_long_seconds": 600,
+    "monitoring_browser_op_long_seconds": 120,
+    "monitoring_worker_idle_seconds": 300,
     "worker_wait_timeout_seconds": 3600.0,
     "planner_stall_timeout_seconds": 1800.0,
 }
@@ -2646,6 +2653,19 @@ def _normalize_engine_behavior(value):
             if not bounds[0] <= float(raw) <= bounds[1]:
                 raise ValueError(f"{key} must be between {bounds[0]} and {bounds[1]}")
             result[key] = int(raw) if key != "loop_detector_near_duplicate_jaccard" else float(raw)
+        elif key == "monitoring_action":
+            if raw not in ("log_only", "notify", "pause_notify"):
+                raise ValueError("monitoring_action must be one of log_only, notify, pause_notify")
+            result[key] = raw
+        elif key in ("monitoring_persistent_ticks", "monitoring_phase_long_seconds",
+                     "monitoring_pending_long_seconds", "monitoring_browser_op_long_seconds",
+                     "monitoring_worker_idle_seconds"):
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise ValueError(f"{key} must be a number")
+            bounds = (1, 20) if key == "monitoring_persistent_ticks" else (0, 86400)
+            if not bounds[0] <= int(raw) <= bounds[1]:
+                raise ValueError(f"{key} must be between {bounds[0]} and {bounds[1]}")
+            result[key] = int(raw)
         elif key.endswith("_seconds"):
             if isinstance(raw, bool):
                 raise ValueError(f"{key} must be a number of seconds")
@@ -3613,11 +3633,26 @@ class RelayRunner:
             return
         config = journal.get("monitoring_config")
         if isinstance(config, dict) and config:
-            self.monitoring_config = normalize_monitoring_config(config)
+            self.monitoring_config = dict(config)
         self.monitoring_watcher = WatcherState.from_dict(journal.get("monitoring"))
 
     def _monitoring_effective_config(self):
-        return normalize_monitoring_config(getattr(self, "monitoring_config", None))
+        """Global Engine-behavior monitoring_* defaults, overridden
+        per-field by this slot's journal config."""
+        global_cfg = normalize_monitoring_config({
+            "enabled": self._behavior("monitoring_enabled", True),
+            "action": str(self._behavior_value("monitoring_action", "log_only") or "log_only"),
+            "persistent_ticks": self._behavior_value("monitoring_persistent_ticks", 3),
+            "phase_long_seconds": self._behavior_value("monitoring_phase_long_seconds", 1800),
+            "pending_long_seconds": self._behavior_value("monitoring_pending_long_seconds", 600),
+            "browser_op_long_seconds": self._behavior_value("monitoring_browser_op_long_seconds", 120),
+            "worker_idle_seconds": self._behavior_value("monitoring_worker_idle_seconds", 300),
+        })
+        slot_config = getattr(self, "monitoring_config", None)
+        if isinstance(slot_config, dict) and slot_config:
+            merged = {**global_cfg, **{k: v for k, v in slot_config.items() if v is not None}}
+            return normalize_monitoring_config(merged)
+        return global_cfg
 
     def set_monitoring_config(self, config):
         """Persist this slot's Relay Monitoring watcher config in its journal."""
@@ -3625,6 +3660,12 @@ class RelayRunner:
             return {"ok": False, "error": "Monitoring watcher is not available on this engine"}
         if not isinstance(config, dict):
             raise ValueError("Monitoring config must be an object")
+        preset_name = config.get("preset")
+        if preset_name is not None:
+            if preset_name not in MONITORING_PRESETS:
+                raise ValueError("preset must be one of strict, balanced, quiet")
+            config = {**MONITORING_PRESETS[preset_name],
+                      **{k: v for k, v in config.items() if k != "preset"}}
         allowed = {"enabled", "action", "persistent_ticks", "phase_long_seconds",
                    "pending_long_seconds", "browser_op_long_seconds", "worker_idle_seconds"}
         unknown = sorted(str(k) for k in config if k not in allowed)
@@ -3651,15 +3692,19 @@ class RelayRunner:
                     raise ValueError(f"{key} must be between 0 and 86400")
                 config = {**config, key: int(raw)}
         with self.lock:
-            self.monitoring_config = normalize_monitoring_config(config)
+            # Store only the provided fields: absent fields keep falling
+            # back to the global monitoring_* defaults.
+            self.monitoring_config = dict(config)
+            effective = self._monitoring_effective_config()
             try:
                 journal = self._read_pair_journal()
-                journal["monitoring_config"] = dict(self.monitoring_config)
+                journal["monitoring_config"] = dict(config)
                 self._write_pair_journal(journal)
             except Exception:
                 pass
             self._event("monitoring", "Relay Monitoring settings updated for this slot")
-        return {"ok": True, "monitoring": self.monitoring_watcher.snapshot(self.monitoring_config)}
+        return {"ok": True, "monitoring": self.monitoring_watcher.snapshot(effective),
+                "monitoring_config": dict(config)}
 
     def _monitor_snapshot(self, now):
         phase = self.state.get("phase")

@@ -5270,6 +5270,19 @@ class RelayRunnerTests(unittest.TestCase):
             runner.set_monitoring_config({"persistent_ticks": 99})
         runner.set_monitoring_config({"phase_long_seconds": 60})
         self.assertEqual(runner.monitoring_config["phase_long_seconds"], 60)
+        runner.set_monitoring_config({"preset": "strict"})
+        self.assertEqual(runner.monitoring_config["action"], "pause_notify")
+        self.assertEqual(runner.monitoring_config["persistent_ticks"], 2)
+        globals_runner = self.make(FakeAdapters(), engine_behavior={
+            "monitoring_action": "notify", "monitoring_persistent_ticks": 4})
+        globals_runner.monitoring_config = None  # journal shared with runner above
+        self.assertEqual(globals_runner._monitoring_effective_config()["action"], "notify")
+        globals_runner.set_monitoring_config({"persistent_ticks": 2})
+        eff = globals_runner._monitoring_effective_config()
+        self.assertEqual(eff["action"], "notify")  # global fallback kept
+        self.assertEqual(eff["persistent_ticks"], 2)  # slot override wins
+        with self.assertRaises(ValueError):
+            runner.set_monitoring_config({"preset": "extreme"})
         runner.state["unresolved"] = None
         runner.state["phase"] = "waiting_for_planner"
         runner._monitor_tick(now=2000.0, force=True)

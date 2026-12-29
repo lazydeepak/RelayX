@@ -255,7 +255,7 @@ def _validate_engine_behavior(value):
                  "loop_detector_notify_ends", "loop_detector_use_near_duplicate",
                  "loop_detector_use_no_progress", "loop_detector_require_both",
                  "loop_detector_exempt_stop_hold", "loop_detector_watch_planner_messages",
-                 "loop_detector_watch_worker_messages")
+                 "loop_detector_watch_worker_messages", "monitoring_enabled")
     result = {key: True for key in bool_keys}
     result["kickoff_prompt_text"] = ""
     result["worker_wait_timeout_seconds"] = 3600.0
@@ -268,6 +268,12 @@ def _validate_engine_behavior(value):
         "loop_detector_pause_streak": 2,
         "loop_detector_exempt_phrases": "",
         "loop_detector_action": "pause_notify",
+        "monitoring_action": "log_only",
+        "monitoring_persistent_ticks": 3,
+        "monitoring_phase_long_seconds": 1800,
+        "monitoring_pending_long_seconds": 600,
+        "monitoring_browser_op_long_seconds": 120,
+        "monitoring_worker_idle_seconds": 300,
     })
     if value is None or value == "":
         return result
@@ -324,6 +330,26 @@ def _validate_engine_behavior(value):
         if not isinstance(phrases, str) or len(phrases.strip()) > 500:
             raise ValueError("loop_detector_exempt_phrases must be text of at most 500 characters")
         result["loop_detector_exempt_phrases"] = phrases.strip()
+    mon_int_ranges = {
+        "monitoring_persistent_ticks": (1, 20),
+        "monitoring_phase_long_seconds": (0, 86400),
+        "monitoring_pending_long_seconds": (0, 86400),
+        "monitoring_browser_op_long_seconds": (0, 86400),
+        "monitoring_worker_idle_seconds": (0, 86400),
+    }
+    for key, (low, high) in mon_int_ranges.items():
+        if key in value:
+            raw = value[key]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise ValueError(f"{key} must be a number")
+            if not low <= int(raw) <= high:
+                raise ValueError(f"{key} must be between {low} and {high}")
+            result[key] = int(raw)
+    if "monitoring_action" in value:
+        m_action = value["monitoring_action"]
+        if m_action not in ("log_only", "notify", "pause_notify"):
+            raise ValueError("monitoring_action must be one of log_only, notify, pause_notify")
+        result["monitoring_action"] = m_action
     if "loop_detector_action" in value:
         action = value["loop_detector_action"]
         if action not in ("warn_only", "notify_only", "pause_silent", "pause_notify"):

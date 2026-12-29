@@ -305,6 +305,7 @@
         <div class="loopguard-kv"><span class="lg-label">Pending long after (seconds)</span><span class="lg-value"><input id="mon_pending_long" type="number" min="0" max="86400" step="60" aria-label="Pending long threshold seconds"></span></div>
         <div class="loopguard-kv"><span class="lg-label">Browser op long after (seconds)</span><span class="lg-value"><input id="mon_browser_op_long" type="number" min="0" max="86400" step="10" aria-label="Browser op long threshold seconds"></span></div>
         <div class="loopguard-kv"><span class="lg-label">Worker idle while awaited after (seconds)</span><span class="lg-value"><input id="mon_worker_idle" type="number" min="0" max="86400" step="30" aria-label="Worker idle threshold seconds"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Preset</span><span class="lg-value"><select id="mon_preset_select" aria-label="Monitoring preset"><option value="balanced">Balanced (defaults)</option><option value="strict">Strict — pause+notify fast</option><option value="quiet">Quiet — log-only slow</option></select> <button type="button" class="btn small-btn ghost" id="mon_preset_apply_btn">Apply to form</button></span></div>
         <div class="project-row"><button type="button" class="btn small-btn primary" id="mon_save_btn">Save monitoring settings (this slot)</button>
         <button type="button" class="btn small-btn ghost" id="mon_copy_all_btn">Copy this slot's detector + monitoring settings to all slots</button></div>
       </section>

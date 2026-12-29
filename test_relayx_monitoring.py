@@ -1,6 +1,6 @@
 import unittest
 
-from relayx_monitoring import WatcherState, evaluate_signals, normalize_monitoring_config
+from relayx_monitoring import MONITORING_PRESETS, WatcherState, evaluate_signals, normalize_monitoring_config
 
 
 class EvaluateSignalsTests(unittest.TestCase):
@@ -88,6 +88,14 @@ class WatcherStateTests(unittest.TestCase):
         labels = [s["key"] for s in signals]
         self.assertIn("phase_long", labels)
         self.assertNotIn("worker_idle_awaited", labels)
+
+    def test_presets_are_complete_and_valid(self):
+        for name in ("strict", "balanced", "quiet"):
+            self.assertIn(name, MONITORING_PRESETS)
+            cfg = normalize_monitoring_config(MONITORING_PRESETS[name])
+            self.assertEqual(cfg["action"], MONITORING_PRESETS[name]["action"])
+        self.assertEqual(MONITORING_PRESETS["strict"]["action"], "pause_notify")
+        self.assertEqual(MONITORING_PRESETS["quiet"]["action"], "log_only")
 
     def test_config_normalization_bounds(self):
         self.assertEqual(normalize_monitoring_config({"persistent_ticks": 99})["persistent_ticks"], 20)

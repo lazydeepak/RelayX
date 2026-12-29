@@ -23,6 +23,18 @@ DEFAULT_MONITORING_CONFIG = {
 
 ACTIONS = ("log_only", "notify", "pause_notify")
 
+# Named bundles applied to the page form / config endpoint. "balanced"
+# is exactly the defaults above.
+MONITORING_PRESETS = {
+    "strict": {"enabled": True, "action": "pause_notify", "persistent_ticks": 2,
+               "phase_long_seconds": 900, "pending_long_seconds": 300,
+               "browser_op_long_seconds": 60, "worker_idle_seconds": 180},
+    "balanced": dict(DEFAULT_MONITORING_CONFIG),
+    "quiet": {"enabled": True, "action": "log_only", "persistent_ticks": 5,
+              "phase_long_seconds": 3600, "pending_long_seconds": 1200,
+              "browser_op_long_seconds": 300, "worker_idle_seconds": 600},
+}
+
 
 def normalize_monitoring_config(value):
     config = dict(DEFAULT_MONITORING_CONFIG)
