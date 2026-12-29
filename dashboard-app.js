@@ -425,7 +425,24 @@ if (mobilePairSelect) mobilePairSelect.onchange = () => {
 };
 
 if (cockpitStartBtn) cockpitStartBtn.onclick = () => {
-  if (selectedProjectId) startProject(selectedProjectId, cockpitPairIdForSelected());
+  if (!selectedProjectId) return;
+  // Contextual primary mode (set by updateCockpitNow): the actions-row
+  // primary button performs the safe recovery action in feed/revive
+  // states. Programmatic Start fresh delegates bypass this by calling
+  // startProject directly, never by clicking this button.
+  const mode = cockpitStartBtn.dataset && cockpitStartBtn.dataset.primaryMode;
+  if (mode === 'feed') {
+    const buttons = typeof document !== 'undefined' && typeof document.querySelectorAll === 'function'
+      ? [...document.querySelectorAll('#cockpit_now_actions .btn')] : [];
+    const feedBtn = buttons.find((b) => (b.textContent || '').trim().startsWith('Feed Worker report'));
+    if (feedBtn && typeof feedBtn.click === 'function') feedBtn.click();
+    return;
+  }
+  if (mode === 'revive') {
+    if (typeof reviveUnresolvedTurn === 'function') void reviveUnresolvedTurn(cockpitStartBtn);
+    return;
+  }
+  startProject(selectedProjectId, cockpitPairIdForSelected());
 };
 
 if (cockpitStopBtn) cockpitStopBtn.onclick = () => {

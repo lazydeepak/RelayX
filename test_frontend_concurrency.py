@@ -1179,6 +1179,8 @@ console.log("next session title preview ok");
         self.assertLess(INDEX.read_text(encoding="utf8").index('id="cockpit_kickoff_drawer"'),
                         INDEX.read_text(encoding="utf8").index('id="cockpit_kickoff_text"'))
         self.assertIn("/api/start_new_session", module_source())
+        self.assertIn("dataset.primaryMode", module_source())
+        self.assertIn("startProject(selectedProjectId, cockpitPairIdForSelected())", module_source())
         self.assertIn("expected_title", module_source())
 
     def test_ticker_text_is_short_streamed_state_only(self):

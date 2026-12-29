@@ -940,7 +940,12 @@ function openFlowNodeMenu(seat, index, trigger) {
     } else if (typeof isPairPaused === 'function' && isPairPaused(eng)) {
       items.push(makeItem('Retry · Resume turn flow', 'cockpit_pause'));
     } else if (eng.error && eng.status === 'stopped') {
-      items.push(makeItem('Retry · Start fresh', 'cockpit_start'));
+      items.push(makeItem('Retry · Start fresh', null, () => {
+        closeFlowNodeMenu(false);
+        if (selectedProjectId && typeof startProject === 'function') {
+          startProject(selectedProjectId, cockpitPairIdForSelected());
+        }
+      }));
     } else if (eng.error && seat === 'planner') {
       items.push(makeItem('Retry · Refresh Planner', 'cockpit_refresh'));
     } else if (eng.error) {
@@ -1336,8 +1341,9 @@ function updateCockpit() {
             };
             const items = [];
             items.push(makeStartItem('Start fresh — existing session', async () => {
-              const b = $('cockpit_start');
-              if (b && typeof b.click === 'function') b.click();
+              if (selectedProjectId && typeof startProject === 'function') {
+                startProject(selectedProjectId, cockpitPairIdForSelected());
+              }
             }, eng.status === 'running' || eng.status === 'starting'));
             items.push(makeStartItem('Start with prompt above', startWithKickoffPrompt,
               !editable || !!requestBusy));
@@ -1981,7 +1987,11 @@ function updateCockpitNow(eng, pair) {
           }, startDisabled);
         const startFreshBtn = makeActionButton('Start fresh', 'btn small-btn primary',
           'Start a new session with a fresh Planner kickoff. The unconfirmed payload is kept in the journal as evidence and is never resent.',
-          () => { const b = $('cockpit_start'); if (b && typeof b.click === 'function') b.click(); }, startDisabled);
+          () => {
+            if (selectedProjectId && typeof startProject === 'function') {
+              startProject(selectedProjectId, cockpitPairIdForSelected());
+            }
+          }, startDisabled);
         const attentionBtn = makeActionButton('Review on Attention', 'btn small-btn ghost',
           'Open the Attention page for this slot’s full unresolved history.',
           () => {
@@ -2127,7 +2137,11 @@ function updateCockpitNow(eng, pair) {
         startBtn2.textContent = 'Start fresh';
         startBtn2.title = 'Start a new session with a fresh Planner kickoff; Cycle resets, unconfirmed deliveries kept as evidence, never re-sent automatically.';
         startBtn2.disabled = startDisabled;
-        startBtn2.onclick = () => { const b = $('cockpit_start'); if (b && typeof b.click === 'function') b.click(); };
+        startBtn2.onclick = () => {
+          if (selectedProjectId && typeof startProject === 'function') {
+            startProject(selectedProjectId, cockpitPairIdForSelected());
+          }
+        };
         const actionButtons = [];
         if (model.feedCandidate) {
           let feedArmed2 = false;
@@ -2226,26 +2240,22 @@ function updateCockpitNow(eng, pair) {
   // button instead of a Start fresh that would discard the work.
   const startBtnCtx = $('cockpit_start');
   if (startBtnCtx) {
-    if (!startBtnCtx._defaultOnclick) startBtnCtx._defaultOnclick = startBtnCtx.onclick || null;
+    if (!startBtnCtx.dataset) startBtnCtx.dataset = {};
     if (model.feedCandidate) {
       const feedBtnEl = actionsEl && typeof actionsEl.querySelectorAll === 'function'
         ? [...actionsEl.querySelectorAll('button')]
           .find((b) => (b.textContent || '').trim().startsWith('Feed Worker report')) : null;
+      startBtnCtx.dataset.primaryMode = 'feed';
       startBtnCtx.textContent = 'Feed report';
       startBtnCtx.title = 'Deliver the finished Worker report to the Planner and continue the relay (instead of discarding it with Start fresh)';
       startBtnCtx.disabled = !!(feedBtnEl && feedBtnEl.disabled) || !!requestBusy;
-      startBtnCtx.onclick = () => {
-        if (feedBtnEl && typeof feedBtnEl.click === 'function') feedBtnEl.click();
-      };
     } else if (model.unresolved && model.operationId) {
+      startBtnCtx.dataset.primaryMode = 'revive';
       startBtnCtx.textContent = 'Revive turn';
       startBtnCtx.title = 'Guided revive: pause at the fence, deliver the pending payload receipt-checked, then resume.';
       startBtnCtx.disabled = !!requestBusy;
-      startBtnCtx.onclick = () => {
-        if (typeof reviveUnresolvedTurn === 'function') void reviveUnresolvedTurn(startBtnCtx);
-      };
-    } else if (startBtnCtx._defaultOnclick) {
-      startBtnCtx.onclick = startBtnCtx._defaultOnclick;
+    } else {
+      delete startBtnCtx.dataset.primaryMode;
     }
   }
   // Actions live in the card menus only; the floor button row stays
