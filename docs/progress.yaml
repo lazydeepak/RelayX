@@ -3014,7 +3014,9 @@ jobs:
     the same change adds to the pair summary. The kickoff hint no longer
     claims Prompt being sent for a kickoff that was never sent. The Current
     Activity card guidance already narrates now and next per phase and is
-    unchanged.
+    unchanged; the cockpit flow header now also carries that same now/next
+    line so the selected slot current happening is visible without scrolling
+    to the card.
   status: claimed
   priority:
     value: null
@@ -3031,6 +3033,7 @@ jobs:
     - Cockpit start panel and Runtime Last flow render the shared narration
     - Dashboard pair summary exposes flow_kind and flow_steps; Runtime falls back to start_steps pre-restart
     - Kickoff hint handles a legacy pending kickoff step on a running engine
+    - Cockpit flow header shows a live Now line from the Current Activity model
     scope_out:
     - Changing Current Activity card guidance wording (already now/next per phase)
     - Live dashboard restart to load the backend summary fields (frontend fallback works on refresh)
@@ -3039,6 +3042,7 @@ jobs:
     - Helper node test covers failed parked/stopped, active next, done per kind, and phase fallbacks (frontend test)
     - Pair summary exposes flow kind and steps (dashboard test)
     - Runtime Last flow and cockpit narration verified live on refresh for the parked Bot Dev start
+    - Cockpit flow header live line renders the selected slot now/next (frontend test + live verify)
     technical:
       mode: planner_required
       state: pending

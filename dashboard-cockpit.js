@@ -1676,6 +1676,15 @@ function updateCockpitNow(eng, pair) {
   if (stuckRow) stuckRow.hidden = !model.stuck;
   const next = $('cockpit_now_next');
   if (next) next.textContent = model.next || '';
+  // Same now/next line in the flow header, so what is happening right now
+  // is visible in the cockpit without scrolling to the activity card.
+  const liveNow = $('cockpit_live_now');
+  if (liveNow) {
+    const parts = [model.title, model.summary, model.next ? `Next: ${model.next}` : ''];
+    liveNow.textContent = parts.filter(Boolean).length
+      ? `Now: ${parts.filter(Boolean).join(' — ')}` : '';
+    liveNow.hidden = !liveNow.textContent;
+  }
   const actionsEl = $('cockpit_now_actions');
   if (actionsEl) {
     // Unresolved deliveries used to dead-end in this card (text only, no

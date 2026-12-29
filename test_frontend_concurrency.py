@@ -1139,6 +1139,8 @@ console.log('background toggle behavior passed');
         self.assertIn("kickoffStep.state === 'skipped'", source)
         self.assertIn("skipped: '⊘'", source)
         self.assertIn('id="cockpit_start_narration"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_live_now"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("Now: ${parts.filter(Boolean).join(' — ')}", source)
         self.assertIn("function flowNarrationText(steps, eng)", source)
         self.assertIn('id="engine_flow_narration"', INDEX.read_text(encoding="utf8"))
         self.assertIn("open the Planner conversation tab in the browser, then retry (Stop + Start if the relay is already running)", source)
