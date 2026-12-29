@@ -146,7 +146,7 @@ for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_st
   'engine_behavior_recovery_delegate_toggle', 'engine_behavior_planner_recovery_toggle',
   'engine_behavior_retry_clear_toggle', 'engine_behavior_loop_detector_toggle', 'engine_behavior_loop_detector_notify_toggle',
   'lg_use_no_progress_toggle', 'lg_use_near_toggle', 'lg_require_both_toggle',
-  'lg_watch_planner_toggle', 'lg_watch_worker_toggle', 'lg_exempt_stop_hold_toggle']) {
+  'lg_watch_planner_toggle', 'lg_watch_worker_toggle', 'lg_exempt_stop_hold_toggle', 'mon_enabled_toggle']) {
   const el = $(toggleId);
   if (el) el.onclick = () => {
     const on = el.getAttribute('aria-checked') === 'true';
@@ -714,6 +714,19 @@ if ($('loopguard_notify_btn')) $('loopguard_notify_btn').onclick = () => {
   const payload = { project_id: projectId };
   if (pairId) payload.pair_id = pairId;
   void post('/api/loop_detector_notify', payload, $('loopguard_status'));
+};
+
+if ($('mon_save_btn')) $('mon_save_btn').onclick = () => {
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (!projectId || !pairId) return;
+  const ticksEl = $('mon_ticks');
+  const payload = { project_id: projectId, pair_id: pairId,
+    config: { enabled: !!($('mon_enabled_toggle') && $('mon_enabled_toggle').getAttribute('aria-checked') === 'true'),
+      persistent_ticks: Math.round(Number(ticksEl && ticksEl.value) || 3),
+      action: String((($('mon_action_select') || {}).value) || 'log_only') } };
+  void post('/api/monitoring_config_save', payload, $('loopguard_status'));
 };
 
 if ($('loopguard_open_slot_btn')) $('loopguard_open_slot_btn').onclick = () => {

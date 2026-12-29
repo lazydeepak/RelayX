@@ -1,0 +1,77 @@
+import unittest
+
+from relayx_monitoring import WatcherState, evaluate_signals, normalize_monitoring_config
+
+
+class EvaluateSignalsTests(unittest.TestCase):
+    def test_generating_planner_never_signals(self):
+        signals = evaluate_signals({"status": "running",
+                                    "phase": "waiting_for_planner_completion",
+                                    "phase_elapsed_seconds": 7200})
+        self.assertEqual(signals, [])
+
+    def test_attention_signals(self):
+        keys = {s["key"] for s in evaluate_signals(
+            {"unresolved": {"x": 1}, "phase": "planner_timeout", "recovery_open": 1})}
+        self.assertTrue({"unresolved", "timeout_phase", "recovery_open"} <= keys)
+
+    def test_watch_signals(self):
+        signals = evaluate_signals({
+            "status": "running", "phase": "waiting_for_worker",
+            "phase_elapsed_seconds": 2000,
+            "worker_observation": {"state": "idle", "observation_error": "boom"},
+            "loop_detector": {"streak": 3},
+            "planner_cooldown": {"active": True, "reason": "load limited"},
+        })
+        labels = " | ".join(s["label"] for s in signals)
+        self.assertIn("loop streak 3", labels)
+        self.assertIn("planner cooldown: load limited", labels)
+        self.assertIn("worker idle while awaiting report", labels)
+        self.assertIn("worker read degraded", labels)
+
+
+class WatcherStateTests(unittest.TestCase):
+    SIGNAL = [{"key": "timeout_phase", "level": "ATTENTION", "label": "timeout phase"}]
+
+    def test_action_after_persistent_ticks_once_per_episode(self):
+        watcher = WatcherState()
+        config = {"action": "pause_notify", "persistent_ticks": 3}
+        events, actions = watcher.observe(self.SIGNAL, config, now=100.0)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(actions, [])
+        watcher.observe(self.SIGNAL, config, now=130.0)
+        _events, actions = watcher.observe(self.SIGNAL, config, now=160.0)
+        self.assertEqual(len(actions), 1)
+        _events, actions = watcher.observe(self.SIGNAL, config, now=190.0)
+        self.assertEqual(actions, [])  # once per episode
+
+    def test_log_only_never_actions(self):
+        watcher = WatcherState()
+        config = {"action": "log_only", "persistent_ticks": 1}
+        _events, actions = watcher.observe(self.SIGNAL, config, now=100.0)
+        self.assertEqual(actions, [])
+
+    def test_episode_resets_when_signal_clears(self):
+        watcher = WatcherState()
+        config = {"action": "notify", "persistent_ticks": 2}
+        watcher.observe(self.SIGNAL, config, now=100.0)
+        watcher.observe([], config, now=130.0)
+        _events, actions = watcher.observe(self.SIGNAL, config, now=160.0)
+        self.assertEqual(actions, [])
+        _events, actions = watcher.observe(self.SIGNAL, config, now=190.0)
+        self.assertEqual(len(actions), 1)
+
+    def test_snapshot_roundtrip(self):
+        watcher = WatcherState()
+        watcher.observe(self.SIGNAL, {"persistent_ticks": 3}, now=100.0)
+        restored = WatcherState.from_dict(watcher.to_dict())
+        self.assertEqual(restored.active["timeout_phase"]["count"], 1)
+        self.assertEqual(restored.snapshot()["active"][0]["key"], "timeout_phase")
+
+    def test_config_normalization_bounds(self):
+        self.assertEqual(normalize_monitoring_config({"persistent_ticks": 99})["persistent_ticks"], 20)
+        self.assertEqual(normalize_monitoring_config({"action": "bogus"})["action"], "log_only")
+
+
+if __name__ == "__main__":
+    unittest.main()

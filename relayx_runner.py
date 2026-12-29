@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse, urlunparse
 
 from relayx_loopguard import LoopDetector
+from relayx_monitoring import WatcherState, evaluate_signals, normalize_monitoring_config
 from relayx_store import RelayxStore
 
 
@@ -2787,6 +2788,9 @@ class RelayRunner:
         self._current_browser_op = None
         self.loop_detector = LoopDetector()
         self.loop_detector_slot_config = None
+        self.monitoring_watcher = WatcherState()
+        self.monitoring_config = None
+        self._monitor_last_tick = 0.0
         self._kickoff_prompt_override = None
         self._start_steps = {}
         self._flow_kind = None
@@ -2827,6 +2831,7 @@ class RelayRunner:
         self._restore_total_cycle_count()
         self._restore_persisted_activity()
         self._restore_loop_detector()
+        self._restore_monitoring()
         self.recovery_requests = self._load_recovery_requests()
         # FH-CLOSE-03: stash a journal-preserved, never-submitted queued
         # Worker report for post-restart continuation. Only
@@ -3601,7 +3606,125 @@ class RelayRunner:
             self._event("loopguard", "Loop detector reset by operator; detector state cleared")
         return {"ok": True, "loop_detector": detector.to_dict()}
 
-    def notify_loopguard_ends(self, *, reason="", streak=0, manual=False):
+    def _restore_monitoring(self):
+        try:
+            journal = self._read_pair_journal()
+        except Exception:
+            return
+        config = journal.get("monitoring_config")
+        if isinstance(config, dict) and config:
+            self.monitoring_config = normalize_monitoring_config(config)
+        self.monitoring_watcher = WatcherState.from_dict(journal.get("monitoring"))
+
+    def _monitoring_effective_config(self):
+        return normalize_monitoring_config(getattr(self, "monitoring_config", None))
+
+    def set_monitoring_config(self, config):
+        """Persist this slot's Relay Monitoring watcher config in its journal."""
+        if getattr(self, "monitoring_watcher", None) is None:
+            return {"ok": False, "error": "Monitoring watcher is not available on this engine"}
+        if not isinstance(config, dict):
+            raise ValueError("Monitoring config must be an object")
+        allowed = {"enabled", "action", "persistent_ticks"}
+        unknown = sorted(str(k) for k in config if k not in allowed)
+        if unknown:
+            raise ValueError("Unknown monitoring config field(s): " + ", ".join(unknown))
+        if "enabled" in config and not isinstance(config["enabled"], bool):
+            raise ValueError("enabled must be true or false")
+        if "action" in config and config["action"] not in ("log_only", "notify", "pause_notify"):
+            raise ValueError("action must be one of log_only, notify, pause_notify")
+        if "persistent_ticks" in config:
+            raw = config["persistent_ticks"]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise ValueError("persistent_ticks must be a number")
+            if not 1 <= int(raw) <= 20:
+                raise ValueError("persistent_ticks must be between 1 and 20")
+            config = {**config, "persistent_ticks": int(raw)}
+        with self.lock:
+            self.monitoring_config = normalize_monitoring_config(config)
+            try:
+                journal = self._read_pair_journal()
+                journal["monitoring_config"] = dict(self.monitoring_config)
+                self._write_pair_journal(journal)
+            except Exception:
+                pass
+            self._event("monitoring", "Relay Monitoring settings updated for this slot")
+        return {"ok": True, "monitoring": self.monitoring_watcher.snapshot(self.monitoring_config)}
+
+    def _monitor_snapshot(self, now):
+        phase = self.state.get("phase")
+        stamp = getattr(self, "_phase_stamp", None)
+        elapsed = 0.0
+        if stamp is not None and stamp[0] == phase:
+            elapsed = max(0.0, now - stamp[1])
+        return {
+            "status": "running" if getattr(self, "running", False) else "stopped",
+            "phase": phase,
+            "phase_elapsed_seconds": elapsed,
+            "pending": self.state.get("pending"),
+            "unresolved": self.state.get("unresolved"),
+            "error": self.state.get("error") or getattr(self, "last_error", None),
+            "recovery_open": 1 if (getattr(self, "recovery_requests", None)
+                                   and any(r.get("status") == "open"
+                                           for r in self.recovery_requests
+                                           if isinstance(r, dict))) else 0,
+            "planner_cooldown": self._planner_cooldown_snapshot()
+            if callable(getattr(self, "_planner_cooldown_snapshot", None)) else {},
+            "current_browser_op": (dict(self._current_browser_op)
+                                   if isinstance(getattr(self, "_current_browser_op", None), dict)
+                                   else None),
+            "loop_detector": (self.loop_detector.to_dict()
+                              if getattr(self, "loop_detector", None) is not None else None),
+        }
+
+    def _monitor_tick(self, now=None, force=False):
+        """Throttled (30s) watcher tick: events on first sight, configured
+        action once per persistent ATTENTION episode. Never raises."""
+        now = float(now or time.time())
+        if not force and now - getattr(self, "_monitor_last_tick", 0.0) < 30:
+            return []
+        self._monitor_last_tick = now
+        watcher = getattr(self, "monitoring_watcher", None)
+        if watcher is None:
+            return []
+        config = self._monitoring_effective_config()
+        if not config.get("enabled", True):
+            return []
+        signals = evaluate_signals(self._monitor_snapshot(now), now=now)
+        events, actions = watcher.observe(signals, config, now)
+        acted = []
+        for event in events:
+            self._event("monitoring",
+                        f"Signal observed: {event['label']} ({event['level']})",
+                        "warning" if event["level"] == "ATTENTION" else "info")
+        for action in actions:
+            if config["action"] == "pause_notify":
+                self.pause_requested = True
+                try:
+                    self._record_operator_intent("paused")
+                except Exception:
+                    pass
+            if config["action"] in ("notify", "pause_notify"):
+                try:
+                    self.notify_loopguard_ends(
+                        reason=f"relay monitoring signal: {action['label']}",
+                        streak=0, title="relay monitoring")
+                except Exception:
+                    pass
+            self._event("monitoring",
+                        f"Action fired for persistent signal: {action['label']} "
+                        f"(action={config['action']})", "warning")
+            acted.append(action)
+        if events or acted or watcher.active:
+            try:
+                journal = self._read_pair_journal()
+                journal["monitoring"] = watcher.to_dict()
+                self._write_pair_journal(journal)
+            except Exception:
+                pass
+        return acted
+
+    def notify_loopguard_ends(self, *, reason="", streak=0, manual=False, title="loop detector"):
         """Notify both relay ends that a loop was detected (or operator asked).
 
         Planner: queued through the durable operator-message queue, sent
@@ -3616,12 +3739,12 @@ class RelayRunner:
             return {"ok": False, "error": "Loop detector is not available on this engine"}
         reason_text = str(reason or detector.last_reason or "consecutive bare-short relayed messages")
         planner_text = (
-            f"[RelayX loop detector] Possible relay loop detected on this slot: {reason_text} "
+            f"[RelayX {title}] Alert on this slot: {reason_text} "
             f"(bare-short streak={streak or detector.streak}). Please stop issuing new Worker prompts "
             "and hold position; reply with status only (prefix LOOPGUARD-HOLD:). "
             "The operator has been notified and will decide Resume / reset / Start fresh.")
         worker_text = (
-            f"[RelayX loop detector] Possible relay loop detected on this slot: {reason_text} "
+            f"[RelayX {title}] Alert on this slot: {reason_text} "
             f"(bare-short streak={streak or detector.streak}). Please stop starting new work, hold your "
             "current position, and reply with a short status report only (prefix LOOPGUARD-HOLD:). "
             "Do not begin new tasks until the operator decides.")
@@ -5018,6 +5141,10 @@ class RelayRunner:
             while True:
                 if self.stop_event.is_set() and (self.manual_stop_requested or not self.master_worker_session or self.master_approved_stop):
                     break
+                try:
+                    self._monitor_tick()
+                except Exception:
+                    pass
                 if self.pause_requested and not self.state.get("pending") and (
                         self.state.get("expected_speaker") == "planner"
                         or self.state.get("unresolved")):
@@ -9209,7 +9336,9 @@ Based on priorities and queue, prompt please."""
                                          if isinstance(getattr(self, "_current_browser_op", None), dict)
                                          else None),
                   "loop_detector": (self.loop_detector.to_dict()
-                                    if getattr(self, "loop_detector", None) is not None else None)}
+                                    if getattr(self, "loop_detector", None) is not None else None),
+                  "monitoring": (self.monitoring_watcher.snapshot(self._monitoring_effective_config())
+                                 if getattr(self, "monitoring_watcher", None) is not None else None)}
         if self._starting:
             return {**merged, "status": "starting", "phase": "starting"}
         return merged
@@ -9291,6 +9420,8 @@ Based on priorities and queue, prompt please."""
                     "engine_behavior": dict(getattr(self, "engine_behavior", None) or ENGINE_BEHAVIOR_DEFAULTS),
                     "loop_detector": (self.loop_detector.to_dict()
                                       if getattr(self, "loop_detector", None) is not None else None),
+                    "monitoring": (self.monitoring_watcher.snapshot(self._monitoring_effective_config())
+                                   if getattr(self, "monitoring_watcher", None) is not None else None),
                     "kickoff_prompt": self._startup_kickoff_text(),
                     "kickoff_default_prompt": self._default_kickoff_text(),
                     "kickoff_pending": bool(getattr(self, "_kickoff_pending", False)),

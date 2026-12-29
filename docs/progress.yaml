@@ -3427,15 +3427,16 @@ jobs:
     - Rename sidebar/page to Relay Monitoring (internal page id unchanged)
     - Slot health subpanel from existing pair_engines status fields, rendered on the existing poll loop
     - Sidebar badge counts attention/watch slots (unresolved, error, recovery open, loop streak of 2 or more)
-    - Stage-2 signal classification from existing status fields (monitoringSlotSignals): unresolved, error, recovery open, timeout phase, loop streak, planner cooldown, degraded worker read, long non-generating phase, worker idle while awaited, long pending delivery, long browser op. A generating Planner never signals as stalled. Sidebar badge now counts any signalled slot. No new backend watchers or endpoints; live actions stay with existing loop-detector notify/reset and Attention wiring
+    - Stage-2 signal classification from existing status fields (monitoringSlotSignals): unresolved, error, recovery open, timeout phase, loop streak, planner cooldown, degraded worker read, long non-generating phase, worker idle while awaited, long pending delivery, long browser op. A generating Planner never signals as stalled. Sidebar badge now counts any signalled slot
+    - Stage-3 backend watcher module relayx_monitoring (pure classifier + persistence tracker) ticked additively from the runner loop every 30s with no new adapter calls: first-sight events per signal episode, and per-slot journal-persisted monitoring config (enabled, persistent_ticks, action log_only/notify/pause_notify) firing the chosen action once per persistent ATTENTION episode via the existing pause and both-ends notify machinery. Exposed in status as monitoring (config + active signals); health rows prefer backend signals; editable on the Relay Monitoring page per slot via pinned monitoring_config_save
     scope_out:
-    - Dedicated backend watcher modules with their own actions (stage 3, separate job)
     - Live dashboard restart (separate Owner action, currently skipped)
   acceptance:
     criteria:
     - Health rows render per configured slot with severity, phase, counters, wait, worker and loop state (frontend test)
     - monitoringSlotSignals classifies conservatively: generating planner never signals; timeout/recovery/unresolved are ATTENTION; loop streak, cooldown, degraded read, long phase/op are WATCH (node extraction test)
     - Badge counts attention/watch slots; loop detector settings/evidence/actions unchanged below (frontend test)
+    - Backend watcher: persistent ATTENTION fires the slot action once per episode, log_only never pauses, config persists in the pair journal and restores (monitoring unit + runner tests); generating planner never signals backend-side either
     technical:
       mode: planner_required
       state: pending
@@ -3454,10 +3455,9 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stages 1-2 implemented (frontend only, reads existing
-    status). Visual verification on the live page done via browser;
-    backend loop_detector data still needs the skipped restart.
-    Planner/Owner acceptance pending.
+  next_action: Stages 1-3 implemented. Visual verification on the live
+    page done via browser; backend monitoring/loop data still needs the
+    skipped restart to activate. Planner/Owner acceptance pending.
   provenance:
     derived_from: []
   extensions:

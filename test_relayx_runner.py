@@ -5246,6 +5246,29 @@ class RelayRunnerTests(unittest.TestCase):
                                 "text": "Continue."})
         self.assertEqual(off.loop_detector.streak, 0)
 
+    def test_monitoring_tick_actions_per_slot_config(self):
+        runner = self.make(FakeAdapters())
+        runner.state["phase"] = "planner_timeout"
+        runner.state["unresolved"] = {"reason": "test fence"}
+        runner.set_monitoring_config({"action": "log_only", "persistent_ticks": 2})
+        runner._monitor_tick(now=1000.0, force=True)
+        runner._monitor_tick(now=1030.0, force=True)
+        self.assertFalse(runner.pause_requested)
+        self.assertTrue(any(row.get("kind") == "monitoring"
+                            for row in runner.state["activity"]))
+        runner.set_monitoring_config({"action": "pause_notify", "persistent_ticks": 2})
+        runner.monitoring_watcher = type(runner.monitoring_watcher).from_dict({"active": {}})
+        runner._monitor_tick(now=1060.0, force=True)
+        self.assertFalse(runner.pause_requested)
+        runner._monitor_tick(now=1090.0, force=True)
+        self.assertTrue(runner.pause_requested)
+        restored = self.make(FakeAdapters())
+        self.assertEqual(restored.monitoring_config.get("action"), "pause_notify")
+        with self.assertRaises(ValueError):
+            runner.set_monitoring_config({"action": "explode"})
+        with self.assertRaises(ValueError):
+            runner.set_monitoring_config({"persistent_ticks": 99})
+
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())
         with runner._browser_op("unit-op"):

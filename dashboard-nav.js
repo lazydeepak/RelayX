@@ -282,6 +282,10 @@ function renderLoopguardPage() {
   setLgToggle('lg_watch_planner_toggle', eff('watch_planner_messages', 'loop_detector_watch_planner_messages'));
   setLgToggle('lg_watch_worker_toggle', eff('watch_worker_messages', 'loop_detector_watch_worker_messages'));
   setLgToggle('lg_exempt_stop_hold_toggle', eff('exempt_stop_hold', 'loop_detector_exempt_stop_hold'));
+  const monCfg = eng && eng.monitoring && eng.monitoring.config ? eng.monitoring.config : null;
+  setVal('mon_ticks', monCfg ? monCfg.persistent_ticks : 3);
+  setVal('mon_action_select', monCfg ? monCfg.action : 'log_only');
+  setLgToggle('mon_enabled_toggle', monCfg ? monCfg.enabled : true);
   setText('loopguard_setting_slot', selected && pair ? formatSlotIdentity(selected, pair) : '—');
   const cur = $('loopguard_current');
   if (cur && typeof cur.replaceChildren === 'function') {
@@ -311,7 +315,7 @@ function renderLoopguardPage() {
     }
   }
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
-  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn']) {
+  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn']) {
     const btn = $(btnId);
     if (!btn) continue;
     btn.disabled = !backendReady;
@@ -334,7 +338,11 @@ function renderLoopguardPage() {
         const peng = p ? (pairEngineState || {})[p.id] : null;
         const pdet = peng && peng.loop_detector ? peng.loop_detector : null;
         const counters = peng && peng.counters ? peng.counters : {};
-        const signals = monitoringSlotSignals(peng, Date.now() / 1000);
+        const backendActive = peng && peng.monitoring && Array.isArray(peng.monitoring.active)
+          ? peng.monitoring.active : [];
+        const signals = backendActive.length
+          ? backendActive.map((a) => ({ level: a.level, label: a.label }))
+          : monitoringSlotSignals(peng, Date.now() / 1000);
         let severity = 'STOPPED';
         if (signals.some((s) => s.level === 'ATTENTION')) severity = 'ATTENTION';
         else if (signals.length) severity = `WATCH · ${signals[0].label}`;
