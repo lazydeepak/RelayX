@@ -15,14 +15,14 @@ let browser;
 let submissionAttempted = false;
 
 try {
-  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title', 'draft', 'clear-draft', 'create', 'rename'].includes(operation) || !url) {
-    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title|draft|clear-draft|create|rename and a Planner URL');
+  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title', 'draft', 'clear-draft', 'create', 'rename', 'titles'].includes(operation) || !url) {
+    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title|draft|clear-draft|create|rename|titles and a Planner URL');
   }
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
   // Create is project-aware session generation: url is the GPT base derived
   // from a bound conversation, so no conversation id exists yet.
-  if (!expectedId && operation !== 'create') throw new Error('Planner URL must identify a conversation');
+  if (!expectedId && operation !== 'create' && operation !== 'titles') throw new Error('Planner URL must identify a conversation');
   const profile = path.resolve(resolveChromeProfile(process.env, os.homedir()));
   // RelayX uses its own dedicated automation browser on CDP port 9223.
   const cdpPort = 9223;
@@ -31,9 +31,9 @@ try {
   const commandLine = await cdp.send('Browser.getBrowserCommandLine');
   if (!browserOwnershipMatches(commandLine.arguments, profile, cdpPort)) throw new Error('CDP browser ownership could not be verified');
   const context = browser.contexts()[0];
-  const pageCandidates = operation === 'create' ? []
+  const pageCandidates = (operation === 'create' || operation === 'titles') ? []
     : context.pages().filter((item) => conversationIdFromUrl(item.url()) === expectedId);
-  const selection = operation === 'create' ? { page: null, probed: [] }
+  const selection = (operation === 'create' || operation === 'titles') ? { page: null, probed: [] }
     : await selectPlannerTab(pageCandidates, url);
   let page = selection.page;
   if (!page && pageCandidates.length) {
@@ -95,6 +95,28 @@ try {
     }
     out({ ok: true, materialized: Boolean(conversationId), conversation_id: conversationId,
       url: page.url(), opened: openedTab });
+  } else if (operation === 'titles') {
+    // Read-only sidebar enumeration inside one GPT, for numbering scans.
+    // Best effort by design: whatever conversation links the sidebar has
+    // rendered (deduped by id) is returned; callers fall back to stored
+    // titles when this fails or returns nothing.
+    await page.locator('a[href*="/c/"]').first()
+      .waitFor({ state: 'attached', timeout: 15000 }).catch(() => {});
+    const rows = await page.evaluate(() => {
+      const seen = new Map();
+      for (const anchor of document.querySelectorAll('a[href*="/c/"]')) {
+        const href = anchor.getAttribute('href') || '';
+        const match = href.match(/\/c\/([^/?#]+)/);
+        if (!match || seen.has(match[1])) continue;
+        seen.set(match[1], {
+          conversation_id: match[1],
+          url: new URL(href, location.origin).href,
+          title: (anchor.innerText || anchor.textContent || '').trim().replace(/\s+/g, ' '),
+        });
+      }
+      return [...seen.values()];
+    });
+    out({ ok: true, titles: rows });
   } else if (operation === 'verify' || operation === 'verify-refresh' || operation === 'verify-reopen') {
     if (operation === 'verify-refresh') {
       passiveHttp = observePassiveHttp(page, expectedId);

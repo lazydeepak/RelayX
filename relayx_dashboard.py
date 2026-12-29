@@ -4136,6 +4136,19 @@ class App:
         for entry in project.get("archived_pairs") or []:
             if isinstance(entry, dict):
                 used_titles += [entry.get("title"), entry.get("conversation_title")]
+        gpt_base = _gpt_base_url(engine.planner_url)
+        list_titles_fn = getattr(self.adapters, "list_planner_titles", None)
+        if callable(list_titles_fn):
+            # Best-effort live sidebar scan so numbering also skips titles
+            # of unbound conversations in this GPT; stored titles remain
+            # the authoritative floor when enumeration is unavailable.
+            try:
+                with engine._browser_op("session-titles"):
+                    for row in list_titles_fn(gpt_base) or []:
+                        if isinstance(row, dict):
+                            used_titles.append(row.get("title"))
+            except Exception:
+                pass
         title = next_session_title(project.get("name"), pair.get("slot"),
                                    pair.get("name"), used_titles)
         if expected_title and expected_title != title:
@@ -4160,7 +4173,6 @@ class App:
                 "", project.get("name"), pair.get("slot"), slot_label,
                 previous_title, counters.get("total_cycle_count"),
                 pair.get("worker_title") or pair.get("worker_session"))
-        gpt_base = _gpt_base_url(engine.planner_url)
         worker_session = pair.get("worker_session") or engine.worker_session
         heal = bool(behavior.get("start_heal_preflight", True))
         self._host_begin_admission(pair_key)

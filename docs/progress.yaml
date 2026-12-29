@@ -3244,14 +3244,15 @@ jobs:
     - User-message to kickstart conversion with dynamic project, slot, previous-session, and worker context
     - Cockpit new-session button with two-click title confirm beside the existing start option
     - Fail-closed errors naming any created-but-unswitched session URL
+    - Best-effort live sidebar title enumeration augmenting numbering collision scans, falling back to stored titles
     scope_out:
-    - Live sidebar title enumeration for numbering (stored current and archived titles are scanned)
     - Live dashboard restart to load the backend action (separate Owner action)
   acceptance:
     criteria:
     - New-session action creates, renames, archives old binding, rotates URL, and starts the relay consumed-first-reply (dashboard test)
     - Consume-existing-prompt admission dispatches the first reply instead of baselining it (runner test)
     - Title preview numbering in UI matches backend pattern (frontend node test)
+    - Sidebar titles augment numbering so collisions skip to the next number (dashboard test)
     technical:
       mode: planner_required
       state: pending
@@ -3274,7 +3275,8 @@ jobs:
     only on the owner cockpit click after the next authorized restart loads
     the backend action. The start panel stays visible for configured slots
     with a dedicated new-session message field, and running unresolved
-    deliveries block the switch until a safe boundary. Planner/Owner
+    deliveries block the switch until a safe boundary. Sidebar enumeration
+    augments numbering best-effort over the stored scan. Planner/Owner
     acceptance pending.
   provenance:
     derived_from: []

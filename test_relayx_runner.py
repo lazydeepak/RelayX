@@ -4106,6 +4106,21 @@ class RelayRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "nope"):
             failing.rename_planner_session("https://chatgpt.com/c/abc", "Bot-Dev-7")
 
+    def test_list_planner_titles_adapter_op(self):
+        calls = []
+
+        def fake_process(command, **kwargs):
+            calls.append(command)
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "ok": True, "titles": [
+                    {"conversation_id": "a", "url": "https://chatgpt.com/c/a",
+                     "title": "Bot-Dev-7"}]}), stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        rows = adapter.list_planner_titles("https://chatgpt.com/g/g-p-x-bot")
+        self.assertEqual(rows[0]["title"], "Bot-Dev-7")
+        self.assertEqual(calls[0][2], "titles")
+
     def test_reset_adapter_propagates_passive_http_429(self):
         def fake_process(command, **kwargs):
             if "planner_tabs.mjs" in str(command):

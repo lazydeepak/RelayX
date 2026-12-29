@@ -1541,6 +1541,24 @@ class LiveAdapters:
                 + str(payload.get("reason") or payload.get("title") or "adapter error"))
         return payload
 
+    def list_planner_titles(self, gpt_url):
+        """Read-only sidebar conversation titles inside one GPT.
+
+        Best-effort by design: returns whatever the sidebar has rendered,
+        deduped by conversation id. Callers augment stored titles with
+        these and fall back to stored titles alone on any failure.
+        """
+        result = self.runner(["node", str(self.adapter_dir / "send_chatgpt.js"), "titles",
+                              gpt_url],
+                             capture_output=True, text=True, timeout=90,
+                             env=os.environ.copy())
+        payload = self._json(result)
+        if result.returncode or not payload.get("ok"):
+            raise RuntimeError(
+                "Planner title enumeration failed: "
+                + str(payload.get("reason") or payload.get("error") or "adapter error"))
+        return [row for row in (payload.get("titles") or []) if isinstance(row, dict)]
+
     def worker_session_identity(self, session):
         """Project-grade identity for one Worker session: the OpenCode
         project it belongs to and the working directory it runs in.
