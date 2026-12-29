@@ -1651,7 +1651,7 @@ console.log("relay flow svg states ok");
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
     this.className = ""; this.attrs = {}; this.hidden = false; this.disabled = false;
-    this.type = ""; this.onclick = null; this.focused = false; this.clicks = 0; }
+    this.type = ""; this.onclick = null; this.focused = false; this.clicks = 0; this.style = {}; }
   append(...kids) { this.children.push(...kids); }
   replaceChildren(...kids) { this.children = kids; }
   setAttribute(k, v) { this.attrs[k] = v; }
@@ -1684,8 +1684,10 @@ async function post(...args) { postCalls.push(args); return { ok: true }; }
 $("cockpit_start").textContent = "Start fresh";
 $("cockpit_pause").textContent = "Pause after current turn";
 $("cockpit_flow_menu").hidden = true;
+globalThis.window = { innerWidth: 1200, innerHeight: 800 };
 const trigger = { attrs: {}, focused: false,
   setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; },
+  getBoundingClientRect() { return { left: 100, right: 180, top: 200, bottom: 260, width: 80 }; },
   focus() { this.focused = true; } };
 ''' + "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -1693,6 +1695,9 @@ openFlowNodeMenu("worker", 1, trigger);
 const menu = $("cockpit_flow_menu");
 assert.equal(menu.hidden, false);
 assert.equal(menu.className, "cockpit-flow-menu is-pos-1");
+assert.match(menu.style.cssText, /position:fixed/);
+assert.match(menu.style.cssText, /left:30px/);
+assert.match(menu.style.cssText, /top:268px/);
 assert.equal($("cockpit_flow_menu_title").textContent, "DEV");
 assert.equal(trigger.attrs["aria-expanded"], "true");
 const items = $("cockpit_flow_menu_items").children;
@@ -1702,7 +1707,10 @@ items[2].click();
 assert.equal($("cockpit_stop").clicks, 1);
 assert.equal(menu.hidden, true);
 // Same trigger toggles closed; planner seat offers endpoint actions.
+// Near the viewport bottom the menu flips above the clicked node.
+trigger.getBoundingClientRect = () => ({ left: 100, right: 180, top: 700, bottom: 760, width: 80 });
 openFlowNodeMenu("planner", 0, trigger);
+assert.match(menu.style.cssText, /top:492px/);
 assert.equal(menu.hidden, false);
 assert.equal($("cockpit_flow_menu_title").textContent, "REV");
 openFlowNodeMenu("planner", 0, trigger);

@@ -3042,6 +3042,7 @@ jobs:
     - Cockpit flow header shows a live Now line from the Current Activity model
     - Starting narration reflects queued transport position and active admission step; status fallback merges live steps under lock
     - Current browser operation tracked with elapsed and possibly-stuck flagging; step transitions stream as flow events
+    - Flow node menu anchored beside the clicked node in viewport coordinates, flipping above near the bottom
     scope_out:
     - Changing Current Activity card guidance wording (already now/next per phase)
     - Live dashboard restart to load the backend summary fields (frontend fallback works on refresh)
@@ -3053,6 +3054,7 @@ jobs:
     - Cockpit flow header live line renders the selected slot now/next (frontend test + live verify)
     - Status snapshots during admission expose live steps and activity (runner test)
     - Current-operation tracking and step-transition events stream (runner + frontend node tests)
+    - Flow node menu positions beside the clicked node and flips above at the viewport bottom (frontend node test)
     technical:
       mode: planner_required
       state: pending
@@ -3075,8 +3077,9 @@ jobs:
     Runtime Last flow. Backend summary fields, the status-fallback step
     merge, current-operation tracking, and step-transition events apply
     after the next authorized restart; transport-owner function detail and
-    queued-wait elapsed render immediately. Planner/Owner acceptance
-    pending.
+    queued-wait elapsed render immediately. Flow node menu anchors beside
+    the clicked node instead of stranding far below it in the tall flow
+    section. Planner/Owner acceptance pending.
   provenance:
     derived_from: []
   extensions:

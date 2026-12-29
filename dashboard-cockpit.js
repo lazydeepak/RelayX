@@ -959,6 +959,20 @@ function openFlowNodeMenu(seat, index, trigger) {
   menu._flowTrigger = trigger || null;
   if (trigger && typeof trigger.setAttribute === 'function') trigger.setAttribute('aria-expanded', 'true');
   menu.hidden = false;
+  // Anchor beside the clicked node in viewport coordinates. The flow
+  // section is tall (timer, live strip, start panel), so the old
+  // section-relative top:54% stranded the menu far below the click.
+  if (trigger && typeof trigger.getBoundingClientRect === 'function'
+      && typeof window !== 'undefined' && window.innerWidth && menu.style) {
+    const rect = trigger.getBoundingClientRect();
+    const w = menu.offsetWidth || 220;
+    const h = menu.offsetHeight || 200;
+    let x = index === 1 ? rect.left + rect.width / 2 - w / 2 : index === 2 ? rect.right - w : rect.left;
+    x = Math.max(8, Math.min(x, Math.max(8, window.innerWidth - w - 8)));
+    let y = rect.bottom + 8;
+    if (y + h > window.innerHeight - 8) y = Math.max(8, rect.top - h - 8);
+    menu.style.cssText = `position:fixed;left:${x}px;top:${y}px;right:auto;transform:none;z-index:60;`;
+  }
   const first = items.find((item) => !item.disabled);
   if (first && typeof first.focus === 'function') first.focus();
 }
