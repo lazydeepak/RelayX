@@ -5163,6 +5163,24 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(steps["preflight"], "active")
         self.assertEqual(result["activity"][-1]["message"], "working")
 
+    def test_fresh_start_clears_stale_resume_ordering_park(self):
+        from relayx_runner import PARKED_ORDERING_REASON
+        adapters = FakeAdapters(); adapters.auto_ack = False
+        runner = RelayRunner(self.tmp.name,
+                             "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/conv-park",
+                             "ses_one", adapters, interval=.01, watermark=False)
+        runner._boundary_guard = True
+        runner.resume_unavailable_reason = PARKED_ORDERING_REASON
+        runner.state["parked_ordering_next_check"] = time.time() + 300
+        runner.start(kickoff=True)
+        try:
+            self.assertFalse(runner._boundary_guard)
+            self.assertIsNone(runner.resume_unavailable_reason)
+            self.assertIsNone(runner.state.get("parked_ordering_next_check"))
+            self.assertTrue(self.wait_for(lambda: len(adapters.sent_planner) == 1))
+        finally:
+            runner.stop()
+
     def test_start_consume_existing_prompt_dispatches_first_reply(self):
         adapters = FakeAdapters(); adapters.auto_ack = False
         adapters.planner = {"id": "planner-new", "text": "Do the thing",

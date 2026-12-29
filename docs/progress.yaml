@@ -2964,6 +2964,7 @@ jobs:
       captured on an unverified tab.
     scope_in:
     - Admission aborts on unverified fresh Planner tab before verify and baselines, with actionable failure detail
+    - Fresh admission clears stale resume-ordering parks so completed replies dispatch without waiting out the bounded re-evaluation
     - Kickoff skipped marking with reasons on every no-kickoff admission branch
     - Cockpit start narration (now and next) plus step-derived kickoff hint and skipped icon
     scope_out:
@@ -2972,6 +2973,7 @@ jobs:
   acceptance:
     criteria:
     - Unverified-tab and load-limited starts raise before baselines with failed tab step, skipped kickoff, and no Planner request (runner tests)
+    - Fresh start clears a stale resume-ordering park and sends its kickoff (runner test)
     - Start with kickoff disabled records kickoff skipped disabled reasoning (runner test)
     - Cockpit narration and kickoff hint derive from recorded step states incl skipped icon (frontend test)
     technical:
@@ -2996,7 +2998,8 @@ jobs:
     pass. Live Bot Dev remains parked without kickoff from the pre-fix start
     until the operator prompts the Planner manually now, or stops and starts
     again after the backend restart to get the abort-and-retry reporting.
-    Planner/Owner acceptance pending.
+    Fresh admission also clears stale resume-ordering parks. Planner/Owner
+    acceptance pending.
   provenance:
     derived_from: []
   extensions:

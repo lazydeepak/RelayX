@@ -3912,7 +3912,8 @@ class RelayRunner:
                     self.state.setdefault("activity", []).extend(preflight_rows)
                 latest_worker = worker_state.get("latest_completed")
                 kickoff_skip_reason = None
-                if restore and self._restore_continuity(planner, worker_state):
+                restored_continuity = bool(restore and self._restore_continuity(planner, worker_state))
+                if restored_continuity:
                     kickoff_skip_reason = "Skipped — continuity restored"
                 elif worker_busy:
                     # Continue an already-running Worker turn after its completion.
@@ -3962,6 +3963,14 @@ class RelayRunner:
                     if not kickoff:
                         kickoff_skip_reason = "Skipped — disabled for this start"
                 self._mark_start_step("baselines", "done")
+                if not restored_continuity:
+                    # Fresh admission establishes a new boundary: a stale
+                    # resume-ordering park from a previous run must not
+                    # survive it (its bounded 300s re-evaluation kept a
+                    # completed Planner reply waiting indefinitely).
+                    self._boundary_guard = False
+                    self.resume_unavailable_reason = None
+                    self.state["parked_ordering_next_check"] = None
                 if kickoff_skip_reason:
                     # Never leave the kickoff step bare-pending when this
                     # start will not send one; the loop only marks the
