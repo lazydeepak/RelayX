@@ -3001,6 +3001,69 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-report-2026-12-29-start-flow-honesty
+- id: RELAYX-LIVE-REPORTING-01
+  milestone: RELAYX-MULTISLOT
+  title: Live now/next narration on every flow surface
+  objective: Every recorded flow (start, resume, stop, worker-stall recovery,
+    planner recovery, retry) and every engine phase now reports live
+    narration of what is happening now and what happens next. A shared
+    flowNarrationText helper derives the line from recorded flow steps when
+    present and from the engine phase otherwise; the cockpit start panel
+    and the Runtime Last flow list both render it. The Runtime list falls
+    back to start steps until the backend summary carries flow_steps, which
+    the same change adds to the pair summary. The kickoff hint no longer
+    claims Prompt being sent for a kickoff that was never sent. The Current
+    Activity card guidance already narrates now and next per phase and is
+    unchanged.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTION-2026-12-29-LIVE-REPORTING
+    text: Owner directed on 2026-12-29 that live reporting of what is going
+      on and what next must cover not only the start flow but every process.
+    scope_in:
+    - Shared flowNarrationText helper covering failed, active, next-pending, all-done per flow kind, and phase fallback narration
+    - Cockpit start panel and Runtime Last flow render the shared narration
+    - Dashboard pair summary exposes flow_kind and flow_steps; Runtime falls back to start_steps pre-restart
+    - Kickoff hint handles a legacy pending kickoff step on a running engine
+    scope_out:
+    - Changing Current Activity card guidance wording (already now/next per phase)
+    - Live dashboard restart to load the backend summary fields (frontend fallback works on refresh)
+  acceptance:
+    criteria:
+    - Helper node test covers failed parked/stopped, active next, done per kind, and phase fallbacks (frontend test)
+    - Pair summary exposes flow kind and steps (dashboard test)
+    - Runtime Last flow and cockpit narration verified live on refresh for the parked Bot Dev start
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py test_dashboard.py -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree; frontend fallback verified live on
+    refresh for the parked Bot Dev start in both the cockpit start panel and
+    Runtime Last flow. Backend summary fields apply after the next authorized
+    restart. Planner/Owner acceptance pending.
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-direction-2026-12-29-live-reporting-everywhere
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

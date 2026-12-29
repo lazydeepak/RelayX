@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 59 · fully_accepted: 45 · claimed: 8 · verified: 0 · technically_accepted: 0 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 60 · fully_accepted: 45 · claimed: 9 · verified: 0 · technically_accepted: 0 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -34,10 +34,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **TB-LIVE-20261213-COMPOSER** (claimed) — Planner composer-click timeout failures (Worker 2 report, mitigated)
 - **TB-MP-UI-OWN-01** (claimed) — Multi-project control ownership presentation concerns (screenshots 2026-12-13)
 - **RELAYX-START-FLOW-HONESTY-01** (claimed) — Abort unverified-tab starts before baselines with honest reporting
+- **RELAYX-LIVE-REPORTING-01** (claimed) — Live now/next narration on every flow surface
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/28
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/29
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.

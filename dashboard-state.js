@@ -660,14 +660,18 @@ function render(data) {
         : null;
       const flowEng = flowProject && flowPair && typeof pairEngFor === 'function'
         ? pairEngFor(flowProject, flowPair) : null;
-      const flowSteps = flowEng && Array.isArray(flowEng.flow_steps) ? flowEng.flow_steps : [];
+      const flowSteps = flowEng && Array.isArray(flowEng.flow_steps) && flowEng.flow_steps.length
+        ? flowEng.flow_steps
+        : (flowEng && Array.isArray(flowEng.start_steps) ? flowEng.start_steps : []);
+      const flowKind = (flowEng && flowEng.flow_kind)
+        || (flowSteps.length && !(flowEng && Array.isArray(flowEng.flow_steps) && flowEng.flow_steps.length) ? 'start' : '');
       const flowTitleEl = $('engine_flow_title');
       if (flowTitleEl) {
         flowTitleEl.textContent = flowSteps.length
-          ? `Last flow: ${flowEng.flow_kind || ''} (selected slot)` : 'Last flow';
+          ? `Last flow: ${flowKind} (selected slot)` : 'Last flow';
       }
       if (flowSteps.length) {
-        const flowIcons = { done: '✓', active: '●', pending: '○', failed: '✗', skipped: '○' };
+        const flowIcons = { done: '✓', active: '●', pending: '○', failed: '✗', skipped: '⊘' };
         flowList.replaceChildren(...flowSteps.map((s) => {
           const li = document.createElement('li');
           li.className = `start-step is-${s.state || 'pending'}`;
@@ -677,6 +681,11 @@ function render(data) {
       } else {
         flowList.replaceChildren(Object.assign(document.createElement('li'),
           { className: 'start-step', textContent: 'No flow recorded yet in this dashboard session.' }));
+      }
+      const flowNarr = $('engine_flow_narration');
+      if (flowNarr && typeof flowNarrationText === 'function') {
+        flowNarr.textContent = flowNarrationText(flowSteps,
+          flowEng ? { ...flowEng, flow_kind: flowEng.flow_kind || flowKind } : {});
       }
     }
   }

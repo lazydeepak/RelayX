@@ -1134,12 +1134,34 @@ console.log('background toggle behavior passed');
         self.assertIn("section: 'engine_behavior'", source)
         # Kickoff hint derives from the recorded kickoff step state.
         self.assertIn("Kickoff sent to the Planner", source)
+        self.assertIn("No kickoff sent on this start", source)
+        self.assertIn("flowEng.start_steps", source)
         self.assertIn("kickoffStep.state === 'skipped'", source)
         self.assertIn("skipped: '⊘'", source)
         self.assertIn('id="cockpit_start_narration"', INDEX.read_text(encoding="utf8"))
-        self.assertIn("Now: ${activeStep.label", source)
-        self.assertIn("Stopped at ${failedStep.label", source)
-        self.assertIn("open the Planner conversation tab in the browser, then press Start again", source)
+        self.assertIn("function flowNarrationText(steps, eng)", source)
+        self.assertIn('id="engine_flow_narration"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("open the Planner conversation tab in the browser, then retry (Stop + Start if the relay is already running)", source)
+
+    def test_flow_narration_covers_every_flow(self):
+        funcs = extract_functions(module_source(), ["flowNarrationText"])
+        script = STUB_PRELUDE + "\n" + funcs["flowNarrationText"] + r'''
+import assert from "node:assert/strict";
+const failedTab = [{ id: 'planner_tab', label: 'Open + verify Planner tab', state: 'failed', detail: 'Fresh tab not verified' }];
+assert.match(flowNarrationText(failedTab, { status: 'stopped' }), /^Stopped at Open \+ verify Planner tab — Fresh tab not verified\. Next: open the Planner conversation tab/);
+assert.match(flowNarrationText(failedTab, { status: 'running' }), /^Parked at /);
+assert.match(flowNarrationText(failedTab, { status: 'running' }), /Stop \+ Start if the relay is already running/);
+assert.match(flowNarrationText([{ id: 'verify', label: 'Verify', state: 'active' }, { id: 'baselines', label: 'Capture baselines', state: 'pending' }], { status: 'starting' }), /^Now: Verify… Next: Capture baselines\.$/);
+assert.equal(flowNarrationText([{ id: 'loop', label: 'Relay loop running', state: 'done' }], { status: 'running', flow_kind: 'start' }), 'Start complete — relay running.');
+assert.equal(flowNarrationText([{ id: 'join', label: 'Join loop thread', state: 'done' }], { status: 'stopped', flow_kind: 'stop' }), 'Stop complete — relay stopped.');
+assert.match(flowNarrationText([], { status: 'running', phase: 'waiting_for_worker' }), /waiting for the Worker/);
+assert.match(flowNarrationText([], { status: 'stopped', phase: 'paused' }), /paused at a safe boundary/);
+assert.match(flowNarrationText([], { status: 'running', phase: 'master_worker_resolving' }), /Recovery Agent is inspecting/);
+assert.equal(flowNarrationText([], {}), '');
+assert.equal(flowNarrationText(null, null), '');
+console.log("flow narration ok");
+'''
+        self.assertIn("flow narration ok", run_node(script))
 
     def test_relay_notifications_dedupe_and_phase_label(self):
         source = module_source()

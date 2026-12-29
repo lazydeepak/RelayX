@@ -1043,6 +1043,16 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown engine behavior backup"):
             app.mutate("engine_behavior_backup_restore", {"name": "calm"})
 
+    def test_pair_summary_exposes_flow_steps_and_kind(self):
+        app = self.app()
+        app.relay._reset_flow_steps("resume")
+        app.relay._mark_flow_step("verify", "done")
+        summary = app._engine_summary(app.selected_project_id)
+        self.assertEqual(summary["flow_kind"], "resume")
+        steps = {s["id"]: s["state"] for s in summary["flow_steps"]}
+        self.assertEqual(steps["verify"], "done")
+        self.assertEqual(steps["launch"], "pending")
+
     def test_runtime_my_defaults_become_reset_targets(self):
         app = self.app()
         app.save({"transport_queue_tuning": {"max_waiters_per_project": 9,

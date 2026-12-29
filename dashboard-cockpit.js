@@ -1170,30 +1170,11 @@ function updateCockpit() {
           return li;
         }));
       }
-      // Live narration: what is happening now, and what happens next.
+      // Live narration (shared helper): now, and what happens next.
       const narrationEl = $('cockpit_start_narration');
-      if (narrationEl) {
-        const failedStep = steps.find((s) => s && s.state === 'failed') || null;
-        const activeStep = steps.find((s) => s && s.state === 'active') || null;
-        const nextPending = steps.find((s) => s && s.state === 'pending') || null;
-        let narration = '';
-        if (startingNow && activeStep) {
-          narration = `Now: ${activeStep.label || activeStep.id}${activeStep.detail ? ` — ${activeStep.detail}` : ''}…`
-            + ` Next: ${nextPending ? nextPending.label || nextPending.id : 'finish starting'}.`;
-        } else if (failedStep) {
-          narration = `Stopped at ${failedStep.label || failedStep.id}`
-            + `${failedStep.detail ? ` — ${failedStep.detail}` : ''}.`
-            + ` Next: ${failedStep.id === 'planner_tab'
-              ? 'open the Planner conversation tab in the browser, then press Start again'
-              : 'fix the failed step, then press Start again'}.`;
-        } else if (steps.length
-            && steps.every((s) => s.state === 'done' || s.state === 'skipped')) {
-          narration = `Start complete — relay ${eng.status || 'running'}.`;
-        } else if (nextPending) {
-          narration = `Next: ${nextPending.label || nextPending.id}.`;
-        }
-        narrationEl.textContent = narration;
-        narrationEl.hidden = !narration;
+      if (narrationEl && typeof flowNarrationText === 'function') {
+        narrationEl.textContent = flowNarrationText(steps, eng);
+        narrationEl.hidden = !narrationEl.textContent;
       }
       const kickoffBox = $('cockpit_kickoff_box');
       const kickoffTextEl = $('cockpit_kickoff_text');
@@ -1216,6 +1197,7 @@ function updateCockpit() {
           : kickoffStep && kickoffStep.state === 'skipped' ? (kickoffStep.detail || 'Kickoff skipped on this start')
           : kickoffStep && kickoffStep.state === 'failed' ? 'Kickoff failed — see Last start flow'
           : eng.kickoff_pending || (kickoffStep && kickoffStep.state === 'active') ? 'Sending…'
+          : kickoffStep && kickoffStep.state === 'pending' && !editable ? 'No kickoff sent on this start — see the start flow above'
           : editable ? 'Sent to the Planner on Start' : 'Prompt being sent';
       }
       const kickoffStartBtn = $('cockpit_kickoff_start');
@@ -2399,6 +2381,61 @@ function updateRelayNotifications() {
       return row;
     }));
   }
+}
+
+function flowNarrationText(steps, eng) {
+  // Live reporting shared by every flow surface: what is happening now,
+  // and what happens next. Steps win when a flow recorded them; otherwise
+  // the engine phase drives an equivalent now/next line.
+  const list = Array.isArray(steps) ? steps : [];
+  const labelOf = (s) => (s && (s.label || s.id)) || '';
+  const failed = list.find((s) => s && s.state === 'failed') || null;
+  if (failed) {
+    const nextById = {
+      planner_tab: 'open the Planner conversation tab in the browser, then retry (Stop + Start if the relay is already running)',
+    };
+    const verb = eng && eng.status === 'running' ? 'Parked at' : 'Stopped at';
+    return `${verb} ${labelOf(failed)}${failed.detail ? ` — ${failed.detail}` : ''}. Next: ${nextById[failed.id] || 'fix the failed step, then retry the operation'}.`;
+  }
+  const active = list.find((s) => s && s.state === 'active') || null;
+  const nextPending = list.find((s) => s && s.state === 'pending') || null;
+  if (active) {
+    return `Now: ${labelOf(active)}${active.detail ? ` — ${active.detail}` : ''}… Next: ${nextPending ? labelOf(nextPending) : 'finish the current step'}.`;
+  }
+  if (list.length && list.every((s) => s.state === 'done' || s.state === 'skipped')) {
+    const kind = (eng && eng.flow_kind) || '';
+    if (kind === 'start') return eng.status === 'running' ? 'Start complete — relay running.' : 'Start flow complete.';
+    const doneByKind = {
+      resume: 'Resume complete — relay running.',
+      stop: 'Stop complete — relay stopped.',
+      retry: 'Retry complete — loop woken for the next attempt.',
+      recovery_worker: 'Recovery handoff complete — decision recorded.',
+      recovery_planner: 'Planner recovery attempt complete.',
+    };
+    return doneByKind[kind] || 'Flow complete.';
+  }
+  if (nextPending) return `Next: ${labelOf(nextPending)}.`;
+  const phase = (eng && eng.phase) || '';
+  const status = (eng && eng.status) || '';
+  const phaseText = {
+    starting: 'Now: starting the relay… Next: verify destinations, capture baselines, start the loop.',
+    paused: 'Now: paused at a safe boundary. Next: Resume to continue the remembered turn, or Start fresh.',
+    waiting_for_worker: 'Now: waiting for the Worker to finish its turn. Next: forward the Worker report to the Planner.',
+    waiting_for_planner: 'Now: waiting for the Planner reply. Next: extract the prompt and deliver it to the Worker.',
+    waiting_for_planner_completion: 'Now: Planner reply still generating. Next: extract the completed prompt and deliver it to the Worker.',
+    planner_timeout: 'Now: Planner response window expired. Next: recovery runs, or use Retry now.',
+    planner_recovery_wait: 'Now: Planner recovery in progress. Next: Planner replies, or use Retry now.',
+    master_worker_resolving: 'Now: Recovery Agent is inspecting. Next: apply the decision when it arrives.',
+    stopped: 'Now: relay stopped. Next: Start fresh to relay again.',
+  };
+  if (phaseText[phase]) return phaseText[phase];
+  if (status === 'starting') return phaseText.starting;
+  if (status === 'stopped') return phaseText.stopped;
+  if (status === 'running') {
+    const label = typeof phaseLabel === 'function' ? phaseLabel(phase) : '';
+    return `Now: ${label || 'relay running'}. Next: continue the turn cycle.`;
+  }
+  return '';
 }
 
 function renderActiveOverview() {

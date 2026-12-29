@@ -2131,6 +2131,8 @@ class App:
             "last_worker_id": reported.get("last_worker_id"),
             "last_confirmed_delivery": receipt_ref,
             "start_steps": [dict(s) for s in (reported.get("start_steps") or []) if isinstance(s, dict)],
+            "flow_kind": reported.get("flow_kind"),
+            "flow_steps": [dict(s) for s in (reported.get("flow_steps") or []) if isinstance(s, dict)],
             "kickoff_prompt": reported.get("kickoff_prompt"),
             "kickoff_default_prompt": reported.get("kickoff_default_prompt"),
             "kickoff_pending": bool(reported.get("kickoff_pending")),
