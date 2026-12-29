@@ -5268,6 +5268,13 @@ class RelayRunnerTests(unittest.TestCase):
             runner.set_monitoring_config({"action": "explode"})
         with self.assertRaises(ValueError):
             runner.set_monitoring_config({"persistent_ticks": 99})
+        runner.set_monitoring_config({"phase_long_seconds": 60})
+        self.assertEqual(runner.monitoring_config["phase_long_seconds"], 60)
+        runner.state["unresolved"] = None
+        runner.state["phase"] = "waiting_for_planner"
+        runner._monitor_tick(now=2000.0, force=True)
+        self.assertTrue(any("Signal cleared" in str(row.get("message"))
+                            for row in runner.state["activity"]))
 
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())

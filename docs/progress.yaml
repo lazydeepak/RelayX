@@ -3437,6 +3437,7 @@ jobs:
     - monitoringSlotSignals classifies conservatively: generating planner never signals; timeout/recovery/unresolved are ATTENTION; loop streak, cooldown, degraded read, long phase/op are WATCH (node extraction test)
     - Badge counts attention/watch slots; loop detector settings/evidence/actions unchanged below (frontend test)
     - Backend watcher: persistent ATTENTION fires the slot action once per episode, log_only never pauses, config persists in the pair journal and restores (monitoring unit + runner tests); generating planner never signals backend-side either
+    - Completed signal episodes are kept as a bounded 20-row history (persisted, restored, shown as recent incidents on the page) with a cleared event when an episode ends; signal thresholds (phase long, pending long, browser op long, worker idle) are per-slot editable; active backend ATTENTION signals surface as Attention items with View monitoring, Notify both ends, and Pause slot actions
     technical:
       mode: planner_required
       state: pending
@@ -3455,8 +3456,8 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stages 1-3 implemented. Visual verification on the live
-    page done via browser; backend monitoring/loop data still needs the
+  next_action: Stages 1-4 implemented. Visual verification on the live
+    pages done via browser; backend monitoring/loop data still needs the
     skipped restart to activate. Planner/Owner acceptance pending.
   provenance:
     derived_from: []

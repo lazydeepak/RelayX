@@ -36,19 +36,19 @@ class WatcherStateTests(unittest.TestCase):
     def test_action_after_persistent_ticks_once_per_episode(self):
         watcher = WatcherState()
         config = {"action": "pause_notify", "persistent_ticks": 3}
-        events, actions = watcher.observe(self.SIGNAL, config, now=100.0)
+        events, actions, _cleared = watcher.observe(self.SIGNAL, config, now=100.0)
         self.assertEqual(len(events), 1)
         self.assertEqual(actions, [])
         watcher.observe(self.SIGNAL, config, now=130.0)
-        _events, actions = watcher.observe(self.SIGNAL, config, now=160.0)
+        _events, actions, _cleared = watcher.observe(self.SIGNAL, config, now=160.0)
         self.assertEqual(len(actions), 1)
-        _events, actions = watcher.observe(self.SIGNAL, config, now=190.0)
+        _events, actions, _cleared = watcher.observe(self.SIGNAL, config, now=190.0)
         self.assertEqual(actions, [])  # once per episode
 
     def test_log_only_never_actions(self):
         watcher = WatcherState()
         config = {"action": "log_only", "persistent_ticks": 1}
-        _events, actions = watcher.observe(self.SIGNAL, config, now=100.0)
+        _events, actions, _cleared = watcher.observe(self.SIGNAL, config, now=100.0)
         self.assertEqual(actions, [])
 
     def test_episode_resets_when_signal_clears(self):
@@ -56,9 +56,9 @@ class WatcherStateTests(unittest.TestCase):
         config = {"action": "notify", "persistent_ticks": 2}
         watcher.observe(self.SIGNAL, config, now=100.0)
         watcher.observe([], config, now=130.0)
-        _events, actions = watcher.observe(self.SIGNAL, config, now=160.0)
+        _events, actions, _cleared = watcher.observe(self.SIGNAL, config, now=160.0)
         self.assertEqual(actions, [])
-        _events, actions = watcher.observe(self.SIGNAL, config, now=190.0)
+        _events, actions, _cleared = watcher.observe(self.SIGNAL, config, now=190.0)
         self.assertEqual(len(actions), 1)
 
     def test_snapshot_roundtrip(self):
@@ -67,6 +67,27 @@ class WatcherStateTests(unittest.TestCase):
         restored = WatcherState.from_dict(watcher.to_dict())
         self.assertEqual(restored.active["timeout_phase"]["count"], 1)
         self.assertEqual(restored.snapshot()["active"][0]["key"], "timeout_phase")
+
+    def test_episode_history_and_clear(self):
+        watcher = WatcherState()
+        config = {"action": "log_only", "persistent_ticks": 2}
+        watcher.observe(self.SIGNAL, config, now=100.0)
+        _events, _actions, cleared = watcher.observe([], config, now=130.0)
+        self.assertEqual(len(cleared), 1)
+        self.assertEqual(cleared[0]["ticks"], 1)
+        self.assertEqual(len(watcher.history), 1)
+        restored = WatcherState.from_dict(watcher.to_dict())
+        self.assertEqual(len(restored.history), 1)
+        self.assertEqual(restored.snapshot()["history"][0]["key"], "timeout_phase")
+
+    def test_custom_thresholds(self):
+        signals = evaluate_signals(
+            {"status": "running", "phase": "waiting_for_worker",
+             "phase_elapsed_seconds": 400},
+            thresholds={"phase_long_seconds": 300, "worker_idle_seconds": 9999})
+        labels = [s["key"] for s in signals]
+        self.assertIn("phase_long", labels)
+        self.assertNotIn("worker_idle_awaited", labels)
 
     def test_config_normalization_bounds(self):
         self.assertEqual(normalize_monitoring_config({"persistent_ticks": 99})["persistent_ticks"], 20)

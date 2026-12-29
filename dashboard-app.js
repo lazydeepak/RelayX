@@ -722,9 +722,18 @@ if ($('mon_save_btn')) $('mon_save_btn').onclick = () => {
   const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
   if (!projectId || !pairId) return;
   const ticksEl = $('mon_ticks');
+  const numVal = (id, fallback) => {
+    const el = $(id);
+    const n = el ? Number(el.value) : NaN;
+    return Number.isFinite(n) ? Math.round(n) : fallback;
+  };
   const payload = { project_id: projectId, pair_id: pairId,
     config: { enabled: !!($('mon_enabled_toggle') && $('mon_enabled_toggle').getAttribute('aria-checked') === 'true'),
       persistent_ticks: Math.round(Number(ticksEl && ticksEl.value) || 3),
+      phase_long_seconds: numVal('mon_phase_long', 1800),
+      pending_long_seconds: numVal('mon_pending_long', 600),
+      browser_op_long_seconds: numVal('mon_browser_op_long', 120),
+      worker_idle_seconds: numVal('mon_worker_idle', 300),
       action: String((($('mon_action_select') || {}).value) || 'log_only') } };
   void post('/api/monitoring_config_save', payload, $('loopguard_status'));
 };

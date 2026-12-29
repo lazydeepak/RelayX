@@ -15,6 +15,10 @@ DEFAULT_MONITORING_CONFIG = {
     "enabled": True,
     "action": "log_only",  # log_only | notify | pause_notify
     "persistent_ticks": 3,
+    "phase_long_seconds": 1800,
+    "pending_long_seconds": 600,
+    "browser_op_long_seconds": 120,
+    "worker_idle_seconds": 300,
 }
 
 ACTIONS = ("log_only", "notify", "pause_notify")
@@ -31,10 +35,16 @@ def normalize_monitoring_config(value):
     raw = value.get("persistent_ticks")
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
         config["persistent_ticks"] = max(1, min(20, int(raw)))
+    for key in ("phase_long_seconds", "pending_long_seconds",
+                "browser_op_long_seconds", "worker_idle_seconds"):
+        raw = value.get(key)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            config[key] = max(0, min(86400, int(raw)))
     return config
 
 
-def evaluate_signals(snapshot, now=None):
+def evaluate_signals(snapshot, now=None, thresholds=None):
+    limits = normalize_monitoring_config(thresholds or {})
     """Return [{key, level, label}] for one status snapshot."""
     if not isinstance(snapshot, dict):
         return []
@@ -63,18 +73,18 @@ def evaluate_signals(snapshot, now=None):
         push("planner_cooldown", "WATCH",
              f"planner cooldown: {reason}" if reason else "planner cooldown")
     elapsed = snapshot.get("phase_elapsed_seconds") or 0
-    if running and elapsed > 1800 and phase != "waiting_for_planner_completion":
+    if running and elapsed > limits["phase_long_seconds"] and phase != "waiting_for_planner_completion":
         push("phase_long", "WATCH", f"phase long {int(elapsed // 60)}m ({phase})")
     if running and phase == "waiting_for_worker":
         worker = snapshot.get("worker_observation") or {}
-        if isinstance(worker, dict) and worker.get("state") == "idle" and elapsed > 300:
+        if isinstance(worker, dict) and worker.get("state") == "idle" and elapsed > limits["worker_idle_seconds"]:
             push("worker_idle_awaited", "WATCH", "worker idle while awaiting report")
-    if running and snapshot.get("pending") and elapsed > 600:
+    if running and snapshot.get("pending") and elapsed > limits["pending_long_seconds"]:
         push("pending_long", "WATCH", "pending delivery long")
     op = snapshot.get("current_browser_op") or None
     if isinstance(op, dict) and op.get("started_at") and now:
         age = float(now) - float(op["started_at"])
-        if age > 120:
+        if age > limits["browser_op_long_seconds"]:
             push("browser_op_long", "WATCH", f"browser op {op.get('name')} running {int(age)}s")
     degraded = snapshot.get("worker_observation") or {}
     if isinstance(degraded, dict) and degraded.get("observation_error"):
@@ -87,18 +97,21 @@ class WatcherState:
     before the configured action fires (once per episode)."""
 
     def __init__(self):
-        self.active = {}  # key -> {level,label,first_seen,count,acted}
+        self.active = {}  # key -> {level,label,first_seen,last_seen,count,acted}
+        self.history = []  # completed episodes, newest last, capped at 20
 
     def observe(self, signals, config, now):
-        """Feed one tick; return (events, actions).
+        """Feed one tick; return (events, actions, cleared).
 
         events: first-sight log events [{key,level,label}].
         actions: persistent ATTENTION signals ready for the configured
         action [{key,level,label}] (each fires once per episode).
+        cleared: episodes that ended this tick (also moved to history).
         """
         config = normalize_monitoring_config(config)
         events = []
         actions = []
+        cleared = []
         seen = set()
         ticks_needed = config["persistent_ticks"]
         for signal in signals or []:
@@ -110,11 +123,13 @@ class WatcherState:
             if entry is None:
                 entry = {"level": signal.get("level", "WATCH"),
                          "label": signal.get("label", key),
-                         "first_seen": now, "count": 0, "acted": False}
+                         "first_seen": now, "last_seen": now,
+                         "count": 0, "acted": False}
                 self.active[key] = entry
                 events.append({"key": key, "level": entry["level"],
                                "label": entry["label"]})
             entry["count"] += 1
+            entry["last_seen"] = now
             entry["level"] = signal.get("level", entry["level"])
             entry["label"] = signal.get("label", entry["label"])
             if (not entry["acted"] and entry["count"] >= ticks_needed
@@ -125,8 +140,14 @@ class WatcherState:
                                 "label": entry["label"]})
         for key in list(self.active):
             if key not in seen:
-                del self.active[key]
-        return events, actions
+                entry = self.active.pop(key)
+                done = {"key": key, "level": entry["level"], "label": entry["label"],
+                        "first_seen": entry.get("first_seen"), "last_seen": entry.get("last_seen"),
+                        "ticks": entry["count"], "acted": bool(entry["acted"])}
+                cleared.append(done)
+                self.history.append(done)
+                del self.history[:-20]
+        return events, actions, cleared
 
     def snapshot(self, config=None):
         return {
@@ -137,10 +158,12 @@ class WatcherState:
                  "acted": bool(e["acted"])}
                 for key, e in sorted(self.active.items())
             ],
+            "history": [dict(row) for row in self.history[-20:]],
         }
 
     def to_dict(self):
-        return {"active": {k: dict(v) for k, v in self.active.items()}}
+        return {"active": {k: dict(v) for k, v in self.active.items()},
+                "history": [dict(row) for row in self.history[-20:] if isinstance(row, dict)]}
 
     @classmethod
     def from_dict(cls, data):
@@ -155,7 +178,11 @@ class WatcherState:
                         "level": entry.get("level") or "WATCH",
                         "label": entry.get("label") or str(key),
                         "first_seen": entry.get("first_seen"),
+                        "last_seen": entry.get("last_seen") or entry.get("first_seen"),
                         "count": int(entry.get("count") or 0),
                         "acted": bool(entry.get("acted")),
                     }
+        history = data.get("history")
+        if isinstance(history, list):
+            watcher.history = [dict(row) for row in history if isinstance(row, dict)][-20:]
         return watcher

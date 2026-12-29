@@ -3625,7 +3625,8 @@ class RelayRunner:
             return {"ok": False, "error": "Monitoring watcher is not available on this engine"}
         if not isinstance(config, dict):
             raise ValueError("Monitoring config must be an object")
-        allowed = {"enabled", "action", "persistent_ticks"}
+        allowed = {"enabled", "action", "persistent_ticks", "phase_long_seconds",
+                   "pending_long_seconds", "browser_op_long_seconds", "worker_idle_seconds"}
         unknown = sorted(str(k) for k in config if k not in allowed)
         if unknown:
             raise ValueError("Unknown monitoring config field(s): " + ", ".join(unknown))
@@ -3640,6 +3641,15 @@ class RelayRunner:
             if not 1 <= int(raw) <= 20:
                 raise ValueError("persistent_ticks must be between 1 and 20")
             config = {**config, "persistent_ticks": int(raw)}
+        for key in ("phase_long_seconds", "pending_long_seconds",
+                    "browser_op_long_seconds", "worker_idle_seconds"):
+            if key in config:
+                raw = config[key]
+                if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                    raise ValueError(f"{key} must be a number")
+                if not 0 <= int(raw) <= 86400:
+                    raise ValueError(f"{key} must be between 0 and 86400")
+                config = {**config, key: int(raw)}
         with self.lock:
             self.monitoring_config = normalize_monitoring_config(config)
             try:
@@ -3690,13 +3700,17 @@ class RelayRunner:
         config = self._monitoring_effective_config()
         if not config.get("enabled", True):
             return []
-        signals = evaluate_signals(self._monitor_snapshot(now), now=now)
-        events, actions = watcher.observe(signals, config, now)
+        signals = evaluate_signals(self._monitor_snapshot(now), now=now, thresholds=config)
+        events, actions, cleared = watcher.observe(signals, config, now)
         acted = []
         for event in events:
             self._event("monitoring",
                         f"Signal observed: {event['label']} ({event['level']})",
                         "warning" if event["level"] == "ATTENTION" else "info")
+        for done in cleared:
+            self._event("monitoring",
+                        f"Signal cleared: {done['label']} (episode {done.get('ticks', 0)} ticks"
+                        f"{', action fired' if done.get('acted') else ''})")
         for action in actions:
             if config["action"] == "pause_notify":
                 self.pause_requested = True
@@ -3715,7 +3729,7 @@ class RelayRunner:
                         f"Action fired for persistent signal: {action['label']} "
                         f"(action={config['action']})", "warning")
             acted.append(action)
-        if events or acted or watcher.active:
+        if events or acted or cleared or watcher.active:
             try:
                 journal = self._read_pair_journal()
                 journal["monitoring"] = watcher.to_dict()

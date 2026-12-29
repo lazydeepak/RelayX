@@ -256,6 +256,8 @@
         <h3 class="subpanel-title" id="monitoring-health-title">Slot health</h3>
         <div id="monitoring_health"></div>
         <p class="sub">Signals: unresolved · error · recovery open · timeout phase · loop streak · planner cooldown · degraded worker read · phase long (non-generating) · worker idle while awaited · pending long · browser op long. Generating Planner never signals.</p>
+        <h3 class="subpanel-title">Recent monitoring incidents — selected slot</h3>
+        <div id="monitoring_history"></div>
       </section>
       <section class="subpanel" aria-labelledby="loopguard-settings-title">
         <h3 class="subpanel-title" id="loopguard-settings-title">Loop detector settings — this slot</h3>
@@ -296,6 +298,10 @@
         <div class="loopguard-kv"><span class="lg-label">Watcher</span><span class="lg-value"><button type="button" class="toggle" id="mon_enabled_toggle" role="switch" aria-checked="true" aria-label="Monitoring watcher enabled"><span class="toggle-knob"></span><span class="toggle-state">On</span></button></span></div>
         <div class="loopguard-kv"><span class="lg-label">Persistent ticks before action</span><span class="lg-value"><input id="mon_ticks" type="number" min="1" max="20" step="1" aria-label="Persistent ticks before action"></span></div>
         <div class="loopguard-kv"><span class="lg-label">Action on persistent ATTENTION</span><span class="lg-value"><select id="mon_action_select" aria-label="Monitoring action"><option value="log_only">Log only</option><option value="notify">Notify both ends</option><option value="pause_notify">Pause + notify both ends</option></select></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Phase long after (seconds)</span><span class="lg-value"><input id="mon_phase_long" type="number" min="0" max="86400" step="60" aria-label="Phase long threshold seconds"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Pending long after (seconds)</span><span class="lg-value"><input id="mon_pending_long" type="number" min="0" max="86400" step="60" aria-label="Pending long threshold seconds"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Browser op long after (seconds)</span><span class="lg-value"><input id="mon_browser_op_long" type="number" min="0" max="86400" step="10" aria-label="Browser op long threshold seconds"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Worker idle while awaited after (seconds)</span><span class="lg-value"><input id="mon_worker_idle" type="number" min="0" max="86400" step="30" aria-label="Worker idle threshold seconds"></span></div>
         <div class="project-row"><button type="button" class="btn small-btn primary" id="mon_save_btn">Save monitoring settings (this slot)</button></div>
       </section>
       <section class="subpanel" aria-labelledby="loopguard-current-title">

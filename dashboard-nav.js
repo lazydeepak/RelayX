@@ -284,6 +284,10 @@ function renderLoopguardPage() {
   setLgToggle('lg_exempt_stop_hold_toggle', eff('exempt_stop_hold', 'loop_detector_exempt_stop_hold'));
   const monCfg = eng && eng.monitoring && eng.monitoring.config ? eng.monitoring.config : null;
   setVal('mon_ticks', monCfg ? monCfg.persistent_ticks : 3);
+  setVal('mon_phase_long', monCfg ? monCfg.phase_long_seconds : 1800);
+  setVal('mon_pending_long', monCfg ? monCfg.pending_long_seconds : 600);
+  setVal('mon_browser_op_long', monCfg ? monCfg.browser_op_long_seconds : 120);
+  setVal('mon_worker_idle', monCfg ? monCfg.worker_idle_seconds : 300);
   setVal('mon_action_select', monCfg ? monCfg.action : 'log_only');
   setLgToggle('mon_enabled_toggle', monCfg ? monCfg.enabled : true);
   setText('loopguard_setting_slot', selected && pair ? formatSlotIdentity(selected, pair) : '—');
@@ -380,6 +384,18 @@ function renderLoopguardPage() {
       }
     }
     healthEl.replaceChildren(...(rows.length ? rows : [kvRow('Slots', 'no project slots')]));
+  }
+  const historyEl = $('monitoring_history');
+  if (historyEl && typeof historyEl.replaceChildren === 'function') {
+    const hist = eng && eng.monitoring && Array.isArray(eng.monitoring.history)
+      ? [...eng.monitoring.history].reverse() : [];
+    if (!hist.length) {
+      historyEl.replaceChildren(kvRow('Incidents', 'none recorded yet'));
+    } else {
+      historyEl.replaceChildren(...hist.map((row) => kvRow(
+        row.label || row.key || 'signal',
+        `${row.level || 'WATCH'} · ${row.first_seen ? new Date(row.first_seen * 1000).toLocaleString() : '—'} → ${row.last_seen ? new Date(row.last_seen * 1000).toLocaleString() : '—'} · ${row.ticks || 0} ticks${row.acted ? ' · action fired' : ''}`)));
+    }
   }
   const fleet = $('loopguard_fleet');
   if (fleet && typeof fleet.replaceChildren === 'function') {
@@ -537,6 +553,13 @@ function updateAttentionPage() {
       if (eng.error) {
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', retryable: true,
           title: `${titlePrefix} — ${eng.error}`, detail: 'Runtime error on this slot.' });
+      }
+      const monActive = eng.monitoring && Array.isArray(eng.monitoring.active) ? eng.monitoring.active : [];
+      const monAttention = monActive.filter((sig) => sig.level === 'ATTENTION');
+      if (monAttention.length) {
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', monitoringAttention: true,
+          title: `${titlePrefix} — Monitoring: ${monAttention.map((s) => s.label).join(' · ')}`,
+          detail: 'Backend watcher signal active on this slot. Open Relay Monitoring for evidence, notify both ends, or pause the slot.' });
       }
       const ldet = eng.loop_detector || null;
       if (ldet && Number(ldet.streak || 0) >= 2) {
@@ -706,6 +729,54 @@ function updateAttentionPage() {
         if (typeof connectionAction === 'function') connectionAction('open_planner', item.projectId, 'Planner tab opened', item.pairId || null);
       };
       actions.append(plannerBtn);
+    }
+    if (item.monitoringAttention) {
+      const viewBtn = document.createElement('button');
+      viewBtn.type = 'button';
+      viewBtn.className = 'btn small-btn';
+      viewBtn.textContent = 'View monitoring';
+      viewBtn.onclick = (event) => {
+        event.stopPropagation();
+        pageView = 'loopguard';
+        if (typeof persistUi03 === 'function') persistUi03('tb-ui03-page', pageView);
+        if (typeof selectSidebarPair === 'function') void selectSidebarPair(item.projectId, item.pairId || '', 'loopguard').catch(() => {});
+        if (typeof renderLoopguardPage === 'function') renderLoopguardPage();
+      };
+      actions.append(viewBtn);
+      const notifyBtn = document.createElement('button');
+      notifyBtn.type = 'button';
+      notifyBtn.className = 'btn ghost small-btn';
+      notifyBtn.textContent = 'Notify both ends';
+      notifyBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        const slot = {};
+        const result = await post('/api/loop_detector_notify', payload, null, true, slot);
+        projectNotes[item.projectId] = result
+          ? 'Monitoring notification sent to both ends.'
+          : `Notify both ends failed: ${slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(notifyBtn);
+      const pauseBtn = document.createElement('button');
+      pauseBtn.type = 'button';
+      pauseBtn.className = 'btn ghost small-btn';
+      pauseBtn.textContent = 'Pause slot';
+      pauseBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const payload = { project_id: item.projectId };
+        if (item.pairId) payload.pair_id = item.pairId;
+        const slot = {};
+        const result = await post('/api/pause', payload, null, true, slot);
+        projectNotes[item.projectId] = result
+          ? 'Pause requested for this slot — it stops at the next safe boundary.'
+          : `Pause failed: ${slot.error || lastPostError || 'unknown error'}`;
+        renderActiveOverview();
+        if (typeof updateAttentionPage === 'function') updateAttentionPage();
+      };
+      actions.append(pauseBtn);
     }
     if (item.loopguard) {
       const viewBtn = document.createElement('button');
