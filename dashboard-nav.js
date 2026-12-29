@@ -306,7 +306,7 @@ function renderLoopguardPage() {
     const steps = [
       ['1 · Relayed message confirmed', last ? 'observed' : 'no relayed message observed yet'],
       ['2 · Watermark stripped', last ? 'Relay envelope removed, whitespace normalized' : '—'],
-      [`3 · Bare-short check (≤ ${thNow.max_bare_chars || 200} chars, ≤ ${thNow.max_bare_words || 25} words, 1 sentence, unstructured)`,
+      [`3 · Bare-short check (≤ ${thNow.max_bare_chars || 200} chars / ≤ ${thNow.max_bare_words || 25} words)`,
         !last ? '—' : last.bare_short ? 'bare-short — streak grows' : 'substantive — streak reset to 0'],
       ['4 · Stop/hold exemption', !last ? '—' : last.exempt_stop_hold ? 'exempt — intentional halt, not loop evidence' : 'not exempt'],
       ['5 · Corroboration', !last ? '—' : `near-duplicate: ${last.near_duplicate ? 'yes' : 'no'} · no cycle progress in streak: ${last.no_progress ? 'yes' : 'no'}`],
