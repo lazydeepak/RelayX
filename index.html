@@ -252,7 +252,7 @@
   <section class="panel page-section" id="page_loopguard" aria-labelledby="page-loopguard-title" hidden>
     <div class="tab-panel-heading"><div><span class="panel-label">Relay Monitoring</span><br><h2 class="summary-title" id="page-loopguard-title">Relay health — all slots</h2></div><span class="sub" id="loopguard_summary_state"></span></div>
     <div class="config-grid">
-            <section class="subpanel subpanel-wide" aria-labelledby="monitoring-slot-title">
+            <section class="subpanel subpanel-wide monitoring-slot-panel" aria-labelledby="monitoring-slot-title">
         <h3 class="subpanel-title" id="monitoring-slot-title">Slot</h3>
         <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value wide"><select id="monitoring_slot_select" aria-label="Selected slot for settings"></select></span></div>
         <div class="loopguard-kv"><span class="lg-label">State</span><span class="lg-value wide" id="monitoring_slot_bar_state">—</span></div>
@@ -319,7 +319,9 @@
           <span class="sub" id="loopguard_status" role="status"></span>
         </div>
       </details>
-      <details class="subpanel subpanel-wide" aria-labelledby="monitoring-health-title">
+      <details class="subpanel subpanel-wide" id="monitoring_info_block" aria-labelledby="monitoring-info-title">
+        <summary class="subpanel-title" id="monitoring-info-title">Information — health, incidents, evidence, logic</summary>
+<details class="subpanel subpanel-wide" aria-labelledby="monitoring-health-title">
         <summary class="subpanel-title" id="monitoring-health-title">Slot health (information)</summary>
         <div id="monitoring_health"></div>
         <p class="sub">Signals: unresolved · error · recovery open · timeout phase · loop streak · planner cooldown · degraded worker read · phase long (non-generating) · worker idle while awaited · pending long · browser op long. Generating Planner never signals.</p>
@@ -369,6 +371,7 @@
         <div class="loopguard-kv"><span class="lg-label">WATCH · phase long / pending long / browser op long</span><span class="lg-value wide">one step has taken unusually long (a generating Planner reply is normal and never flagged)</span></div>
         <div class="loopguard-kv"><span class="lg-label">WATCH · worker idle while awaited</span><span class="lg-value wide">the relay waits for a Worker report but the Worker looks finished/idle</span></div>
         <div class="loopguard-kv"><span class="lg-label">WATCH · worker read degraded</span><span class="lg-value wide">reading the Worker session hit a snag and recovered via a fallback — evidence kept, watch closely</span></div>
+      </details>
       </details>
     </div>
   </section>

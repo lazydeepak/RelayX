@@ -662,6 +662,21 @@ details.monitoring-stopped > summary { cursor: pointer; color: var(--muted); fon
 .sev-dot.sev-OK { background: var(--ok); }
 .sev-dot.sev-PAUSED, .sev-dot.sev-STARTING { background: var(--accent); }
 .sev-dot.sev-STOPPED { background: var(--faint); }
+.monitoring-slot-panel { background: linear-gradient(135deg, var(--accent-bg), var(--panel-solid) 55%); }
+#monitoring_slot_plain { font-size: var(--text-lg); color: var(--text); font-weight: 600; }
+.monitoring-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin: 8px 0; }
+.monitoring-grid .monitoring-card { margin: 0; }
+.monitoring-icon { font-size: 20px; line-height: 1; }
+.monitoring-icon.sev-ATTENTION { color: var(--bad); }
+.monitoring-icon.sev-WATCH { color: var(--warn); }
+.monitoring-icon.sev-OK { color: var(--ok); }
+.monitoring-icon.sev-PAUSED, .monitoring-icon.sev-STARTING { color: var(--accent); }
+.monitoring-icon.sev-STOPPED { color: var(--faint); }
+@media (prefers-reduced-motion: no-preference) {
+  .msev-ATTENTION { animation: monitoring-pulse 1.6s ease-in-out infinite; }
+  @keyframes monitoring-pulse { 50% { opacity: 0.55; } }
+}
+.btn[data-monitoring-preset] { padding: 8px 14px; border-radius: 999px; }
 .config-grid .span2 { grid-column: 1 / -1; }
 .subpanel { border: var(--border-width) solid var(--hairline); border-radius: 12px; padding: 14px var(--space-4); background: var(--panel-solid); min-width: 0; }
 .subpanel-title { font-size: var(--text-md); font-weight: 700; margin-bottom: 2px; }

@@ -458,6 +458,33 @@ function renderLoopguardPage() {
       ? 'Turn module OFF for this slot' : 'Turn module ON for this slot';
     masterBtn.dataset.moduleOn = String(loopOn || monOn);
   }
+  if (summaryEl && typeof summaryEl.replaceChildren === 'function') {
+    let attentionCount = 0;
+    let watchCount = 0;
+    for (const eng of Object.values(pairEngineState || {})) {
+      const sigs = monitoringSlotSignals(eng, Date.now() / 1000);
+      if (sigs.some((s) => s.level === 'ATTENTION')) attentionCount += 1;
+      else if (sigs.length) watchCount += 1;
+    }
+    const bits = [];
+    if (attentionCount) bits.push(`${attentionCount} attention`);
+    if (watchCount) bits.push(`${watchCount} watch`);
+    if (!bits.length) bits.push('no slot needs attention');
+    summaryEl.replaceChildren(document.createTextNode(bits.join(' · ') + ' '));
+    if (attentionCount > 0) {
+      const attBtn = document.createElement('button');
+      attBtn.type = 'button';
+      attBtn.className = 'btn small-btn ghost';
+      attBtn.textContent = 'View in Attention';
+      attBtn.onclick = () => {
+        pageView = 'attention';
+        if (typeof persistUi03 === 'function') persistUi03('tb-ui03-page', pageView);
+        if (typeof renderProjectNav === 'function') renderProjectNav();
+        if (typeof renderActiveOverview === 'function') renderActiveOverview();
+      };
+      summaryEl.append(attBtn);
+    }
+  }
   const plainEl = $('monitoring_slot_plain');
   if (plainEl) {
     plainEl.textContent = !selected || !pair ? 'Select a slot to see its status in plain words.'
@@ -549,7 +576,11 @@ function renderLoopguardPage() {
         const pill = document.createElement('span');
         pill.className = `monitoring-pill msev-${sevBase}`;
         pill.textContent = severity;
-        head.append(btn, pill);
+        const icon = document.createElement('span');
+        icon.className = `monitoring-icon sev-${sevBase}`;
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = { ATTENTION: '⚠', WATCH: '◉', OK: '●', PAUSED: '❚❚', STARTING: '◌', STOPPED: '○' }[sevBase] || '○';
+        head.append(icon, btn, pill);
         div.append(head);
         if (metrics.length) {
           const metricsRow = document.createElement('div');
@@ -621,13 +652,22 @@ function renderLoopguardPage() {
     });
     const activeRows = visibleRows.filter((row) => !String(row.severity).startsWith('STOPPED'));
     const stoppedRows = visibleRows.filter((row) => String(row.severity).startsWith('STOPPED'));
-    const healthChildren = activeRows.map((row) => row.div);
+    const healthChildren = [];
+    if (activeRows.length) {
+      const grid = document.createElement('div');
+      grid.className = 'monitoring-grid';
+      grid.append(...activeRows.map((row) => row.div));
+      healthChildren.push(grid);
+    }
     if (stoppedRows.length) {
       const stoppedDetails = document.createElement('details');
       stoppedDetails.className = 'monitoring-stopped';
       const stoppedSummary = document.createElement('summary');
       stoppedSummary.textContent = `Stopped slots (${stoppedRows.length}) — show`;
-      stoppedDetails.append(stoppedSummary, ...stoppedRows.map((row) => row.div));
+      const stoppedGrid = document.createElement('div');
+      stoppedGrid.className = 'monitoring-grid';
+      stoppedGrid.append(...stoppedRows.map((row) => row.div));
+      stoppedDetails.append(stoppedSummary, stoppedGrid);
       healthChildren.push(stoppedDetails);
     }
     healthEl.replaceChildren(...(healthChildren.length
