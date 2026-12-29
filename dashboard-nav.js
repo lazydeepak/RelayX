@@ -278,6 +278,27 @@ function monitoringSeverityRank(severity) {
   return { ATTENTION: 0, WATCH: 1, PAUSED: 2, STARTING: 3, OK: 4, STOPPED: 5 }[base] ?? 6;
 }
 
+function monitoringPlainSentence(eng, signals) {
+  if (!eng) return 'No engine state for this slot yet.';
+  const labels = (signals || []).map((s) => String(s.label || '').toLowerCase());
+  const has = (needle) => labels.some((l) => l.includes(needle));
+  if (has('unresolved')) return 'Needs attention: a message delivery could not be confirmed. Open the slot and check before resending anything.';
+  if (has('recovery open')) return 'Needs attention: the relay is recovering from a stuck step — open the slot to see what it is doing.';
+  if (has('timeout')) return 'Needs attention: a Planner or Worker wait ran out of time.';
+  if (has('error')) return 'Needs attention: this slot reported an error.';
+  if (has('loop streak')) return 'Watch: Planner and Worker keep exchanging tiny empty messages instead of real work.';
+  if (has('cooldown')) return 'Planner is rate-limited right now; the relay backs off on its own. No action needed unless it persists.';
+  if (has('phase long')) return 'Watch: one step is taking unusually long (a generating Planner reply is normal and not flagged).';
+  if (has('worker idle')) return 'Watch: the relay waits for a Worker report but the Worker looks idle.';
+  if (has('pending')) return 'Watch: a delivery has been pending a long time.';
+  if (has('browser op')) return 'Watch: a browser step is running unusually long.';
+  if (has('degraded')) return 'Watch: reading the Worker session recovered via a fallback — evidence is kept.';
+  if (eng.status === 'stopped') return 'This slot is stopped. Nothing is running right now.';
+  if (eng.status === 'paused') return 'This slot is paused at a safe point and can resume.';
+  if (eng.status === 'running') return 'This slot looks healthy — Planner and Worker are cycling normally.';
+  return 'No problems detected for this slot.';
+}
+
 function renderLoopguardPage() {
   const wrap = $('page_loopguard');
   if (!wrap || typeof document.createElement !== 'function') return;
@@ -409,10 +430,15 @@ function renderLoopguardPage() {
       slotBarState.textContent = `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`;
     }
   }
+  const plainEl = $('monitoring_slot_plain');
+  if (plainEl) {
+    plainEl.textContent = !selected || !pair ? 'Select a slot to see its status in plain words.'
+      : monitoringPlainSentence(eng, monitoringSlotSignals(eng, Date.now() / 1000));
+  }
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
   const backendNote = $('loopguard_backend_note');
   if (backendNote) backendNote.hidden = backendReady;
-  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn', 'mon_preset_all_btn']) {
+  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn', 'mon_preset_all_btn', 'mon_preset_quick_quiet', 'mon_preset_quick_balanced', 'mon_preset_quick_strict']) {
     const btn = $(btnId);
     if (!btn) continue;
     btn.disabled = !backendReady;

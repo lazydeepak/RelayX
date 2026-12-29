@@ -12,7 +12,7 @@ long it runs. Defaults preserve behaviour: log-only events, no pause.
 """
 
 DEFAULT_MONITORING_CONFIG = {
-    "enabled": True,
+    "enabled": False,
     "action": "log_only",  # log_only | notify | pause_notify
     "persistent_ticks": 3,
     "phase_long_seconds": 1800,

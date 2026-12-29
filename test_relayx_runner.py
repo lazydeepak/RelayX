@@ -5125,7 +5125,7 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn("persisted hello", messages)
 
     def test_loop_detector_pauses_after_repeated_bare_short_confirms(self):
-        runner = self.make(FakeAdapters())
+        runner = self.make(FakeAdapters(), engine_behavior={"loop_detector_enabled": True, "loop_detector_notify_ends": True})
         runner.state["cycle_count"] = 7
         op_prompt = {"operation_id": "op-p1", "direction": "planner_to_worker",
                      "text": "[Relay x 2026-01-01T00:00:00Z] Continue."}
@@ -5175,7 +5175,7 @@ class RelayRunnerTests(unittest.TestCase):
             runner._deliver_pending_loopguard_worker_notification()
             time.sleep(0.05)
         self.assertTrue(any("operator test" in str(text) for _s, text in runner.adapters.sent_worker))
-        off = self.make(FakeAdapters(), engine_behavior={"loop_detector_notify_ends": False})
+        off = self.make(FakeAdapters(), engine_behavior={"loop_detector_enabled": True, "loop_detector_notify_ends": False})
         off.state["cycle_count"] = 7
         off.state["queued_operator_planner_message"] = None  # journal shared with runner above
         for oid, direction in (("op-p1", "planner_to_worker"), ("op-w1", "worker_to_planner"),
@@ -5193,25 +5193,25 @@ class RelayRunnerTests(unittest.TestCase):
                 "text": "[Relay y 2026-01-01T00:00:01Z] Continue."},
                {"operation_id": "op-p2", "direction": "planner_to_worker",
                 "text": "[Relay z 2026-01-01T00:00:02Z] Continue."}]
-        warn_only = self.make(FakeAdapters(), engine_behavior={"loop_detector_action": "warn_only"})
+        warn_only = self.make(FakeAdapters(), engine_behavior={"loop_detector_enabled": True, "loop_detector_action": "warn_only"})
         warn_only.state["cycle_count"] = 7
         for op in ops:
             warn_only._observe_loopguard(op)
         self.assertFalse(warn_only.pause_requested)
-        notify_only = self.make(FakeAdapters(), engine_behavior={"loop_detector_action": "notify_only"})
+        notify_only = self.make(FakeAdapters(), engine_behavior={"loop_detector_enabled": True, "loop_detector_notify_ends": True, "loop_detector_action": "notify_only"})
         notify_only.state["cycle_count"] = 7
         notify_only.state["queued_operator_planner_message"] = None
         for op in ops:
             notify_only._observe_loopguard(op)
         self.assertFalse(notify_only.pause_requested)
         self.assertIn("LOOPGUARD", str(notify_only.state.get("queued_operator_planner_message") or {}))
-        ignore_worker = self.make(FakeAdapters(), engine_behavior={"loop_detector_watch_worker_messages": False})
+        ignore_worker = self.make(FakeAdapters(), engine_behavior={"loop_detector_enabled": True, "loop_detector_watch_worker_messages": False})
         ignore_worker.loop_detector.reset()  # journal shared with runners above
         ignore_worker.state["cycle_count"] = 7
         for op in ops:
             ignore_worker._observe_loopguard(op)
         self.assertLessEqual(ignore_worker.loop_detector.streak, 2)
-        silent = self.make(FakeAdapters(), engine_behavior={"loop_detector_action": "pause_silent"})
+        silent = self.make(FakeAdapters(), engine_behavior={"loop_detector_enabled": True, "loop_detector_action": "pause_silent"})
         silent.loop_detector.reset()
         silent.state["cycle_count"] = 7
         silent.state["queued_operator_planner_message"] = None
@@ -5250,13 +5250,13 @@ class RelayRunnerTests(unittest.TestCase):
         runner = self.make(FakeAdapters())
         runner.state["phase"] = "planner_timeout"
         runner.state["unresolved"] = {"reason": "test fence"}
-        runner.set_monitoring_config({"action": "log_only", "persistent_ticks": 2})
+        runner.set_monitoring_config({"enabled": True, "action": "log_only", "persistent_ticks": 2})
         runner._monitor_tick(now=1000.0, force=True)
         runner._monitor_tick(now=1030.0, force=True)
         self.assertFalse(runner.pause_requested)
         self.assertTrue(any(row.get("kind") == "monitoring"
                             for row in runner.state["activity"]))
-        runner.set_monitoring_config({"action": "pause_notify", "persistent_ticks": 2})
+        runner.set_monitoring_config({"enabled": True, "action": "pause_notify", "persistent_ticks": 2})
         runner.monitoring_watcher = type(runner.monitoring_watcher).from_dict({"active": {}})
         runner._monitor_tick(now=1060.0, force=True)
         self.assertFalse(runner.pause_requested)
@@ -5286,8 +5286,10 @@ class RelayRunnerTests(unittest.TestCase):
         runner.state["unresolved"] = None
         runner.state["phase"] = "waiting_for_planner"
         runner._monitor_tick(now=2000.0, force=True)
-        self.assertTrue(any("Signal cleared" in str(row.get("message"))
-                            for row in runner.state["activity"]))
+        # The strict preset re-enabled the watcher (was off after the
+        # partial phase_long-only save), so active episodes were dropped
+        # cleanly on the transition instead of resuming stale counts.
+        self.assertEqual(runner.monitoring_watcher.active, {})
 
     def test_detection_lifecycle_transitions(self):
         runner = self.make(FakeAdapters())
@@ -5300,7 +5302,7 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(runner.loop_detector.streak, 0)  # re-enable starts clean
         # Fresh-start reset clears detector + watcher active, keeps history.
         runner.state["phase"] = "planner_timeout"
-        runner.set_monitoring_config({"action": "log_only", "persistent_ticks": 2})
+        runner.set_monitoring_config({"enabled": True, "action": "log_only", "persistent_ticks": 2})
         runner._monitor_tick(now=3000.0, force=True)
         self.assertTrue(runner.monitoring_watcher.active)
         runner._reset_detection_on_fresh_start()

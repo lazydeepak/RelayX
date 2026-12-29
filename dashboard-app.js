@@ -827,6 +827,20 @@ if ($('monitoring_open_slot_btn')) $('monitoring_open_slot_btn').onclick = () =>
   if (projectId && typeof selectSidebarPair === 'function') void selectSidebarPair(projectId, pairId || null, 'overview');
 };
 
+for (const presetBtnId of ['mon_preset_quick_quiet', 'mon_preset_quick_balanced', 'mon_preset_quick_strict']) {
+  const presetBtn = $(presetBtnId);
+  if (!presetBtn) continue;
+  presetBtn.onclick = () => {
+    const btn = $('loopguard_reset_btn');
+    const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+    const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+    if (!projectId || !pairId) return;
+    const preset = String(presetBtn.dataset.monitoringPreset || 'balanced');
+    void post('/api/monitoring_config_save',
+      { project_id: projectId, pair_id: pairId, config: { preset } }, $('loopguard_status'));
+  };
+}
+
 if ($('monitoring_slot_select')) $('monitoring_slot_select').onchange = (event) => {
   const value = String((event.target || {}).value || '');
   const [projectId, pairId] = value.split('|');

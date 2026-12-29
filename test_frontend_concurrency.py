@@ -1264,6 +1264,9 @@ console.log("next session title preview ok");
         self.assertIn("signals from its last run", module_source())
         html_now = INDEX.read_text(encoding="utf8")
         self.assertLess(html_now.index('id="monitoring_digest"'), html_now.index('id="monitoring-health-title"'))
+        self.assertIn('id="monitoring_slot_plain"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("monitoringPlainSentence", module_source())
+        self.assertIn("data-monitoring-preset", INDEX.read_text(encoding="utf8"))
         self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
         self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
         self.assertIn("'Confirm feed'", module_source())
@@ -1344,6 +1347,22 @@ assert.equal(monitoringSeverityRank('WATCH · loop streak 3'), 1);
 assert.ok(monitoringSeverityRank('PAUSED') < monitoringSeverityRank('OK'));
 assert.ok(monitoringSeverityRank('OK') < monitoringSeverityRank('STOPPED'));
 assert.equal(monitoringSeverityRank('whatever'), 6);
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_monitoring_plain_sentence_for_each_state(self):
+        funcs = extract_functions(module_source(), ["monitoringPlainSentence"])
+        script = funcs["monitoringPlainSentence"] + r'''
+import assert from "node:assert/strict";
+assert.match(monitoringPlainSentence(null, []), /No engine state/);
+assert.match(monitoringPlainSentence({status:'stopped'}, []), /stopped/);
+assert.match(monitoringPlainSentence({status:'paused'}, []), /paused/);
+assert.match(monitoringPlainSentence({status:'running'}, []), /healthy/);
+assert.match(monitoringPlainSentence({status:'running'}, [{label:'planner cooldown: inferred'}]), /rate-limited/);
+assert.match(monitoringPlainSentence({status:'running'}, [{label:'unresolved delivery'}]), /could not be confirmed/);
+assert.match(monitoringPlainSentence({status:'running'}, [{label:'loop streak 3'}]), /tiny empty messages/);
 '''
         result = subprocess.run(["node", "--input-type=module", "-e", script],
                                 capture_output=True, text=True, timeout=30)

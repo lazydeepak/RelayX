@@ -1173,12 +1173,14 @@ class DashboardTests(unittest.TestCase):
 
     def test_engine_behavior_loop_detector_defaults_on_and_persists(self):
         app = self.app()
-        self.assertTrue(app.engine_behavior["loop_detector_enabled"])
-        app.save({"engine_behavior": {"loop_detector_enabled": False}})
+        # Module ships OFF: nothing activates until the owner turns it on.
         self.assertFalse(app.engine_behavior["loop_detector_enabled"])
-        app.save({"engine_behavior": {}})
+        self.assertFalse(app.engine_behavior["monitoring_enabled"])
+        app.save({"engine_behavior": {"loop_detector_enabled": True}})
         self.assertTrue(app.engine_behavior["loop_detector_enabled"])
-        self.assertTrue(app.engine_behavior["loop_detector_notify_ends"])
+        app.save({"engine_behavior": {}})
+        self.assertFalse(app.engine_behavior["loop_detector_enabled"])
+        self.assertFalse(app.engine_behavior["loop_detector_notify_ends"])
         app.save({"engine_behavior": {"loop_detector_notify_ends": False}})
         self.assertFalse(app.engine_behavior["loop_detector_notify_ends"])
         eb = app.engine_behavior

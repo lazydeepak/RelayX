@@ -256,9 +256,16 @@
         <h3 class="subpanel-title" id="monitoring-slot-title">Slot</h3>
         <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value wide"><select id="monitoring_slot_select" aria-label="Selected slot for settings"></select></span></div>
         <div class="loopguard-kv"><span class="lg-label">State</span><span class="lg-value wide" id="monitoring_slot_bar_state">—</span></div>
+        <div class="loopguard-kv"><span class="lg-label">In plain words</span><span class="lg-value wide" id="monitoring_slot_plain">—</span></div>
         <div class="project-row">
           <span class="sub">Settings below apply to this slot only.</span>
           <button type="button" class="btn small-btn ghost" id="monitoring_open_slot_btn">Open this slot</button>
+        </div>
+        <div class="project-row">
+          <span class="sub">Monitoring level for this slot:</span>
+          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_quiet" data-monitoring-preset="quiet">Quiet — just log</button>
+          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_balanced" data-monitoring-preset="balanced">Balanced — notify both ends</button>
+          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_strict" data-monitoring-preset="strict">Strict — pause + notify</button>
         </div>
         <div id="monitoring_digest"></div>
       </section>
