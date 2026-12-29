@@ -3445,6 +3445,7 @@ jobs:
     - New-user pass: health rows sorted severity-first (ATTENTION at top), clickable digest filter chips (All/Attention/Watch), page summary reflects fleet attention/watch counts instead of a bare Enabled, visible backend-not-activated note replaces hover-only disabled reasons, plainer labels (confirm-after checks ~30s each; which settings panel does what), and de-duplicated severity/status wording in rows
     - Slot details and large blocks folded by default: loop-detector settings, monitoring actions, selected-slot current state, thresholds, detection logic, after-detection, and streaks/evidence are native details blocks (closed); Slot health stays open with STOPPED slots grouped in a closed disclosure
     - Lifecycle validation fixes: fresh Start (non-restore admission) resets loop-detector state and watcher active episodes (monitoring history kept) so stale streaks cannot carry into a new session; OFF-to-ON transitions start clean (detector streak reset, watcher active cleared, disabled ticks drop frozen episodes instead of resuming them); disabled observation still refreshes the detector snapshot config; health rows label a disabled watcher (watcher off)
+    - Settings-first layout: a selected-slot selector bar and the two settings panels (monitoring actions, loop detector) come first and open by default; Slot health and all informational blocks (current state, thresholds, detection logic, after-detection, streaks/evidence) follow folded. Changing the slot selector switches the settings target without leaving the page
     technical:
       mode: planner_required
       state: pending
@@ -3463,7 +3464,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Stages 1-11 (lifecycle validation) implemented. Visual
+  next_action: Stages 1-12 (settings-first layout) implemented. Visual
     verification on the live pages done via browser; backend
     monitoring/loop data still needs the skipped restart to activate.
     Planner/Owner acceptance pending.

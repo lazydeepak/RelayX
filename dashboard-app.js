@@ -820,6 +820,14 @@ if ($('mon_copy_all_btn')) $('mon_copy_all_btn').onclick = async () => {
   if (statusEl) statusEl.textContent = `Copied settings to ${okCount} slot(s)${failCount ? `, failed ${failCount} (unconfigured slots have no engine)` : ''}.`;
 };
 
+if ($('monitoring_slot_select')) $('monitoring_slot_select').onchange = (event) => {
+  const value = String((event.target || {}).value || '');
+  const [projectId, pairId] = value.split('|');
+  if (projectId && typeof selectSidebarPair === 'function') {
+    void selectSidebarPair(projectId, pairId || null, 'loopguard');
+  }
+};
+
 if ($('mon_preset_all_btn')) $('mon_preset_all_btn').onclick = async () => {
   const statusEl = $('loopguard_status');
   const preset = String((($('mon_preset_select') || {}).value) || 'balanced');

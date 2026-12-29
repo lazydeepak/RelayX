@@ -370,6 +370,35 @@ function renderLoopguardPage() {
       cur.replaceChildren(...rows);
     }
   }
+  const slotSelect = $('monitoring_slot_select');
+  if (slotSelect && typeof slotSelect.replaceChildren === 'function' && typeof document.createElement === 'function') {
+    const options = [];
+    for (const project of (previewProjects || [])) {
+      for (const p of (project.pairs_raw || [])) {
+        if (!p || !p.id) continue;
+        const opt = document.createElement('option');
+        opt.value = `${project.id}|${p.id}`;
+        opt.textContent = formatSlotIdentity(project, p);
+        options.push(opt);
+      }
+    }
+    const currentValue = selected && pair ? `${selected.id}|${pair.id}` : '';
+    const focused = document.activeElement === slotSelect;
+    slotSelect.replaceChildren(...options);
+    if (!focused && currentValue) slotSelect.value = currentValue;
+  }
+  const slotBarState = $('monitoring_slot_bar_state');
+  if (slotBarState) {
+    if (!selected || !pair) {
+      slotBarState.textContent = 'select a slot';
+    } else {
+      const selSignals = monitoringSlotSignals(eng, Date.now() / 1000);
+      const sev = selSignals.some((s) => s.level === 'ATTENTION') ? 'ATTENTION'
+        : selSignals.length ? `WATCH · ${selSignals[0].label}`
+        : (eng ? eng.status || '—' : 'no engine state');
+      slotBarState.textContent = `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}`;
+    }
+  }
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
   const backendNote = $('loopguard_backend_note');
   if (backendNote) backendNote.hidden = backendReady;
