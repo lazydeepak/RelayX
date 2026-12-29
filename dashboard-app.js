@@ -820,6 +820,13 @@ if ($('mon_copy_all_btn')) $('mon_copy_all_btn').onclick = async () => {
   if (statusEl) statusEl.textContent = `Copied settings to ${okCount} slot(s)${failCount ? `, failed ${failCount} (unconfigured slots have no engine)` : ''}.`;
 };
 
+if ($('monitoring_open_slot_btn')) $('monitoring_open_slot_btn').onclick = () => {
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (projectId && typeof selectSidebarPair === 'function') void selectSidebarPair(projectId, pairId || null, 'overview');
+};
+
 if ($('monitoring_slot_select')) $('monitoring_slot_select').onchange = (event) => {
   const value = String((event.target || {}).value || '');
   const [projectId, pairId] = value.split('|');

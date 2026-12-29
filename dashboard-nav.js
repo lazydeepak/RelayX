@@ -342,6 +342,15 @@ function renderLoopguardPage() {
   setVal('mon_worker_idle', monCfg ? monCfg.worker_idle_seconds : 300);
   setVal('mon_action_select', monCfg ? monCfg.action : 'log_only');
   setLgToggle('mon_enabled_toggle', monCfg ? monCfg.enabled : true);
+  for (const [inputId, hintId] of [['mon_phase_long', 'mon_phase_long_hint'], ['mon_pending_long', 'mon_pending_long_hint'], ['mon_browser_op_long', 'mon_browser_op_long_hint'], ['mon_worker_idle', 'mon_worker_idle_hint']]) {
+    const inputEl = $(inputId);
+    const hintEl = $(hintId);
+    if (!inputEl || !hintEl || document.activeElement === inputEl) continue;
+    const secs = Number(inputEl.value);
+    hintEl.textContent = Number.isFinite(secs)
+      ? `= ${typeof formatDurationHMS === 'function' ? formatDurationHMS(secs) : `${secs}s`}`
+      : '';
+  }
   setText('loopguard_setting_slot', selected && pair ? formatSlotIdentity(selected, pair) : '—');
   const cur = $('loopguard_current');
   if (cur && typeof cur.replaceChildren === 'function') {
@@ -396,7 +405,8 @@ function renderLoopguardPage() {
       const sev = selSignals.some((s) => s.level === 'ATTENTION') ? 'ATTENTION'
         : selSignals.length ? `WATCH · ${selSignals[0].label}`
         : (eng ? eng.status || '—' : 'no engine state');
-      slotBarState.textContent = `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}`;
+      const stoppedNote = eng && eng.status === 'stopped' && selSignals.length ? ' (signals from its last run)' : '';
+      slotBarState.textContent = `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`;
     }
   }
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
@@ -509,7 +519,7 @@ function renderLoopguardPage() {
           const notifyBtn = document.createElement('button');
           notifyBtn.type = 'button';
           notifyBtn.className = 'btn small-btn ghost';
-          notifyBtn.textContent = 'Notify ends';
+          notifyBtn.textContent = 'Notify Planner + Worker';
           notifyBtn.disabled = !backendReady;
           notifyBtn.title = backendReady ? '' : 'Dashboard restart (owner action) required';
           notifyBtn.onclick = quickPost('/api/loop_detector_notify', 'Notify both ends');
@@ -560,6 +570,8 @@ function renderLoopguardPage() {
         chip.setAttribute('aria-pressed', String(monitoringHealthFilter === value));
         chip.onclick = () => {
           monitoringHealthFilter = monitoringHealthFilter === value && value !== 'all' ? 'all' : value;
+          const healthDetails = document.querySelector('details[aria-labelledby="monitoring-health-title"]');
+          if (healthDetails) healthDetails.open = true;
           renderLoopguardPage();
         };
         return chip;
@@ -577,7 +589,24 @@ function renderLoopguardPage() {
       if (digest.attention) summaryBits.push(`${digest.attention} attention`);
       if (digest.watch) summaryBits.push(`${digest.watch} watch`);
       if (!summaryBits.length) summaryBits.push(digest.running ? 'running normally' : 'no slot needs attention');
-      if (summaryEl) summaryEl.textContent = summaryBits.join(' · ');
+      if (summaryEl && typeof summaryEl.replaceChildren === 'function') {
+        summaryEl.replaceChildren(document.createTextNode(summaryBits.join(' · ') + ' '));
+        if (digest.attention > 0) {
+          const attBtn = document.createElement('button');
+          attBtn.type = 'button';
+          attBtn.className = 'btn small-btn ghost';
+          attBtn.textContent = 'View in Attention';
+          attBtn.onclick = () => {
+            pageView = 'attention';
+            if (typeof persistUi03 === 'function') persistUi03('tb-ui03-page', pageView);
+            if (typeof renderProjectNav === 'function') renderProjectNav();
+            if (typeof renderActiveOverview === 'function') renderActiveOverview();
+          };
+          summaryEl.append(attBtn);
+        }
+      } else if (summaryEl) {
+        summaryEl.textContent = summaryBits.join(' · ');
+      }
     }
   }
   const historyEl = $('monitoring_history');

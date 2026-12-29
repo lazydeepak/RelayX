@@ -256,6 +256,11 @@
         <h3 class="subpanel-title" id="monitoring-slot-title">Slot</h3>
         <div class="loopguard-kv"><span class="lg-label">Selected slot</span><span class="lg-value wide"><select id="monitoring_slot_select" aria-label="Selected slot for settings"></select></span></div>
         <div class="loopguard-kv"><span class="lg-label">State</span><span class="lg-value wide" id="monitoring_slot_bar_state">—</span></div>
+        <div class="project-row">
+          <span class="sub">Settings below apply to this slot only.</span>
+          <button type="button" class="btn small-btn ghost" id="monitoring_open_slot_btn">Open this slot</button>
+        </div>
+        <div id="monitoring_digest"></div>
       </section>
 <details class="subpanel" open aria-labelledby="monitoring-actions-title">
         <summary class="subpanel-title" id="monitoring-actions-title">Monitoring actions — this slot (slot health watchers)</summary>
@@ -263,10 +268,10 @@
         <div class="loopguard-kv"><span class="lg-label">Watcher</span><span class="lg-value"><button type="button" class="toggle" id="mon_enabled_toggle" role="switch" aria-checked="true" aria-label="Monitoring watcher enabled"><span class="toggle-knob"></span><span class="toggle-state">On</span></button></span></div>
         <div class="loopguard-kv"><span class="lg-label">Confirm after (checks, ~30s each)</span><span class="lg-value"><input id="mon_ticks" type="number" min="1" max="20" step="1" aria-label="Persistent ticks before action"></span></div>
         <div class="loopguard-kv"><span class="lg-label">Action on persistent ATTENTION</span><span class="lg-value"><select id="mon_action_select" aria-label="Monitoring action"><option value="log_only">Log only</option><option value="notify">Notify both ends</option><option value="pause_notify">Pause + notify both ends</option></select></span></div>
-        <div class="loopguard-kv"><span class="lg-label">Phase long after (seconds)</span><span class="lg-value"><input id="mon_phase_long" type="number" min="0" max="86400" step="60" aria-label="Phase long threshold seconds"></span></div>
-        <div class="loopguard-kv"><span class="lg-label">Pending long after (seconds)</span><span class="lg-value"><input id="mon_pending_long" type="number" min="0" max="86400" step="60" aria-label="Pending long threshold seconds"></span></div>
-        <div class="loopguard-kv"><span class="lg-label">Browser op long after (seconds)</span><span class="lg-value"><input id="mon_browser_op_long" type="number" min="0" max="86400" step="10" aria-label="Browser op long threshold seconds"></span></div>
-        <div class="loopguard-kv"><span class="lg-label">Worker idle while awaited after (seconds)</span><span class="lg-value"><input id="mon_worker_idle" type="number" min="0" max="86400" step="30" aria-label="Worker idle threshold seconds"></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Phase long after (seconds)</span><span class="lg-value"><input id="mon_phase_long" type="number" min="0" max="86400" step="60" aria-label="Phase long threshold seconds"> <span class="sub" id="mon_phase_long_hint"></span></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Pending long after (seconds)</span><span class="lg-value"><input id="mon_pending_long" type="number" min="0" max="86400" step="60" aria-label="Pending long threshold seconds"> <span class="sub" id="mon_pending_long_hint"></span></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Browser op long after (seconds)</span><span class="lg-value"><input id="mon_browser_op_long" type="number" min="0" max="86400" step="10" aria-label="Browser op long threshold seconds"> <span class="sub" id="mon_browser_op_long_hint"></span></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Worker idle while awaited after (seconds)</span><span class="lg-value"><input id="mon_worker_idle" type="number" min="0" max="86400" step="30" aria-label="Worker idle threshold seconds"> <span class="sub" id="mon_worker_idle_hint"></span></span></div>
         <div class="loopguard-kv"><span class="lg-label">Preset</span><span class="lg-value"><select id="mon_preset_select" aria-label="Monitoring preset"><option value="balanced">Balanced (defaults)</option><option value="strict">Strict — pause+notify fast</option><option value="quiet">Quiet — log-only slow</option></select> <button type="button" class="btn small-btn ghost" id="mon_preset_apply_btn">Apply to form</button></span></div>
         <div class="project-row"><button type="button" class="btn small-btn primary" id="mon_save_btn">Save monitoring settings (this slot)</button>
         <button type="button" class="btn small-btn ghost" id="mon_copy_all_btn">Copy this slot's detector + monitoring settings to all slots</button>
@@ -308,7 +313,6 @@
       </details>
       <details class="subpanel subpanel-wide" aria-labelledby="monitoring-health-title">
         <summary class="subpanel-title" id="monitoring-health-title">Slot health (information)</summary>
-        <div id="monitoring_digest"></div>
         <div id="monitoring_health"></div>
         <p class="sub">Signals: unresolved · error · recovery open · timeout phase · loop streak · planner cooldown · degraded worker read · phase long (non-generating) · worker idle while awaited · pending long · browser op long. Generating Planner never signals.</p>
         <h3 class="subpanel-title">Recent monitoring incidents — selected slot</h3>
@@ -346,6 +350,17 @@
         <div id="loopguard_fleet"></div>
         <h3 class="subpanel-title">Recent evidence — selected slot</h3>
         <div id="loopguard_recent"></div>
+      </details>
+      <details class="subpanel subpanel-wide" aria-labelledby="monitoring-glossary-title">
+        <summary class="subpanel-title" id="monitoring-glossary-title">What the signals mean</summary>
+        <div class="loopguard-kv"><span class="lg-label">ATTENTION · unresolved delivery</span><span class="lg-value wide">a message was sent but delivery could not be confirmed — open the slot, do not resend blindly</span></div>
+        <div class="loopguard-kv"><span class="lg-label">ATTENTION · recovery open</span><span class="lg-value wide">the relay is recovering from a timeout or stuck step and needs operator eyes</span></div>
+        <div class="loopguard-kv"><span class="lg-label">ATTENTION · timeout phase</span><span class="lg-value wide">a Planner/Worker wait ran out its window</span></div>
+        <div class="loopguard-kv"><span class="lg-label">WATCH · loop streak</span><span class="lg-value wide">Planner and Worker keep exchanging tiny empty messages instead of real work</span></div>
+        <div class="loopguard-kv"><span class="lg-label">WATCH · planner cooldown</span><span class="lg-value wide">ChatGPT is rate-limiting or the conversation hit a limit — the relay backs off by itself</span></div>
+        <div class="loopguard-kv"><span class="lg-label">WATCH · phase long / pending long / browser op long</span><span class="lg-value wide">one step has taken unusually long (a generating Planner reply is normal and never flagged)</span></div>
+        <div class="loopguard-kv"><span class="lg-label">WATCH · worker idle while awaited</span><span class="lg-value wide">the relay waits for a Worker report but the Worker looks finished/idle</span></div>
+        <div class="loopguard-kv"><span class="lg-label">WATCH · worker read degraded</span><span class="lg-value wide">reading the Worker session hit a snag and recovered via a fallback — evidence kept, watch closely</span></div>
       </details>
     </div>
   </section>
