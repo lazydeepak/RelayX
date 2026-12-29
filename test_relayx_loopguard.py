@@ -89,6 +89,32 @@ class LoopDetectorTests(unittest.TestCase):
         self.assertEqual(restored.last_cycle_count, 3)
         self.assertEqual(restored._streak_start_cycle, 3)
 
+    def test_recent_ring_bounded_and_content_free(self):
+        detector = LoopDetector()
+        for i in range(25):
+            detector.observe(direction="planner_to_worker", message_id=f"p{i}",
+                             text="Continue.", cycle_count=1, timestamp=1000.0 + i)
+        snapshot = detector.to_dict()
+        self.assertNotIn("Continue", str(snapshot))
+        self.assertEqual(len(snapshot["recent"]), 20)
+        self.assertEqual(snapshot["recent"][0]["at"], 1005.0)
+        self.assertEqual(snapshot["recent"][-1]["at"], 1024.0)
+        self.assertEqual(snapshot["thresholds"]["max_bare_words"], 25)
+        restored = LoopDetector.from_dict(snapshot)
+        self.assertEqual(len(restored.to_dict()["recent"]), 20)
+
+    def test_reset_clears_streak_and_evidence(self):
+        detector = LoopDetector()
+        detector.observe(direction="planner_to_worker", message_id="p1",
+                         text="Continue.", cycle_count=1)
+        detector.observe(direction="planner_to_worker", message_id="p2",
+                         text="Continue.", cycle_count=1)
+        self.assertGreaterEqual(detector.streak, 2)
+        detector.reset()
+        self.assertEqual(detector.streak, 0)
+        self.assertEqual(detector.observations, 0)
+        self.assertEqual(detector.to_dict()["recent"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

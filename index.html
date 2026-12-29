@@ -54,6 +54,7 @@
       <div class="section-label">Monitor</div>
       <button type="button" class="sidebar-nav-btn" data-page-view="overview"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Overview</span></button>
       <button type="button" class="sidebar-nav-btn" data-page-view="attention"><span class="nav-icon" aria-hidden="true">△</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Attention</span><span class="nav-badge" id="sidebar_attention_badge" hidden>0</span></button>
+      <button type="button" class="sidebar-nav-btn" data-page-view="loopguard"><span class="nav-icon" aria-hidden="true">◉</span><span class="nav-dot" aria-hidden="true"></span><span class="nav-label">Loop detector</span><span class="nav-badge" id="sidebar_loopguard_badge" hidden>0</span></button>
       <div class="section-label">Resources</div>
       <button type="button" class="sidebar-nav-btn" data-page-view="projects" data-nav-view="all"><span class="nav-icon" aria-hidden="true">▥</span><span class="nav-label">Projects</span><span class="nav-badge" id="sidebar_running_badge" hidden>0</span></button>
       <div class="section-label">Setup</div>
@@ -248,6 +249,22 @@
     <div id="attention_list"></div>
   </section>
 
+  <section class="panel page-section" id="page_loopguard" aria-labelledby="page-loopguard-title" hidden>
+    <div class="tab-panel-heading"><div><span class="panel-label">Loop detector</span><br><h2 class="summary-title" id="page-loopguard-title">Relayed-message loop watch</h2></div><span class="sub" id="loopguard_summary_state"></span></div>
+    <p class="sub">Watches confirmed relayed messages only. After the Relay watermark is stripped, consecutive bare-short messages (watermark plus a single short sentence) warn, and pause the relay at the next safe boundary when repeated with near-duplicate text or no cycle progress. Short stop/hold messages are exempt; longer messages are ordinary prompt content. Evidence shows digests and counters only, never message text.</p>
+    <div id="loopguard_current"></div>
+    <div class="project-row">
+      <button type="button" class="btn small-btn" id="loopguard_toggle_btn">Turn off loop detector</button>
+      <button type="button" class="btn small-btn ghost" id="loopguard_reset_btn">Reset detector for selected slot</button>
+      <span class="sub" id="loopguard_status" role="status"></span>
+    </div>
+    <h3 class="subpanel-title">All slots</h3>
+    <div id="loopguard_fleet"></div>
+    <h3 class="subpanel-title">Recent evidence — selected slot</h3>
+    <div id="loopguard_recent"></div>
+    <p class="sub" id="loopguard_thresholds"></p>
+  </section>
+
   <!-- Unified activity and operator guidance -->
   <div class="secondary-grid" id="secondary_grid">
     <section class="panel activity-panel" aria-label="Dashboard sections">
@@ -362,6 +379,7 @@
             <div class="span-full project-row">
               <button type="button" class="toggle" id="engine_behavior_loop_detector_toggle" role="switch" aria-checked="true" aria-labelledby="engine_behavior_loop_detector_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
               <span class="sub" id="engine_behavior_loop_detector_label">Loop detector: pause repeated bare-short relay exchanges</span>
+              <button type="button" class="btn small-btn ghost" data-page-view="loopguard">Open page</button>
             </div>
             <label class="span-full">Worker stall wait (seconds)<input id="engine_behavior_worker_wait" type="number" min="60" max="86400" step="60" placeholder="3600 (default)" aria-describedby="engine_behavior_status"></label>
             <label class="span-full">Planner stall timeout (seconds)<input id="engine_behavior_planner_stall" type="number" min="60" max="86400" step="60" placeholder="1800 (default)" aria-describedby="engine_behavior_status"></label>

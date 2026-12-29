@@ -184,9 +184,95 @@ function applyPageVisibility() {
   if (pageView === 'configuration' && typeof selectActivityTab === 'function') {
     selectActivityTab('configuration');
   }
-  for (const [id, page] of [['page_attention', 'attention']]) {
+  for (const [id, page] of [['page_attention', 'attention'], ['page_loopguard', 'loopguard']]) {
     const el = $(id);
     if (el) el.hidden = pageView !== page;
+  }
+}
+
+function renderLoopguardPage() {
+  const wrap = $('page_loopguard');
+  if (!wrap || typeof document.createElement !== 'function') return;
+  const enabled = !(engineBehaviorState && engineBehaviorState.loop_detector_enabled === false);
+  const summaryEl = $('loopguard_summary_state');
+  if (summaryEl) summaryEl.textContent = enabled ? 'Enabled' : 'Off (Runtime → Engine behavior)';
+  const selected = (previewProjects || []).find((p) => p.id === selectedProjectId) || null;
+  const pairs = selected ? (selected.pairs_raw || []) : [];
+  const pair = pairs.find((x) => x.id === cockpitPairId)
+    || pairs.find((x) => x.id === selected.active_pair_id)
+    || pairs.find((x) => x.slot === 'development') || pairs[0] || null;
+  const eng = pair ? (pairEngineState || {})[pair.id] : null;
+  const det = eng && eng.loop_detector ? eng.loop_detector : null;
+  const cur = $('loopguard_current');
+  if (cur && typeof cur.replaceChildren === 'function') {
+    const span = document.createElement('span');
+    span.className = 'sub';
+    if (!selected || !pair) {
+      span.textContent = 'Select a project slot to see its detector state.';
+    } else if (!det) {
+      span.textContent = `${formatSlotIdentity(selected, pair)}: no detector state reported yet (backend not restarted since this module landed, or no relayed message observed).`;
+    } else {
+      span.textContent = `${formatSlotIdentity(selected, pair)}: streak ${det.streak || 0} · last action ${det.last_action || 'none'}${det.last_reason ? ` — ${det.last_reason}` : ''} · observations ${det.observations || 0} · last cycle ${det.last_cycle_count == null ? '—' : det.last_cycle_count}`;
+    }
+    cur.replaceChildren(span);
+  }
+  const toggleBtn = $('loopguard_toggle_btn');
+  if (toggleBtn) toggleBtn.textContent = enabled ? 'Turn off loop detector' : 'Turn on loop detector';
+  const resetBtn = $('loopguard_reset_btn');
+  if (resetBtn) {
+    resetBtn.disabled = !(selected && pair);
+    resetBtn.dataset.projectId = selected ? selected.id : '';
+    resetBtn.dataset.pairId = pair ? pair.id : '';
+  }
+  const fleet = $('loopguard_fleet');
+  if (fleet && typeof fleet.replaceChildren === 'function') {
+    const rows = [];
+    for (const project of (previewProjects || [])) {
+      for (const p of ((project.pairs_raw || [])).length ? (project.pairs_raw || []) : [null]) {
+        const peng = p ? (pairEngineState || {})[p.id] : null;
+        const pdet = peng && peng.loop_detector ? peng.loop_detector : null;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn small-btn ghost';
+        btn.textContent = pdet
+          ? `${formatSlotIdentity(project, p)} — streak ${pdet.streak || 0}, ${pdet.last_action || 'none'}`
+          : `${formatSlotIdentity(project, p)} — no data`;
+        btn.dataset.projectId = project.id;
+        btn.dataset.pairId = p ? p.id : '';
+        rows.push(btn);
+      }
+    }
+    fleet.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement('span'), { className: 'sub', textContent: 'No project slots.' })]));
+    fleet.querySelectorAll ? fleet.querySelectorAll('button').forEach((b) => {
+      b.onclick = () => { if (typeof selectSidebarPair === 'function') void selectSidebarPair(b.dataset.projectId, b.dataset.pairId || null, 'overview'); };
+    }) : null;
+  }
+  const recent = $('loopguard_recent');
+  if (recent && typeof recent.replaceChildren === 'function') {
+    const list = det && Array.isArray(det.recent) ? [...det.recent].reverse() : [];
+    if (!list.length) {
+      recent.replaceChildren(Object.assign(document.createElement('span'),
+        { className: 'sub', textContent: 'No relayed messages observed for the selected slot yet.' }));
+    } else {
+      recent.replaceChildren(...list.map((row) => {
+        const div = document.createElement('div');
+        div.className = 'project-row';
+        const span = document.createElement('span');
+        span.className = 'sub';
+        const dir = row.direction === 'planner_to_worker' ? 'Planner → Worker'
+          : row.direction === 'worker_to_planner' ? 'Worker → Planner' : (row.direction || '?');
+        span.textContent = `${row.at ? new Date(row.at * 1000).toLocaleString() : '—'} · ${dir} · #${row.digest || '—'} · ${row.chars || 0} chars / ${row.words || 0} words · bare-short: ${row.bare_short ? 'yes' : 'no'} · near-duplicate: ${row.near_duplicate ? 'yes' : 'no'} · no-progress: ${row.no_progress ? 'yes' : 'no'} · action: ${row.action || 'none'}${row.exempt_stop_hold ? ' · stop/hold exempt' : ''}`;
+        div.append(span);
+        return div;
+      }));
+    }
+  }
+  const thEl = $('loopguard_thresholds');
+  if (thEl) {
+    const th = det && det.thresholds ? det.thresholds : null;
+    thEl.textContent = th
+      ? `Thresholds (read-only v1): bare-short ≤ ${th.max_bare_chars} chars and ≤ ${th.max_bare_words} words, single sentence, unstructured; near-duplicate Jaccard ≥ ${th.near_duplicate_jaccard}; warn at 2 consecutive, pause when corroborated.`
+      : 'Thresholds (read-only v1): bare-short ≤ 200 chars and ≤ 25 words, single sentence, unstructured; warn at 2 consecutive, pause when corroborated.';
   }
 }
 
@@ -691,6 +777,14 @@ function renderProjectNav() {
       btn.setAttribute('aria-pressed', String(btn.dataset.displayMode === displayMode));
     });
   }
+  const loopStreaks = Object.values(pairEngineState || {})
+    .map((eng) => eng && eng.loop_detector ? Number(eng.loop_detector.streak || 0) : 0)
+    .filter((n) => n >= 2);
+  const loopBadge = $('sidebar_loopguard_badge');
+  if (loopBadge) {
+    loopBadge.textContent = loopStreaks.length || '';
+    loopBadge.hidden = !loopStreaks.length;
+  }
   const attentionCount = counts.attention || 0;
   for (const badgeId of ['sidebar_attention_badge', 'attention_badge']) {
     const badge = $(badgeId);
@@ -720,7 +814,7 @@ function renderProjectNav() {
     : ({ all: 'Projects', running: 'Running', inactive: 'Inactive' }[view] || null));
   const crumb = $('titlebar_crumb');
   if (crumb && !['overview', 'projects'].includes(pageView)) {
-    crumb.textContent = { attention: 'Attention', configuration: 'Configuration' }[pageView] || 'Overview';
+    crumb.textContent = { attention: 'Attention', configuration: 'Configuration', loopguard: 'Loop detector' }[pageView] || 'Overview';
   } else if (crumb) {
     if (navView && navView.startsWith('project:')) {
       const byId = (previewProjects || []).find((project) => project.id === navView.slice('project:'.length));
@@ -743,7 +837,7 @@ function renderProjectNav() {
       : null;
     const mobileIdentity = selectedProject ? formatSlotIdentity(selectedProject, mobileCurrentPair) : 'Overview';
     mobileCurrent.textContent = pageView !== 'projects'
-      ? ({ overview: mobileIdentity, attention: 'Attention', configuration: 'Configuration' }[pageView] || 'Overview')
+      ? ({ overview: mobileIdentity, attention: 'Attention', configuration: 'Configuration', loopguard: 'Loop detector' }[pageView] || 'Overview')
       : (selectedProject && navView === 'all' ? `${crumbViewLabel('all') || 'Projects'} · ${mobileIdentity}`
         : ({ all: 'Overview', running: crumbViewLabel('running') || 'Running', inactive: 'Inactive', attention: 'Attention' }[navView] || 'Overview'));
   }

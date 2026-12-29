@@ -3540,6 +3540,22 @@ class RelayRunner:
         if restored is not None:
             self.loop_detector = restored
 
+    def reset_loop_detector(self):
+        """Operator reset of detector state only; relay state untouched."""
+        detector = getattr(self, "loop_detector", None)
+        if detector is None:
+            return {"ok": False, "error": "Loop detector is not available on this engine"}
+        with self.lock:
+            detector.reset()
+            try:
+                journal = self._read_pair_journal()
+                journal["loop_detector"] = detector.to_dict()
+                self._write_pair_journal(journal)
+            except Exception:
+                pass
+            self._event("loopguard", "Loop detector reset by operator; detector state cleared")
+        return {"ok": True, "loop_detector": detector.to_dict()}
+
     def _observe_loopguard(self, operation):
         """Feed one confirmed relayed message to the loop detector.
 
@@ -3563,6 +3579,7 @@ class RelayRunner:
                 message_id=str(operation.get("operation_id") or ""),
                 text=str(operation.get("text") or ""),
                 cycle_count=self.state.get("cycle_count"),
+                timestamp=time.time(),
             )
         except Exception:
             return

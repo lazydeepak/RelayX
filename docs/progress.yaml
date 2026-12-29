@@ -3357,6 +3357,7 @@ jobs:
     - Additive confirm_delivery observation hook with warn events and boundary pause request only
     - Journal persistence and restore of bounded detector state, status exposure
     - Engine behavior loop_detector_enabled toggle in Runtime and cockpit save wiring
+    - Sidebar Loop detector page (Monitor menu) with badge, per-slot fleet rows, bounded recent evidence (digests only), enable/disable via the same Runtime toggle, and a pinned loop_detector_reset endpoint clearing detector state only
     scope_out:
     - Live dashboard restart to load the backend hook (separate Owner action)
     - Changing delivery, receipt, or turn-order semantics in the core loop
@@ -3365,6 +3366,7 @@ jobs:
     - Bare-short streak warns and corroborated repetition pauses; stop/hold short messages exempt; substantive resets (loopguard unit tests)
     - Confirmed deliveries feed the detector, pause is requested, and state restores after reconstruction; disabled toggle never pauses (runner test)
     - Toggle defaults on and persists (dashboard test); Runtime toggle renders (frontend test)
+    - Recent-evidence ring is bounded at 20, persists without payload text, and reset clears streak plus evidence (loopguard unit tests); sidebar page, badge, and reset wiring render (frontend test)
     technical:
       mode: planner_required
       state: pending
@@ -3384,8 +3386,9 @@ jobs:
   conversation: null
   blockers: []
   next_action: Implemented in working tree as an additive module with a single
-    confirm-time hook. Backend activation needs the next authorized restart;
-    no live relay was paused by this change during verification.
+    confirm-time hook, recent-evidence ring, reset endpoint, and sidebar
+    Loop detector page. Backend activation needs the next authorized
+    restart; no live relay was paused by this change during verification.
     Planner/Owner acceptance pending.
   provenance:
     derived_from: []

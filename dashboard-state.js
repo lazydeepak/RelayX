@@ -42,6 +42,8 @@ let pairEngineState = {};
 
 let cockpitPairId = null;
 
+let engineBehaviorState = {};
+
 let cockpitPairPrefs = {};
 
 let lastStatusNowText = '';
@@ -320,7 +322,7 @@ try {
   pairDrawerCollapsed = localStorage.getItem('tb-ui03-pair-drawer') === '1';
   cockpitPairPrefs = JSON.parse(localStorage.getItem('tb-ui03-cockpit-pairs') || '{}');
   const savedPage = localStorage.getItem('tb-ui03-page');
-  if (['overview', 'projects', 'attention', 'configuration'].includes(savedPage)) pageView = savedPage;
+  if (['overview', 'projects', 'attention', 'configuration', 'loopguard'].includes(savedPage)) pageView = savedPage;
 } catch (e) { /* private mode / quota / node harness: in-memory defaults */ }
 
 
@@ -526,6 +528,7 @@ function render(data) {
   }
   renderActiveOverview();
   renderTransportPanel();
+  if (typeof renderLoopguardPage === 'function') renderLoopguardPage();
   const phase = inferPhase(data);
   const held = data.unresolved && typeof data.unresolved === 'object' ? data.unresolved : null;
   const directionLabel = (direction) => direction === 'planner_to_worker' ? 'Planner → Worker' : direction === 'worker_to_planner' ? 'Worker → Planner' : direction === 'terminalbot_to_planner' ? 'RelayX → Planner' : 'Unknown';
@@ -590,6 +593,7 @@ function render(data) {
   }
   const eb = data.engine_behavior || null;
   if (eb) {
+    engineBehaviorState = eb;
     const setEbToggle = (id, on) => {
       const el = $(id);
       if (!el || document.activeElement === el) return;

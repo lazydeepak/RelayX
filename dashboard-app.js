@@ -615,9 +615,33 @@ if (typeof document.querySelectorAll === 'function') {
       renderProjectNav();
       renderActiveOverview();
       if (pageView === 'configuration' && typeof refreshDatabasePanel === 'function') void refreshDatabasePanel();
+      if (pageView === 'loopguard' && typeof renderLoopguardPage === 'function') renderLoopguardPage();
     };
   });
 }
+
+if ($('loopguard_toggle_btn')) $('loopguard_toggle_btn').onclick = () => {
+  const toggle = $('engine_behavior_loop_detector_toggle');
+  if (!toggle) return;
+  const on = toggle.getAttribute('aria-checked') === 'true';
+  toggle.setAttribute('aria-checked', String(!on));
+  const stateEl = typeof toggle.querySelector === 'function' ? toggle.querySelector('.toggle-state') : null;
+  if (stateEl) stateEl.textContent = !on ? 'On' : 'Off';
+  const statusEl = $('loopguard_status');
+  if (statusEl) statusEl.textContent = !on ? 'Loop detector turning on…' : 'Loop detector turning off…';
+  const saveBtn = $('save_engine_behavior');
+  if (saveBtn) saveBtn.click();
+};
+
+if ($('loopguard_reset_btn')) $('loopguard_reset_btn').onclick = () => {
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn.dataset.projectId || '';
+  const pairId = btn.dataset.pairId || '';
+  if (!projectId || !pairId) return;
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Reset the loop detector for the selected slot? This clears detector streak/evidence only; the relay itself is untouched.')) return;
+  void post('/api/loop_detector_reset', { project_id: projectId, pair_id: pairId }, $('loopguard_status'));
+};
 
 setInterval(updateSnapshotAge, 1000);
 

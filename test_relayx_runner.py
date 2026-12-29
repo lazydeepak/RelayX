@@ -5147,6 +5147,11 @@ class RelayRunnerTests(unittest.TestCase):
         off._observe_loopguard(op_report)
         off._observe_loopguard(op_prompt2)
         self.assertFalse(off.pause_requested)
+        result = runner.reset_loop_detector()
+        self.assertTrue(result["ok"])
+        self.assertEqual(runner.loop_detector.streak, 0)
+        self.assertEqual(result["loop_detector"]["recent"], [])
+        self.assertTrue(runner.pause_requested)  # relay pause state untouched by reset
 
     def test_current_browser_op_and_step_events_stream(self):
         runner = self.make(FakeAdapters())

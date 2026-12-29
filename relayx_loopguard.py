@@ -17,6 +17,7 @@ are advisory objects; the runner owns all state changes (events, pause).
 
 import hashlib
 import re
+import time
 from dataclasses import dataclass, field
 
 _WATERMARK_RE = re.compile(r"^\[Relay\s+[^\]]+\]\s*")
@@ -84,8 +85,38 @@ class LoopDetector:
     _tokens_by_direction: dict = field(default_factory=dict)
     _paused_at_streak: int = 0
     _streak_start_cycle: object = None
+    _recent: list = field(default_factory=list)
 
-    def observe(self, *, direction, message_id, text, cycle_count=None):
+    def _record_recent(self, *, direction, body, bare, near_duplicate,
+                       no_progress, action, exempt, timestamp):
+        digest = hashlib.sha256(body.encode("utf8")).hexdigest()[:12]
+        self._recent.append({
+            "at": timestamp if timestamp is not None else time.time(),
+            "direction": direction,
+            "digest": digest,
+            "chars": len(body),
+            "words": len(body.split()),
+            "bare_short": bare,
+            "near_duplicate": near_duplicate,
+            "no_progress": no_progress,
+            "action": action,
+            "exempt_stop_hold": exempt,
+        })
+        del self._recent[:-20]
+
+    def reset(self):
+        """Clear streak/evidence (operator action; relay itself untouched)."""
+        self.streak = 0
+        self.observations = 0
+        self.last_cycle_count = None
+        self.last_action = "none"
+        self.last_reason = ""
+        self._tokens_by_direction = {}
+        self._paused_at_streak = 0
+        self._streak_start_cycle = None
+        self._recent = []
+
+    def observe(self, *, direction, message_id, text, cycle_count=None, timestamp=None):
         body = normalize_relay_body(text)
         words = body.split()
         exempt = bool(_STOP_HOLD_RE.search(body)) and len(words) <= MAX_BARE_WORDS
@@ -99,6 +130,9 @@ class LoopDetector:
             self.last_action = "none"
             self.last_reason = "stop/hold exempt"
             self.observations += 1
+            self._record_recent(direction=direction, body=body, bare=False,
+                                near_duplicate=False, no_progress=False,
+                                action="none", exempt=True, timestamp=timestamp)
             return LoopDecision("none", "stop/hold exempt", 0, exempt_stop_hold=True)
 
         bare = is_bare_short(body)
@@ -152,6 +186,9 @@ class LoopDetector:
         self.last_action = action
         self.last_reason = reason
         self.observations += 1
+        self._record_recent(direction=direction, body=body, bare=bare,
+                            near_duplicate=near_duplicate, no_progress=no_progress,
+                            action=action, exempt=False, timestamp=timestamp)
         return LoopDecision(action, reason, self.streak, bare,
                             near_duplicate, no_progress)
 
@@ -164,6 +201,10 @@ class LoopDetector:
             "last_reason": self.last_reason,
             "paused_at_streak": self._paused_at_streak,
             "streak_start_cycle": self._streak_start_cycle,
+            "recent": [dict(row) for row in self._recent[-20:] if isinstance(row, dict)],
+            "thresholds": {"max_bare_chars": MAX_BARE_CHARS,
+                           "max_bare_words": MAX_BARE_WORDS,
+                           "near_duplicate_jaccard": NEAR_DUPLICATE_JACCARD},
             "token_digests": {
                 direction: hashlib.sha256(
                     " ".join(sorted(tokens)).encode("utf8")).hexdigest()[:16]
@@ -184,6 +225,8 @@ class LoopDetector:
             detector.last_reason = str(data.get("last_reason") or "")
             detector._paused_at_streak = int(data.get("paused_at_streak") or 0)
             detector._streak_start_cycle = data.get("streak_start_cycle")
+            detector._recent = [dict(row) for row in (data.get("recent") or [])
+                                if isinstance(row, dict)][-20:]
         except (TypeError, ValueError):
             return cls()
         # Token sets themselves are not persisted (content hygiene); the

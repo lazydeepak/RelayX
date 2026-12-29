@@ -4257,7 +4257,7 @@ class App:
         # retarget a mutation to whichever project is selected (observed
         # live: a Recovery Agent session acting on the selected project
         # started/stopped Bot while resolving an OdareHub escalation).
-        _PINNED = {"start", "start_new_session", "stop", "pause", "resume", "refresh_planner",
+        _PINNED = {"start", "start_new_session", "loop_detector_reset", "stop", "pause", "resume", "refresh_planner",
                    "open_planner", "reopen_planner", "allow_duplicate",
                    "send_planner_message", "emergency_stop", "release_emergency_stop",
                    "approve_stop", "recovery_dismiss",
@@ -4368,6 +4368,11 @@ class App:
             if action == "send_planner_message":
                 result = engine.send_operator_planner_message(
                     data.get("message"), data.get("template_id"))
+                return {**result, "project_id": project_id, "pair_id": pair_key}
+            if action == "loop_detector_reset":
+                result = engine.reset_loop_detector()
+                if not result.get("ok"):
+                    raise ValueError(result.get("error") or "Loop detector reset failed")
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action == "start_new_session":
                 return self._start_new_session(project, pair, engine, data)
@@ -4902,7 +4907,8 @@ class Handler(BaseHTTPRequestHandler):
              "/api/runtime_default_save", "/api/runtime_default_clear",
              "/api/runtime_default_reset",
              "/api/runtime_factory_reset",
-             "/api/start_new_session"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
+             "/api/start_new_session",
+             "/api/loop_detector_reset"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
         except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
