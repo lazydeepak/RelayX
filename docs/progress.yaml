@@ -3044,6 +3044,7 @@ jobs:
     - Current browser operation tracked with elapsed and possibly-stuck flagging; step transitions stream as flow events
     - Flow node menu anchored beside the clicked node in viewport coordinates, flipping above near the bottom
     - Card menus constrained to the viewport with wrapping items and internal scroll instead of overflowing right
+    - Current Activity actions single-sourced in card menus with the floor action row hidden
     scope_out:
     - Changing Current Activity card guidance wording (already now/next per phase)
     - Live dashboard restart to load the backend summary fields (frontend fallback works on refresh)
@@ -3057,6 +3058,7 @@ jobs:
     - Current-operation tracking and step-transition events stream (runner + frontend node tests)
     - Flow node menu positions beside the clicked node and flips above at the viewport bottom (frontend node test)
     - Card menu items wrap within the viewport with no horizontal page overflow (frontend test + live verify)
+    - Floor action row stays hidden while menus carry every action (frontend test + live verify)
     technical:
       mode: planner_required
       state: pending
@@ -3082,7 +3084,8 @@ jobs:
     queued-wait elapsed render immediately. Flow node menu anchors beside
     the clicked node instead of stranding far below it in the tall flow
     section, and card menus no longer overflow the viewport on narrow
-    screens. Planner/Owner acceptance pending.
+    screens. Card actions live only in the menus now. Planner/Owner
+    acceptance pending.
   provenance:
     derived_from: []
   extensions:

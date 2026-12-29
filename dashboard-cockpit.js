@@ -1653,7 +1653,7 @@ function updateCockpitNow(eng, pair) {
     const cardBtn = (label) => {
       if (typeof document.querySelectorAll !== 'function') return null;
       return [...document.querySelectorAll('#cockpit_now_actions .btn')]
-        .find((b) => b.innerText.trim() === label) || null;
+        .find((b) => (b.innerText || b.textContent || '').trim() === label) || null;
     };
     const delegate = (label, fallbackId) => {
       const card = cardBtn(label);
@@ -1685,6 +1685,13 @@ function updateCockpitNow(eng, pair) {
     } else if (model.unresolved) {
       if (model.operationId) {
         let deliverArmed = false;
+        const reviveItem = menuItem('Revive turn (pause → deliver → resume)', 'btn small-btn primary',
+          'Guided revive: Pause at the fence (loop exits to a paused boundary; turn preserved), then Deliver pending payload (receipt-checked first, sent once), then Resume.',
+          () => {
+            const wasArmed = reviveItem.dataset && Number(reviveItem.dataset.reviveArmUntil || 0) > Date.now();
+            if (typeof reviveUnresolvedTurn === 'function') void reviveUnresolvedTurn(reviveItem);
+            if (wasArmed && typeof closeReceiptMenu === 'function') closeReceiptMenu();
+          });
         const deliverItem = menuItem('Deliver pending payload', 'btn small-btn danger',
           'Operator override: deliver the preserved unconfirmed payload now. May duplicate if the original already arrived.',
           () => {
@@ -1750,9 +1757,19 @@ function updateCockpitNow(eng, pair) {
         };
         if (model.completedText) infoItem(`Completed: ${model.completedText}`);
         if (model.pendingText) infoItem(`Pending: ${model.pendingText}`);
-        menuItem('Feed Worker report to Planner', 'btn small-btn primary',
+        let feedArmedStartable = false;
+        const feedItemStartable = menuItem('Feed Worker report to Planner', 'btn small-btn primary',
           'Preserve the finished Worker report and deliver it to the Planner via the resumed relay, instead of starting fresh blind to it.',
-          closeThen(() => delegate('Feed Worker report to Planner', null)));
+          () => {
+            if (!feedArmedStartable) {
+              feedArmedStartable = true;
+              feedItemStartable.textContent = 'Confirm feed Worker report';
+              return;
+            }
+            if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+            delegate('Feed Worker report to Planner', null);
+            delegate('Feed Worker report to Planner', null);
+          });
       }
       menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
         closeThen(() => delegate('Start fresh', 'cockpit_start')));
@@ -2182,6 +2199,9 @@ function updateCockpitNow(eng, pair) {
       }
     }
   }
+  // Actions live in the card menus only; the floor button row stays
+  // hidden (its buttons remain the delegate targets for menu items).
+  if (actionsEl) actionsEl.hidden = true;
   // Exact preserved payload, collapsed by default: the operator should
   // be able to read precisely what Deliver pending payload would send.
   // Rebuilt only when the operation changes so an open viewer (and its

@@ -1400,6 +1400,7 @@ engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped',
 updateCockpit();
 assert.match(elements.cockpit_now_summary.textContent, /ready to feed/);
 assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Feed Worker report to Planner'));
+assert.equal(elements.cockpit_now_actions.hidden, true);
 elements.cockpit_now_receipt_menu.hidden = true;
 elements.cockpit_now_receipt.onclick();
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Completed:')));
