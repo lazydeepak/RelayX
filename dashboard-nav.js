@@ -447,6 +447,17 @@ function renderLoopguardPage() {
       }
     }
   }
+  const masterBtn = $('monitoring_master_toggle_btn');
+  if (masterBtn) {
+    const monCfgEarly = eng && eng.monitoring && eng.monitoring.config ? eng.monitoring.config : null;
+    const readyEarly = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
+    const loopOn = slotCfgEarly ? slotCfgEarly.enabled !== false : (readyEarly && enabled);
+    const monOn = monCfgEarly ? monCfgEarly.enabled !== false
+      : readyEarly && !((engineBehaviorState || {}).monitoring_enabled === false);
+    masterBtn.textContent = (loopOn || monOn)
+      ? 'Turn module OFF for this slot' : 'Turn module ON for this slot';
+    masterBtn.dataset.moduleOn = String(loopOn || monOn);
+  }
   const plainEl = $('monitoring_slot_plain');
   if (plainEl) {
     plainEl.textContent = !selected || !pair ? 'Select a slot to see its status in plain words.'
@@ -455,13 +466,13 @@ function renderLoopguardPage() {
   const backendReady = !!(engineBehaviorState && Object.prototype.hasOwnProperty.call(engineBehaviorState, 'loop_detector_enabled'));
   const backendNote = $('loopguard_backend_note');
   if (backendNote) backendNote.hidden = backendReady;
-  for (const inputId of ['engine_behavior_monitoring_toggle', 'engine_behavior_monitoring_action', 'engine_behavior_monitoring_ticks', 'engine_behavior_monitoring_phase_long', 'engine_behavior_monitoring_pending_long', 'engine_behavior_monitoring_browser_op_long', 'engine_behavior_monitoring_worker_idle']) {
+  for (const inputId of ['engine_behavior_monitoring_toggle', 'engine_behavior_monitoring_action', 'engine_behavior_monitoring_ticks', 'engine_behavior_monitoring_phase_long', 'engine_behavior_monitoring_pending_long', 'engine_behavior_monitoring_browser_op_long', 'engine_behavior_monitoring_worker_idle', 'engine_behavior_loop_detector_toggle', 'engine_behavior_loop_detector_notify_toggle']) {
     const inputEl = $(inputId);
     if (!inputEl) continue;
     inputEl.disabled = !backendReady;
     inputEl.title = backendReady ? '' : 'Dashboard restart (owner action) required to activate monitoring settings';
   }
-  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn', 'mon_preset_all_btn', 'mon_preset_quick_quiet', 'mon_preset_quick_balanced', 'mon_preset_quick_strict']) {
+  for (const btnId of ['loopguard_toggle_btn', 'loopguard_notify_btn', 'loopguard_reset_btn', 'lg_save_btn', 'mon_save_btn', 'mon_copy_all_btn', 'mon_preset_all_btn', 'mon_preset_quick_quiet', 'mon_preset_quick_balanced', 'mon_preset_quick_strict', 'monitoring_master_toggle_btn']) {
     const btn = $(btnId);
     if (!btn) continue;
     btn.disabled = !backendReady;

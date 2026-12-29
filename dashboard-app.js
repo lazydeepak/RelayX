@@ -295,8 +295,10 @@ if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
       recovery_delegate_master: toggleOn('engine_behavior_recovery_delegate_toggle'),
       planner_local_recovery: toggleOn('engine_behavior_planner_recovery_toggle'),
       retry_clear_cooldowns: toggleOn('engine_behavior_retry_clear_toggle'),
-      loop_detector_enabled: toggleOn('engine_behavior_loop_detector_toggle'),
-      loop_detector_notify_ends: toggleOn('engine_behavior_loop_detector_notify_toggle'),
+      ...(loopDetectorBackendReady() ? {
+        loop_detector_enabled: toggleOn('engine_behavior_loop_detector_toggle'),
+        loop_detector_notify_ends: toggleOn('engine_behavior_loop_detector_notify_toggle'),
+      } : {}),
       ...loopDetectorGlobalSettings(),
       ...monitoringGlobalSettings(),
       worker_wait_timeout_seconds: num('engine_behavior_worker_wait', 3600),
@@ -854,6 +856,29 @@ for (const presetBtnId of ['mon_preset_quick_quiet', 'mon_preset_quick_balanced'
       { project_id: projectId, pair_id: pairId, config: { preset } }, $('loopguard_status'));
   };
 }
+
+if ($('monitoring_master_toggle_btn')) $('monitoring_master_toggle_btn').onclick = async () => {
+  const btn = $('loopguard_reset_btn');
+  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
+  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
+  if (!projectId || !pairId) return;
+  const currentlyOn = $('monitoring_master_toggle_btn').dataset.moduleOn === 'true';
+  const next = !currentlyOn;
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm(next
+        ? 'Turn the loop detector and monitoring watcher ON for this slot?'
+        : 'Turn the loop detector and monitoring watcher OFF for this slot? Detector/watcher state resets cleanly on the next ON.')) return;
+  const statusEl = $('loopguard_status');
+  const r1 = await post('/api/loop_detector_config_save',
+    { project_id: projectId, pair_id: pairId, config: { enabled: next, notify_ends: next } }, null, true, {});
+  const r2 = r1 ? await post('/api/monitoring_config_save',
+    { project_id: projectId, pair_id: pairId, config: { enabled: next } }, null, true, {}) : null;
+  if (statusEl) {
+    statusEl.textContent = (r1 && r2)
+      ? `Module ${next ? 'ON' : 'OFF'} for this slot.`
+      : 'Module toggle failed — see dashboard messages.';
+  }
+};
 
 if ($('monitoring_slot_select')) $('monitoring_slot_select').onchange = (event) => {
   const value = String((event.target || {}).value || '');
