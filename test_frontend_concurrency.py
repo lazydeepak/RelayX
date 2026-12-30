@@ -1385,6 +1385,13 @@ assert.match(monitoringPlainSentence({status:'running'}, [{label:'loop streak 3'
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_notify_result_text_discloses_per_end_outcomes(self):
+        # Visible (non-hover) disclosure must exist on all three Notify
+        # surfaces: Monitoring rows explainer, manual button note, and the
+        # Attention monitoring-item note.
+        shipped = module_source()
+        self.assertIn("loopguard_notify_explainer", shipped)
+        self.assertIn("loopguard_notify_btn_note", shipped)
+        self.assertIn("Dispatches hold messages: Planner queued to next boundary, Worker delivered when idle.", shipped)
         funcs = extract_functions(module_source(), ["notifyResultText"])
         script = funcs["notifyResultText"] + r'''
 import assert from "node:assert/strict";

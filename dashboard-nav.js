@@ -304,6 +304,28 @@ function monitoringPlainSentence(eng, signals) {
 function renderLoopguardPage() {
   const wrap = $('page_loopguard');
   if (!wrap || typeof document.createElement !== 'function') return;
+  // Visible (non-hover) disclosure for every Notify control on this page:
+  // rows are rendered below and the manual button sits in the settings
+  // section, so both get their own always-visible note (inserted once).
+  if (!document.getElementById('loopguard_notify_explainer')) {
+    const explainer = document.createElement('div');
+    explainer.id = 'loopguard_notify_explainer';
+    explainer.className = 'sub';
+    explainer.textContent = 'Notify Planner + Worker on a slot row dispatches hold messages to that slot: Planner queued to its next boundary, Worker delivered when idle.';
+    const healthEl0 = $('monitoring_health');
+    if (healthEl0 && healthEl0.parentNode) healthEl0.parentNode.insertBefore(explainer, healthEl0);
+    else wrap.prepend(explainer);
+  }
+  if (!document.getElementById('loopguard_notify_btn_note')) {
+    const notifyBtn0 = $('loopguard_notify_btn');
+    if (notifyBtn0 && notifyBtn0.parentNode && notifyBtn0.parentNode.parentNode) {
+      const btnNote = document.createElement('div');
+      btnNote.id = 'loopguard_notify_btn_note';
+      btnNote.className = 'sub';
+      btnNote.textContent = 'This button dispatches hold messages (not a ping): Planner queued to the next boundary — even after a later Start if stopped — and Worker delivered when idle.';
+      notifyBtn0.parentNode.parentNode.insertBefore(btnNote, notifyBtn0.parentNode.nextSibling);
+    }
+  }
   const enabled = !(engineBehaviorState && engineBehaviorState.loop_detector_enabled === false);
   const notifyEnabled = !(engineBehaviorState && engineBehaviorState.loop_detector_notify_ends === false);
   const summaryEl = $('loopguard_summary_state');
@@ -1155,6 +1177,10 @@ function updateAttentionPage() {
         if (typeof renderLoopguardPage === 'function') renderLoopguardPage();
       };
       actions.append(viewBtn);
+      const notifyNote = document.createElement('span');
+      notifyNote.className = 'sub';
+      notifyNote.textContent = 'Dispatches hold messages: Planner queued to next boundary, Worker delivered when idle.';
+      actions.append(notifyNote);
       const notifyBtn = document.createElement('button');
       notifyBtn.type = 'button';
       notifyBtn.className = 'btn ghost small-btn';
