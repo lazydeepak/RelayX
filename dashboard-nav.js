@@ -999,7 +999,7 @@ function updateAttentionPage() {
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', monitoringAttention: true,
           title: `${titlePrefix} — Monitoring: ${monAttention.map((s) => `${frozenNoteAttn ? 'recorded' : 'watcher'}: ${s.label}`).join(' · ')}`,
           detail: frozenNoteAttn
-            ? `Recorded watcher episode from a previous run persists on this slot — not a live signal. ${frozenNoteAttn}. Open Relay Monitoring for evidence.`
+            ? 'Recorded watcher episode persists from a previous run. It is not live, and its last update time is unavailable. Open Relay Monitoring to review.'
             : 'Backend watcher signal active on this slot. Open Relay Monitoring for evidence, notify both ends, or pause the slot.' });
       }
       const ldet = eng.loop_detector || null;
