@@ -3743,7 +3743,9 @@ class App:
                         current["detail"] = staged_detail
                     self._ensure_real_name(current)
                     if isinstance(current_pair, dict):
-                        if not current_pair.get("title"):
+                        if staged_title and staged_title != current_pair.get("title"):
+                            # External rename in ChatGPT is the truth;
+                            # resync the stored title (numbering reads it).
                             current_pair["title"] = staged_title
                         current_pair["conversation_title"] = current_pair.get("title")
                         worker_title = (staged_detail.get("worker") or {}).get("title")

@@ -1961,6 +1961,15 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(app.verify()["ok"])
         self.assertEqual(app.status()["projects"][0]["pairs"][0]["title"], "Fake Conversation Title")
 
+    def test_verify_resyncs_stored_title_after_external_rename(self):
+        app = self.app()
+        pair = app.status()["projects"][0]["pairs"][0]
+        # Simulate a ChatGPT-side rename (stored says 12, tab says 8).
+        app.projects[0]["pairs"][[p.get("id") for p in app.projects[0]["pairs"]].index(pair["id"])]["title"] = "OdareHub-Dev-12"
+        self.adapters.conversation_title = "OdareHub-Dev-8"
+        self.assertTrue(app.verify()["ok"])
+        self.assertEqual(app.status()["projects"][0]["pairs"][0]["title"], "OdareHub-Dev-8")
+
     def test_active_pair_title_survives_settings_round_trip(self):
         path = Path(self.tmp.name) / "settings.json"
         path.write_text(json.dumps({"schema": 6, "selected_project_id": "p1", "projects": [{
