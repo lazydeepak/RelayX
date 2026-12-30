@@ -3483,6 +3483,7 @@ jobs:
   evidence:
   - 'Final revisit 2026-12-30: full check-chain pass (ruff, lint:js, typecheck, progress_tool check); python3 -m pytest -q 875 passed (one shutdown timing flake passes singly); browser verification of settings-first layout, folded Information block, dirty-form preservation across polls, and gated pre-restart controls.'
   - 'Owner-directed design calls honoured: module defaults OFF everywhere, settings primary with all information inside one folded block, lifecycle OFF/ON and fresh-start transitions validated by runner tests.'
+  - 'Owner-directed Planner-Worker agreement and authority rules recorded in the canonical AGENTS.md Planner-Worker agreement and authority section (2026-12-30) and applied to future assignments; agreement within delegated scope authorizes implementation/testing/corrections/documentation without repeated Owner permission, escalating only beyond-authority, direction-changing, high-risk, or externally-authorized decisions, with end-to-end verification (backend wiring, UI/UX, failure handling) required before requesting Owner acceptance.'
 
   provenance:
     derived_from: []
