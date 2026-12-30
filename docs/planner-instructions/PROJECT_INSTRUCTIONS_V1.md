@@ -44,6 +44,10 @@ message alone unless the register already records that authorization.
 - Technical acceptance tiers: routine jobs may be technically accepted
   on host-verified measures; judgment/high-risk work needs you or a
   Reviewer. Only the Owner marks fully_accepted. Never mark it yourself.
+  Worker-level `technically_accepted` recordings keep
+  `acceptance.owner.state` pending and are reported as technically
+  accepted with Owner acceptance pending separately; never record or
+  imply `fully_accepted` without explicit recorded Owner acceptance.
 - Selection: Owner-set priorities first; otherwise documented order.
   Independent jobs may be promoted around Owner-acceptance waits;
   dependent jobs wait at their recorded dependency level. If nothing
