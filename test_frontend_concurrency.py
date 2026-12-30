@@ -1462,6 +1462,67 @@ assert.equal(notifyResultText(undefined), '');
         self.assertIn("slotStatus: eng.status || 'unknown'", shipped)
         self.assertIn("pause is not applicable (nothing is running to pause)", shipped)
 
+    def test_batch4_guidance_branches_maxlength_loadlimit_looppaused(self):
+        funcs = extract_functions(module_source(), [
+            "cockpitNowModel", "tickerText", "currentFunctionText", "flowNarrationText",
+            "plannerObservationView", "phaseLabel", "stageLabel", "formatDurationHMS",
+            "plannerCooldownText", "isPairPaused", "pairConfigured"])
+        script = r"""
+let transportSnapshot = null;
+function transportLabel(op) { return op; }
+const TRANSPORT_OP_LABELS = {};
+""" + "\n" + "\n".join(funcs.values()) + r"""
+import assert from "node:assert/strict";
+const pair = { id: 'slot1', slot: 'development', name: 'Development',
+  planner_url: 'https://x/c/1', worker_session: 'ses_1' };
+const base = () => ({ status: 'running', phase: 'waiting_for_planner', expected_speaker: 'planner',
+  pending_detail: null, unresolved: false, error: null, recovery_open: 0,
+  counters: { cycle_count: 1, total_cycle_count: 9, turn_elapsed_seconds: 65, run_elapsed_seconds: 125, paused: false },
+  worker_observation: { state: 'idle' },
+  planner_observation: { state: 'ready', busy: false, ready: true, observed_at: 1000 },
+  planner_wait_seconds_remaining: 120, recent_activity: [] });
+// Max-length: card + narration name rotation, never Refresh as the fix.
+let eng = { ...base(), error: 'Planner conversation reached its maximum length; rotate the Planner binding for this slot and start fresh' };
+let model = cockpitNowModel(eng, pair);
+assert.match(model.title, /maximum length/);
+assert.match(model.next, /rotate the Planner binding/);
+assert.match(model.action, /will not help/);
+assert.match(flowNarrationText([], eng), /rotate the Planner binding, then start fresh/);
+// Load-limit: card, ticker, and narration all name the cooldown/backoff.
+eng = { ...base(), planner_cooldown: { active: true, reason: 'load-limit', remaining_seconds: 60, attempt: 1 } };
+model = cockpitNowModel(eng, pair);
+assert.match(model.title, /load-limited — backing off/);
+assert.match(model.summary, /Load limit/);
+assert.match(model.next, /cooldown/);
+assert.match(tickerText(model, eng), /Rate limited · Load limit/);
+assert.match(flowNarrationText([], eng), /load-limited — backing off/);
+assert.match(flowNarrationText([], eng), /Retry now/);
+// Loop-detector paused: guidance points at detector evidence/Reset, ticker
+// must not claim a plain "resume ready".
+eng = { ...base(), status: 'stopped', phase: 'paused', counters: { ...base().counters, paused: true },
+  loop_detector: { streak: 2, last_action: 'pause', paused_at_streak: 2, last_reason: 'bare-short streak' } };
+model = cockpitNowModel(eng, pair);
+assert.match(model.next, /detector evidence in Relay Monitoring/);
+assert.match(model.action, /Reset detector/);
+const tick = tickerText(model, eng);
+assert.match(tick, /detector hold — review before resume/);
+assert.doesNotMatch(tick, /resume ready/);
+// Rotation-due (proactive, ~150 exchanges) on a stopped slot's card.
+eng = { ...base(), status: 'stopped', phase: 'stopped' };
+model = cockpitNowModel(eng, { ...pair, activity: { exchanges: 160 } });
+assert.match(model.next, /rotation due.*rotate the Planner binding/);
+// Control: ordinary waiting state is unchanged (no cooldown/max guidance).
+eng = base();
+model = cockpitNowModel(eng, pair);
+assert.equal(model.title, 'Waiting for Planner');
+assert.doesNotMatch(tickerText(model, eng), /Rate limited/);
+console.log("batch4 guidance ok");
+"""
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("batch4 guidance ok", result.stdout + result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''
