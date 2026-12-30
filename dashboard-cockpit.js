@@ -2749,7 +2749,10 @@ function nextSessionTitlePreview(project, pair) {
     const match = re.exec(String(used || '').trim());
     if (match) max = Math.max(max, Number(match[1]));
   }
-  let n = max + 1;
+  // Owner numbering rule: next = currently bound session number + 1
+  // (the existing next-numbered conversation in ChatGPT is reused).
+  const currentMatch = re.exec(String(pair.title || pair.conversation_title || '').trim());
+  let n = currentMatch ? Number(currentMatch[1]) + 1 : max + 1;
   while (usedFolded.has(`${prefix}-${n}`.toLowerCase())) n += 1;
   return `${prefix}-${n}`;
 }

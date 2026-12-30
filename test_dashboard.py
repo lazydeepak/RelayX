@@ -781,6 +781,17 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             next_session_title("Bot", "development", "Development",
                                ["Bot-Dev-7"]), "Bot-Dev-8")
+        # Owner rule: candidate is CURRENT bound number + 1, even when
+        # higher numbers exist in the wider scan (those are reused or
+        # skipped by the caller, never jumped over by creation).
+        self.assertEqual(
+            next_session_title("Bot", "development", "Development",
+                               ["Bot-Dev-6", "Bot-Dev-11"], current_title="Bot-Dev-6"),
+            "Bot-Dev-7")
+        self.assertEqual(
+            next_session_title("Bot", "development", "Development",
+                               ["Bot-Dev-6", "Bot-Dev-7"], current_title="Bot-Dev-6"),
+            "Bot-Dev-8")
         self.assertEqual(next_session_title("Bot", "master", "Master", []), "Bot-Master-1")
         self.assertEqual(
             next_session_title("Bot", "deep", "Deep Research", []), "Bot-Deep-1")
@@ -1098,7 +1109,7 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "title changed"):
             app.mutate("start_new_session",
                        {"project_id": project["id"], "pair_id": pair["id"],
-                        "message": "hi", "expected_title": "Bot-Dev-99"})
+                        "message": "hi", "expected_title": "Bot-Misc-99"})
         self.assertEqual(created_texts, [])
         engine0 = app._engine_for_pair(project["id"], pair_id=pair["id"])
         engine0.running = True
@@ -1128,7 +1139,7 @@ class DashboardTests(unittest.TestCase):
         finally:
             engine.stop()
 
-    def test_start_new_session_sidebar_titles_skip_collisions(self):
+    def test_start_new_session_reuses_prepared_next_numbered_conversation(self):
         app = self.app()
         project = app.projects[0]
         project["name"] = "Bot"
@@ -1137,9 +1148,12 @@ class DashboardTests(unittest.TestCase):
         pair["title"] = "Bot-Dev-6"
         pair["conversation_title"] = "Bot-Dev-6"
         pair["planner_kind"] = "chatgpt"
-        app.adapters.create_planner_session = lambda gpt_url, text: {
-            "ok": True, "materialized": True, "conversation_id": "new-uuid",
-            "url": gpt_url + "/c/new-uuid"}
+        created = []
+        def fake_create(gpt_url, text):
+            created.append(text)
+            return {"ok": True, "materialized": True, "conversation_id": "new-uuid",
+                    "url": gpt_url + "/c/new-uuid"}
+        app.adapters.create_planner_session = fake_create
         app.adapters.rename_planner_session = (
             lambda url, title: {"ok": True, "renamed": True, "title": title})
         app.adapters.list_planner_titles = lambda gpt_url: [
@@ -1151,15 +1165,18 @@ class DashboardTests(unittest.TestCase):
         engine = app.engines[pair["id"]]
         try:
             self.assertTrue(result["ok"], result)
-            self.assertEqual(result["session_title"], "Bot-Dev-8")
+            # Current is Bot-Dev-6, so next is 7 - and the prepared
+            # sidebar conversation is REUSED, not skipped past to 8.
+            self.assertEqual(result["session_title"], "Bot-Dev-7")
+            self.assertTrue(result["reused_existing"])
+            self.assertEqual(created, [])
+            self.assertTrue(pair["planner_url"].endswith("/c/other"))
         finally:
             engine.stop()
 
-    def test_start_new_session_expected_title_below_sidebar_collision_proceeds(self):
-        # Frontend preview only sees stored titles (Bot-Dev-7); a live
-        # sidebar conversation already owns Bot-Dev-7, so the backend
-        # computes Bot-Dev-8. Same prefix, higher number: proceed
-        # instead of looping forever on the mismatch retry.
+    def test_start_new_session_expected_title_reuses_sidebar_next(self):
+        # Frontend preview = current (Bot-Dev-6) + 1 = Bot-Dev-7, and
+        # the prepared sidebar conversation with that title is reused.
         app = self.app()
         project = app.projects[0]
         project["name"] = "Bot"
@@ -1183,7 +1200,8 @@ class DashboardTests(unittest.TestCase):
         engine = app.engines[pair["id"]]
         try:
             self.assertTrue(result["ok"], result)
-            self.assertEqual(result["session_title"], "Bot-Dev-8")
+            self.assertEqual(result["session_title"], "Bot-Dev-7")
+            self.assertTrue(result["reused_existing"])
         finally:
             engine.stop()
 

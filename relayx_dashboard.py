@@ -670,13 +670,17 @@ def _slot_title_code(slot, name=None):
     return token[:1].upper() + token[1:]
 
 
-def next_session_title(project_name, slot, slot_name, used_titles):
+def next_session_title(project_name, slot, slot_name, used_titles, current_title=None):
     """Next dash-pattern session title for one project+slot.
 
-    Pattern: <Project>-<SlotCode>-<N> (e.g. Bot-Dev-7). Numbering is scoped
-    to this project+slot; numbers already present in used_titles (current,
-    archived, or live sidebar titles, matched case-insensitively) are
-    skipped, so a colliding candidate rolls to the next number.
+    Pattern: <Project>-<SlotCode>-<N> (e.g. Bot-Dev-7). Numbering rule
+    (owner, 2026-12-30): the candidate is the CURRENTLY BOUND session
+    number + 1, not max+1 over every title ever seen. The owner often
+    pre-creates and prepares that next-numbered conversation in
+    ChatGPT; the start flow reuses it when present in the sidebar
+    instead of creating yet another beyond the maximum. Without a
+    parseable current title, fall back to max(used)+1. Titles already
+    bound in used_titles (stored current/archived) are skipped.
     """
     words = re.findall(r"[A-Za-z0-9]+", str(project_name or ""))
     project_token = "-".join(words) or "Project"
@@ -691,7 +695,16 @@ def next_session_title(project_name, slot, slot_name, used_titles):
         match = re.fullmatch(re.escape(prefix) + r"-(\d+)", clean, re.IGNORECASE)
         if match:
             used_numbers.add(int(match.group(1)))
-    number = max(used_numbers) + 1 if used_numbers else 1
+    number = None
+    current_match = re.fullmatch(re.escape(prefix) + r"-(\d+)",
+                                 _usable_conversation_title(current_title) or "",
+                                 re.IGNORECASE)
+    if current_match:
+        number = int(current_match.group(1)) + 1
+    elif used_numbers:
+        number = max(used_numbers) + 1
+    else:
+        number = 1
     while f"{prefix}-{number}".casefold() in used_folded:
         number += 1
     return f"{prefix}-{number}"
@@ -4214,35 +4227,57 @@ class App:
             if isinstance(entry, dict):
                 used_titles += [entry.get("title"), entry.get("conversation_title")]
         gpt_base = _gpt_base_url(engine.planner_url)
+        sidebar_rows = []
         list_titles_fn = getattr(self.adapters, "list_planner_titles", None)
         if callable(list_titles_fn):
-            # Best-effort live sidebar scan so numbering also skips titles
-            # of unbound conversations in this GPT; stored titles remain
-            # the authoritative floor when enumeration is unavailable.
+            # Best-effort live sidebar scan. The owner often pre-creates
+            # the next-numbered conversation and prepares it for the next
+            # job; numbering is current+1 and that existing conversation
+            # is REUSED (bound as-is) instead of creating a new one
+            # beyond the sidebar maximum.
             try:
                 with engine._browser_op("session-titles"):
-                    for row in list_titles_fn(gpt_base) or []:
-                        if isinstance(row, dict):
-                            used_titles.append(row.get("title"))
+                    sidebar_rows = [row for row in (list_titles_fn(gpt_base) or [])
+                                    if isinstance(row, dict)]
             except Exception:
-                pass
+                sidebar_rows = []
+        sidebar_by_title = {}
+        for row in sidebar_rows:
+            clean = _usable_conversation_title(row.get("title"))
+            url = str(row.get("url") or "")
+            if clean and url and clean.casefold() not in sidebar_by_title:
+                sidebar_by_title[clean.casefold()] = url
+        bound_urls = set()
+        for proj in self.projects or []:
+            for entry in proj.get("pairs") or []:
+                if isinstance(entry, dict) and entry.get("planner_url"):
+                    bound_urls.add(str(entry["planner_url"]))
+        current_title = _usable_conversation_title(
+            pair.get("title") or pair.get("conversation_title"))
         title = next_session_title(project.get("name"), pair.get("slot"),
-                                   pair.get("name"), used_titles)
+                                   pair.get("name"), used_titles,
+                                   current_title=current_title)
+        reuse_url = None
+        for _attempt in range(50):
+            existing_url = sidebar_by_title.get(title.casefold())
+            if existing_url and existing_url not in bound_urls:
+                reuse_url = existing_url
+                break
+            if existing_url and existing_url in bound_urls:
+                head, _sep, tail = title.rpartition("-")
+                if not tail.isdigit():
+                    break
+                title = f"{head}-{int(tail) + 1}"
+                continue
+            break
         if expected_title and expected_title != title:
-            # The frontend preview only sees stored titles; the backend
-            # scan above also skips live sidebar titles, so the computed
-            # number can legitimately be higher than the confirmed one.
-            # Same prefix + higher number = same intended session, safe
-            # to proceed (renaming to the confirmed number would collide
-            # with the existing sidebar conversation). Anything else is
-            # a genuine move and must be reconfirmed.
-            def _split_num(value):
+            # Same prefix = same intended next session (exact number is
+            # derived deterministically from current+1 and reuse/bound
+            # checks); a different prefix is a genuine move to reconfirm.
+            def _head(value):
                 head, sep, tail = str(value).rpartition("-")
-                return (head, int(tail)) if sep and tail.isdigit() else (str(value), None)
-            exp_head, exp_num = _split_num(expected_title)
-            got_head, got_num = _split_num(title)
-            if not (exp_num is not None and got_num is not None
-                    and exp_head == got_head and got_num > exp_num):
+                return head if sep and tail.isdigit() else str(value)
+            if _head(expected_title) != _head(title):
                 raise ValueError(f"Proposed next session title changed (now {title}); retry to confirm")
         behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
         try:
@@ -4269,18 +4304,43 @@ class App:
         self._host_begin_admission(pair_key)
         created_url = None
         rotated = False
+        has_reply = True
         try:
-            with engine._browser_op("session-create"):
-                created = create_fn(gpt_base, kickstart)
-                created_url = str((created or {}).get("url") or "")
-                if not created_url:
-                    raise ValueError("Planner session creation returned no conversation URL")
-                if _gpt_base_url(created_url) != gpt_base:
-                    raise ValueError("Created session is outside the project GPT; binding unchanged")
-                renamed = rename_fn(created_url, title)
-                actual = _usable_conversation_title((renamed or {}).get("title"))
-                if actual != title:
-                    raise ValueError(f"Session rename did not verify exact title {title} (got {actual or 'none'})")
+            if reuse_url:
+                created_url = reuse_url
+                # Prepared conversation: if it already has an assistant
+                # reply, admission consumes it; if it is still empty,
+                # the converted kickstart is sent as its first message
+                # (stopped: via start kickoff_prompt; running: via the
+                # durable operator queue after the swap below).
+                probe_fn = getattr(self.adapters, "planner_latest", None)
+                has_reply = False
+                if callable(probe_fn):
+                    try:
+                        with engine._browser_op("session-probe"):
+                            latest = probe_fn(created_url)
+                        rows = latest if isinstance(latest, list) else [latest]
+                        for row in rows:
+                            if not isinstance(row, dict):
+                                continue
+                            blocks = row.get("writing_blocks") or []
+                            if str(row.get("text") or "").strip() or any(str(b).strip() for b in blocks):
+                                has_reply = True
+                                break
+                    except Exception:
+                        has_reply = False
+            else:
+                with engine._browser_op("session-create"):
+                    created = create_fn(gpt_base, kickstart)
+                    created_url = str((created or {}).get("url") or "")
+                    if not created_url:
+                        raise ValueError("Planner session creation returned no conversation URL")
+                    if _gpt_base_url(created_url) != gpt_base:
+                        raise ValueError("Created session is outside the project GPT; binding unchanged")
+                    renamed = rename_fn(created_url, title)
+                    actual = _usable_conversation_title((renamed or {}).get("title"))
+                    if actual != title:
+                        raise ValueError(f"Session rename did not verify exact title {title} (got {actual or 'none'})")
             with self.lock:
                 stored_project = next((p for p in self.projects if p.get("id") == project_id), project)
                 stored_pair = self._pair_for(stored_project, pair_id=pair_key) or pair
@@ -4295,11 +4355,15 @@ class App:
             rotated = True
             was_running = bool(engine.running)
             engine.swap_connection(created_url, worker_session, kickoff=False,
-                                   heal=heal, consume_existing_prompt=True)
-            if not was_running:
+                                   heal=heal, consume_existing_prompt=has_reply)
+            if was_running:
+                if not has_reply:
+                    engine.send_operator_planner_message(kickstart)
+            else:
                 shared = self._planner_shared_with_other_pair(project_id, pair_key)
-                engine.start(kickoff=False, heal=heal, shared_planner=shared,
-                             consume_existing_prompt=True)
+                engine.start(kickoff=not has_reply, heal=heal, shared_planner=shared,
+                             kickoff_prompt=(kickstart if not has_reply else None),
+                             consume_existing_prompt=has_reply)
         except Exception as exc:
             if created_url and not rotated:
                 raise ValueError(f"New session created at {created_url} but switch failed ({exc}); binding unchanged")
@@ -4311,7 +4375,7 @@ class App:
         self.last_error = None
         return {"ok": True, "status": "running", "project_id": project_id,
                 "pair_id": pair_key, "session_title": title,
-                "planner_url": created_url,
+                "planner_url": created_url, "reused_existing": bool(reuse_url),
                 "message": f"Switched to new planner session {title}"}
 
     def mutate(self, action, data=None):
