@@ -592,10 +592,7 @@ if (cockpitStartBtn) cockpitStartBtn.onclick = () => {
   // startProject directly, never by clicking this button.
   const mode = cockpitStartBtn.dataset && cockpitStartBtn.dataset.primaryMode;
   if (mode === 'feed') {
-    const buttons = typeof document !== 'undefined' && typeof document.querySelectorAll === 'function'
-      ? [...document.querySelectorAll('#cockpit_now_actions .btn')] : [];
-    const feedBtn = buttons.find((b) => (b.textContent || '').trim().startsWith('Feed Worker report'));
-    if (feedBtn && typeof feedBtn.click === 'function') feedBtn.click();
+    if (typeof feedAwaitingWithArm === 'function') void feedAwaitingWithArm(cockpitStartBtn, 'Feed report');
     return;
   }
   if (mode === 'revive') {
@@ -1106,6 +1103,43 @@ if (typeof document.addEventListener === 'function') {
   document.addEventListener('keydown', (event) => {
     if (event && event.key === 'Escape' && typeof closeReceiptMenu === 'function') closeReceiptMenu();
   });
+  document.addEventListener('keydown', (event) => {
+    if (!event || event.key !== 'Escape') return;
+    const startMenu = $('cockpit_start_menu');
+    if (startMenu && !startMenu.hidden) {
+      startMenu.hidden = true;
+      const sb = $('cockpit_start_menu_btn');
+      if (sb && typeof sb.setAttribute === 'function') {
+        sb.setAttribute('aria-expanded', 'false');
+        if (typeof sb.focus === 'function') sb.focus();
+      }
+    }
+  });
+  const closeOpenMenusOnScroll = (event) => {
+    const target = event ? event.target : null;
+    const insideMenu = (el) => !!(el && target && typeof target.closest === 'function'
+      && typeof el.contains === 'function' && el.contains(target));
+    const receiptMenu = $('cockpit_now_receipt_menu');
+    const cardMenu = $('cockpit_now_card_menu');
+    if ((receiptMenu && !receiptMenu.hidden && !insideMenu(receiptMenu))
+      || (cardMenu && !cardMenu.hidden && !insideMenu(cardMenu))) {
+      if (typeof closeReceiptMenu === 'function') closeReceiptMenu();
+    }
+    const flowMenu = $('cockpit_flow_menu');
+    if (flowMenu && !flowMenu.hidden && !insideMenu(flowMenu) && typeof closeFlowNodeMenu === 'function') {
+      closeFlowNodeMenu(false);
+    }
+    const startMenu = $('cockpit_start_menu');
+    if (startMenu && !startMenu.hidden && !insideMenu(startMenu)) {
+      startMenu.hidden = true;
+      const sb = $('cockpit_start_menu_btn');
+      if (sb && typeof sb.setAttribute === 'function') sb.setAttribute('aria-expanded', 'false');
+    }
+  };
+  document.addEventListener('scroll', closeOpenMenusOnScroll, true);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', closeOpenMenusOnScroll);
+  }
   // Documented P/S shortcuts (see How to use): P pauses/resumes and S
   // stops the selected slot via the cockpit buttons. Never fires while
   // typing in a field or while a drawer/modal is open.

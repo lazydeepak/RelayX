@@ -1280,10 +1280,11 @@ console.log("next session title preview ok");
         self.assertIn('id="monitoring_master_toggle_btn"', INDEX.read_text(encoding="utf8"))
         self.assertIn("Turn module ON for this slot", module_source())
         self.assertIn("Balanced — defaults (log only)", INDEX.read_text(encoding="utf8"))
-        self.assertIn("delegateTwice('Feed Worker report to Planner')", module_source())
-        self.assertIn("mirrorFloorDisabled(retryItem, 'Retry now')", module_source())
-        self.assertIn("'Confirm feed'", module_source())
-        self.assertIn("delegateTwice('Deliver pending payload')", module_source())
+        self.assertIn("feedAwaitingReportAction(selectedProjectId, menuPairId)", module_source())
+        self.assertIn("retryItem.disabled = !!requestBusy;", module_source())
+        self.assertIn("Confirm feed Worker report", module_source())
+        self.assertIn("deliverUnresolvedAction(selectedProjectId, menuPairId, model.operationId)", module_source())
+        self.assertNotIn("delegateTwice", module_source())
         self.assertIn("startProject(selectedProjectId, cockpitPairIdForSelected())", module_source())
         self.assertIn("expected_title", module_source())
 
@@ -1551,7 +1552,7 @@ console.log("relay notifications deduped and labelled");
 
     def test_update_cockpit_start_stop_states_without_scope_errors(self):
         source = module_source()
-        funcs = extract_functions(source, ["updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "backendOperationLabel", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor"])
+        funcs = extract_functions(source, ["updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "backendOperationLabel", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor", "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction", "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction", "feedArmKeyFor", "feedAwaitingWithArm", "confirmArmActive", "confirmArmStart", "confirmArmClear"])
         script = r"""
 const elements = {};
 function fakeEl(id) {
@@ -1575,6 +1576,8 @@ let cockpitPairId = null;
 let cockpitPairPrefs = {};
 let pageView = 'overview';
 let cardBusy = {}; let requestBusy = false;
+let projectNotes = {}; let lastPostError = null;
+let __confirmArms = {};
 let lastStatusAt = Date.now();
 function projectFlowStates() { return [{ label: 'Planner', state: 'Delivered' }]; }
 function projectConfidence() { return 'Confirmed'; }
@@ -1620,7 +1623,7 @@ assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent =
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Completed:')));
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Pending:')));
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Start fresh')));
-assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Resume turn flow'));
+assert.equal($('cockpit_now_actions').hidden, true);
 // Real paused engines report status 'stopped' with phase 'paused' (never
 // status 'paused'); Stop must stay enabled for them via isPairPaused.
 engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'paused',
@@ -1645,8 +1648,9 @@ engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped',
   last_confirmed_delivery: { direction: 'planner_to_worker' } };
 updateCockpit();
 assert.match(elements.cockpit_now_summary.textContent, /ready to feed/);
-assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Feed Worker report to Planner'));
-assert.equal(elements.cockpit_now_actions.hidden, true);
+assert.equal(elements.cockpit_start.dataset.primaryMode, 'feed');
+assert.equal(elements.cockpit_start.textContent, 'Feed report');
+assert.equal($('cockpit_now_actions').hidden, true);
 elements.cockpit_now_receipt_menu.hidden = true;
 elements.cockpit_now_receipt.onclick();
 assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent.startsWith('Completed:')));
@@ -1671,7 +1675,7 @@ engineState.p1 = { ...engineState.p1,
   last_message_detail: { direction: 'worker_to_planner', text: 'old report', confirmed_at: 1760000000, payload_bytes: 10, payload_sha256: 'abc' } };
 updateCockpit();
 assert.match(elements.cockpit_now_summary.textContent, /Completed: Worker report delivered to Planner\./);
-assert.ok(!(elements.cockpit_now_actions.children || []).some((b) => b.textContent === 'Feed Worker report to Planner'));
+assert.ok((elements.cockpit_start.dataset || {}).primaryMode !== 'feed');
 // Planner response window expired: card names the recovery and offers Retry now.
 engineState.p1 = { ...engineState.p1, status: 'running', phase: 'planner_timeout',
   expected_speaker: 'planner',
@@ -1680,7 +1684,9 @@ updateCockpit();
 assert.equal(elements.cockpit_now_title.textContent, 'Planner timed out — recovering');
 assert.match(elements.cockpit_now_summary.textContent, /window expired with no completed reply/);
 assert.match(elements.cockpit_now_next.textContent, /Retry now to accelerate recovery/);
-assert.ok(elements.cockpit_now_actions.children.some((b) => b.textContent === 'Retry now'));
+elements.cockpit_now_receipt_menu.hidden = true;
+elements.cockpit_now_receipt.onclick();
+assert.ok(elements.cockpit_now_receipt_menu.children.some((b) => b.textContent === 'Retry now'));
 engineState.p1 = { ...engineState.p1, expected_speaker: 'worker' };
 // Start-flow panel: steps visible, kickoff prompt editable, slot toggle state.
 previewProjects[0].pairs_raw[0].auto_resume = false;
@@ -1922,7 +1928,7 @@ console.log("relay flow svg states ok");
         source = module_source()
         funcs = extract_functions(source, [
             "flowPairFor", "flowEndpointLabel", "flowTitleText",
-            "closeFlowNodeMenu", "openFlowNodeMenu",
+            "closeFlowNodeMenu", "openFlowNodeMenu", "retryNowAction",
             "openKickstartDrawer", "closeKickstartDrawer"])
         script = r'''
 class El {
@@ -2884,12 +2890,12 @@ console.log('ok');
 
     def test_floor_actions_key_include_operation_and_repin_at_click(self):
         source = module_source()
-        self.assertIn("`unresolved|${model.operationId || 'no-op'}", source)
-        self.assertGreaterEqual(source.count("if (freshOpId) payload.id = freshOpId;"), 2)
-        self.assertIn("confirmArmActive(deliverArmKey)", source)
-        self.assertIn("confirmArmActive(feedArmKey)", source)
-        self.assertIn("confirmArmActive(discardArmKey)", source)
-        self.assertIn("confirmArmStart(deliverArmKey, 5000", source)
+        self.assertNotIn("_actionsKey", source)
+        self.assertIn("deliverUnresolvedAction(selectedProjectId, menuPairId, model.operationId)", source)
+        self.assertIn("armMenuItem(deliverItem, deliverArmKey", source)
+        self.assertIn("armMenuItem(feedItem, feedArmKey", source)
+        self.assertIn("armMenuItem(discardItem, discardArmKey", source)
+        self.assertIn("confirmArmStart(key, 5000", source)
 
     def test_attention_arms_identity_keyed(self):
         source = module_source()
@@ -3071,6 +3077,84 @@ assert.equal(csrfCalls, 1, 'one shared csrf refetch');
 console.log("csrf single-flight ok");
 '''
         self.assertIn("csrf single-flight ok", run_node(script))
+
+
+    def test_registry_actions_pin_and_note(self):
+        funcs = extract_functions(module_source(), [
+            "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction",
+            "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction",
+            "feedArmKeyFor", "feedAwaitingWithArm",
+            "confirmArmActive", "confirmArmStart", "confirmArmClear"])
+        consts = extract_const(module_source(), "__confirmArms")
+        script = STUB_PRELUDE + "\n" + consts + r'''
+function cockpitPairIdForSelected() { return 'pair1'; }
+const calls = [];
+async function post(path, data) { calls.push([path, { ...data }]); return { ok: true }; }
+function renderActiveOverview() {}
+''' + "\n" + "\n".join(str(funcs[name]) for name in (
+            "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction",
+            "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction",
+            "feedArmKeyFor", "feedAwaitingWithArm",
+            "confirmArmActive", "confirmArmStart", "confirmArmClear")) + r'''
+import assert from "node:assert/strict";
+await deliverUnresolvedAction('p1', 'pair1', 'op9');
+assert.equal(calls[0][0], '/api/deliver_unresolved');
+assert.deepEqual(calls[0][1], { project_id: 'p1', pair_id: 'pair1', id: 'op9' });
+assert.match(projectNotes.p1, /Manual delivery/);
+await retryNowAction('p1', 'pair1', 'Custom retry note.');
+assert.equal(calls[1][0], '/api/retry_now');
+assert.equal(projectNotes.p1, 'Custom retry note.');
+selectedProjectId = 'p1';
+const btn = { textContent: 'Feed report' };
+await feedAwaitingWithArm(btn, 'Feed report');
+assert.equal(btn.textContent, 'Confirm feed report');
+assert.equal(calls.length, 2, 'first feed click only arms');
+await feedAwaitingWithArm(btn, 'Feed report');
+assert.equal(calls.length, 3, 'second feed click posts');
+assert.equal(calls[2][0], '/api/feed_awaiting_report');
+assert.deepEqual(calls[2][1], { project_id: 'p1', pair_id: 'pair1' });
+console.log("registry ok");
+'''
+        self.assertIn("registry ok", run_node(script))
+
+    def test_menu_keyboard_arrows_home_end(self):
+        funcs = extract_functions(module_source(), ["attachMenuKeyboard"])
+        script = r'''
+const document = { activeElement: null };
+''' + "\n" + funcs["attachMenuKeyboard"] + r'''
+import assert from "node:assert/strict";
+const mkBtn = (name) => ({ name, focus() { document.activeElement = this; } });
+const b1 = mkBtn('b1'); const b2 = mkBtn('b2'); const b3 = mkBtn('b3');
+let handler = null;
+const menu = { dataset: {}, addEventListener(type, fn) { handler = fn; },
+  querySelectorAll() { return [b1, b2, b3]; } };
+attachMenuKeyboard(menu);
+attachMenuKeyboard(menu);
+document.activeElement = b1;
+handler({ key: 'ArrowDown', preventDefault() {} });
+assert.equal(document.activeElement, b2);
+handler({ key: 'ArrowDown', preventDefault() {} });
+assert.equal(document.activeElement, b3);
+handler({ key: 'ArrowDown', preventDefault() {} });
+assert.equal(document.activeElement, b1);
+handler({ key: 'ArrowUp', preventDefault() {} });
+assert.equal(document.activeElement, b3);
+handler({ key: 'Home', preventDefault() {} });
+assert.equal(document.activeElement, b1);
+handler({ key: 'End', preventDefault() {} });
+assert.equal(document.activeElement, b3);
+console.log("menu keyboard ok");
+'''
+        self.assertIn("menu keyboard ok", run_node(script))
+
+    def test_floor_row_and_label_delegation_removed(self):
+        source = module_source()
+        self.assertNotIn("_actionsKey", source)
+        self.assertNotIn("delegateTwice", source)
+        self.assertNotIn("mirrorFloorDisabled", source)
+        self.assertIn("feedAwaitingWithArm(cockpitStartBtn, 'Feed report')", source)
+        self.assertIn("attachMenuKeyboard(menuEl)", source)
+        self.assertIn("closeOpenMenusOnScroll", source)
 
 
 if __name__ == "__main__":

@@ -1020,15 +1020,9 @@ function updateAttentionPage() {
         }
         if (typeof confirmArmClear === 'function') confirmArmClear(deliverArmKey);
         deliverArmed = false;
-        const payload = { project_id: item.projectId };
-        if (item.pairId) payload.pair_id = item.pairId;
-        if (item.operationId) payload.id = item.operationId;
-        const slot = {};
-        const result = await post('/api/deliver_unresolved', payload, null, true, slot);
-        projectNotes[item.projectId] = result
-          ? 'Manual delivery of the pending payload started — watch Current Activity.'
-          : `Deliver pending payload failed: ${slot.error || lastPostError || 'unknown error'}`;
-        renderActiveOverview();
+        if (typeof deliverUnresolvedAction === 'function') {
+          await deliverUnresolvedAction(item.projectId, item.pairId || null, item.operationId);
+        }
         if (typeof updateAttentionPage === 'function') updateAttentionPage();
       };
       actions.append(deliverBtn);
@@ -1039,15 +1033,9 @@ function updateAttentionPage() {
       verifyBtn.title = 'Read-only check of the destination for the pending receipt. Confirms the delivery if found — never resends, dispatches, or starts the pair.';
       verifyBtn.onclick = async (event) => {
         event.stopPropagation();
-        const payload = { project_id: item.projectId };
-        if (item.pairId) payload.pair_id = item.pairId;
-        if (item.operationId) payload.id = item.operationId;
-        const slot = {};
-        const result = await post('/api/verify_receipt', payload, null, true, slot);
-        projectNotes[item.projectId] = result && result.ok
-          ? 'Pending receipt verified — delivery confirmed without resending.'
-          : `Receipt not confirmed — fence unchanged: ${(result && (result.reason || result.error)) || slot.error || lastPostError || 'no receipt observed'}`;
-        renderActiveOverview();
+        if (typeof verifyReceiptAction === 'function') {
+          await verifyReceiptAction(item.projectId, item.pairId || null, item.operationId);
+        }
         if (typeof updateAttentionPage === 'function') updateAttentionPage();
       };
       actions.append(verifyBtn);
@@ -1079,14 +1067,9 @@ function updateAttentionPage() {
           }
           if (typeof confirmArmClear === 'function') confirmArmClear(discardArmKey);
           discardArmed = false;
-          const payload = { project_id: item.projectId };
-          if (item.pairId) payload.pair_id = item.pairId;
-          const slot = {};
-          const result = await post('/api/clear_awaiting_worker', payload, null, true, slot);
-          projectNotes[item.projectId] = result && result.ok
-            ? 'Awaiting Worker report discarded — pair paused at the Planner boundary.'
-            : `Discard awaiting failed: ${slot.error || lastPostError || 'unknown error'}`;
-          renderActiveOverview();
+          if (typeof discardAwaitingAction === 'function') {
+            await discardAwaitingAction(item.projectId, item.pairId || null);
+          }
           if (typeof updateAttentionPage === 'function') updateAttentionPage();
         };
         actions.append(discardBtn);

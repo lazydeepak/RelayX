@@ -970,3 +970,96 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
     await refresh();
   }
 }
+
+function feedArmKeyFor(projectId, pairId) {
+  return `feed:${projectId || ''}:${pairId || ''}`;
+}
+
+async function deliverUnresolvedAction(projectId, pairId, operationId) {
+  if (typeof post !== 'function' || !projectId) return null;
+  const payload = pairPayload(projectId, pairId);
+  if (operationId) payload.id = operationId;
+  const slot = {};
+  const result = await post('/api/deliver_unresolved', payload, null, true, slot);
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+    projectNotes[projectId] = result
+      ? 'Manual delivery of the pending payload started — watch Current Activity.'
+      : `Deliver pending payload failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+  }
+  if (typeof renderActiveOverview === 'function') renderActiveOverview();
+  return result;
+}
+
+async function verifyReceiptAction(projectId, pairId, operationId) {
+  if (typeof post !== 'function' || !projectId) return null;
+  const payload = pairPayload(projectId, pairId);
+  if (operationId) payload.id = operationId;
+  const slot = {};
+  const result = await post('/api/verify_receipt', payload, null, true, slot);
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+    projectNotes[projectId] = result && result.ok
+      ? 'Pending receipt verified — delivery confirmed without resending.'
+      : `Receipt not confirmed — fence unchanged: ${(result && (result.reason || result.error)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'no receipt observed'}`;
+  }
+  if (typeof renderActiveOverview === 'function') renderActiveOverview();
+  return result;
+}
+
+async function feedAwaitingReportAction(projectId, pairId) {
+  if (typeof post !== 'function' || !projectId) return null;
+  const payload = pairPayload(projectId, pairId);
+  const slot = {};
+  const result = await post('/api/feed_awaiting_report', payload, null, true, slot);
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+    projectNotes[projectId] = result && result.ok
+      ? 'Finished Worker report will be delivered to Planner by the resumed relay.'
+      : `Feed Worker report failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+  }
+  if (typeof renderActiveOverview === 'function') renderActiveOverview();
+  return result;
+}
+
+async function discardAwaitingAction(projectId, pairId) {
+  if (typeof post !== 'function' || !projectId) return null;
+  const payload = pairPayload(projectId, pairId);
+  const slot = {};
+  const result = await post('/api/clear_awaiting_worker', payload, null, true, slot);
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+    projectNotes[projectId] = result && result.ok
+      ? 'Awaiting Worker report discarded — pair paused at the Planner boundary.'
+      : `Discard awaiting failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+  }
+  if (typeof renderActiveOverview === 'function') renderActiveOverview();
+  return result;
+}
+
+async function retryNowAction(projectId, pairId, successNote) {
+  if (typeof post !== 'function' || !projectId) return null;
+  const payload = pairPayload(projectId, pairId);
+  const slot = {};
+  const result = await post('/api/retry_now', payload, null, true, slot);
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+    projectNotes[projectId] = result && result.ok
+      ? (successNote || 'Retry requested — the current step resumes now.')
+      : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+  }
+  if (typeof renderActiveOverview === 'function') renderActiveOverview();
+  return result;
+}
+
+async function feedAwaitingWithArm(btn, restoreLabel) {
+  if (!selectedProjectId || typeof post !== 'function') return null;
+  const pairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
+  const key = feedArmKeyFor(selectedProjectId, pairId);
+  const restore = restoreLabel || 'Feed report';
+  if (typeof confirmArmActive !== 'function' || !confirmArmActive(key)) {
+    if (typeof confirmArmStart === 'function') {
+      confirmArmStart(key, 5000, () => { if (btn) btn.textContent = restore; });
+    }
+    if (btn) btn.textContent = 'Confirm feed report';
+    return null;
+  }
+  if (typeof confirmArmClear === 'function') confirmArmClear(key);
+  if (btn) btn.textContent = restore;
+  return feedAwaitingReportAction(selectedProjectId, pairId);
+}
