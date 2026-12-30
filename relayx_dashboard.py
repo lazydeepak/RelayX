@@ -3749,7 +3749,7 @@ class App:
         if explicit_url and not explicit_worker and not explicit_planner_session:
             title = self._read_conversation_title(explicit_url)
             conversation_id = explicit_url.rstrip("/").rsplit("/", 1)[-1] or None
-            return {"ok": True, "conversation_title": title,
+            return {"ok": True, "conversation_title": title, "target_kind": "draft",
                     "planner_conversation_id": conversation_id}
         explicit_project_id = project_id or (data or {}).get("project_id") or None
         target_id = explicit_project_id or self.selected_project_id
@@ -3795,7 +3795,7 @@ class App:
                                                or self._read_conversation_title(settings["planner_url"])
                                                if settings["planner_kind"] == "chatgpt"
                                                else result.get("planner_title")),
-                        **result}
+                        **result, "target_kind": "draft"}
             engine = self._engine_for_pair(target_id, pair_id=stored_pair.get("id"))
             if engine.status()["status"] != "stopped":
                 raise ValueError("Stop this pair before verifying it")
@@ -3841,7 +3841,7 @@ class App:
                 # Detail refresh must never fail a verification, but the
                 # persistence failure is surfaced instead of swallowed.
                 self.last_error = f"Verify detail refresh failed: {exc}"
-            return {"ok": True, "conversation_title": staged_title, **result}
+            return {"ok": True, "conversation_title": staged_title, **result, "target_kind": "stored"}
         except Exception as exc:
             self.last_error = str(exc)
             try:
@@ -3850,6 +3850,65 @@ class App:
             except Exception:
                 pass
             return {"ok": False, "error": str(exc)}
+
+    def slot_modules_bulk_save(self, data):
+        """Apply loop-detector and/or monitoring config to many slots in one call.
+
+        Per-target results are reported independently: one slot failing
+        (unknown project/pair, unconfigured slot, validation, or a
+        persistence failure surfaced by the engine setter) never blocks
+        the others. Monitoring is applied only after the loop config
+        succeeds for that target, matching the page copy-to-all flow.
+        """
+        data = data or {}
+        targets = data.get("targets")
+        if not isinstance(targets, list) or not targets:
+            raise ValueError("targets must be a non-empty list")
+        if len(targets) > 64:
+            raise ValueError("too many targets (max 64)")
+        loop_config = data.get("loop_config")
+        monitoring_config = data.get("monitoring_config")
+        if loop_config is None and monitoring_config is None:
+            raise ValueError("loop_config or monitoring_config is required")
+        results = []
+        for target in targets:
+            entry = {"project_id": None, "pair_id": None, "ok": False}
+            if not isinstance(target, dict):
+                entry["error"] = "target must be an object with project_id/pair_id"
+                results.append(entry)
+                continue
+            entry["project_id"] = target.get("project_id")
+            entry["pair_id"] = target.get("pair_id")
+            try:
+                project = next((p for p in self.projects
+                                if p.get("id") == entry["project_id"]), None)
+                if project is None:
+                    raise ValueError("Unknown project")
+                pair = (self._pair_for(project, pair_id=entry["pair_id"])
+                        if entry["pair_id"] else self._active_pair(project))
+                if pair is None:
+                    raise ValueError("Unknown pair for this project")
+                entry["pair_id"] = pair.get("id")
+                engine = self._engine_for_pair(entry["project_id"], pair_id=pair.get("id"))
+                entry_ok = True
+                if loop_config is not None:
+                    loop_result = engine.set_loop_detector_config(loop_config)
+                    entry["loop"] = loop_result
+                    if not loop_result.get("ok"):
+                        entry_ok = False
+                        entry["error"] = loop_result.get("error") or "Loop detector config save failed"
+                if entry_ok and monitoring_config is not None:
+                    mon_result = engine.set_monitoring_config(monitoring_config)
+                    entry["monitoring"] = mon_result
+                    if not mon_result.get("ok"):
+                        entry_ok = False
+                        entry["error"] = mon_result.get("error") or "Monitoring config save failed"
+                entry["ok"] = entry_ok
+            except Exception as exc:
+                entry["ok"] = False
+                entry["error"] = str(exc)
+            results.append(entry)
+        return {"ok": True, "all_ok": all(r.get("ok") for r in results), "results": results}
 
     def stop_all(self):
         """Stop every running slot sequentially; one failure never blocks others.
@@ -3860,6 +3919,7 @@ class App:
         failed entries carry both project_id and pair_id.
         """
         stopped = []
+        stopped_detail = []
         failed = []
         targets = []
         for project in list(self.projects):
@@ -3884,12 +3944,14 @@ class App:
                                    "error": result.get("warning") or result.get("error") or "Stop did not complete"})
                 else:
                     stopped.append(pair_id)
+                    stopped_detail.append({"project_id": project_id, "pair_id": pair_id})
             except Exception as exc:
                 failed.append({"project_id": project_id, "pair_id": pair_id, "error": str(exc)})
         message = f"Stopped {len(stopped)} active pair(s)"
         if failed:
             message += f"; {len(failed)} failed"
-        return {"ok": not failed, "stopped": stopped, "failed": failed, "message": message}
+        return {"ok": not failed, "stopped": stopped, "stopped_detail": stopped_detail,
+                "failed": failed, "message": message}
 
     def shutdown(self, wait_timeout=None):
         """Coordinated, idempotent host shutdown for every engine.
@@ -5262,6 +5324,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/pair/activate": result = self.app().activate_pair(data.get("project_id"), data.get("pair_id"))
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
+            elif path == "/api/slot_modules_bulk_save": result = self.app().slot_modules_bulk_save(data)
             elif path == "/api/stop_all": result = self.app().stop_all()
             elif path == "/api/database/init": result = self.app().database_init()
             elif path == "/api/database/verify": result = self.app().database_verify()

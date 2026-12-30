@@ -3239,5 +3239,18 @@ console.log("dialog helpers ok");
         self.assertNotIn("(min-width: 741px)", css)
 
 
+    def test_copy_and_preset_all_use_bulk_endpoint(self):
+        source = module_source()
+        self.assertEqual(source.count("'/api/slot_modules_bulk_save'"), 2)
+        start = source.index("$('mon_copy_all_btn').onclick")
+        segment = source[start:start + 2600]
+        self.assertIn("loop_config: loopConfig, monitoring_config: monConfig", segment)
+        self.assertNotIn("loop_detector_config_save', { ...target", segment)
+        pstart = source.index("$('mon_preset_all_btn').onclick")
+        psegment = source[pstart:pstart + 2200]
+        self.assertIn("monitoring_config: { preset }", psegment)
+        self.assertNotIn("'/api/monitoring_config_save'", psegment)
+
+
 if __name__ == "__main__":
     unittest.main()

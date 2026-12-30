@@ -599,6 +599,47 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(project["pairs"][0]["worker_session"], "ses_live_new")
         self.assertEqual(len(project["archived_pairs"]), 1)
 
+    def test_slot_modules_bulk_save_reports_per_target(self):
+        app = self.app()
+        project = app.projects[0]
+        pairs = project.get("pairs") or []
+        dev = app._active_pair(project)
+        misc = next((p for p in pairs if p.get("slot") == "misc"), None)
+        targets = [{"project_id": project["id"], "pair_id": dev["id"]}]
+        if misc is not None:
+            targets.append({"project_id": project["id"], "pair_id": misc["id"]})
+        targets.append({"project_id": "missing-project", "pair_id": "pair-x"})
+        result = app.slot_modules_bulk_save({
+            "targets": targets,
+            "loop_config": {"max_bare_words": 5},
+            "monitoring_config": {"preset": "quiet"}})
+        self.assertTrue(result["ok"], result)
+        by_pair = {entry["pair_id"]: entry for entry in result["results"]}
+        self.assertTrue(by_pair[dev["id"]]["ok"], by_pair[dev["id"]])
+        self.assertTrue(by_pair[dev["id"]]["loop"]["ok"])
+        self.assertTrue(by_pair[dev["id"]]["monitoring"]["ok"])
+        if misc is not None:
+            self.assertFalse(by_pair[misc["id"]]["ok"])
+            self.assertIn("error", by_pair[misc["id"]])
+        self.assertFalse(by_pair["pair-x"]["ok"])
+        self.assertFalse(result["all_ok"])
+        with self.assertRaisesRegex(ValueError, "non-empty"):
+            app.slot_modules_bulk_save({"targets": []})
+        with self.assertRaisesRegex(ValueError, "required"):
+            app.slot_modules_bulk_save({"targets": targets[:1]})
+
+    def test_verify_target_kind_stored_and_draft(self):
+        app = self.app()
+        stored = app.verify()
+        self.assertTrue(stored["ok"], stored)
+        self.assertEqual(stored["target_kind"], "stored")
+        title_only = app.verify({"planner_url": "https://chatgpt.com/c/title-only"})
+        self.assertEqual(title_only["target_kind"], "draft")
+        candidate = app.verify({"planner_url": "https://chatgpt.com/c/candidate-789",
+                                "worker_session": "ses_candidate"})
+        self.assertTrue(candidate["ok"], candidate)
+        self.assertEqual(candidate["target_kind"], "draft")
+
     def test_stop_all_stops_only_active_projects(self):
         app = self.app()
         second = app.save_project({"name": "Second", "planner_url": "https://chatgpt.com/c/second-stop",
@@ -619,6 +660,9 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         # stopped carries pair ids (one per slot stopped).
         self.assertEqual(result["stopped"], [first_engine.pair_id, second_engine.pair_id])
+        self.assertEqual(result["stopped_detail"], [
+            {"project_id": first_id, "pair_id": first_engine.pair_id},
+            {"project_id": second["id"], "pair_id": second_engine.pair_id}])
         self.assertEqual(result["failed"], [])
         self.assertFalse(first_engine.running)
         self.assertFalse(second_engine.running)

@@ -863,11 +863,16 @@ if ($('mon_copy_all_btn')) $('mon_copy_all_btn').onclick = async () => {
   let okCount = 0;
   let failCount = 0;
   try {
-    for (const target of targets) {
-      const slot = {};
-      const r1 = await post('/api/loop_detector_config_save', { ...target, config: loopConfig }, null, true, slot);
-      const r2 = r1 ? await post('/api/monitoring_config_save', { ...target, config: monConfig }, null, true, slot) : null;
-      if (r1 && r2) okCount += 1; else failCount += 1;
+    const slot = {};
+    const result = await post('/api/slot_modules_bulk_save',
+      { targets, loop_config: loopConfig, monitoring_config: monConfig }, null, true, slot);
+    if (result && Array.isArray(result.results)) {
+      for (const entry of result.results) {
+        if (entry && entry.ok) okCount += 1; else failCount += 1;
+      }
+      failCount += Math.max(0, targets.length - result.results.length);
+    } else {
+      failCount = targets.length;
     }
   } finally {
     if (copyBtn) copyBtn.disabled = false;
@@ -988,13 +993,23 @@ if ($('mon_preset_all_btn')) $('mon_preset_all_btn').onclick = async () => {
   let okCount = 0;
   let failCount = 0;
   try {
+    const presetTargets = [];
     for (const project of (previewProjects || [])) {
       for (const pair of (project.pairs_raw || [])) {
-        if (!pair || !pair.id) continue;
-        const slot = {};
-        const result = await post('/api/monitoring_config_save',
-          { project_id: project.id, pair_id: pair.id, config: { preset } }, null, true, slot);
-        if (result) okCount += 1; else failCount += 1;
+        if (pair && pair.id) presetTargets.push({ project_id: project.id, pair_id: pair.id });
+      }
+    }
+    if (presetTargets.length) {
+      const slot = {};
+      const result = await post('/api/slot_modules_bulk_save',
+        { targets: presetTargets, monitoring_config: { preset } }, null, true, slot);
+      if (result && Array.isArray(result.results)) {
+        for (const entry of result.results) {
+          if (entry && entry.ok) okCount += 1; else failCount += 1;
+        }
+        failCount += Math.max(0, presetTargets.length - result.results.length);
+      } else {
+        failCount = presetTargets.length;
       }
     }
   } finally {
