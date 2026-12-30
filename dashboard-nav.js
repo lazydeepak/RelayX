@@ -1386,7 +1386,8 @@ function updateMobilePairSelector() {
       const isStarting = tone === 'live' && eng.status === 'starting';
       btn.className = `coord-mobile-tab is-${tone}` + (isStarting ? ' is-starting' : '')
         + (isCurrent ? ' is-selected' : '');
-      btn.setAttribute('aria-pressed', String(isCurrent));
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(isCurrent));
       btn.setAttribute('data-tone', tone);
       // Color is never the only signal: name the state (and any open
       // recovery actions) in words for assistive tech and the dot tooltip.
@@ -1412,7 +1413,10 @@ function updateMobilePairSelector() {
       const slotLabel = document.createElement('span');
       slotLabel.className = 'mobile-tab-slot';
       slotLabel.textContent = formatSlotName(pair);
-      text.append(projLabel, slotLabel);
+      const stateLabel = document.createElement('span');
+      stateLabel.className = 'mobile-tab-state';
+      stateLabel.textContent = toneLabel;
+      text.append(projLabel, slotLabel, stateLabel);
       btn.append(dot, text);
       btn.onclick = (event) => { event.stopPropagation(); void selectSidebarPair(project.id, pair.id || '', 'overview'); };
       return btn;
@@ -1451,7 +1455,7 @@ function renderProjectNav() {
       else if (btn.removeAttribute) btn.removeAttribute('aria-current');
     });
     document.querySelectorAll('[data-display-mode]').forEach((btn) => {
-      btn.setAttribute('aria-pressed', String(btn.dataset.displayMode === displayMode));
+      btn.setAttribute('aria-checked', String(btn.dataset.displayMode === displayMode));
     });
   }
   const healthFlags = Object.values(pairEngineState || {}).filter((eng) =>

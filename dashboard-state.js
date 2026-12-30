@@ -915,6 +915,31 @@ function fetchCsrfToken() {
   return csrfPromise;
 }
 
+function isDialogOpen(el) {
+  if (!el) return false;
+  if (el.tagName === 'DIALOG' && typeof el.open === 'boolean') return !!el.open;
+  return !el.hidden;
+}
+
+function openDialogElement(el) {
+  if (!el) return;
+  if (el.tagName === 'DIALOG' && typeof el.showModal === 'function') {
+    if (!el.open) {
+      try { el.showModal(); } catch (e) { el.hidden = false; }
+    }
+    return;
+  }
+  el.hidden = false;
+}
+
+function closeDialogElement(el) {
+  if (!el) return;
+  if (el.tagName === 'DIALOG' && typeof el.close === 'function' && el.open) {
+    try { el.close(); return; } catch (e) {}
+  }
+  el.hidden = true;
+}
+
 async function post(path, data = {}, resultTarget = null, quiet = false, errSlot = null) {
   // errSlot optionally captures THIS call's error: concurrent quiet posts
   // otherwise race on the shared lastPostError

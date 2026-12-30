@@ -3048,7 +3048,10 @@ function closeAddProjectModal() {
   delete configMounts['__draft__'];
   delete configMountStamps['__draft__'];
   const modal = $('add_project_modal');
-  if (modal) modal.hidden = true;
+  if (modal) {
+    if (typeof closeDialogElement === 'function') closeDialogElement(modal);
+    else modal.hidden = true;
+  }
   const mount = $('add_project_mount');
   if (mount) mount.replaceChildren();
   renderActiveOverview();
@@ -3283,7 +3286,10 @@ async function copyTemplateText(rawText, label, statusEl) {
 function closeTemplateEditor(force) {
   if (!force && templateDirty && !confirm('Discard unsaved changes?')) return;
   const editor = $('cfg-template-editor');
-  if (editor) editor.hidden = true;
+  if (editor) {
+    if (typeof closeDialogElement === 'function') closeDialogElement(editor);
+    else editor.hidden = true;
+  }
   if (typeof document.querySelectorAll === 'function') {
     document.querySelectorAll('.template-file.is-active').forEach((node) => {
       if (node.classList) node.classList.remove('is-active');
@@ -3315,7 +3321,10 @@ function openTemplateEditor(file, listEl, worker, mode) {
   templateDirty = false;
   templateArmed = false;
   const editor = $('cfg-template-editor');
-  if (editor) editor.hidden = false;
+  if (editor) {
+    if (typeof openDialogElement === 'function') openDialogElement(editor);
+    else editor.hidden = false;
+  }
   const status = $('template_editor_status');
   if (status) status.textContent = '';
   if (textarea && typeof textarea.focus === 'function') textarea.focus();

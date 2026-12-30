@@ -500,11 +500,17 @@ if ($('cfg-template-editor')) {
     if (event.target === $('cfg-template-editor')) closeTemplateEditor(false);
   };
 }
+const templateEditorEl = $('cfg-template-editor');
+if (templateEditorEl && typeof templateEditorEl.addEventListener === 'function') {
+  templateEditorEl.addEventListener('close', () => {
+    if (typeof closeTemplateEditor === 'function') closeTemplateEditor(true);
+  });
+}
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('keydown', (event) => {
     const editor = $('cfg-template-editor');
-    if (event.key === 'Escape' && editor && !editor.hidden) {
+    if (event.key === 'Escape' && editor && (typeof isDialogOpen === 'function' ? isDialogOpen(editor) : !editor.hidden)) {
       closeTemplateEditor(false);
     }
   });
@@ -644,7 +650,7 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     const modal = $('transport_queue_modal');
-    if (modal && !modal.hidden) closeTransportQueueOverlay();
+    if (modal && (typeof isDialogOpen === 'function' ? isDialogOpen(modal) : !modal.hidden)) closeTransportQueueOverlay();
   });
 }
 
@@ -885,6 +891,10 @@ for (const presetBtnId of ['mon_preset_quick_quiet', 'mon_preset_quick_balanced'
     const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
     if (!projectId || !pairId) return;
     const preset = String(presetBtn.dataset.monitoringPreset || 'balanced');
+    for (const pid of ['quiet', 'balanced', 'strict']) {
+      const pel = $(`mon_preset_quick_${pid}`);
+      if (pel && typeof pel.setAttribute === 'function') pel.setAttribute('aria-pressed', String(pid === preset));
+    }
     void post('/api/monitoring_config_save',
       { project_id: projectId, pair_id: pairId, config: { preset } }, $('loopguard_status'));
   };
@@ -1043,6 +1053,17 @@ if (titlebarAttention) titlebarAttention.onclick = () => {
   renderProjectNav(); renderActiveOverview();
 };
 
+if ($('titlebar_help')) $('titlebar_help').onclick = () => {
+  pageView = 'configuration';
+  persistUi03('tb-ui03-page', pageView);
+  renderProjectNav(); renderActiveOverview();
+  const help = typeof document.querySelector === 'function' ? document.querySelector('.help-details') : null;
+  if (help) {
+    help.open = true;
+    if (typeof help.scrollIntoView === 'function') help.scrollIntoView({ block: 'start' });
+  }
+};
+
 if (topbarSearchInput) {
   topbarSearchInput.oninput = () => { topbarSearchIndex = 0; renderTopbarSearch(); };
   topbarSearchInput.onkeydown = (event) => {
@@ -1070,7 +1091,7 @@ document.addEventListener('keydown', (event) => {
   const drawerOverlay = $('binding_drawer_overlay');
   if (drawerOverlay && !drawerOverlay.hidden) return;
   const addModal = $('add_project_modal');
-  if (addModal && !addModal.hidden) return;
+  if (addModal && (typeof isDialogOpen === 'function' ? isDialogOpen(addModal) : !addModal.hidden)) return;
   if (!topbarSearchInput) return;
   event.preventDefault();
   topbarSearchInput.focus();
@@ -1140,24 +1161,43 @@ if (typeof document.addEventListener === 'function') {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('resize', closeOpenMenusOnScroll);
   }
-  // Documented P/S shortcuts (see How to use): P pauses/resumes and S
-  // stops the selected slot via the cockpit buttons. Never fires while
-  // typing in a field or while a drawer/modal is open.
+  // Documented P/S shortcuts (see How to use): P pauses/resumes; S needs
+  // two presses within 3s (first arms, cockpit Stop shows Confirm stop).
+  // Never fires while typing, while any dialog/modal is open, or while a
+  // cockpit menu is open.
   document.addEventListener('keydown', (event) => {
     if (!event || event.metaKey || event.ctrlKey || event.altKey) return;
     const t = event.target;
     if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
-    const drawerOverlay = $('binding_drawer_overlay');
-    if (drawerOverlay && !drawerOverlay.hidden) return;
-    const addModal = $('add_project_modal');
-    if (addModal && !addModal.hidden) return;
+    const dialogIsOpen = (id) => {
+      const el = $(id);
+      return !!(el && (typeof isDialogOpen === 'function' ? isDialogOpen(el) : !el.hidden));
+    };
+    if (dialogIsOpen('binding_drawer_overlay') || dialogIsOpen('add_project_modal')
+      || dialogIsOpen('transport_queue_modal') || dialogIsOpen('cfg-template-editor')) return;
+    const flowMenuEl = $('cockpit_flow_menu');
+    const receiptMenuEl = $('cockpit_now_receipt_menu');
+    const startMenuEl = $('cockpit_start_menu');
+    if ((flowMenuEl && !flowMenuEl.hidden) || (receiptMenuEl && !receiptMenuEl.hidden)
+      || (startMenuEl && !startMenuEl.hidden)) return;
     const key = String(event.key || '').toLowerCase();
     if (key !== 'p' && key !== 's') return;
     const btn = $(key === 'p' ? 'cockpit_pause' : 'cockpit_stop');
-    if (btn && !btn.disabled && typeof btn.click === 'function') {
-      event.preventDefault();
-      btn.click();
+    if (!btn || btn.disabled || typeof btn.click !== 'function') return;
+    if (key === 's' && typeof confirmArmActive === 'function' && typeof confirmArmStart === 'function') {
+      const stopKey = `stop:${selectedProjectId || ''}:${typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() || '' : ''}`;
+      if (!confirmArmActive(stopKey)) {
+        confirmArmStart(stopKey, 3000, () => {
+          if (typeof renderActiveOverview === 'function') renderActiveOverview();
+        });
+        if (typeof renderActiveOverview === 'function') renderActiveOverview();
+        event.preventDefault();
+        return;
+      }
+      if (typeof confirmArmClear === 'function') confirmArmClear(stopKey);
     }
+    event.preventDefault();
+    btn.click();
   });
 }
 
@@ -1218,6 +1258,12 @@ if ($('stop_all_projects')) {
     updateStopAllButton();
     renderActiveOverview();
   };
+}
+
+if ($('add_project_modal') && typeof $('add_project_modal').addEventListener === 'function') {
+  $('add_project_modal').addEventListener('close', () => {
+    if (projectDraft && typeof closeAddProjectModal === 'function') closeAddProjectModal();
+  });
 }
 
 if ($('add_project_close')) $('add_project_close').onclick = () => closeAddProjectModal();
@@ -1313,7 +1359,8 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     try { window.localStorage.setItem('tb-theme', mode); } catch (e) {}
     document.documentElement.dataset.theme = mode;
     seg.querySelectorAll('button').forEach(function (button) {
-      button.setAttribute('aria-pressed', String(button.dataset.theme === mode));
+      button.setAttribute('aria-checked', String(button.dataset.theme === mode));
+      button.tabIndex = button.dataset.theme === mode ? 0 : -1;
     });
   };
   seg.addEventListener('click', function (event) {

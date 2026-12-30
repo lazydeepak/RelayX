@@ -34,12 +34,13 @@
     <ul id="topbar_search_results" class="topbar-search-results" role="listbox" aria-label="Search results" hidden></ul>
   </div>
   <div class="statuscluster">
-    <button type="button" class="status-pill idle" id="status-pill" title="Open Projects view" aria-label="Open Projects view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span id="status-pill-abbr">Idle</span><span class="pill-chip pill-chip-running" id="pill_running_chip" hidden><b>R</b><span id="pill_running_count">0</span></span><span class="pill-chip pill-chip-attention" id="pill_attention_chip" hidden><b>A</b><span id="pill_attention_count">0</span></span><span class="phase" id="status-pill-phase">Idle</span></button>
+    <button type="button" class="status-pill idle" id="status-pill" title="Open Projects view" aria-label="Open Projects view"><span class="pulse"></span><span id="status-pill-text">Stopped</span><span id="status-pill-abbr">Idle</span><span class="pill-chip pill-chip-running" id="pill_running_chip" title="Running" hidden><b>R</b><span id="pill_running_count">0</span></span><span class="pill-chip pill-chip-attention" id="pill_attention_chip" title="Attention" hidden><b>A</b><span id="pill_attention_count">0</span></span><span class="phase" id="status-pill-phase">Idle</span></button>
     <div class="clock" id="clock">Local time</div>
   </div>
   <div class="actions">
     <button type="button" class="btn small-btn ghost" id="titlebar_attention" aria-label="Open Attention view">Attention <span class="nav-badge" id="attention_badge" hidden>0</span></button>
-    <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled>Stop all</button>
+    <button type="button" class="btn small-btn ghost" id="titlebar_help" aria-label="How to use RelayX" title="How to use RelayX">?</button>
+      <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled>Stop all</button>
   </div>
 </header>
 <div class="console-body">
@@ -85,7 +86,7 @@
   <div class="coord-mobile-selector" id="mobile_pair_selector">
     <label class="coord-mobile-selector__label" for="mobile_pair_select">Project / Slot</label>
     <select id="mobile_pair_select" class="coord-mobile-selector__select" aria-label="Select project and slot"><option value="">Loading slots…</option></select>
-    <div class="coord-mobile-tabs" id="mobile_pair_tabs" role="group" aria-label="Active slots"></div>
+    <div class="coord-mobile-tabs" id="mobile_pair_tabs" role="radiogroup" aria-label="Active slots"></div>
     <p class="coord-mobile-selector__note" id="mobile_pair_note">Active slots unavailable — snapshot not current.</p>
   </div>
   <section class="cockpit-panel" id="cockpit_panel" aria-label="Selected slot coordination" hidden>
@@ -101,14 +102,14 @@
           <button type="button" class="btn small-btn primary start-menu-btn" id="cockpit_start_menu_btn" aria-haspopup="menu" aria-expanded="false" aria-label="Start options" title="More start options">▾</button>
           <div class="cockpit-start-menu" id="cockpit_start_menu" role="menu" aria-label="Start options" hidden></div>
         </span>
-        <button type="button" class="btn small-btn danger" id="cockpit_stop">Stop</button>
+        <button type="button" class="btn small-btn danger" id="cockpit_stop" aria-keyshortcuts="s">Stop</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_queue">Queue</button>
         <button type="button" class="btn small-btn ghost" id="cockpit_verify">Verify connection</button>
         <!-- Flow-node (SVG) menus mirror these cockpit buttons by id and
              delegate clicks to them; they stay wired here but are not
              repeated in the row above (already on the SVG menus). -->
         <div hidden>
-          <button type="button" class="btn small-btn" id="cockpit_pause">Pause after current turn</button>
+          <button type="button" class="btn small-btn" id="cockpit_pause" aria-keyshortcuts="p">Pause after current turn</button>
           <button type="button" class="btn small-btn ghost" id="cockpit_refresh">Refresh Planner</button>
           <button type="button" class="btn small-btn ghost" id="cockpit_open">Open Planner</button>
           <button type="button" class="btn small-btn ghost" id="cockpit_configure">Configure slot</button>
@@ -197,7 +198,7 @@
       </div>
     </details>
   </section>
-  <div class="relay-notifications" id="relay_notifications" role="status" aria-live="polite" aria-label="Live relay phase and turn notifications">
+  <div class="relay-notifications" id="relay_notifications" aria-label="Live relay phase and turn notifications">
     <div class="relay-notif-head"><span class="label">Live turn</span><span class="sub" id="relay_notifications_freshness"></span></div>
     <div class="relay-notification-lines" id="relay_notification_lines"><div class="relay-notification-line">No pair is running.</div></div>
   </div>
@@ -221,10 +222,10 @@
         <option value="attention">Attention first</option>
         <option value="name">Name</option>
       </select>
-      <div class="display-mode-seg" role="group" aria-label="Display mode">
-        <button type="button" data-display-mode="grid">Grid</button>
-        <button type="button" data-display-mode="list">List</button>
-        <button type="button" data-display-mode="compact">Compact</button>
+      <div class="display-mode-seg" role="radiogroup" aria-label="Display mode">
+        <button type="button" data-display-mode="grid" role="radio" aria-checked="false">Grid</button>
+        <button type="button" data-display-mode="list" role="radio" aria-checked="true">List</button>
+        <button type="button" data-display-mode="compact" role="radio" aria-checked="false">Compact</button>
       </div>
       <button class="btn small-btn" id="expand_all_projects" type="button">Expand all</button>
       <button class="btn small-btn" id="fold_all_projects" type="button">Fold all</button>
@@ -263,10 +264,10 @@
         </div>
         <div class="project-row">
           <span class="sub">Monitoring level for this slot:</span>
-          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_quiet" data-monitoring-preset="quiet">Quiet — just log</button>
-          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_balanced" data-monitoring-preset="balanced">Balanced — defaults (log only)</button>
+          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_quiet" data-monitoring-preset="quiet" aria-pressed="false">Quiet — just log</button>
+          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_balanced" data-monitoring-preset="balanced" aria-pressed="true">Balanced — defaults (log only)</button>
           <button type="button" class="btn small-btn primary" id="monitoring_master_toggle_btn">Turn module ON for this slot</button>
-          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_strict" data-monitoring-preset="strict">Strict — pause + notify</button>
+          <button type="button" class="btn small-btn ghost" id="mon_preset_quick_strict" data-monitoring-preset="strict" aria-pressed="false">Strict — pause + notify</button>
         </div>
         <div id="monitoring_digest"></div>
       </section>
@@ -545,10 +546,10 @@
           <div class="form">
             <div class="span-full theme-field">
               <span class="theme-field-label">Color profile</span>
-              <div class="theme-seg" id="theme_seg" role="group" aria-label="Color profile">
-                <button type="button" data-theme="auto" aria-pressed="true">Auto</button>
-                <button type="button" data-theme="light" aria-pressed="false">Light</button>
-                <button type="button" data-theme="dark" aria-pressed="false">Dark</button>
+              <div class="theme-seg" id="theme_seg" role="radiogroup" aria-label="Color profile">
+                <button type="button" data-theme="auto" role="radio" aria-checked="true">Auto</button>
+                <button type="button" data-theme="light" role="radio" aria-checked="false">Light</button>
+                <button type="button" data-theme="dark" role="radio" aria-checked="false">Dark</button>
               </div>
             </div>
           </div>
@@ -714,24 +715,6 @@
           <div id="agent_planner_prompts" hidden></div>
           <div id="agent_worker_prompts" hidden></div>
         </section>
-        <section id="cfg-template-editor" class="template-overlay" role="dialog" aria-modal="true" aria-labelledby="template-editor-title" hidden>
-          <div class="template-overlay-card">
-            <div class="template-overlay-head">
-              <div>
-                <h3 class="subpanel-title" id="template-editor-title">Edit template</h3>
-                <div class="sub" id="template_editor_path"></div>
-              </div>
-              <button type="button" class="btn small-btn ghost" id="template_close_x" aria-label="Close editor">×</button>
-            </div>
-            <textarea id="template_editor_text" rows="18" spellcheck="false" class="template-overlay-textarea"></textarea>
-            <div class="form-actions">
-              <button type="button" class="btn small-btn ghost" id="template_editor_copy">Copy</button>
-              <button type="button" class="btn small-btn" id="template_save">Save template</button>
-              <button type="button" class="btn small-btn ghost" id="template_cancel">Cancel</button>
-            </div>
-            <div class="sub" id="template_editor_status" role="status" aria-live="polite"></div>
-          </div>
-        </section>
             </div>
           </section>
         </div>
@@ -749,24 +732,42 @@
 </main>
 </div>
 </div>
-<div class="modal-overlay" id="transport_queue_modal" hidden>
-  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="transport_queue_title">
+<dialog class="modal-overlay" id="transport_queue_modal" aria-labelledby="transport_queue_title">
+  <div class="modal-card">
     <div class="modal-head">
       <h2 id="transport_queue_title">Browser transport queue</h2>
       <button class="btn small-btn" id="transport_queue_close" type="button" aria-label="Close transport queue">×</button>
     </div>
     <div id="transport_queue_overlay_body"></div>
   </div>
-</div>
-<div class="modal-overlay" id="add_project_modal" hidden>
-  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add_project_title">
+</dialog>
+<dialog class="modal-overlay" id="add_project_modal" aria-labelledby="add_project_title">
+  <div class="modal-card">
     <div class="modal-head">
       <h2 id="add_project_title">New project</h2>
       <button class="btn small-btn" id="add_project_close" type="button" aria-label="Close new project dialog">×</button>
     </div>
     <div class="config-mount" id="add_project_mount" data-config-mount="__draft__"></div>
   </div>
-</div>
+</dialog>
+    <dialog class="template-overlay" id="cfg-template-editor" aria-labelledby="template-editor-title">
+          <div class="template-overlay-card">
+            <div class="template-overlay-head">
+              <div>
+                <h3 class="subpanel-title" id="template-editor-title">Edit template</h3>
+                <div class="sub" id="template_editor_path"></div>
+              </div>
+              <button type="button" class="btn small-btn ghost" id="template_close_x" aria-label="Close editor">×</button>
+            </div>
+            <textarea id="template_editor_text" rows="18" spellcheck="false" class="template-overlay-textarea"></textarea>
+            <div class="form-actions">
+              <button type="button" class="btn small-btn ghost" id="template_editor_copy">Copy</button>
+              <button type="button" class="btn small-btn" id="template_save">Save template</button>
+              <button type="button" class="btn small-btn ghost" id="template_cancel">Cancel</button>
+            </div>
+            <div class="sub" id="template_editor_status" role="status" aria-live="polite"></div>
+          </div>
+    </dialog>
 <div class="binding-drawer-overlay" id="binding_drawer_overlay" hidden>
   <div class="binding-drawer" id="binding_drawer" role="dialog" aria-modal="true" aria-labelledby="binding_drawer_title">
     <div class="binding-drawer-head">

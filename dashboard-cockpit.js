@@ -1199,7 +1199,9 @@ function updateCockpit() {
   }
   const stopBtn = $('cockpit_stop');
   if (stopBtn) {
-    stopBtn.textContent = cardBusy[project.id] && eng.status === 'running' ? 'Stopping…' : 'Stop';
+    const stopArmKey = `stop:${project.id}:${pair && pair.id ? pair.id : ''}`;
+    const stopArmedNow = typeof confirmArmActive === 'function' && confirmArmActive(stopArmKey);
+    stopBtn.textContent = cardBusy[project.id] && eng.status === 'running' ? 'Stopping…' : (stopArmedNow ? 'Confirm stop' : 'Stop');
     stopBtn.disabled = busyNow || !(['running', 'paused', 'starting'].includes(eng.status) || isPairPaused(eng));
     stopBtn.title = 'Stop relay transport — ends the run; afterwards use Start fresh (Resume needs a paused turn)';
   }
@@ -2646,7 +2648,13 @@ function renderActiveOverview() {
   updateStopAllButton();
   renderProjectNav();
   const addModal = $('add_project_modal');
-  if (addModal) addModal.hidden = !projectDraft;
+  if (addModal) {
+    if (projectDraft) {
+      if (typeof openDialogElement === 'function') openDialogElement(addModal);
+      else addModal.hidden = false;
+    } else if (typeof closeDialogElement === 'function') closeDialogElement(addModal);
+    else addModal.hidden = true;
+  }
   if (!projectDraft && configMounts['__draft__']) {
     delete configMounts['__draft__'];
     delete configMountStamps['__draft__'];

@@ -332,7 +332,12 @@ function openTransportQueueOverlay() {
     transportPanelHome = { parent: panel.parentNode, next: panel.nextSibling };
   }
   body.appendChild(panel);
-  modal.hidden = false;
+  if (modal.dataset && modal.dataset.closeWired !== 'true' && typeof modal.addEventListener === 'function') {
+    modal.dataset.closeWired = 'true';
+    modal.addEventListener('close', () => closeTransportQueueOverlay());
+  }
+  if (typeof openDialogElement === 'function') openDialogElement(modal);
+  else modal.hidden = false;
   if (typeof renderTransportPanel === 'function') renderTransportPanel();
   const closeBtn = $('transport_queue_close');
   if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
@@ -344,5 +349,8 @@ function closeTransportQueueOverlay() {
   if (panel && transportPanelHome && transportPanelHome.parent) {
     transportPanelHome.parent.insertBefore(panel, transportPanelHome.next || null);
   }
-  if (modal) modal.hidden = true;
+  if (modal) {
+    if (typeof closeDialogElement === 'function') closeDialogElement(modal);
+    else modal.hidden = true;
+  }
 }

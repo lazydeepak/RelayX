@@ -927,7 +927,8 @@ console.log("parallel pair names distinct and searchable");
 
     def test_slice33c_midwidth_and_flat_passive_chrome(self):
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
-        self.assertIn(".console-titlebar .clock, #titlebar_activity { display: none; }", css)
+        self.assertIn(".console-titlebar .clock { display: none; }", css)
+        self.assertNotIn("#titlebar_activity", css)
         self.assertIn("@media (min-width: 1021px) and (max-width: 1280px)", css)
         self.assertIn(".pair-rail.is-overlay-open", css)
         self.assertIn(".pair-rail-head { gap: 12px; }", css)
@@ -2376,10 +2377,11 @@ assert.equal(tabs.length, 2);
 const selected = tabs.filter((tab) => tab.className.includes("is-selected"));
 assert.equal(selected.length, 1);
 assert.ok(selected[0].className.includes("is-attention"));
-assert.equal(selected[0].attrs["aria-pressed"], "true");
+assert.equal(selected[0].attrs["aria-checked"], "true");
+assert.equal(selected[0].attrs["role"], "radio");
 const other = tabs.find((tab) => tab !== selected[0]);
 assert.equal(other.className.includes("is-selected"), false);
-assert.equal(other.attrs["aria-pressed"], "false");
+assert.equal(other.attrs["aria-checked"], "false");
 // Before the first snapshot: placeholder reads Loading and the stale note shows.
 previewSeeded = false;
 previewProjects = [];
@@ -2719,7 +2721,7 @@ class ConfigurationRedesignTests(unittest.TestCase):
         config = self.config_html()
         for anchor in ("cfg-startup", "cfg-operations", "cfg-timing", "cfg-shortcuts", "cfg-agents",
                        "cfg-recovery", "cfg-browser", "cfg-appearance",
-                       "cfg-compliance", "cfg-database", "cfg-templates", "cfg-template-editor"):
+                       "cfg-compliance", "cfg-database", "cfg-templates"):
             self.assertEqual(config.count(f'id="{anchor}"'), 1, anchor)
         self.assertNotIn('id="cfg-projects"', config)
         self.assertNotIn('id="project_admin_list"', config)
@@ -3155,6 +3157,86 @@ console.log("menu keyboard ok");
         self.assertIn("feedAwaitingWithArm(cockpitStartBtn, 'Feed report')", source)
         self.assertIn("attachMenuKeyboard(menuEl)", source)
         self.assertIn("closeOpenMenusOnScroll", source)
+
+
+    def test_dialog_helpers_native_and_fallback(self):
+        funcs = extract_functions(module_source(), ["isDialogOpen", "openDialogElement", "closeDialogElement"])
+        script = "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+const dlg = { tagName: 'DIALOG', open: false, hidden: true,
+  showModal() { this.open = true; }, close() { this.open = false; } };
+assert.equal(isDialogOpen(dlg), false);
+openDialogElement(dlg);
+assert.equal(dlg.open, true);
+assert.equal(isDialogOpen(dlg), true);
+openDialogElement(dlg);
+assert.equal(dlg.open, true);
+closeDialogElement(dlg);
+assert.equal(dlg.open, false);
+assert.equal(isDialogOpen(dlg), false);
+const div = { tagName: 'DIV', hidden: true };
+openDialogElement(div);
+assert.equal(div.hidden, false);
+assert.equal(isDialogOpen(div), true);
+closeDialogElement(div);
+assert.equal(div.hidden, true);
+console.log("dialog helpers ok");
+'''
+        self.assertIn("dialog helpers ok", run_node(script))
+
+    def test_p4b_interface_a11y_and_dialogs(self):
+        html = INDEX.read_text(encoding="utf8")
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        source = module_source()
+        # Native dialogs at root (template editor moved out of the panel).
+        self.assertIn('<dialog class="modal-overlay" id="transport_queue_modal"', html)
+        self.assertIn('<dialog class="modal-overlay" id="add_project_modal"', html)
+        self.assertIn('<dialog class="template-overlay" id="cfg-template-editor"', html)
+        self.assertIn("dialog.template-overlay::backdrop", css)
+        self.assertIn(".template-overlay[open]", css)
+        self.assertIn("openDialogElement(modal)", source)
+        self.assertIn("addEventListener('close'", source)
+        # Ticker rows are focusable: the container is not a live region.
+        self.assertIn('id="relay_notifications" aria-label=', html)
+        self.assertNotIn('id="relay_notifications" role="status"', html)
+        # Pill chips carry word titles alongside the letters.
+        self.assertIn('id="pill_running_chip" title="Running"', html)
+        self.assertIn('id="pill_attention_chip" title="Attention"', html)
+        # Segmented controls are radios now.
+        self.assertIn('id="theme_seg" role="radiogroup"', html)
+        self.assertIn('data-theme="auto" role="radio" aria-checked="true"', html)
+        self.assertIn('role="radiogroup" aria-label="Display mode"', html)
+        self.assertIn('data-display-mode="list" role="radio" aria-checked="true"', html)
+        self.assertIn('.theme-seg button[aria-checked="true"]', css)
+        self.assertIn('.display-mode-seg button[aria-checked="true"]', css)
+        self.assertIn("btn.setAttribute('aria-checked', String(btn.dataset.displayMode === displayMode));", source)
+        # Preset pills expose pressed state (balanced default on load).
+        self.assertIn('data-monitoring-preset="balanced" aria-pressed="true"', html)
+        self.assertIn("el.setAttribute('aria-pressed', String(pid === preset))", source)
+        # Help entry point opens the on-page how-to.
+        self.assertIn('id="titlebar_help"', html)
+        self.assertIn("document.querySelector('.help-details')", source)
+        # Shortcuts: keyshortcuts advertised, S arm-gated, menus/dialogs gate P/S.
+        self.assertIn('aria-keyshortcuts="p"', html)
+        self.assertIn('aria-keyshortcuts="s"', html)
+        self.assertIn("confirmArmStart(stopKey, 3000", source)
+        self.assertIn("dialogIsOpen('transport_queue_modal')", source)
+        self.assertIn("dialogIsOpen('cfg-template-editor')", source)
+        self.assertIn("stopArmedNow ? 'Confirm stop' : 'Stop'", source)
+        # Toggle knob travel + touch target; search focus ring; mobile state word.
+        self.assertIn(".toggle[aria-checked=\"true\"] .toggle-knob { background: var(--ok); transform: translateX(6px); }", css)
+        self.assertIn(".toggle { min-height: 44px; height: auto; }", css)
+        self.assertIn(".sidebar-search:focus-within", css)
+        self.assertIn(".mobile-tab-state", css)
+        self.assertIn("stateLabel.textContent = toneLabel;", source)
+        # Collapsed rail keeps accessible names via visually-hidden labels.
+        self.assertIn(".console-sidebar.is-collapsed .nav-label { position: absolute;", css)
+        # Dead CSS gone; breakpoint scale unified off 740/741.
+        self.assertNotIn(".operator-readout", css)
+        self.assertNotIn(".overflow-menu", css)
+        self.assertNotIn(".endpoint-row.is-unconfigured", css)
+        self.assertNotIn("(max-width: 740px)", css)
+        self.assertNotIn("(min-width: 741px)", css)
 
 
 if __name__ == "__main__":
