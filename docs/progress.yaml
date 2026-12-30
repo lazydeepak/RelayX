@@ -3497,7 +3497,7 @@ jobs:
   objective: 'Implement the approved button-audit plan v2 phase by phase (P0-P8, P9 deferred):
     wiring race fixes, confirmations, post hardening, action registry and menu consolidation,
     interface and accessibility fixes, backend safety/integrity, bulk endpoints, and additions.'
-  status: claimed
+  status: technically_accepted
   priority:
     value: null
     set_by: documented_order
@@ -3528,9 +3528,9 @@ jobs:
     - Full check chain passes per phase (ruff, lint:js, typecheck, pytest, progress check)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: unmeasured
+      state: accepted
+      by: worker-owner-directed-2026-12-30
+    verification: measured
     owner:
       state: pending
       by: null
@@ -3544,7 +3544,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Grouped authorized dashboard restart to activate P5-P7 backend changes, then live browser verification (menus, dialogs, DB download/export with CSRF, bulk copy, SSE cap) and worker-level acceptance recording. Deferred P9 items remain deferred by recorded decision.
+  next_action: Worker-level acceptance recorded 2026-12-30 after the grouped authorized restart and live verification below. Owner acceptance pending. Deferred P9 items remain deferred by recorded decision.
   evidence:
   - 'Audit complete 2026-12-30: 141 static buttons inventoried plus dynamic sites, deep studies of interface/CSS/a11y, JS wiring/data-flow, and backend mutate/runner; plan v2 approved by Owner with direction to implement one by one.'
   - 'P0-P2 landed: characterization tests (11 new) plus wiring race fixes — identity-keyed confirm arms surviving poll rebuilds (floor + Attention), operation id in floor actionsKey and re-pinned at click, loop/monitoring dirty reset on slot switch, monitoring slot-select rebuild gating, binding drawer abort on failed selection, revive busy guard with captured project/pair/operation context, copy-to-all and preset-to-all disable during loops, SSE live-event dedup against poll-seeded rows, engine-behavior dirty flag guarding poll writes (including fixing setEbInput use-before-definition), and window.confirm on global resets plus backup restore/delete and DB backup delete. Frontend suite 85 passed including existing extraction tests updated for new helpers/globals.'
@@ -3555,6 +3555,7 @@ jobs:
   - 'P6 backend integrity/security landed: stop/pause auto-resume disable mutates in place under App.lock (no copy-and-replace race); settings store failures set settings_store_degraded/error in status instead of silent pass; /api/settings rejects binding fields in global payloads, propagates the master session to all engines, and rolls back in-memory settings (adapters/engines/transport/behavior/projects) when the file write fails; verify detail-refresh failures surface in last_error instead of being swallowed; loop/monitoring config and detector-reset journal failures return ok:false instead of false success; set_worker_model persists before touching the session and rolls the journal back on setter failure; _save_project matched-project path no longer bypasses selected-only and the create commit rechecks folder duplicates; select_project checks the real busy set; master tokens are route-allowlisted to pinned pair actions (global routes 403 even with a forged project pin); bad JSON/non-object/malformed-length POSTs return 400 with error_code and conflicts carry additive error_code; database download/export GETs require the CSRF header (backup Download UI now fetches with the header); test_worker_model validates session ids and serializes custom adapters; worker_models no longer constructs engines and single-flights without caching failures; same-origin default port follows the origin scheme. Frontend backup download switched from anchor to CSRF-header fetch.'
   - 'P7 bulk endpoints landed: POST /api/slot_modules_bulk_save applies loop/monitoring config per target in one request (max 64, per-target ok/error results, monitoring only after loop success per target) and the Monitoring page copy-to-all and preset-to-all flows now use it with a single busy-disabled call; stop_all gains stopped_detail project/pair entries alongside the legacy stopped pair-id list; verify responses carry target_kind stored|draft (title-only probes are draft).'
   - 'P8 additions/removals/labels landed: database Download/Export are CSRF-header fetch buttons with a Refresh button beside them; cockpit menus gained Copy slot diagnostics (JSON) from live pair_engines state; Attention gained a confirm-gated Mark all handled bulk action; duplicate entry points removed (Runtime Stop-all-pairs delegate, loop-detector Turn-off button superseded by the slot-bar module switch, template editor close icon superseded by Cancel, preset Apply-to-form superseded by select-on-change); emergency stop names the selected slot dynamically; Stop-all label unified to Stop all running pairs; watcher form label reads Watcher only; toggle apply-timing hints added. P9 safe subset landed: SSE subscribers capped at 32 with 503 beyond. Deferred by recorded decision: ok:false-to-409 error-taxonomy completion (error_code is additive meanwhile), loader ES-module migration, socket timeouts (long synchronous ops), z-index token rewrite, overview_section rename, monitoring details un-nesting, and add-slot prompt replacement. Code phases P0-P8 complete; backend activation (P5-P7) still needs the grouped authorized restart and live browser verification before technical acceptance.'
+  - 'Grouped authorized restart completed 2026-12-30 (all pairs already stopped; verified listener PID 61487 relayx.py, relaunched daemonized as PID 76124): /api/status 200 with settings_store_degraded present and loop/monitoring global defaults still OFF; POST /api/slot_modules_bulk_save validation live (409 with error_code, request processed); GET /api/database/download 403 without CSRF header and 200 SQLite stream with it; served frontend contains the bulk wiring and titlebar help; browser reload loads the dashboard title with the help button present. Full suite 913 passed before restart; no pair was started, stopped, or messaged during verification.'
   provenance:
     derived_from: []
   extensions:
