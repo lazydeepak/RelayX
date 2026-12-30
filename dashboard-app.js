@@ -62,11 +62,6 @@ if (startupQueueBtn) startupQueueBtn.onclick = () => openTransportQueueOverlay()
 
 if (opsRefreshBtn) opsRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
 
-if (opsStopAllBtn) opsStopAllBtn.onclick = () => {
-  const titlebarStopAll = $('stop_all_projects');
-  if (titlebarStopAll && typeof titlebarStopAll.click === 'function') titlebarStopAll.click();
-};
-
 if (opsEmergencyBtn) opsEmergencyBtn.onclick = async () => {
   if (!opsEmergencyBtn.dataset) opsEmergencyBtn.dataset = {};
   const armed = Number(opsEmergencyBtn.dataset.armUntil || 0) > Date.now();
@@ -231,7 +226,7 @@ function monitoringGlobalSettings() {
   };
 }
 
-if ($('mon_preset_apply_btn')) $('mon_preset_apply_btn').onclick = () => {
+if ($('mon_preset_select')) $('mon_preset_select').onchange = () => {
   monitoringFormDirty = true;
   const preset = MONITORING_PRESETS[String((($('mon_preset_select') || {}).value) || 'balanced')]
     || MONITORING_PRESETS.balanced;
@@ -408,6 +403,38 @@ if ($('database_vacuum_btn')) $('database_vacuum_btn').onclick = () => { void da
 
 if ($('database_backup_btn')) $('database_backup_btn').onclick = () => { void databaseAction('/api/database/backup', {}, 'Backup created under runtime backups/.'); };
 
+async function downloadDatabaseFile(url, fallbackName) {
+  const resp = await fetch(url, { headers: { 'X-CSRF-Token': typeof csrf === 'string' ? csrf : '' } });
+  if (!resp.ok) throw new Error(`Download failed (${resp.status})`);
+  const blob = await resp.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = fallbackName;
+  if (typeof link.click === 'function') link.click();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+if ($('database_download_link')) $('database_download_link').onclick = async () => {
+  try { await downloadDatabaseFile('/api/database/download', 'relayx-backup.db'); }
+  catch (e) {
+    const line = $('database_result');
+    if (line) line.textContent = `Download failed: ${e.message || e}`;
+  }
+};
+
+if ($('database_export_link')) $('database_export_link').onclick = async () => {
+  try { await downloadDatabaseFile('/api/database/export', 'relayx-export.json'); }
+  catch (e) {
+    const line = $('database_result');
+    if (line) line.textContent = `Export failed: ${e.message || e}`;
+  }
+};
+
+if ($('database_refresh_btn')) $('database_refresh_btn').onclick = () => {
+  if (typeof refreshDatabasePanel === 'function') void refreshDatabasePanel();
+};
+
 if ($('database_import_btn')) $('database_import_btn').onclick = () => {
   const input = $('database_import_file');
   void stageDatabaseImportFile(input && input.files ? input.files[0] : null);
@@ -491,7 +518,6 @@ if ($('template_editor_copy')) {
   };
 }
 
-if ($('template_close_x')) $('template_close_x').onclick = () => closeTemplateEditor(false);
 
 $('template_cancel').onclick = () => closeTemplateEditor(false);
 
@@ -781,23 +807,6 @@ if (typeof document.querySelectorAll === 'function') {
     };
   });
 }
-
-if ($('loopguard_toggle_btn')) $('loopguard_toggle_btn').onclick = () => {
-  // Per-slot enable/disable for the selected slot (Runtime toggle stays
-  // the global default/fallback).
-  const btn = $('loopguard_reset_btn');
-  const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
-  const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
-  if (!projectId || !pairId) return;
-  const pairEng = (typeof pairEngineState !== 'undefined' && pairEngineState) ? pairEngineState[pairId] : null;
-  const slotCfg = pairEng && pairEng.loop_detector ? pairEng.loop_detector.config : null;
-  const currentlyOn = slotCfg ? slotCfg.enabled !== false
-    : !((typeof engineBehaviorState !== 'undefined' && engineBehaviorState) || {}).loop_detector_enabled === false;
-  const payload = { project_id: projectId, pair_id: pairId,
-    config: { ...loopDetectorPageSettings(), enabled: !currentlyOn,
-      notify_ends: slotCfg ? slotCfg.notify_ends !== false : true } };
-  void post('/api/loop_detector_config_save', payload, $('loopguard_status'));
-};
 
 if ($('loopguard_notify_btn')) $('loopguard_notify_btn').onclick = () => {
   const btn = $('loopguard_reset_btn');
@@ -1235,7 +1244,7 @@ if ($('stop_all_projects')) {
   const disarmStopAll = () => {
     stopAllArmed = false;
     if (stopAllTimer) { clearTimeout(stopAllTimer); stopAllTimer = null; }
-    stopAllBtn.textContent = 'Stop all';
+    stopAllBtn.textContent = 'Stop all running pairs';
     if (stopAllBtn.dataset) delete stopAllBtn.dataset.armed;
     updateStopAllButton();
   };

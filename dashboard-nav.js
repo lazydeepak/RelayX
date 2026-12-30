@@ -978,7 +978,42 @@ function updateAttentionPage() {
     wrap.replaceChildren(empty);
     return;
   }
-  wrap.replaceChildren(...items.map((item) => {
+  const recoveryItems = items.filter((item) => item.recoveryId);
+  const attentionChildren = [];
+  if (recoveryItems.length) {
+    const bar = document.createElement('div');
+    bar.className = 'attention-item-actions';
+    const markAllBtn = document.createElement('button');
+    markAllBtn.type = 'button';
+    markAllBtn.className = 'btn small-btn';
+    markAllBtn.textContent = `Mark all handled (${recoveryItems.length})`;
+    markAllBtn.title = 'Mark every open recovery request handled. Deliveries are not changed.';
+    markAllBtn.onclick = async (event) => {
+      event.stopPropagation();
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+          && !window.confirm(`Mark all ${recoveryItems.length} open recovery request(s) handled?`)) return;
+      markAllBtn.disabled = true;
+      let okCount = 0;
+      let failCount = 0;
+      const touchedProjects = new Set();
+      for (const item of recoveryItems) {
+        const slot = {};
+        const dismissPayload = { id: item.recoveryId, project_id: item.projectId };
+        if (item.pairId) dismissPayload.pair_id = item.pairId;
+        const result = await post('/api/recovery_dismiss', dismissPayload, null, true, slot);
+        touchedProjects.add(item.projectId);
+        if (result) okCount += 1; else failCount += 1;
+      }
+      for (const pid of touchedProjects) {
+        projectNotes[pid] = `Marked ${okCount} recovery item(s) handled${failCount ? `, ${failCount} failed` : ''}.`;
+      }
+      renderActiveOverview();
+      if (typeof updateAttentionPage === 'function') updateAttentionPage();
+    };
+    bar.append(markAllBtn);
+    attentionChildren.push(bar);
+  }
+  wrap.replaceChildren(...attentionChildren, ...items.map((item) => {
     const row = document.createElement('div');
     row.className = `attention-item${item.tone === 'error' ? ' tone-error' : ''}`;
     const title = document.createElement('div');

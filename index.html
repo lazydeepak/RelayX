@@ -40,7 +40,7 @@
   <div class="actions">
     <button type="button" class="btn small-btn ghost" id="titlebar_attention" aria-label="Open Attention view">Attention <span class="nav-badge" id="attention_badge" hidden>0</span></button>
     <button type="button" class="btn small-btn ghost" id="titlebar_help" aria-label="How to use RelayX" title="How to use RelayX">?</button>
-      <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled>Stop all</button>
+      <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled>Stop all running pairs</button>
   </div>
 </header>
 <div class="console-body">
@@ -274,14 +274,14 @@
 <details class="subpanel" open aria-labelledby="monitoring-actions-title">
         <summary class="subpanel-title" id="monitoring-actions-title">Monitoring actions — this slot (slot health watchers)</summary>
         <div class="loopguard-kv" id="loopguard_backend_note" hidden><span class="lg-label">Backend</span><span class="lg-value wide">Not activated yet — dashboard restart (owner) required. This page shows live status only until then.</span></div>
-        <div class="loopguard-kv"><span class="lg-label">Watcher</span><span class="lg-value"><button type="button" class="toggle" id="mon_enabled_toggle" role="switch" aria-checked="true" aria-label="Monitoring watcher enabled"><span class="toggle-knob"></span><span class="toggle-state">On</span></button></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Watcher only</span><span class="lg-value"><button type="button" class="toggle" id="mon_enabled_toggle" role="switch" aria-checked="true" aria-label="Monitoring watcher enabled"><span class="toggle-knob"></span><span class="toggle-state">On</span></button></span></div>
         <div class="loopguard-kv"><span class="lg-label">Confirm after (checks, ~30s each)</span><span class="lg-value"><input id="mon_ticks" type="number" min="1" max="20" step="1" aria-label="Persistent ticks before action"></span></div>
         <div class="loopguard-kv"><span class="lg-label">Action on persistent ATTENTION</span><span class="lg-value"><select id="mon_action_select" aria-label="Monitoring action"><option value="log_only">Log only</option><option value="notify">Notify both ends</option><option value="pause_notify">Pause + notify both ends</option></select></span></div>
         <div class="loopguard-kv"><span class="lg-label">Phase long after (seconds)</span><span class="lg-value"><input id="mon_phase_long" type="number" min="0" max="86400" step="60" aria-label="Phase long threshold seconds"> <span class="sub" id="mon_phase_long_hint"></span></span></div>
         <div class="loopguard-kv"><span class="lg-label">Pending long after (seconds)</span><span class="lg-value"><input id="mon_pending_long" type="number" min="0" max="86400" step="60" aria-label="Pending long threshold seconds"> <span class="sub" id="mon_pending_long_hint"></span></span></div>
         <div class="loopguard-kv"><span class="lg-label">Browser op long after (seconds)</span><span class="lg-value"><input id="mon_browser_op_long" type="number" min="0" max="86400" step="10" aria-label="Browser op long threshold seconds"> <span class="sub" id="mon_browser_op_long_hint"></span></span></div>
         <div class="loopguard-kv"><span class="lg-label">Worker idle while awaited after (seconds)</span><span class="lg-value"><input id="mon_worker_idle" type="number" min="0" max="86400" step="30" aria-label="Worker idle threshold seconds"> <span class="sub" id="mon_worker_idle_hint"></span></span></div>
-        <div class="loopguard-kv"><span class="lg-label">Preset</span><span class="lg-value"><select id="mon_preset_select" aria-label="Monitoring preset"><option value="balanced">Balanced (defaults)</option><option value="strict">Strict — pause+notify fast</option><option value="quiet">Quiet — log-only slow</option></select> <button type="button" class="btn small-btn ghost" id="mon_preset_apply_btn">Apply to form</button></span></div>
+        <div class="loopguard-kv"><span class="lg-label">Preset</span><span class="lg-value"><select id="mon_preset_select" aria-label="Monitoring preset"><option value="balanced">Balanced (defaults)</option><option value="strict">Strict — pause+notify fast</option><option value="quiet">Quiet — log-only slow</option></select></span></div>
         <div class="project-row"><button type="button" class="btn small-btn primary" id="mon_save_btn">Save monitoring settings (this slot)</button>
         <button type="button" class="btn small-btn ghost" id="mon_reset_btn">Reset slot to global defaults</button>
         <button type="button" class="btn small-btn ghost" id="monitoring_copy_json_btn">Copy settings JSON</button>
@@ -315,7 +315,6 @@
           <button type="button" class="btn small-btn ghost" id="lg_reset_btn">Reset slot to global defaults</button>
         </div>
         <div class="project-row">
-          <button type="button" class="btn small-btn" id="loopguard_toggle_btn">Turn off loop detector</button>
           <button type="button" class="btn small-btn" id="loopguard_notify_btn">Notify both ends now</button>
           <button type="button" class="btn small-btn ghost" id="loopguard_reset_btn">Reset detector</button>
           <button type="button" class="btn small-btn ghost" data-page-view="configuration">Runtime toggles</button>
@@ -419,7 +418,6 @@
           <div class="sub" id="operations_status_line" role="status" aria-live="polite">Selected slot: —</div>
           <div class="form-actions">
             <button type="button" class="btn small-btn" id="ops_refresh">Refresh status</button>
-            <button type="button" class="btn small-btn danger" id="ops_stop_all">Stop all pairs</button>
             <button type="button" class="btn small-btn danger" id="ops_emergency_stop">Emergency stop selected slot</button>
             <button type="button" class="btn small-btn" id="ops_release_emergency">Release emergency stop</button>
           </div>
@@ -428,6 +426,7 @@
         <section id="cfg-transport-queue" class="subpanel" aria-labelledby="transport-queue-title">
           <h3 class="subpanel-title" id="transport-queue-title">Browser transport queue</h3>
           <div class="sub">Shared serial queue for browser operations across slots. Applies immediately to queued and future attempts; a current owner keeps the deadline it captured.</div>
+          <div class="sub toggle-hint">The coalesce switch applies when you save transport queue settings.</div>
           <div class="form">
             <div class="span-full project-row">
               <button type="button" class="toggle" id="transport_coalesce_toggle" role="switch" aria-checked="true" aria-labelledby="transport_coalesce_label"><span class="toggle-knob"></span><span class="toggle-state">On</span></button>
@@ -450,6 +449,7 @@
         </section>
         <section id="cfg-engine-behavior" class="subpanel" aria-labelledby="engine-behavior-title">
           <h3 class="subpanel-title" id="engine-behavior-title">Engine behavior</h3>
+          <div class="sub toggle-hint">Switches and values apply when you save engine behavior below.</div>
           <div class="sub">Lifecycle flow behavior for every slot. Defaults match current behavior; toggles apply immediately where noted, timers apply to live engines on save.</div>
           <div class="sub" id="engine_flow_title">Last flow</div>
           <ol id="engine_flow_steps_list" class="start-steps-list"></ol>
@@ -579,7 +579,7 @@
               <div class="form">
                 <div class="span-full project-row">
                   <button type="button" class="toggle" id="background_submission_toggle" role="switch" aria-checked="false" aria-labelledby="background_submission_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
-                  <span class="sub" id="background_submission_label">Background submission</span>
+                  <span class="sub" id="background_submission_label">Background submission</span> <span class="sub toggle-hint">(applies immediately)</span>
                 </div>
               </div>
               <div class="sub">Send Planner prompts without bringing Chrome to the foreground.</div>
@@ -611,7 +611,7 @@
           <div class="form">
             <div class="span-full project-row">
               <button type="button" class="toggle" id="model_fallback_toggle" role="switch" aria-checked="false" aria-labelledby="model_fallback_label"><span class="toggle-knob"></span><span class="toggle-state">Off</span></button>
-              <span class="sub" id="model_fallback_label">Auto-fallback on token scarcity</span>
+              <span class="sub" id="model_fallback_label">Auto-fallback on token scarcity</span> <span class="sub toggle-hint">(applies on Save ranking)</span>
             </div>
           </div>
           <div class="sub" id="model_fallback_status" role="status" aria-live="polite">Fallback is off — RelayX will not impose a model order from here yet.</div>
@@ -677,8 +677,9 @@
             <button type="button" class="btn small-btn" id="database_backup_btn">Create backup</button>
           </div>
           <div class="form-actions">
-            <a class="btn small-btn" id="database_download_link" href="/api/database/download" download>Download database (.db)</a>
-            <a class="btn small-btn" id="database_export_link" href="/api/database/export" download>Export JSON</a>
+            <button type="button" class="btn small-btn" id="database_download_link">Download database (.db)</button>
+            <button type="button" class="btn small-btn" id="database_export_link">Export JSON</button>
+            <button type="button" class="btn small-btn ghost" id="database_refresh_btn">Refresh</button>
           </div>
           <div class="sub"><strong>Server backups</strong> — snapshots stored under the runtime <span class="mono">backups/</span> folder. Contains all settings, journals, and ledgers; treat like the database itself.</div>
           <div id="database_backups"></div>
@@ -757,7 +758,6 @@
                 <h3 class="subpanel-title" id="template-editor-title">Edit template</h3>
                 <div class="sub" id="template_editor_path"></div>
               </div>
-              <button type="button" class="btn small-btn ghost" id="template_close_x" aria-label="Close editor">×</button>
             </div>
             <textarea id="template_editor_text" rows="18" spellcheck="false" class="template-overlay-textarea"></textarea>
             <div class="form-actions">

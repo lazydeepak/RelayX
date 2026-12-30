@@ -599,6 +599,18 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(project["pairs"][0]["worker_session"], "ses_live_new")
         self.assertEqual(len(project["archived_pairs"]), 1)
 
+    def test_live_event_subscriber_cap(self):
+        app = self.app()
+        subscribers = [app._subscribe_live_events() for _ in range(32)]
+        try:
+            self.assertTrue(all(s is not None for s in subscribers))
+            self.assertIsNone(app._subscribe_live_events())
+            app._unsubscribe_live_events(subscribers[0])
+            self.assertIsNotNone(app._subscribe_live_events())
+        finally:
+            for subscriber in subscribers:
+                app._unsubscribe_live_events(subscriber)
+
     def test_slot_modules_bulk_save_reports_per_target(self):
         app = self.app()
         project = app.projects[0]

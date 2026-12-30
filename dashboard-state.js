@@ -209,7 +209,6 @@ const startupQueueBtn = $('startup_open_queue');
 
 const opsRefreshBtn = $('ops_refresh');
 
-const opsStopAllBtn = $('ops_stop_all');
 
 const opsEmergencyBtn = $('ops_emergency_stop');
 
@@ -994,6 +993,36 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
     }
     await refresh();
   }
+}
+
+async function copySlotDiagnostics() {
+  const ctx = typeof selectedSlotForOps === 'function' ? selectedSlotForOps() : { project: null, pair: null, eng: {} };
+  const eng = (ctx && ctx.eng) || {};
+  const payload = {
+    project_id: ctx.project ? ctx.project.id : selectedProjectId,
+    pair_id: ctx.pair ? ctx.pair.id : (typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null),
+    slot: ctx.pair ? (ctx.pair.slot || ctx.pair.name || null) : null,
+    status: eng.status || null,
+    phase: eng.phase || null,
+    pending: eng.pending_detail || eng.pending || null,
+    unresolved: eng.unresolved_detail || eng.unresolved || null,
+    error: eng.error || null,
+    recovery_open: eng.recovery_open || 0,
+    counters: eng.counters || null,
+    planner_wait_seconds_remaining: eng.planner_wait_seconds_remaining ?? null,
+    loop_detector: eng.loop_detector ? eng.loop_detector.config || null : null,
+    monitoring: eng.monitoring ? eng.monitoring.config || null : null,
+  };
+  const text = JSON.stringify(payload, null, 2);
+  if (typeof copyBindingText === 'function') {
+    await copyBindingText(text, null);
+  } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
+    try { await navigator.clipboard.writeText(text); } catch (e) {}
+  }
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object' && selectedProjectId) {
+    projectNotes[selectedProjectId] = 'Slot diagnostics JSON copied.';
+  }
+  if (typeof renderActiveOverview === 'function') renderActiveOverview();
 }
 
 function feedArmKeyFor(projectId, pairId) {

@@ -229,7 +229,9 @@ function renderOperationsControls() {
   if (emergencyBtn) {
     const armed = emergencyBtn.dataset && Number(emergencyBtn.dataset.armUntil || 0) > Date.now();
     emergencyBtn.disabled = !project || !active || emergency || requestBusy;
-    emergencyBtn.textContent = armed ? 'Confirm emergency stop' : 'Emergency stop selected slot';
+    const emergencySlotLabel = project && pair
+      ? `${displayName(project, previewProjects)} · ${formatSlotName(pair)}` : 'selected slot';
+    emergencyBtn.textContent = armed ? 'Confirm emergency stop' : `Emergency stop ${emergencySlotLabel}`;
     emergencyBtn.title = 'Interrupt the selected slot now and set a journal emergency hold (released explicitly below)';
   }
   if (releaseBtn) {
@@ -3137,13 +3139,9 @@ function renderDatabasePanel(db) {
   setBtn('database_verify_btn', (el) => { el.disabled = !state.canVerify; });
   setBtn('database_vacuum_btn', (el) => { el.disabled = !state.canVacuum; el.title = state.initialized && state.running ? 'Stop all running pairs first' : ''; });
   setBtn('database_backup_btn', (el) => { el.disabled = !state.canBackup; });
-  const setLinkEnabled = (el, enabled) => {
-    if (typeof el.setAttribute === 'function') el.setAttribute('aria-disabled', String(!enabled));
-    if (el.classList) el.classList.toggle('is-disabled', !enabled);
-    el.tabIndex = enabled ? 0 : -1;
-  };
-  setBtn('database_download_link', (el) => setLinkEnabled(el, state.canDownload));
-  setBtn('database_export_link', (el) => setLinkEnabled(el, state.canDownload));
+  setBtn('database_download_link', (el) => { el.disabled = !state.canDownload; });
+  setBtn('database_export_link', (el) => { el.disabled = !state.canDownload; });
+  setBtn('database_refresh_btn', (el) => { el.disabled = !state.initialized; });
   setBtn('database_import_btn', (el) => { el.disabled = !state.canImport; el.title = state.running ? 'Stop all running pairs first' : ''; });
   const backups = $('database_backups');
   if (backups) {

@@ -1232,7 +1232,8 @@ console.log("next session title preview ok");
         self.assertIn("Notify Planner + Worker", module_source())
         self.assertIn("quickPost('/api/pause'", module_source())
         self.assertIn('id="mon_preset_select"', INDEX.read_text(encoding="utf8"))
-        self.assertIn('id="mon_preset_apply_btn"', INDEX.read_text(encoding="utf8"))
+        self.assertNotIn('id="mon_preset_apply_btn"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("mon_preset_select').onchange", module_source())
         self.assertIn("MONITORING_PRESETS", module_source())
         self.assertIn("monitoringGlobalSettings", module_source())
         self.assertIn('id="mon_reset_btn"', INDEX.read_text(encoding="utf8"))
@@ -3250,6 +3251,32 @@ console.log("dialog helpers ok");
         psegment = source[pstart:pstart + 2200]
         self.assertIn("monitoring_config: { preset }", psegment)
         self.assertNotIn("'/api/monitoring_config_save'", psegment)
+
+
+    def test_p8_additions_removals_and_labels(self):
+        html = INDEX.read_text(encoding="utf8")
+        source = module_source()
+        # Removed duplicate/dead entry points stay removed.
+        for gone in ('id="ops_stop_all"', 'id="loopguard_toggle_btn"',
+                     'id="template_close_x"', 'id="mon_preset_apply_btn"'):
+            self.assertNotIn(gone, html)
+        self.assertNotIn("opsStopAllBtn", source)
+        # Additions: DB export/refresh buttons, diagnostics copy, mark-all.
+        self.assertIn('<button type="button" class="btn small-btn" id="database_download_link">', html)
+        self.assertIn('<button type="button" class="btn small-btn" id="database_export_link">', html)
+        self.assertIn('id="database_refresh_btn"', html)
+        self.assertIn("downloadDatabaseFile('/api/database/export'", source)
+        self.assertIn("Copy slot diagnostics (JSON)", source)
+        self.assertIn("async function copySlotDiagnostics()", source)
+        self.assertIn("Mark all handled", source)
+        # Labels unified.
+        self.assertIn(">Stop all running pairs</button>", html)
+        self.assertIn("Emergency stop ${emergencySlotLabel}", source)
+        self.assertIn('<span class="lg-label">Watcher only</span>', html)
+        self.assertGreaterEqual(html.count("toggle-hint"), 3)
+        # SSE subscriber cap lives in the backend.
+        self.assertIn("too many live-event subscribers",
+                      (ROOT / "relayx_dashboard.py").read_text(encoding="utf8"))
 
 
 if __name__ == "__main__":

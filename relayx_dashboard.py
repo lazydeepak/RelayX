@@ -2214,6 +2214,8 @@ class App:
     def _subscribe_live_events(self):
         subscriber = queue.Queue(maxsize=2000)
         with self._live_subscribers_lock:
+            if len(self._live_event_subscribers) >= 32:
+                return None
             self._live_event_subscribers.append(subscriber)
         return subscriber
 
@@ -5174,6 +5176,8 @@ class Handler(BaseHTTPRequestHandler):
         """
         app = self.app()
         subscriber = app._subscribe_live_events()
+        if subscriber is None:
+            return self.json(503, {"error": "too many live-event subscribers", "error_code": "too_many_subscribers"})
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

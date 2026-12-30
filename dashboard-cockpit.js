@@ -1832,6 +1832,8 @@ function updateCockpitNow(eng, pair) {
       menuItem('Verify connection', 'btn small-btn ghost', 'Verify Planner conversation and Worker session identities.',
         closeThen(clickSource('cockpit_verify')));
     }
+    menuItem('Copy slot diagnostics (JSON)', 'btn small-btn ghost', 'Copy this slot status as JSON for support/debugging.',
+      closeThen(() => { if (typeof copySlotDiagnostics === 'function') void copySlotDiagnostics(); }));
     menuItem('Copy Planner URL', 'btn small-btn ghost', 'Copy the Planner conversation URL for this slot.',
       closeThen(() => {
         const url = typeof selectedPlannerUrl === 'function' ? selectedPlannerUrl() : '';
