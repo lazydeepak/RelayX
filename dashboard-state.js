@@ -939,6 +939,31 @@ function closeDialogElement(el) {
   el.hidden = true;
 }
 
+// Per-end result text for loop_detector_notify responses. The endpoint
+// returns ok=true even when one side failed (planner/worker fields carry
+// 'queued' | 'already pending' | 'delivered' | 'failed: ...'), so callers
+// must read these fields instead of relying on the ok flag. Returns ''
+// for a missing result (HTTP-level failure is handled by the caller).
+function notifyResultText(result) {
+  if (!result) return '';
+  const sideText = (side, value, queuedText) => {
+    const v = String(value || '').trim();
+    if (!v) return `${side}: no status returned`;
+    if (v === 'queued') return `${side}: ${queuedText}`;
+    if (v === 'already pending') return `${side}: hold message already pending`;
+    if (v === 'delivered' || v.startsWith('delivered')) return `${side}: delivered`;
+    if (v.startsWith('failed')) return `${side} FAILED (${v.replace(/^failed:?\s*/, '') || 'send failed'})`;
+    return `${side}: ${v}`;
+  };
+  const planner = sideText('Planner', result.planner, 'queued (submitted at next Planner boundary)');
+  const worker = sideText('Worker', result.worker, 'queued (delivery attempted when Worker is idle)');
+  const plannerFailed = String(result.planner || '').trim().startsWith('failed');
+  const workerFailed = String(result.worker || '').trim().startsWith('failed');
+  const prefix = plannerFailed && workerFailed ? 'Notify FAILED'
+    : (plannerFailed || workerFailed) ? 'Notify PARTIAL' : 'Notify result';
+  return `${prefix} — ${planner}; ${worker}`;
+}
+
 async function post(path, data = {}, resultTarget = null, quiet = false, errSlot = null) {
   // errSlot optionally captures THIS call's error: concurrent quiet posts
   // otherwise race on the shared lastPostError

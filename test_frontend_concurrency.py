@@ -1384,6 +1384,36 @@ assert.match(monitoringPlainSentence({status:'running'}, [{label:'loop streak 3'
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_notify_result_text_discloses_per_end_outcomes(self):
+        funcs = extract_functions(module_source(), ["notifyResultText"])
+        script = funcs["notifyResultText"] + r'''
+import assert from "node:assert/strict";
+// Both ends queued/delivered: disclose queue-vs-delivery semantics, never
+// claim a blanket "sent to both ends".
+let t = notifyResultText({ ok: true, planner: 'queued', worker: 'delivered' });
+assert.match(t, /^Notify result — Planner: queued \(submitted at next Planner boundary\); Worker: delivered$/);
+assert.doesNotMatch(t, /sent to both ends/i);
+// Planner side failed while ok=true: PARTIAL with the failure named, Worker side still shown.
+t = notifyResultText({ ok: true, planner: 'failed: queue full', worker: 'queued' });
+assert.match(t, /^Notify PARTIAL — Planner FAILED \(queue full\); Worker: queued/);
+assert.doesNotMatch(t, /sent to both ends/i);
+// Worker side failed while Planner queued.
+t = notifyResultText({ ok: true, planner: 'queued', worker: 'failed: session gone' });
+assert.match(t, /^Notify PARTIAL — Planner: queued.*Worker FAILED \(session gone\)$/);
+// Both sides failed.
+t = notifyResultText({ ok: true, planner: 'failed: a', worker: 'failed: b' });
+assert.match(t, /^Notify FAILED — Planner FAILED \(a\); Worker FAILED \(b\)$/);
+// Already-pending Worker half is reported as such, not as delivered.
+t = notifyResultText({ ok: true, planner: 'queued', worker: 'already pending' });
+assert.match(t, /Worker: hold message already pending/);
+// Missing result (HTTP-level failure) yields no fabricated success text.
+assert.equal(notifyResultText(null), '');
+assert.equal(notifyResultText(undefined), '');
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''

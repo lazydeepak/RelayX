@@ -510,7 +510,11 @@ function renderLoopguardPage() {
     const btn = $(btnId);
     if (!btn) continue;
     btn.disabled = !backendReady;
-    btn.title = backendReady ? '' : 'Dashboard restart (owner action) required to activate loop detector backend';
+    btn.title = backendReady
+      ? (btnId === 'loopguard_notify_btn'
+        ? 'Send a hold message to both ends: queues a Planner message (submitted at the next Planner boundary, even after a later Start) and delivers to the Worker when idle. This dispatches messages; it is not a ping.'
+        : '')
+      : 'Dashboard restart (owner action) required to activate loop detector backend';
   }
   const toggleBtn = $('loopguard_toggle_btn');
   if (toggleBtn) toggleBtn.textContent = effEnabled ? 'Turn off loop detector (this slot)' : 'Turn on loop detector (this slot)';
@@ -617,9 +621,15 @@ function renderLoopguardPage() {
             const payload = { project_id: project.id, pair_id: p.id };
             const slot = {};
             const result = await post(path, payload, null, true, slot);
-            projectNotes[project.id] = result
-              ? `${label} for ${formatSlotIdentity(project, p)} accepted.`
-              : `${label} failed: ${slot.error || lastPostError || 'unknown error'}`;
+            if (path === '/api/loop_detector_notify') {
+              projectNotes[project.id] = result
+                ? `${formatSlotIdentity(project, p)}: ${notifyResultText(result)}`
+                : `${label} failed: ${slot.error || lastPostError || 'unknown error'}`;
+            } else {
+              projectNotes[project.id] = result
+                ? `${label} for ${formatSlotIdentity(project, p)} accepted.`
+                : `${label} failed: ${slot.error || lastPostError || 'unknown error'}`;
+            }
             renderActiveOverview();
           };
           const isPaused = typeof isPairPaused === 'function' ? isPairPaused(peng) : (peng && peng.status === 'paused');
@@ -643,7 +653,9 @@ function renderLoopguardPage() {
           notifyBtn.className = 'btn small-btn ghost';
           notifyBtn.textContent = 'Notify Planner + Worker';
           notifyBtn.disabled = !backendReady;
-          notifyBtn.title = backendReady ? '' : 'Dashboard restart (owner action) required';
+          notifyBtn.title = backendReady
+            ? 'Send a hold message to both ends: queues a Planner message (submitted at the next Planner boundary, even after a later Start) and delivers to the Worker when idle. This dispatches messages; it is not a ping.'
+            : 'Dashboard restart (owner action) required';
           notifyBtn.onclick = quickPost('/api/loop_detector_notify', 'Notify both ends');
           head.append(notifyBtn);
         }
@@ -1147,6 +1159,7 @@ function updateAttentionPage() {
       notifyBtn.type = 'button';
       notifyBtn.className = 'btn ghost small-btn';
       notifyBtn.textContent = 'Notify both ends';
+      notifyBtn.title = 'Send a hold message to both ends: queues a Planner message (submitted at the next Planner boundary, even after a later Start) and delivers to the Worker when idle. This dispatches messages; it is not a ping.';
       notifyBtn.onclick = async (event) => {
         event.stopPropagation();
         const payload = { project_id: item.projectId };
@@ -1154,7 +1167,7 @@ function updateAttentionPage() {
         const slot = {};
         const result = await post('/api/loop_detector_notify', payload, null, true, slot);
         projectNotes[item.projectId] = result
-          ? 'Monitoring notification sent to both ends.'
+          ? notifyResultText(result)
           : `Notify both ends failed: ${slot.error || lastPostError || 'unknown error'}`;
         renderActiveOverview();
         if (typeof updateAttentionPage === 'function') updateAttentionPage();

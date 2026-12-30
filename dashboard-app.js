@@ -808,16 +808,22 @@ if (typeof document.querySelectorAll === 'function') {
   });
 }
 
-if ($('loopguard_notify_btn')) $('loopguard_notify_btn').onclick = () => {
+if ($('loopguard_notify_btn')) $('loopguard_notify_btn').onclick = async () => {
   const btn = $('loopguard_reset_btn');
   const projectId = btn && btn.dataset ? btn.dataset.projectId : '';
   const pairId = btn && btn.dataset ? btn.dataset.pairId : '';
   if (!projectId) return;
   if (typeof window !== 'undefined' && typeof window.confirm === 'function'
-      && !window.confirm('Send a loop-detector hold message to both ends (Planner queue + Worker) for the selected slot? Each end is asked to stop new work and reply with status only.')) return;
+      && !window.confirm('Send a loop-detector hold message to both ends for the selected slot? This dispatches messages, it is not a ping: the Planner message is queued and submitted at the next Planner boundary (even after a later Start if the slot is stopped), and the Worker message is delivered once the Worker is idle. Each end is asked to stop new work and reply with status only. Per-end results will be shown afterwards.')) return;
   const payload = { project_id: projectId };
   if (pairId) payload.pair_id = pairId;
-  void post('/api/loop_detector_notify', payload, $('loopguard_status'));
+  const result = await post('/api/loop_detector_notify', payload, $('loopguard_status'));
+  const statusEl = $('loopguard_status');
+  if (statusEl) {
+    statusEl.textContent = result
+      ? notifyResultText(result)
+      : `Notify failed: ${lastPostError || 'unknown error'}`;
+  }
 };
 
 if ($('mon_save_btn')) $('mon_save_btn').onclick = async () => {
