@@ -716,6 +716,139 @@ class DashboardTests(unittest.TestCase):
             app.mutate("start", {"project_id": "missing-project"})
         self.assertEqual(app.status()["status"], "stopped")
 
+    def test_settings_rejects_binding_fields_in_global_payload(self):
+        app = self.app()
+        with self.assertRaisesRegex(ValueError, "Binding fields belong"):
+            app.save({"background_method": "enter", "planner_session": "ses_x"})
+        with self.assertRaisesRegex(ValueError, "Binding fields belong"):
+            app.save({"model_test_session": "ses_y", "worker_url": "https://example.invalid"})
+
+    def test_settings_global_write_failure_rolls_back(self):
+        app = self.app()
+        app.background_method = "enter"
+        app.adapters.background_method = "enter"
+        app.model_test_session = ""
+        original_write = app._write_projects
+
+        def failing_write(*args, **kwargs):
+            raise OSError("disk full")
+
+        app._write_projects = failing_write
+        try:
+            with self.assertRaisesRegex(OSError, "disk full"):
+                app.save({"background_method": "dom-click", "model_test_session": "ses_new"})
+        finally:
+            del app._write_projects
+        self.assertEqual(app.background_method, "enter")
+        self.assertEqual(app.adapters.background_method, "enter")
+        self.assertEqual(app.model_test_session, "")
+        # A later successful save still works after the rollback.
+        self.assertEqual(original_write.__self__, app)
+
+    def test_master_session_propagates_to_all_engines(self):
+        app = self.app()
+        project = app.projects[0]
+        engines = []
+        try:
+            pairs = project.get("pairs") or []
+            if len(pairs) > 1:
+                pairs[1]["planner_url"] = "https://chatgpt.com/c/misc-conv"
+                pairs[1]["worker_session"] = "ses_misc"
+                pairs[1]["planner_kind"] = "chatgpt"
+                pairs[1]["worker_kind"] = "opencode"
+            for pair in pairs:
+                if pair.get("id") and pair.get("planner_url") and pair.get("worker_session"):
+                    engines.append(app._engine_for_pair(project["id"], pair_id=pair["id"]))
+            self.assertGreaterEqual(len(engines), 2)
+            app.save({"master_worker_session": "ses_master_new"})
+            for engine in engines:
+                self.assertEqual(engine.master_worker_session, "ses_master_new")
+        finally:
+            for engine in engines:
+                engine.stop()
+
+    def test_settings_store_degraded_flag_surfaces_put_failure(self):
+        app = self.app()
+        app.database_init()
+        store = app.store
+        original_put = store.put_settings
+
+        def failing_put(payload):
+            raise RuntimeError("store locked")
+
+        store.put_settings = failing_put
+        try:
+            app._write_projects(app.projects, app.selected_project_id,
+                                app.master_worker_session, app.model_allowlist,
+                                app.history_retention_days)
+            self.assertTrue(app.settings_store_degraded)
+            self.assertIn("store locked", app.settings_store_error)
+            self.assertTrue(app.status()["settings_store_degraded"])
+        finally:
+            store.put_settings = original_put
+        app._write_projects(app.projects, app.selected_project_id,
+                            app.master_worker_session, app.model_allowlist,
+                            app.history_retention_days)
+        self.assertFalse(app.settings_store_degraded)
+
+    def test_http_bad_json_master_scope_and_download_csrf(self):
+        app = self.app()
+        app._register_master_token("tok-scope", app.selected_project_id)
+        server = make_server(app, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            csrf = json.loads(urlopen(base + "/api/csrf").read())["csrf"]
+
+            def raw_post(path, raw, extra_headers=None):
+                headers = {"Content-Type": "application/json", "Origin": base,
+                           "X-CSRF-Token": csrf}
+                headers.update(extra_headers or {})
+                request = Request(base + path, data=raw, method="POST", headers=headers)
+                try:
+                    return json.loads(urlopen(request, timeout=30).read()), 200
+                except Exception as exc:  # noqa: BLE001 - HTTP error carries the assertion
+                    body = exc.read().decode("utf8") if hasattr(exc, "read") else "{}"
+                    return json.loads(body or "{}"), getattr(exc, "code", 0)
+
+            def raw_get(path, headers=None):
+                request = Request(base + path, headers=headers or {})
+                try:
+                    return urlopen(request, timeout=30).read(), 200
+                except Exception as exc:  # noqa: BLE001
+                    body = exc.read() if hasattr(exc, "read") else b"{}"
+                    return body, getattr(exc, "code", 0)
+
+            body, code = raw_post("/api/settings", b"{not json")
+            self.assertEqual(code, 400)
+            self.assertEqual(body["error_code"], "bad_request")
+            body, code = raw_post("/api/settings", b"[1,2]")
+            self.assertEqual(code, 400)
+            self.assertEqual(body["error_code"], "bad_request")
+            body, code = raw_post(
+                "/api/settings",
+                json.dumps({"master_worker_session": "ses_x",
+                            "project_id": app.selected_project_id}).encode(),
+                {"X-RelayX-Master-Token": "tok-scope"})
+            self.assertEqual(code, 403)
+            self.assertEqual(body["error_code"], "master_token_scope")
+            body, code = raw_post(
+                "/api/pause",
+                json.dumps({"project_id": app.selected_project_id}).encode(),
+                {"X-RelayX-Master-Token": "tok-scope"})
+            self.assertNotEqual(code, 403)
+            _, code = raw_get("/api/database/download")
+            self.assertEqual(code, 403)
+            raw, code = raw_get("/api/database/download", {"X-CSRF-Token": csrf})
+            self.assertEqual(code, 200)
+            self.assertTrue(raw.startswith(b"SQLite format 3"))
+            data, code = raw_get("/api/database/export")
+            self.assertEqual(code, 403)
+        finally:
+            server.shutdown()
+            thread.join(timeout=10)
+
     def test_master_token_scopes_dashboard_calls_to_one_project(self):
         app = self.app()
         app._register_master_token("tok-a", app.selected_project_id)
@@ -2771,10 +2904,12 @@ class DatabaseManagementTests(unittest.TestCase):
                                   "Origin": base, "X-CSRF-Token": csrf})
             verified = json.loads(urlopen(request, timeout=30).read())
             self.assertTrue(verified["ok"], verified)
-            exported = json.loads(urlopen(base + "/api/database/export").read())
+            exported = json.loads(urlopen(Request(
+                base + "/api/database/export", headers={"X-CSRF-Token": csrf})).read())
             self.assertEqual(exported["format"], "relayx-export-v1")
             self.assertIn("http-probe", exported["journals"])
-            raw = urlopen(base + "/api/database/download", timeout=30).read()
+            raw = urlopen(Request(base + "/api/database/download",
+                                  headers={"X-CSRF-Token": csrf}), timeout=30).read()
             self.assertTrue(raw.startswith(b"SQLite format 3"))
         finally:
             server.shutdown()

@@ -406,6 +406,15 @@ _ENDPOINT_SETTINGS_FIELDS = ("planner", "worker", "planner_url", "worker_url",
                              "planner_session", "worker_session")
 _SETTINGS_FIELDS = frozenset(("project_id", "pair_id", "master_worker_session",
                               *_GLOBAL_SETTINGS_FIELDS, *_ENDPOINT_SETTINGS_FIELDS))
+_PINNED_ACTIONS = {"start", "start_new_session", "loop_detector_reset", "loop_detector_notify",
+                   "loop_detector_config_save", "monitoring_config_save", "stop", "pause", "resume",
+                   "refresh_planner", "open_planner", "reopen_planner", "allow_duplicate",
+                   "send_planner_message", "emergency_stop", "release_emergency_stop",
+                   "approve_stop", "recovery_dismiss", "deliver_unresolved", "verify_receipt",
+                   "retry_now", "change_worker_model", "clear_awaiting_worker",
+                   "feed_awaiting_report", "send_worker_message", "answer_worker_question",
+                   "cancel_transport_waiter", "retire_transport_owner", "clear_termination_fence"}
+_MASTER_TOKEN_ACTIONS = frozenset(_PINNED_ACTIONS | {"verify"})
 
 
 def _validate_history_retention(value):
@@ -1563,11 +1572,14 @@ class App:
             self.store = RelayxStore(self.runtime)
         except Exception:
             self.store = None
+        self.settings_store_degraded = False
+        self.settings_store_error = None
         self.settings_path = self.runtime / "settings.json"
         self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
         self.lock = threading.RLock()
         self._model_test_lock = threading.Lock()
         self._database_import_lock = threading.Lock()
+        self._worker_models_lock = threading.Lock()
         self.operation_busy = False
         self._shutting_down = False
         # Pair-keyed engine registry: every configured slot (pair) of a
@@ -2019,8 +2031,11 @@ class App:
         if store is not None:
             try:
                 store.put_settings(payload)
-            except Exception:
-                pass
+                self.settings_store_degraded = False
+                self.settings_store_error = None
+            except Exception as exc:
+                self.settings_store_degraded = True
+                self.settings_store_error = str(exc)
 
     def _make_relay(self):
         # All engines are built through the pair registry so every relay
@@ -2650,6 +2665,8 @@ class App:
                 "delivery": delivery,
                 # Errors and holds belong only to this process/session.
                 "error": self.last_error,
+                "settings_store_degraded": bool(getattr(self, "settings_store_degraded", False)),
+                "settings_store_error": getattr(self, "settings_store_error", None),
                 "timeline": relay["activity"], "projects": self._projects_with_pair_activity(), "selected_project_id": self.selected_project_id,
                 # Legacy per-project map: the active pair's summary.
                 "engines": {p["id"]: self._engine_summary(p["id"]) for p in self.projects},
@@ -2718,6 +2735,32 @@ class App:
             },
         }
 
+    def _restore_settings_snapshot(self, snap):
+        self.master_worker_session = snap["master_worker_session"]
+        self.background_submission = snap["background_submission"]
+        self.background_method = snap["background_method"]
+        if self.adapters is not None:
+            self.adapters.background_submit = self.background_submission
+            self.adapters.background_method = self.background_method
+        self.model_allowlist = list(snap["model_allowlist"])
+        self.model_fallback_enabled = snap["model_fallback_enabled"]
+        self.model_test_session = snap["model_test_session"]
+        for _eng in (self.engines or {}).values():
+            _eng.approved_worker_models = tuple(self.model_allowlist or ())
+            _eng.model_fallback_enabled = bool(self.model_fallback_enabled)
+            _eng.master_worker_session = self.master_worker_session
+        if self.relay is not None:
+            self.relay.master_worker_session = self.master_worker_session
+        self.history_retention_days = snap["history_retention_days"]
+        self.runtime_tuning = dict(snap["runtime_tuning"])
+        self.transport_queue_tuning = dict(snap["transport_queue_tuning"])
+        self._apply_transport_queue_tuning()
+        self.engine_behavior = dict(snap["engine_behavior"])
+        self._apply_engine_behavior()
+        restored = json.loads(json.dumps(snap["projects"]))
+        self.projects.clear()
+        self.projects.extend(restored)
+
     def save(self, data):
         data = data or {}
         # Fail closed: only a payload naming an endpoint may reach the
@@ -2740,6 +2783,9 @@ class App:
                            if "engine_behavior" in data else None)
         if "background_method" in data and str(data.get("background_method") or "enter") not in ("enter", "dom-click"):
             raise ValueError("background_method must be 'enter' or 'dom-click'")
+        _endpointish = sorted({"planner", "worker", "planner_session", "worker_url"} & set(data))
+        if _endpointish:
+            raise ValueError("Binding fields belong to /api/projects/save, not /api/settings: " + ", ".join(_endpointish))
         master_only = ("master_worker_session" in data
                        and "planner_url" not in data and "worker_session" not in data
                        and "model_allowlist" not in data and "history_retention_days" not in data
@@ -2753,6 +2799,19 @@ class App:
                         or "transport_queue_tuning" in data or "engine_behavior" in data)
                        and "planner_url" not in data and "worker_session" not in data)
         with self.lock:
+            _settings_snapshot = {
+                "master_worker_session": self.master_worker_session,
+                "background_submission": self.background_submission,
+                "background_method": self.background_method,
+                "model_allowlist": list(self.model_allowlist or []),
+                "model_fallback_enabled": bool(getattr(self, "model_fallback_enabled", False)),
+                "model_test_session": str(getattr(self, "model_test_session", "") or ""),
+                "history_retention_days": self.history_retention_days,
+                "runtime_tuning": dict(self.runtime_tuning),
+                "transport_queue_tuning": dict(self.transport_queue_tuning),
+                "engine_behavior": dict(self.engine_behavior),
+                "projects": json.loads(json.dumps(self.projects)),
+            }
             if "master_worker_session" in data:
                 self.master_worker_session = str(data.get("master_worker_session") or "").strip()
             if "background_submission" in data:
@@ -2833,16 +2892,30 @@ class App:
                 else:
                     auto_resume_target["auto_resume"] = bool(data.get("auto_resume"))
             if master_only:
-                self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
-                                     self.model_allowlist, self.history_retention_days)
+                try:
+                    self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                         self.model_allowlist, self.history_retention_days)
+                except Exception:
+                    self._restore_settings_snapshot(_settings_snapshot)
+                    raise
+                for _eng in (self.engines or {}).values():
+                    _eng.master_worker_session = self.master_worker_session
                 if self.relay is not None:
                     self.relay.master_worker_session = self.master_worker_session
                 self.last_error = None
                 return {"master_worker_session": self.master_worker_session}
             if global_only:
-                self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
-                                     self.model_allowlist, self.history_retention_days,
-                                     self.background_submission, self.background_method)
+                try:
+                    self._write_projects(self.projects, self.selected_project_id, self.master_worker_session,
+                                         self.model_allowlist, self.history_retention_days,
+                                         self.background_submission, self.background_method)
+                except Exception:
+                    self._restore_settings_snapshot(_settings_snapshot)
+                    raise
+                for _eng in (self.engines or {}).values():
+                    _eng.master_worker_session = self.master_worker_session
+                if self.relay is not None:
+                    self.relay.master_worker_session = self.master_worker_session
                 self.last_error = None
                 if "auto_resume" in data:
                     message = "Auto-resume for the next restart is now " + ("ON" if bool(data.get("auto_resume")) else "OFF")
@@ -3290,6 +3363,8 @@ class App:
             if effective is None and typed_name and self._valid_dev_name(typed_name):
                 matched = self._find_project_for_new_pair(typed_name, settings)
                 effective = matched
+                if effective is not None and effective["id"] != self.selected_project_id:
+                    raise ValueError("Only the selected project can be updated")
             target_pair = None
             if effective is not None:
                 if requested_pair_id or requested_slot:
@@ -3385,6 +3460,10 @@ class App:
                         current.update(snapshot)
                         raise
                 else:
+                    if typed_name and self._valid_dev_name(typed_name):
+                        matched_now = self._find_project_for_new_pair(typed_name, settings)
+                        if matched_now is not None:
+                            raise ValueError("A project for this folder/conversation was just created; retry")
                     project = _coerce_project({"name": typed_name, "auto_resume": auto_resume,
                                                "pairs": [{**settings, "title": staged_title}]})
                     project["detail"] = staged_detail
@@ -3571,7 +3650,7 @@ class App:
         # stopped-relay requirement is gone. Provider reads run outside
         # App.lock; the commit revalidates before mutating.
         with self.lock:
-            if self.operation_busy:
+            if self.operation_busy or project_id in self._busy_projects:
                 raise ValueError("Another dashboard operation is already in progress")
             project = next((p for p in self.projects if p["id"] == project_id), None)
             if not project: raise ValueError("Unknown project")
@@ -3584,6 +3663,8 @@ class App:
             project = next((p for p in self.projects if p["id"] == project_id), None)
             if not project: raise ValueError("Unknown project")
             current_pair = self._active_pair(project)
+            if project_id in self._busy_projects:
+                raise ValueError("Another dashboard operation is already in progress")
             if ((current_pair.get("id"), current_pair.get("planner_url"),
                  current_pair.get("worker_session"), project.get("active_pair_id")) != baseline):
                 raise ValueError("Project changed during select; retry")
@@ -3756,8 +3837,10 @@ class App:
                                          self.master_worker_session, self.model_allowlist,
                                          self.history_retention_days)
                     engine._event("verify", f"Project detail refreshed ({self._detail_summary(current['detail'])})")
-            except Exception:
-                pass  # Detail refresh must never fail a verification.
+            except Exception as exc:
+                # Detail refresh must never fail a verification, but the
+                # persistence failure is surfaced instead of swallowed.
+                self.last_error = f"Verify detail refresh failed: {exc}"
             return {"ok": True, "conversation_title": staged_title, **result}
         except Exception as exc:
             self.last_error = str(exc)
@@ -4006,7 +4089,8 @@ class App:
                 project = next((p for p in self.projects if p.get("id") == project_id), None)
                 pair = (self._pair_for(project, pair_id=pair_id) if pair_id and project
                         else (self._active_pair(project) if project else None))
-                engine = self._engine_for_pair(project_id, pair_id=pair_id) if pair else None
+                _pair_key = pair.get("id") if pair else None
+                engine = (self.engines or {}).get(_pair_key) if _pair_key else None
                 current = getattr(engine, "worker_model", None)
                 if not current and pair:
                     current = _journal_worker_model(
@@ -4023,6 +4107,7 @@ class App:
 
         `opencode models` shells out per call; the Agents tab renders once
         per slot row and per selected slot, so uncached calls multiplied.
+        Single-flight under a lock; failures are not cached.
         """
         fn = getattr(self.adapters, "list_worker_models", None)
         if not callable(fn):
@@ -4031,12 +4116,17 @@ class App:
         cache = getattr(self, "_worker_model_cache", None)
         if not force and cache is not None and now - cache[0] < 30.0:
             return list(cache[1])
-        try:
-            models = [str(m).strip() for m in (fn() or []) if str(m).strip()]
-        except Exception:
-            models = []
-        self._worker_model_cache = (now, models)
-        return list(models)
+        with self._worker_models_lock:
+            now = time.time()
+            cache = getattr(self, "_worker_model_cache", None)
+            if not force and cache is not None and now - cache[0] < 30.0:
+                return list(cache[1])
+            try:
+                models = [str(m).strip() for m in (fn() or []) if str(m).strip()]
+            except Exception:
+                return []
+            self._worker_model_cache = (now, models)
+            return list(models)
 
     def test_worker_model(self, model, session_id=None):
         """Probe one provider/model[#variant] using a dedicated OpenCode session."""
@@ -4052,9 +4142,13 @@ class App:
         if not target_session:
             return {"ok": False, "model": canonical, "latency_ms": 0,
                     "detail": "Set a Test session ID before testing so OpenCode does not create new sessions."}
+        if not _valid_session_id(target_session):
+            return {"ok": False, "model": canonical, "latency_ms": 0,
+                    "detail": "Test session ID must be a single session id without whitespace."}
         custom = getattr(self.adapters, "test_worker_model", None)
         if callable(custom):
-            res = custom(canonical)
+            with self._model_test_lock:
+                res = custom(canonical)
             if isinstance(res, dict):
                 return {"ok": bool(res.get("ok")), "model": canonical,
                         "latency_ms": int(res.get("latency_ms") or 0),
@@ -4469,15 +4563,7 @@ class App:
         # retarget a mutation to whichever project is selected (observed
         # live: a Recovery Agent session acting on the selected project
         # started/stopped Bot while resolving an OdareHub escalation).
-        _PINNED = {"start", "start_new_session", "loop_detector_reset", "loop_detector_notify", "loop_detector_config_save", "monitoring_config_save", "stop", "pause", "resume", "refresh_planner",
-                   "open_planner", "reopen_planner", "allow_duplicate",
-                   "send_planner_message", "emergency_stop", "release_emergency_stop",
-                   "approve_stop", "recovery_dismiss",
-                   "deliver_unresolved", "verify_receipt", "retry_now",
-                   "change_worker_model", "clear_awaiting_worker", "feed_awaiting_report",
-                   "send_worker_message", "answer_worker_question",
-                   "cancel_transport_waiter", "retire_transport_owner",
-                   "clear_termination_fence"}
+        _PINNED = _PINNED_ACTIONS
         if action in _PINNED and not data.get("project_id"):
             raise ValueError(f"project_id is required for {action}; automated mutations must pin their target project")
         if action == "verify" and not data.get("project_id"):
@@ -4760,25 +4846,18 @@ class App:
         """
         if not pair_id:
             return self._disable_project_auto_resume(project_id)
-        projects = []
-        for project in self.projects:
-            if project.get("id") != project_id:
-                projects.append(project)
-                continue
-            copied = dict(project)
-            copied_pairs = []
+        with self.lock:
+            project = next((p for p in self.projects if p.get("id") == project_id), None)
+            if project is None:
+                return
             is_active = pair_id == _active_pair_for_project(project).get("id")
             for pair in project.get("pairs") or []:
                 if pair.get("id") == pair_id:
-                    pair = {**pair, "auto_resume": False}
-                copied_pairs.append(pair)
-            copied["pairs"] = copied_pairs
+                    pair["auto_resume"] = False
             if is_active:
-                copied["auto_resume"] = False
-            projects.append(copied)
-        self._write_projects(projects, self.selected_project_id,
-                             self.master_worker_session, self.model_allowlist, self.history_retention_days)
-        self.projects = projects
+                project["auto_resume"] = False
+            self._write_projects(self.projects, self.selected_project_id,
+                                 self.master_worker_session, self.model_allowlist, self.history_retention_days)
 
     def set_project_name(self, project_id, name):
         """Rename a project by pinned id (Configuration page list).
@@ -4802,11 +4881,12 @@ class App:
         return {"ok": True, "id": project_id, "name": clean}
 
     def _disable_project_auto_resume(self, project_id):
-        projects = [{**p, "auto_resume": False} if p["id"] == project_id else p
-                    for p in self.projects]
-        self._write_projects(projects, self.selected_project_id,
-                             self.master_worker_session, self.model_allowlist, self.history_retention_days)
-        self.projects = projects
+        with self.lock:
+            for project in self.projects:
+                if project.get("id") == project_id:
+                    project["auto_resume"] = False
+            self._write_projects(self.projects, self.selected_project_id,
+                                 self.master_worker_session, self.model_allowlist, self.history_retention_days)
 
     def _disable_selected_auto_resume(self):
         self._disable_project_auto_resume(self.selected_project_id)
@@ -5080,13 +5160,20 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
             if path == "/api/database/status": return self.json(200, self.app().database_status())
             if path == "/api/database/download":
+                if self.headers.get("X-CSRF-Token") != self.app().csrf:
+                    return self.json(403, {"error": "CSRF token required"})
                 query = dict(parse_qsl(urlparse(self.path).query))
                 name = query.get("name")
-                if name:
-                    return self._send_file(self.app()._backup_path(name), name)
-                snapshot = self.app().database_snapshot_path()
-                return self._send_file(snapshot, "relayx-backup.db", cleanup=snapshot)
+                try:
+                    if name:
+                        return self._send_file(self.app()._backup_path(name), name)
+                    snapshot = self.app().database_snapshot_path()
+                    return self._send_file(snapshot, "relayx-backup.db", cleanup=snapshot)
+                except ValueError as exc:
+                    return self.json(400, {"error": str(exc), "error_code": "bad_request"})
             if path == "/api/database/export":
+                if self.headers.get("X-CSRF-Token") != self.app().csrf:
+                    return self.json(403, {"error": "CSRF token required"})
                 bundle = self.app().database_export_bundle()
                 filename = "relayx-export-%s.json" % time.strftime("%Y%m%d-%H%M%S")
                 return self.send_bytes(filename, "application/json",
@@ -5136,7 +5223,7 @@ class Handler(BaseHTTPRequestHandler):
             if not request_host.hostname:
                 return False
             origin_port = origin.port or (443 if origin.scheme == "https" else 80)
-            request_port = request_host.port or 80
+            request_port = request_host.port or origin_port
             return (origin.hostname.lower() == request_host.hostname.lower()
                     and origin_port == request_port)
         except Exception:
@@ -5145,16 +5232,26 @@ class Handler(BaseHTTPRequestHandler):
         if not self._is_same_origin(): return self.json(403, {"error": "same-origin request required"})
         if self.headers.get("X-CSRF-Token") != self.app().csrf: return self.json(403, {"error": "CSRF token required"})
         try:
-            size = int(self.headers.get("Content-Length", "0"))
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+            except (TypeError, ValueError):
+                return self.json(400, {"error": "invalid Content-Length", "error_code": "bad_request"})
             limit = (128 * 1024 * 1024 if urlparse(self.path).path == "/api/database/import"
                      else self.MAX_POST_BYTES)
             if size < 0 or size > limit:
-                return self.json(413, {"error": "request body too large"})
-            data = json.loads(self.rfile.read(size) or b"{}")
+                return self.json(413, {"error": "request body too large", "error_code": "too_large"})
+            try:
+                data = json.loads(self.rfile.read(size) or b"{}")
+            except ValueError:
+                return self.json(400, {"error": "request body must be valid JSON", "error_code": "bad_request"})
+            if not isinstance(data, dict):
+                return self.json(400, {"error": "request body must be a JSON object", "error_code": "bad_request"})
             master_token = self.headers.get("X-RelayX-Master-Token")
             if master_token is not None and not self.app()._validate_master_token(master_token, data.get("project_id")):
                 return self.json(403, {"error": "Master delegation token does not authorize this project"})
             path = urlparse(self.path).path
+            if master_token is not None and path.rsplit("/", 1)[1] not in _MASTER_TOKEN_ACTIONS:
+                return self.json(403, {"error": "Master delegation tokens cannot call this route", "error_code": "master_token_scope"})
             if path == "/api/settings": result = {"ok": True, "settings": self.app().save(data)}
             elif path == "/api/prompts/save": result = {"ok": True, "prompts": self.app().prompt_save(data)}
             elif path == "/api/prompts/create": result = {"ok": True, "prompts": self.app().prompt_create(data)}
@@ -5186,7 +5283,12 @@ class Handler(BaseHTTPRequestHandler):
              "/api/monitoring_config_save"): result = self.app().mutate(path.rsplit("/", 1)[1], data)
             else: return self.json(404, {"error": "not found"})
             return self.json(200, result)
-        except Exception as exc: return self.json(409, {"error": str(exc), **({"field_errors": exc.errors} if isinstance(exc, PairValidationError) else {})})
+        except Exception as exc:
+            body = {"error": str(exc),
+                    "error_code": "validation" if isinstance(exc, PairValidationError) else "conflict"}
+            if isinstance(exc, PairValidationError):
+                body["field_errors"] = exc.errors
+            return self.json(409, body)
     def log_message(self, *args): pass
 
 

@@ -3361,6 +3361,49 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("Nothing to retry", result["error"])
 
+    def test_config_persist_failures_surface(self):
+        runner = self.make(FakeAdapters())
+
+        def failing_write(journal):
+            raise OSError("journal disk full")
+
+        runner._write_pair_journal = failing_write
+        mon = runner.set_monitoring_config({"enabled": True, "action": "log_only"})
+        self.assertFalse(mon["ok"])
+        self.assertIn("could not be persisted", mon["error"])
+        loop = runner.set_loop_detector_config({"max_bare_words": 7})
+        self.assertFalse(loop["ok"])
+        self.assertIn("could not be persisted", loop["error"])
+        reset = runner.reset_loop_detector()
+        self.assertFalse(reset["ok"])
+        self.assertIn("could not be persisted", reset["error"])
+
+    def test_set_worker_model_persist_first_and_rollback_on_setter_failure(self):
+        adapters = FakeAdapters()
+        runner = self.make(adapters)
+        # Journal failure: session setter must never be called.
+        def failing_write(journal):
+            raise OSError("journal disk full")
+
+        runner._write_pair_journal = failing_write
+        failed = runner.set_worker_model("openai/gpt-5")
+        self.assertFalse(failed["ok"])
+        self.assertIn("Could not persist", failed["error"])
+        self.assertEqual(adapters.session_model_calls, [])
+        self.assertIsNone(runner.worker_model)
+        del runner._write_pair_journal
+        # Setter failure: journal rolls back to the previous model.
+        def failing_setter(session_id, model):
+            adapters.session_model_calls.append((session_id, model))
+            raise RuntimeError("session api down")
+
+        adapters.set_session_model = failing_setter
+        failed2 = runner.set_worker_model("openai/gpt-5")
+        self.assertFalse(failed2["ok"])
+        self.assertIn("Session model update failed", failed2["error"])
+        restored = self.make(adapters)
+        self.assertIsNone(restored.worker_model)
+
     def test_set_worker_model_validates_format_applies_to_session_and_persists(self):
         adapters = FakeAdapters()
         runner = self.make(adapters, approved_worker_models=("openai/gpt-5", "anthropic/claude-x"))

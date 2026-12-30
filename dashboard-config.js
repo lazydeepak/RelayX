@@ -3161,10 +3161,24 @@ function renderDatabasePanel(db) {
       row.className = 'sub';
       const when = backup.modified_at ? new Date(backup.modified_at * 1000).toLocaleString() : '—';
       row.textContent = `${backup.name} · ${formatDatabaseBytes(backup.size_bytes)} · ${when} `;
-      const download = document.createElement('a');
+      const download = document.createElement('button');
+      download.type = 'button';
+      download.className = 'btn small-btn ghost';
       download.textContent = 'Download';
-      download.setAttribute('href', `/api/database/download?name=${encodeURIComponent(backup.name)}`);
-      download.setAttribute('download', backup.name);
+      download.onclick = async () => {
+        try {
+          const resp = await fetch(`/api/database/download?name=${encodeURIComponent(backup.name)}`,
+            { headers: { 'X-CSRF-Token': typeof csrf === 'string' ? csrf : '' } });
+          if (!resp.ok) throw new Error(`Download failed (${resp.status})`);
+          const blob = await resp.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = backup.name;
+          if (typeof link.click === 'function') link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (e) { /* download failure leaves panel state unchanged */ }
+      };
       row.appendChild(download);
       row.appendChild(document.createTextNode(' · '));
       const del = document.createElement('button');

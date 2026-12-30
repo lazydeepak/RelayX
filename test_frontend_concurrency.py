@@ -2138,9 +2138,9 @@ assert.equal($("database_vacuum_btn").disabled, false);
 assert.equal($("database_import_btn").disabled, false);
 const backupRow = $("database_backups").children[0];
 assert.match(backupRow.textContent, /relayx-20261227-120000\.db/);
-const download = backupRow.children.find((kid) => kid.tag === "a");
-assert.equal(download.attrs.href, "/api/database/download?name=relayx-20261227-120000.db");
-const del = backupRow.children.find((kid) => kid.tag === "button");
+const download = backupRow.children.find((kid) => kid.tag === "button" && kid.textContent === "Download");
+assert.ok(download, "download button present");
+const del = backupRow.children.find((kid) => kid.tag === "button" && kid.textContent === "Delete");
 del.click();
 assert.deepEqual(databaseCalls,
   [["/api/database/backup_delete", { name: "relayx-20261227-120000.db" }, "Backup deleted."]]);

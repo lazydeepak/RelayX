@@ -3615,15 +3615,18 @@ class RelayRunner:
         detector = getattr(self, "loop_detector", None)
         if detector is None:
             return {"ok": False, "error": "Loop detector is not available on this engine"}
+        persist_error = None
         with self.lock:
             detector.reset()
             try:
                 journal = self._read_pair_journal()
                 journal["loop_detector"] = detector.to_dict()
                 self._write_pair_journal(journal)
-            except Exception:
-                pass
+            except Exception as exc:
+                persist_error = str(exc)
             self._event("loopguard", "Loop detector reset by operator; detector state cleared")
+        if persist_error is not None:
+            return {"ok": False, "error": f"Loop detector reset could not be persisted: {persist_error}"}
         return {"ok": True, "loop_detector": detector.to_dict()}
 
     def _reset_detection_on_fresh_start(self):
@@ -3721,13 +3724,16 @@ class RelayRunner:
             effective = self._monitoring_effective_config()
             if not was_enabled and effective.get("enabled", True):
                 self.monitoring_watcher.clear_active()
+            persist_error = None
             try:
                 journal = self._read_pair_journal()
                 journal["monitoring_config"] = dict(config)
                 self._write_pair_journal(journal)
-            except Exception:
-                pass
+            except Exception as exc:
+                persist_error = str(exc)
             self._event("monitoring", "Relay Monitoring settings updated for this slot")
+        if persist_error is not None:
+            return {"ok": False, "error": f"Monitoring config could not be persisted: {persist_error}"}
         return {"ok": True, "monitoring": self.monitoring_watcher.snapshot(effective),
                 "monitoring_config": dict(config)}
 
@@ -4293,14 +4299,17 @@ class RelayRunner:
                 # Re-enable starts clean: messages seen while disabled
                 # were never observed, so a stale streak must not resume.
                 detector.reset_streak()
+            persist_error = None
             try:
                 journal = self._read_pair_journal()
                 journal["loop_detector_config"] = dict(config)
                 journal["loop_detector"] = detector.to_dict()
                 self._write_pair_journal(journal)
-            except Exception:
-                pass
+            except Exception as exc:
+                persist_error = str(exc)
             self._event("loopguard", "Loop detector settings updated for this slot")
+        if persist_error is not None:
+            return {"ok": False, "error": f"Loop detector config could not be persisted: {persist_error}"}
         return {"ok": True, "loop_detector_config": dict(config), "loop_detector": detector.to_dict()}
 
     def _reset_flow_steps(self, kind):
@@ -8875,12 +8884,6 @@ Based on priorities and queue, prompt please."""
                 elif not capture_warning:
                     capture_warning = "Session default model unavailable; clearing the override later cannot restore it"
             target = model or default_ref
-            setter = getattr(self.adapters, "set_session_model", None)
-            if callable(setter) and target and target != previous:
-                try:
-                    setter(self.worker_session, target)
-                except Exception as exc:  # noqa: BLE001 - surface; nothing persisted
-                    return {"ok": False, "error": f"Session model update failed: {exc}"}
             journal["worker_model"] = model or None
             if model:
                 if default_ref:
@@ -8889,8 +8892,24 @@ Based on priorities and queue, prompt please."""
                 journal.pop("worker_model_default", None)
             try:
                 self._write_pair_journal(journal)
-            except Exception as exc:  # noqa: BLE001 - surface, keep in-memory value honest
+            except Exception as exc:  # noqa: BLE001 - surface; session untouched
                 return {"ok": False, "error": f"Could not persist worker model: {exc}"}
+            setter = getattr(self.adapters, "set_session_model", None)
+            if callable(setter) and target and target != previous:
+                try:
+                    setter(self.worker_session, target)
+                except Exception as exc:  # noqa: BLE001 - roll the journal back
+                    try:
+                        rollback = self._read_pair_journal()
+                        rollback["worker_model"] = previous
+                        if previous and default_ref:
+                            rollback["worker_model_default"] = default_ref
+                        else:
+                            rollback.pop("worker_model_default", None)
+                        self._write_pair_journal(rollback)
+                    except Exception:
+                        pass
+                    return {"ok": False, "error": f"Session model update failed: {exc}"}
             self.worker_model = model or None
             self._save()
         self._event("worker_model",
