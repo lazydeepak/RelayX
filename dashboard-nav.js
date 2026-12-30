@@ -249,6 +249,25 @@ function monitoringSlotSignals(eng, nowSeconds) {
   return signals;
 }
 
+// Frozen-episode note for persisted backend watcher episodes. The watcher
+// only ticks inside the runner loop, so episodes recorded before a slot
+// stopped (or before the watcher was turned off) persist unchanged and are
+// exposed by status long after the underlying condition cleared. The active
+// snapshot carries first_seen/count but NOT last_seen, so no last-update
+// time is claimed here — only that the episode persists while the slot is
+// not running and/or the watcher is off. Returns '' for live episodes
+// (running + watcher enabled) and when there are no active episodes.
+function frozenWatcherNote(eng) {
+  const mon = eng && eng.monitoring;
+  if (!mon || !Array.isArray(mon.active) || !mon.active.length) return '';
+  const enabled = !(mon.config && mon.config.enabled === false);
+  const status = (eng && eng.status) || 'unknown';
+  if (enabled && status === 'running') return '';
+  const bits = [`slot ${status}`];
+  if (!enabled) bits.push('watcher off');
+  return `Recorded watcher episode persists (${bits.join('; ')}) — not a live signal; episode last update time not available`;
+}
+
 // Fleet-wide rollup for the digest strip: pure function of per-slot
 // {severity, signalLabels} entries.
 function monitoringFleetDigest(entries) {
@@ -558,9 +577,10 @@ function renderLoopguardPage() {
         const counters = peng && peng.counters ? peng.counters : {};
         const backendActive = peng && peng.monitoring && Array.isArray(peng.monitoring.active)
           ? peng.monitoring.active : [];
+        const frozenNote = frozenWatcherNote(peng);
         const signals = backendActive.length
-          ? backendActive.map((a) => ({ level: a.level, label: a.label }))
-          : monitoringSlotSignals(peng, Date.now() / 1000);
+          ? backendActive.map((a) => ({ level: a.level, label: `${frozenNote ? 'recorded' : 'watcher'}: ${a.label}` }))
+          : monitoringSlotSignals(peng, Date.now() / 1000).map((s) => ({ level: s.level, label: `live: ${s.label}` }));
         let severity = 'STOPPED';
         if (signals.some((s) => s.level === 'ATTENTION')) severity = 'ATTENTION';
         else if (signals.length) severity = `WATCH · ${signals[0].label}`;
@@ -573,7 +593,9 @@ function renderLoopguardPage() {
         });
         const sevBase = severity.startsWith('WATCH') ? 'WATCH' : severity;
         const signalLines = signals.slice(1).map((s) => s.label);
-        if (peng && peng.monitoring && peng.monitoring.config && peng.monitoring.config.enabled === false) {
+        if (frozenNote) {
+          signalLines.push(frozenNote);
+        } else if (peng && peng.monitoring && peng.monitoring.config && peng.monitoring.config.enabled === false) {
           signalLines.push('watcher off');
         }
         if (pdet) signalLines.push(`loop streak ${pdet.streak || 0} (${pdet.last_action || 'none'})`);
@@ -973,9 +995,10 @@ function updateAttentionPage() {
       const monActive = eng.monitoring && Array.isArray(eng.monitoring.active) ? eng.monitoring.active : [];
       const monAttention = monActive.filter((sig) => sig.level === 'ATTENTION');
       if (monAttention.length) {
+        const frozenNoteAttn = frozenWatcherNote(eng);
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', monitoringAttention: true,
-          title: `${titlePrefix} — Monitoring: ${monAttention.map((s) => s.label).join(' · ')}`,
-          detail: 'Backend watcher signal active on this slot. Open Relay Monitoring for evidence, notify both ends, or pause the slot.' });
+          title: `${titlePrefix} — Monitoring: ${monAttention.map((s) => `${frozenNoteAttn ? 'recorded' : 'watcher'}: ${s.label}`).join(' · ')}`,
+          detail: `Backend watcher signal active on this slot. Open Relay Monitoring for evidence, notify both ends, or pause the slot.${frozenNoteAttn ? ` ${frozenNoteAttn}.` : ''}` });
       }
       const ldet = eng.loop_detector || null;
       if (ldet && Number(ldet.streak || 0) >= 2) {

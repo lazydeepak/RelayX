@@ -1368,6 +1368,35 @@ assert.equal(monitoringSeverityRank('whatever'), 6);
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_frozen_watcher_note_distinguishes_recorded_episodes(self):
+        funcs = extract_functions(module_source(), ["frozenWatcherNote"])
+        script = funcs["frozenWatcherNote"] + r'''
+import assert from "node:assert/strict";
+const eng = (status, enabled, active) => ({ status, monitoring: { config: { enabled }, active } });
+// Stopped + watcher off with a persisted episode: must say it persists, must
+// name stopped/watcher-off, must state last update time is unavailable, and
+// must NOT present any derived last-update/age time.
+let note = frozenWatcherNote(eng('stopped', false, [{ key: 'recovery_open', level: 'ATTENTION', label: 'recovery open', count: 170, first_seen: 1000, acted: false }]));
+assert.match(note, /Recorded watcher episode persists \(slot stopped; watcher off\)/);
+assert.match(note, /not a live signal/);
+assert.match(note, /last update time not available/);
+assert.doesNotMatch(note, /\d+\s*(min|m|h|s)\s*ago/);
+assert.doesNotMatch(note, /last seen/i);
+// Stopped but watcher enabled (tick context gone with the loop): still frozen wording.
+note = frozenWatcherNote(eng('stopped', true, [{ key: 'phase_long' }]));
+assert.match(note, /slot stopped/);
+assert.doesNotMatch(note, /watcher off/);
+// Running + enabled: live episode, no frozen note.
+assert.equal(frozenWatcherNote(eng('running', true, [{ key: 'recovery_open' }])), '');
+// No active episodes: no note regardless of state.
+assert.equal(frozenWatcherNote(eng('stopped', false, [])), '');
+assert.equal(frozenWatcherNote({ status: 'stopped' }), '');
+assert.equal(frozenWatcherNote(null), '');
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_monitoring_plain_sentence_for_each_state(self):
         funcs = extract_functions(module_source(), ["monitoringPlainSentence"])
         script = funcs["monitoringPlainSentence"] + r'''
