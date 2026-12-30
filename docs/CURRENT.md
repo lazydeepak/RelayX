@@ -14,11 +14,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 66 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 3 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 67 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 3 · active: 0 · ready: 1 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
-- (none)
+- **RELAYX-UIUX-FINDINGS-01** — RelayX UI/UX findings implementation (Notify disclosure, frozen episodes, context, guidance, binding sequence)
 
 ## Blocked
 
@@ -47,5 +47,5 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/35
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/27
 
-Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.
+Updated from register updated_at: 2026-12-30. Full record: docs/progress.yaml.
 Worker duty: update the register + job history with verification measures before reporting complete.

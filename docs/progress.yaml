@@ -1,5 +1,5 @@
 schema: relay-beacon/progress@v1
-updated_at: '2026-12-28'
+updated_at: '2026-12-30'
 project:
   id: relayx
   name: RelayX
@@ -3563,6 +3563,67 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-approval-plan-v2-2026-12-30
+
+- id: RELAYX-UIUX-FINDINGS-01
+  milestone: null
+  title: RelayX UI/UX findings implementation (Notify disclosure, frozen episodes, context, guidance, binding sequence)
+  objective: 'Implement the agreed RelayX UI-only clarity fixes from the rendered UI/UX audit and code study: Notify queue/delivery disclosure with per-end results, frozen watcher episode vs live signal distinction, selected-slot context clarity, stopped-slot Pause presentation, max-length/load-limit/loop-paused guidance, and binding Verify/Save sequence — preserving all backend behavior.'
+  status: ready
+  priority:
+    value: null
+    set_by: user
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-UIUX-FINDINGS-2026-12-30
+    text: 'Owner directed implementation of the RelayX UI/UX findings (2026-12-30); Planner-Worker agreement recorded in-session 2026-12-30 (this job) authorizes the bounded batches below. Batch 0 read-only tracing completed before this record covering binding-save backend validation, Notify response plumbing, watcher snapshot fields, guidance branch inputs, and cross-surface selection state; all batches are frontend-only feasible under the agreed constraints (see evidence).'
+    scope_in:
+    - Batch 1 Notify disclosure in dashboard-nav.js/dashboard-app.js (copy, tooltip, per-end result from existing loop_detector_notify/last_notification fields; endpoint and payload unchanged)
+    - Batch 2 frozen-vs-live Monitoring signal distinction in dashboard-nav.js/dashboard-app.js using existing fields (config.enabled, engine status, active first_seen/count; no new backend fields)
+    - Batch 3 selected-slot context captions and stopped-slot Pause presentation in dashboard-cockpit.js/dashboard-nav.js/dashboard-config.js (display only; no selection-behavior change)
+    - Batch 4 guidance completeness in dashboard-cockpit.js (max-length, load-limit, loop-paused branches in card/ticker/narration from existing status fields)
+    - Batch 5 binding Verify/Save sequence clarity in dashboard-config.js using existing backend validation (UI gate/captions only; backend validation unchanged)
+    - Focused frontend tests per batch plus full check chain and rendered read-only verification; register evidence in the same commit as each batch
+    scope_out:
+    - F1 emergency-hold/manual-Start semantics (open Owner design question; not changed and not implied by copy)
+    - Any backend change: endpoints, payloads, pinning, guards, runner precedence, transport behavior, engine defaults, recovery semantics, watcher lifecycle, binding validation (stop and report if Batch 0 or implementation proves one is required)
+    - New endpoints or backend fields; selection-behavior changes (drawer select-on-open, monitoring pair derivation) beyond display captions
+    - Starting, stopping, rebinding, dispatching, retrying, releasing, saving, or messaging any live pair; live dashboard restart
+    - Deferred P9 items from RELAYX-BUTTON-AUDIT-REDESIGN-01 unless separately approved
+  acceptance:
+    criteria:
+    - Notify controls disclose queue-Planner + Worker-delivery effects and show per-end results (queued/failed/delivered/pending) from existing response/status fields; dispatch behavior unchanged
+    - Frozen backend watcher episodes are labelled as recorded episodes (source, age/count, watcher-off/stopped) and never presented as current live signals; live frontend signals remain distinguishable
+    - Every surface names its selected project/slot; stopped-slot Pause is not presented as actionable (hidden/disabled with reason) and result notes match backend no-op outcomes
+    - Max-length, load-limit, and loop-paused states show a correct next step in Cockpit card/ticker/narration (rotate binding, backoff/Retry, review detector) without changing action semantics
+    - Binding drawer/funnel Verify/Save sequence is explicit (what verified means, save state when unverified) using existing backend validation; no backend validation change
+    - Full check chain passes per batch (ruff, lint:js, typecheck, pytest, progress check) and diffs stay within agreed frontend files plus register evidence
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Batch 0 tracing complete (see evidence); implement Batch 1 (Notify disclosure) first under the Planner-Worker agreement, then Batches 2-5 in order, each with same-commit register evidence. F1 remains an open Owner design question and is untouched.
+  evidence:
+  - 'Job created 2026-12-30 under Planner-Worker agreement (Owner direction same date) before any code edit, per documentation gate. Batch 0 read-only tracing results: binding save backend validation = format + duplicate-endpoint + GPT-continuity + selected-only + busy/target-state checks in _save_project/validate_settings, with NO verify-before-save requirement and best-effort provider reads, so Batch 5 UI gating is frontend-only (backend stays permissive via direct API, unchanged). Notify plumbing = loop_detector_notify returns planner/worker per-end statuses and detector last_notification is already in status, so Batch 1 disclosure is frontend-only; note endpoint returns ok=true even when the Planner queue half fails, so UI must read per-end fields. Watcher snapshot active entries expose key/level/label/count/first_seen/acted (no last_seen), config.enabled and engine status are available, so Batch 2 labelling is frontend-only with age derived from first_seen/count. Guidance inputs (eng.error text, planner_cooldown snapshot, loop_detector streak/last_action/paused_at_streak, exchanges) are all in existing status, so Batch 4 is frontend-only. Selection state is a single client global (selectedProjectId + cockpitPairId prefs) shared by Cockpit/Monitoring/Ops, so Batch 3 display captions are frontend-only; changing selection behavior itself (drawer select-on-open, monitoring pair derivation) is excluded. No Batch 0 finding requires a backend change.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-uiux-findings-2026-12-30
 
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
