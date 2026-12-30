@@ -327,7 +327,12 @@ validate with `python3 scripts/progress_tool.py check` (requires PyYAML).
 This AGENTS.md playbook remains authoritative for runtime/operator rules;
 the register tracks milestones/jobs/acceptance state, seeded from
 `docs/relay-beacon-watch.md`. Nothing is fully accepted until the Owner
-accepts it. Agents fill roles (Planner, Worker, Reviewer, Master, Host,
+accepts it. Worker-level technical acceptance recorded in the register
+(status `technically_accepted` with measured verification evidence) is
+not Owner acceptance: keep `acceptance.owner.state` pending and report
+the job as technically accepted with Owner acceptance pending
+separately; never record or imply `fully_accepted` without explicit
+recorded Owner acceptance. Agents fill roles (Planner, Worker, Reviewer, Master, Host,
 Recovery/Operator sessions) — role is an assignment, never inferred from
 agent type or connection; verify the Master Worker session id via
 `/api/status` before use (see Session roles above). Raw conversation
