@@ -101,6 +101,9 @@ let dirty = false;
 let focusAfterPost = null;
 let lastEditedProjectId = null;
 let refreshing = false;
+let refreshPending = false;
+let __postBusyCount = 0;
+let csrfPromise = null;
 let selectSeq = 0;
 let selectedProjectId = null;
 let selectedForStart = new Set();
@@ -262,12 +265,14 @@ let release;
 globalThis.fetch = () => new Promise((resolve) => { release = resolve; });
 const a = refresh();
 await new Promise((r) => setTimeout(r, 5));
-const b = refresh(); // dropped: a refresh is already in flight
+const b = refresh(); // trailing-edge: queued re-run after a completes
+await new Promise((r) => setTimeout(r, 5));
+release({ ok: true, json: async () => ({ status: "ok" }) });
 await new Promise((r) => setTimeout(r, 5));
 release({ ok: true, json: async () => ({ status: "ok" }) });
 await a;
 await b;
-assert.equal(rendered.length, 1);
+assert.equal(rendered.length, 2);
 console.log("refresh serialized");
 '''
         self.assertIn("refresh serialized", run_node(script))
@@ -956,7 +961,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn("pageView !== 'overview'", source)
         self.assertIn('.pair-rail[data-rail-hidden="true"] { display: none; }', css)
         # Group collapse persists across reloads.
-        self.assertIn("localStorage.getItem('tb-ui03-sidebar-groups')", source)
+        self.assertIn("loadJsonPref('tb-ui03-sidebar-groups')", source)
         self.assertIn("persistUi03('tb-ui03-sidebar-groups', sidebarCollapsedGroups)", source)
         # Rail dots carry the full identity as tooltips.
         self.assertIn("dot.title = `${project.name || 'Project'} · ${slotName} · ${statusLabel}`;", source)
@@ -981,7 +986,7 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".pair-rail.is-collapsed { width: 34px; flex-basis: 34px;", css)
         self.assertIn("@media (max-width: 1020px) { .pair-rail { display: none; } }", css)
         # Collapse persists across reloads.
-        self.assertIn("localStorage.getItem('tb-ui03-pair-drawer')", source)
+        self.assertIn("loadPref('tb-ui03-pair-drawer')", source)
         self.assertIn("persistUi03('tb-ui03-pair-drawer', pairDrawerCollapsed ? '1' : '0')", source)
 
     def test_collapsed_sidebar_rail_hides_wrapped_pair_text(self):
@@ -3020,6 +3025,52 @@ console.log('ok');
         self.assertIn("if (!engineBehaviorFormDirty)", funcs["render"])
         self.assertIn("if (toggleId.startsWith('engine_behavior_')) engineBehaviorFormDirty = true;", module_source())
         self.assertIn("if (result) engineBehaviorFormDirty = false;", module_source())
+
+
+    def test_post_busy_counter_keeps_busy_until_all_finish(self):
+        funcs = extract_functions(module_source(), ["showResult", "post", "fetchCsrfToken"])
+        script = STUB_PRELUDE + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+globalThis.fetch = async (path, init) => {
+  const body = JSON.parse(init.body || '{}');
+  await new Promise((r) => setTimeout(r, body.tag === 'a' ? 20 : 80));
+  return { ok: true, status: 200, json: async () => ({ ok: true }) };
+};
+const a = post('/api/x', { tag: 'a' });
+const b = post('/api/x', { tag: 'b' });
+await new Promise((r) => setTimeout(r, 45));
+assert.equal(requestBusy, true, 'busy held by the slower post');
+await a;
+assert.equal(requestBusy, true, 'busy still held after the faster post settles');
+await b;
+assert.equal(requestBusy, false, 'busy released after all posts settle');
+assert.equal(__postBusyCount, 0);
+console.log("busy counter ok");
+'''
+        self.assertIn("busy counter ok", run_node(script))
+
+    def test_csrf_refetch_is_single_flight(self):
+        funcs = extract_functions(module_source(), ["showResult", "post", "fetchCsrfToken"])
+        script = STUB_PRELUDE + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+let csrfCalls = 0;
+globalThis.fetch = async (path, init) => {
+  if (path === '/api/csrf') {
+    csrfCalls++;
+    await new Promise((r) => setTimeout(r, 25));
+    return { ok: true, status: 200, json: async () => ({ csrf: 'tok2' }) };
+  }
+  const token = init && init.headers ? init.headers['X-CSRF-Token'] : '';
+  if (token !== 'tok2') return { ok: false, status: 403, json: async () => ({ ok: false, error: 'csrf' }) };
+  return { ok: true, status: 200, json: async () => ({ ok: true }) };
+};
+const [r1, r2] = await Promise.all([post('/api/x', {}, null, true), post('/api/y', {}, null, true)]);
+assert.ok(r1 && r1.ok, 'first post retried ok');
+assert.ok(r2 && r2.ok, 'second post retried ok');
+assert.equal(csrfCalls, 1, 'one shared csrf refetch');
+console.log("csrf single-flight ok");
+'''
+        self.assertIn("csrf single-flight ok", run_node(script))
 
 
 if __name__ == "__main__":

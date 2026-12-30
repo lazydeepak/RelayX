@@ -611,27 +611,15 @@ async function testSingleModel(modelRef, locked) {
   if (line) line.textContent = `Testing ${modelRef} in ${sessionId}…`;
   renderModelRanking(locked);
   try {
-    const resp = await fetch('/api/test_worker_model', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CSRF-Token': typeof csrf === 'string' ? csrf : '',
-        'Origin': location.origin,
-      },
-      body: JSON.stringify({ model: modelRef, session_id: sessionId }),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const msg = data.error || data.detail || `HTTP ${resp.status}`;
-      modelTestResults[modelRef] = { status: 'fail', latency_ms: 0, detail: msg };
-      if (line) line.textContent = `${modelRef} failed: ${msg}`;
-    } else if (data.ok) {
+    const slot = {};
+    const data = await post('/api/test_worker_model', { model: modelRef, session_id: sessionId }, null, true, slot);
+    if (data && data.ok) {
       modelTestResults[modelRef] = { status: 'ok', latency_ms: data.latency_ms || 0, detail: data.detail || 'OK' };
       const secs = ((data.latency_ms || 0) / 1000).toFixed(1);
       if (line) line.textContent = `${modelRef} works (${secs}s).`;
     } else {
-      const msg = data.detail || 'Probe failed';
-      modelTestResults[modelRef] = { status: 'fail', latency_ms: data.latency_ms || 0, detail: msg };
+      const msg = slot.error || lastPostError || 'Probe failed';
+      modelTestResults[modelRef] = { status: 'fail', latency_ms: 0, detail: msg };
       if (line) line.textContent = `${modelRef} failed: ${msg}`;
     }
   } catch (err) {

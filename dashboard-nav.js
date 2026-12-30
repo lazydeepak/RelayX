@@ -1789,7 +1789,7 @@ function renderProjectNav() {
   }
   updateMobilePairSelector();
   applyPageVisibility();
-  updateAttentionPage();
+  if (pageView === 'attention') updateAttentionPage();
   if (navScrollEl) navScrollEl.scrollTop = navScrollTop;
   const sortSel = $('project_sort');
   if (sortSel) sortSel.value = sortMode;

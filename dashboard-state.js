@@ -10,9 +10,7 @@ let dirty = false;
 
 let refreshing = false;
 
-let observedRunStartedAt = null;
-
-let observedRunKey = null;
+let refreshPending = false;
 
 let previewProjects = [];
 
@@ -24,7 +22,9 @@ let previewSeeded = false;
 
 let requestBusy = false;
 
-let autoResumeBusy = false;
+let __postBusyCount = 0;
+
+let csrfPromise = null;
 
 let projectEditing = false;
 
@@ -307,25 +307,35 @@ const bulkFoldProjects = (expanded) => {
   renderActiveOverview();
 };
 
-try {
-  const savedMode = localStorage.getItem('tb-ui03-mode');
+const loadPref = (key) => {
+  try { return localStorage.getItem(key); } catch (e) { return null; }
+};
+const loadJsonPref = (key) => {
+  try {
+    const raw = loadPref(key);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) { return {}; }
+};
+{
+  const savedMode = loadPref('tb-ui03-mode');
   if (['grid', 'list', 'compact'].includes(savedMode)) displayMode = savedMode;
-  const savedSort = localStorage.getItem('tb-ui03-sort');
+  const savedSort = loadPref('tb-ui03-sort');
   if (['lifecycle', 'attention', 'name'].includes(savedSort)) sortMode = savedSort;
-  const savedNav = localStorage.getItem('tb-ui03-nav');
+  const savedNav = loadPref('tb-ui03-nav');
   // Running/Inactive are no longer separate nav views: normalize any
   // saved filter from the old sidebar entries back to the full list.
   if (savedNav && !['running', 'inactive'].includes(savedNav)) navView = savedNav;
-  pinnedProjects = JSON.parse(localStorage.getItem('tb-ui03-pins') || '{}');
-  cardExpandedPrefs = JSON.parse(localStorage.getItem('tb-ui03-expanded-v2') || '{}');
-  cardSubtabPrefs = JSON.parse(localStorage.getItem('tb-ui03-subtabs') || '{}');
-  sidebarCollapsedGroups = JSON.parse(localStorage.getItem('tb-ui03-sidebar-groups') || '{}');
-  sidebarCollapsed = localStorage.getItem('tb-ui03-sidebar-collapsed') === '1';
-  pairDrawerCollapsed = localStorage.getItem('tb-ui03-pair-drawer') === '1';
-  cockpitPairPrefs = JSON.parse(localStorage.getItem('tb-ui03-cockpit-pairs') || '{}');
-  const savedPage = localStorage.getItem('tb-ui03-page');
+  pinnedProjects = loadJsonPref('tb-ui03-pins');
+  cardExpandedPrefs = loadJsonPref('tb-ui03-expanded-v2');
+  cardSubtabPrefs = loadJsonPref('tb-ui03-subtabs');
+  sidebarCollapsedGroups = loadJsonPref('tb-ui03-sidebar-groups');
+  sidebarCollapsed = loadPref('tb-ui03-sidebar-collapsed') === '1';
+  pairDrawerCollapsed = loadPref('tb-ui03-pair-drawer') === '1';
+  cockpitPairPrefs = loadJsonPref('tb-ui03-cockpit-pairs');
+  const savedPage = loadPref('tb-ui03-page');
   if (['overview', 'projects', 'attention', 'configuration', 'loopguard'].includes(savedPage)) pageView = savedPage;
-} catch (e) { /* private mode / quota / node harness: in-memory defaults */ }
+}
 
 
 
@@ -529,8 +539,9 @@ function render(data) {
     transportAcceptedAtMs = acceptedTransport.prev.acceptedAtMs;
   }
   renderActiveOverview();
-  renderTransportPanel();
-  if (typeof renderLoopguardPage === 'function') renderLoopguardPage();
+  const transportModalEl = $('transport_queue_modal');
+  if (pageView === 'configuration' || (transportModalEl && transportModalEl.hidden === false)) renderTransportPanel();
+  if (pageView === 'loopguard' && typeof renderLoopguardPage === 'function') renderLoopguardPage();
   const phase = inferPhase(data);
   const held = data.unresolved && typeof data.unresolved === 'object' ? data.unresolved : null;
   const directionLabel = (direction) => direction === 'planner_to_worker' ? 'Planner → Worker' : direction === 'worker_to_planner' ? 'Worker → Planner' : direction === 'terminalbot_to_planner' ? 'RelayX → Planner' : 'Unknown';
@@ -819,12 +830,25 @@ function renderProjects() {
 }
 
 async function refresh() {
-  if (refreshing) return;
+  if (refreshing) { refreshPending = true; return; }
   refreshing = true;
   try {
-    const response = await fetch('/api/status', { cache: 'no-store' });
-    if (!response.ok) throw new Error(`Status request failed (${response.status})`);
-    render(await response.json());
+    do {
+      refreshPending = false;
+      let controller = null;
+      let timer = null;
+      if (typeof AbortController === 'function') {
+        controller = new AbortController();
+        timer = setTimeout(() => { try { controller.abort(); } catch (e) {} }, 15000);
+      }
+      try {
+        const response = await fetch('/api/status', controller ? { cache: 'no-store', signal: controller.signal } : { cache: 'no-store' });
+        if (!response.ok) throw new Error(`Status request failed (${response.status})`);
+        render(await response.json());
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } while (refreshPending);
   } catch (error) {
     const detail = error instanceof TypeError
       ? `Dashboard connection failed before an HTTP response (${location.origin}/api/status). The server may be stopped or unreachable. Browser detail: ${error.message}`
@@ -876,14 +900,27 @@ function confirmArmClear(key) {
   if (key) delete __confirmArms[key];
 }
 
+function fetchCsrfToken() {
+  if (!csrfPromise) {
+    csrfPromise = (async () => {
+      try {
+        const response = await fetch('/api/csrf', { cache: 'no-store' });
+        const data = await response.json();
+        if (data && data.csrf) csrf = data.csrf;
+      } catch (e) {}
+      return csrf;
+    })();
+    csrfPromise.then(() => { csrfPromise = null; }, () => { csrfPromise = null; });
+  }
+  return csrfPromise;
+}
+
 async function post(path, data = {}, resultTarget = null, quiet = false, errSlot = null) {
   // errSlot optionally captures THIS call's error: concurrent quiet posts
   // otherwise race on the shared lastPostError
   // and misattribute per-project failures. Single-call flows keep using
   // the global exactly as before.
-  const buttons = [];
-  if (!quiet) { requestBusy = true; renderProjects(); }
-  buttons.forEach((button) => { button.disabled = true; });
+  if (!quiet) { __postBusyCount += 1; requestBusy = true; renderProjects(); }
   if (!quiet && $('message')) $('message').textContent = 'Working…';
   lastPostError = null;
   if (errSlot) errSlot.error = null;
@@ -892,7 +929,7 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
       'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
     }, body: JSON.stringify(data) });
     if (response.status === 403) {
-      try { csrf = (await (await fetch('/api/csrf', { cache: 'no-store' })).json()).csrf; } catch (e) {}
+      await fetchCsrfToken();
       response = await fetch(path, { method: 'POST', headers: {
         'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
       }, body: JSON.stringify(data) });
@@ -925,5 +962,11 @@ async function post(path, data = {}, resultTarget = null, quiet = false, errSlot
     if (errSlot) errSlot.error = lastPostError;
     return null;
   }
-  finally { if (!quiet) requestBusy = false; await refresh(); }
+  finally {
+    if (!quiet) {
+      __postBusyCount = Math.max(0, __postBusyCount - 1);
+      requestBusy = __postBusyCount > 0;
+    }
+    await refresh();
+  }
 }
