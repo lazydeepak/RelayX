@@ -1421,6 +1421,9 @@ assert.match(monitoringPlainSentence({status:'running'}, [{label:'loop streak 3'
         self.assertIn("loopguard_notify_explainer", shipped)
         self.assertIn("loopguard_notify_btn_note", shipped)
         self.assertIn("Dispatches hold messages: Planner queued to next boundary, Worker delivered when idle.", shipped)
+        # Frozen Attention items must not reuse the live-active detail text
+        # (which claims an active signal and suggests Notify/Pause).
+        self.assertIn("Recorded watcher episode from a previous run persists on this slot", shipped)
         funcs = extract_functions(module_source(), ["notifyResultText"])
         script = funcs["notifyResultText"] + r'''
 import assert from "node:assert/strict";

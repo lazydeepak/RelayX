@@ -998,7 +998,9 @@ function updateAttentionPage() {
         const frozenNoteAttn = frozenWatcherNote(eng);
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', monitoringAttention: true,
           title: `${titlePrefix} — Monitoring: ${monAttention.map((s) => `${frozenNoteAttn ? 'recorded' : 'watcher'}: ${s.label}`).join(' · ')}`,
-          detail: `Backend watcher signal active on this slot. Open Relay Monitoring for evidence, notify both ends, or pause the slot.${frozenNoteAttn ? ` ${frozenNoteAttn}.` : ''}` });
+          detail: frozenNoteAttn
+            ? `Recorded watcher episode from a previous run persists on this slot — not a live signal. ${frozenNoteAttn}. Open Relay Monitoring for evidence.`
+            : 'Backend watcher signal active on this slot. Open Relay Monitoring for evidence, notify both ends, or pause the slot.' });
       }
       const ldet = eng.loop_detector || null;
       if (ldet && Number(ldet.streak || 0) >= 2) {
