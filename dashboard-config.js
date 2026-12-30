@@ -1366,6 +1366,15 @@ function formatSlotIdentity(project, pair) {
   return `${proj}.${slot}`;
 }
 
+// Key identifying the exact binding values a successful Verify covered.
+// The drawer Save gate compares the current Planner URL + Worker session +
+// project folder against the key recorded at Verify time; any edit changes
+// the key and Save stays disabled until Verify succeeds again. Pure string
+// formatting only — the backend save validation itself is unchanged.
+function bindingVerifyKeyFor(plannerUrl, workerSession, projectName) {
+  return `${String(plannerUrl || '').trim()}\n${String(workerSession || '').trim()}\n${String(projectName || '').trim()}`;
+}
+
 function pairConfigured(pair) {
   if (!pair) return false;
   const planner = pair.planner_kind === 'opencode' ? pair.planner_session : pair.planner_url;
@@ -2565,6 +2574,25 @@ function buildBindingDrawer(projectId, pairId) {
   const confirmNo = $('binding_drawer_confirm_no');
   const statusEl = $('binding_drawer_status');
   const primaryLabel = configured ? 'Rotate & archive' : 'Save binding';
+  // Verify-before-Save gate (Batch 5, UI-only): Save stays disabled until
+  // Verify destinations has succeeded for the exact current Planner URL +
+  // Worker session + folder. Backend validation is unchanged (the API still
+  // accepts unverified saves); this only clarifies the drawer sequence.
+  let verifiedBindingKey = '';
+  const currentBindingVerifyKey = () => {
+    const editNowGate = (typeof draftEdits !== 'undefined' && draftEdits[key]) ? draftEdits[key] : edit;
+    const urlNow = (typeof plannerInput !== 'undefined' && plannerInput)
+      ? plannerInput.value : (editNowGate.planner_url || '');
+    return bindingVerifyKeyFor(urlNow, editNowGate.worker_session || '', editNowGate.name || edit.name || '');
+  };
+  const refreshSaveGate = () => {
+    if (!saveBtn) return;
+    const verifiedNow = verifiedBindingKey !== '' && verifiedBindingKey === currentBindingVerifyKey();
+    saveBtn.disabled = !previewSeeded || !!requestBusy || !!cardBusy[projectId] || !verifiedNow;
+    saveBtn.title = verifiedNow
+      ? ''
+      : 'Verify destinations first — the entered Planner URL and Worker session must verify before saving';
+  };
   let confirmArmed = false;
   const disarmConfirm = () => {
     if (!confirmArmed) return;
@@ -2695,6 +2723,7 @@ function buildBindingDrawer(projectId, pairId) {
     }
     projectEditing = true; dirty = true; lastEditedProjectId = projectId;
     disarmConfirm();
+    refreshSaveGate();
   };
   const plannerRow = document.createElement('div');
   plannerRow.className = 'planner-url-row';
@@ -2768,6 +2797,7 @@ function buildBindingDrawer(projectId, pairId) {
     sessionsMount.replaceChildren(buildSessionList(project, false, drawerEl, (kind) => {
       disarmConfirm();
       paintSessions();
+      refreshSaveGate();
       if (kind === 'pick' && typeof sessionsMount.querySelector === 'function') {
         const picked = sessionsMount.querySelector('.session-row.picked');
         if (picked && typeof picked.focus === 'function') { try { picked.focus(); } catch (e) {} }
@@ -2778,6 +2808,10 @@ function buildBindingDrawer(projectId, pairId) {
   };
   bindingDrawerPaintSessions = paintSessions;
   paintSessions();
+  const sequenceNote = document.createElement('div');
+  sequenceNote.className = 'sub binding-sequence-note';
+  sequenceNote.textContent = 'Sequence: enter the Planner URL and pick a Worker session, then Verify destinations, then Save. Save stays disabled until Verify succeeds for the exact entered values.';
+  newSec.append(sequenceNote);
   const counterNote = document.createElement('div');
   counterNote.className = 'sub binding-counter-note';
   counterNote.textContent = 'Counters on rotate: Cycle resets to 0 for the new run. Total is per Planner conversation — keeping the same Planner URL keeps its Total, a brand-new conversation starts at Total 0, and reusing a previous conversation restores its own Total.';
@@ -2803,6 +2837,7 @@ function buildBindingDrawer(projectId, pairId) {
     projectEditing = true; dirty = true; lastEditedProjectId = projectId;
     delete sessionCache[key]; delete sessionTried[key];
     paintSessions();
+    refreshSaveGate();
     void loadSessionsFor(projectId, false, false).then(() => { if (bindingDrawerProjectId === projectId) paintSessions(); });
   };
   const folderLabelEl = document.createElement('label');
@@ -2938,6 +2973,8 @@ function buildBindingDrawer(projectId, pairId) {
       if (slugMatch) { gptBadge.textContent = `GPT ${slugMatch[1]}`; gptBadge.className = 'chip live'; }
       plannerErr.textContent = '';
       if (statusEl) statusEl.textContent = 'Verified — both destinations check out. Saving is still required to apply a changed binding.';
+      verifiedBindingKey = bindingVerifyKeyFor(url, sess, editNow.name || edit.name || '');
+      refreshSaveGate();
     } else {
       delete editNow.planner_title;
       delete editNow.planner_title_url;
@@ -2949,13 +2986,19 @@ function buildBindingDrawer(projectId, pairId) {
   if (verifyBtn) verifyBtn.onclick = () => { void verifyDestinations(); };
   plannerVerifyBtn.onclick = () => { void verifyDestinations(); };
   const doSaveBinding = async () => {
+    if (verifiedBindingKey === '' || verifiedBindingKey !== currentBindingVerifyKey()) {
+      if (statusEl) statusEl.textContent = 'Verify destinations first — the entered Planner URL and Worker session must verify before saving.';
+      refreshSaveGate();
+      return;
+    }
     if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
     await commitProject(projectId, false);
     if (!draftEdits[projectId]) { closeBindingDrawer(); return; }
-    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = primaryLabel; }
+    if (saveBtn) saveBtn.textContent = primaryLabel;
+    refreshSaveGate();
   };
   if (saveBtn) {
-    saveBtn.disabled = !previewSeeded || requestBusy || !!cardBusy[projectId];
+    refreshSaveGate();
     saveBtn.onclick = () => {
       if (needsConfirm && !confirmArmed) {
         confirmArmed = true;

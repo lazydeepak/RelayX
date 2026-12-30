@@ -1534,6 +1534,26 @@ console.log("batch4 guidance ok");
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("batch4 guidance ok", result.stdout + result.stderr)
 
+    def test_batch5_binding_verify_key_and_gate_strings(self):
+        shipped = module_source()
+        self.assertIn("Verify destinations first — the entered Planner URL and Worker session must verify before saving", shipped)
+        self.assertIn("Sequence: enter the Planner URL and pick a Worker session, then Verify destinations, then Save.", shipped)
+        funcs = extract_functions(module_source(), ["bindingVerifyKeyFor"])
+        script = funcs["bindingVerifyKeyFor"] + r'''
+import assert from "node:assert/strict";
+const k = bindingVerifyKeyFor('https://chatgpt.com/g/x/c/abc', 'ses_1', 'RelayX');
+assert.equal(k, bindingVerifyKeyFor(' https://chatgpt.com/g/x/c/abc ', 'ses_1', 'RelayX'));
+assert.notEqual(k, bindingVerifyKeyFor('https://chatgpt.com/g/x/c/def', 'ses_1', 'RelayX'));
+assert.notEqual(k, bindingVerifyKeyFor('https://chatgpt.com/g/x/c/abc', 'ses_2', 'RelayX'));
+assert.notEqual(k, bindingVerifyKeyFor('https://chatgpt.com/g/x/c/abc', 'ses_1', 'Bot'));
+assert.equal(bindingVerifyKeyFor('', '', ''), '\n\n');
+console.log("batch5 verify key ok");
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("batch5 verify key ok", result.stdout + result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''
