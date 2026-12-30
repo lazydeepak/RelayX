@@ -14,11 +14,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 67 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 3 · active: 0 · ready: 1 · proposed: 4 · blocked: 0
+- Jobs: 67 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
-- **RELAYX-UIUX-FINDINGS-01** — RelayX UI/UX findings implementation (Notify disclosure, frozen episodes, context, guidance, binding sequence)
+- (none)
 
 ## Blocked
 
@@ -41,6 +41,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-LOOP-DETECTOR-01** (technically_accepted) — Loop detector module over relayed messages
 - **RELAYX-RELAY-MONITORING-01** (technically_accepted) — Relay Monitoring system (stage 1 — slot health from existing status)
 - **RELAYX-BUTTON-AUDIT-REDESIGN-01** (technically_accepted) — Button audit redesign (add/remove/edit/consolidate, wiring and backend hardening)
+- **RELAYX-UIUX-FINDINGS-01** (technically_accepted) — RelayX UI/UX findings implementation (Notify disclosure, frozen episodes, context, guidance, binding sequence)
 
 ## Milestones
 
