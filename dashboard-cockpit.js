@@ -2140,13 +2140,13 @@ function cockpitNowModel(eng, pair) {
     summary = `${where}. Completed: ${completedText}. Pending: ${pendingText}.` + turnBitText;
     pausedAction = `Resume continues the remembered turn${savedLabel ? ` at ${savedLabel}` : ''} (${pendingText}); Start fresh discards this position and begins a new session.`;
     if (loopPaused) {
-      pausedAction = `Loop detector paused this slot at a safe boundary (streak ${loopDet.streak}, ${loopDet.last_reason || 'repeated bare-short relayed messages'}). Review the detector evidence in Relay Monitoring — Notify both ends or Reset detector — then Resume consciously if the work should continue.`;
+      pausedAction = `Loop detector paused this slot at a safe boundary (streak ${loopDet.streak}, ${loopDet.last_reason || 'repeated bare-short relayed messages'}). Review the detector evidence in Relay Monitoring. Reset detector clears the streak/evidence only (the relay itself is untouched); then Resume consciously if the work should continue.`;
     }
     receipt = { text: 'Paused', tone: 'paused' };
     next = expected === 'worker'
       ? 'Resume → extract the Worker report → deliver to Planner'
       : 'Resume → continue the remembered turn';
-    if (loopPaused) next = 'Review detector evidence in Relay Monitoring (Notify/Reset) → then Resume';
+    if (loopPaused) next = 'Review detector evidence in Relay Monitoring → Reset detector if the streak should be cleared → then Resume';
   } else if (e.status === 'starting') {
     title = 'Starting relay';
     const steps = (Array.isArray(e.flow_steps) && e.flow_steps.length ? e.flow_steps : e.start_steps) || [];
@@ -2176,7 +2176,9 @@ function cockpitNowModel(eng, pair) {
     title = 'Planner conversation at maximum length';
     summary = `${error} The conversation accepts no new prompt; refreshing it will not help.`;
     receipt = { text: 'Rotation needed', tone: 'bad' };
-    next = 'Stop the relay → rotate the Planner binding (Configure slot) → Start fresh in the new conversation';
+    next = (e.status === 'running' || e.status === 'starting')
+      ? 'Stop the relay → rotate the Planner binding (Configure slot) → Start fresh in the new conversation'
+      : 'Rotate the Planner binding (Configure slot) → Start fresh in the new conversation';
   } else if (e.status === 'stopped') {
     title = obs.state === 'busy' ? 'Relay stopped · Worker still running' : 'Relay stopped';
     pendingText = feedCandidate
@@ -2202,7 +2204,7 @@ function cockpitNowModel(eng, pair) {
   } else if (cooldownActive) {
     title = 'Planner load-limited — backing off';
     summary = `${cooldownTextNow || 'Planner cooldown active'}. Queued reports are preserved; the relay backs off instead of refresh-looping the Planner tab.`;
-    next = 'Wait for the cooldown to expire · or Retry now to recheck sooner';
+    next = 'Wait for the cooldown to expire · or Retry now — clears the cooldown and retries immediately (may be deferred again if still load-limited)';
   } else if (pending && dir === 'planner_to_worker') {
     title = stage === 'submitting' ? 'Sending prompt to Worker'
       : stage === 'verifying' ? 'Verifying Worker receipt'
@@ -2272,10 +2274,12 @@ function cockpitNowModel(eng, pair) {
   if (unresolved) action = (e.status === 'running' || e.status === 'starting')
     ? 'Revive without losing this turn: Pause at the fence (loop exits to a paused boundary; turn, watermarks, and baselines preserved), then Deliver pending payload (receipt-checked first, sent once), then Resume. Start fresh abandons the turn instead; the payload stays as journal evidence and is never resent.'
     : 'Deliver pending payload (receipt-checked first; sent once only if not already landed), then Resume to continue this turn. Start fresh begins a new session instead; the payload stays in the journal as evidence and is never resent.';
-  else if (maxLengthError) action = 'Stop this slot, rotate the Planner binding via Configure slot, then Start fresh in the new conversation. Refreshing this conversation will not help.';
+  else if (maxLengthError) action = (e.status === 'running' || e.status === 'starting')
+    ? 'Stop this slot, rotate the Planner binding via Configure slot, then Start fresh in the new conversation. Refreshing this conversation will not help.'
+    : 'Rotate the Planner binding via Configure slot, then Start fresh in the new conversation. Refreshing this conversation will not help.';
   else if (error) action = 'Stop or Refresh Planner; check Relay Details for the exact error.';
   else if (paused) action = pausedAction || 'Resume to continue this turn, or Start fresh to begin a new session.';
-  else if (cooldownActive) action = 'Let the cooldown expire — queued reports are preserved. Retry now rechecks sooner; do not refresh-loop the Planner tab.';
+  else if (cooldownActive) action = 'Let the cooldown expire — queued reports are preserved. Retry now clears the cooldown and retries immediately; it may be deferred again if the Planner is still load-limited. Do not refresh-loop the Planner tab.';
   else if (e.status === 'stopped') action = stoppedAction;
   else if (recovery) action = 'Review the Recovery request on the Attention page.';
   const fnText = typeof currentFunctionText === 'function' ? currentFunctionText(e) : '';
@@ -2550,11 +2554,12 @@ function flowNarrationText(steps, eng, transport) {
   }
   if (nextPending) return `Next: ${labelOf(nextPending)}.`;
   if (eng && /maximum length/i.test(String(eng.error || ''))) {
-    return `Now: ${eng.error} Next: stop the relay, rotate the Planner binding, then start fresh.`;
+    const stopFirst = eng.status === 'running' || eng.status === 'starting';
+    return `Now: ${eng.error} Next: ${stopFirst ? 'stop the relay, rotate the Planner binding, then start fresh.' : 'rotate the Planner binding, then start fresh.'}`;
   }
   if (eng && eng.planner_cooldown && eng.planner_cooldown.active) {
     const cdText = typeof plannerCooldownText === 'function' ? plannerCooldownText(eng.planner_cooldown) : '';
-    return `Now: Planner load-limited — backing off${cdText ? ` (${cdText})` : ''}… Next: wait for the cooldown to expire (queued reports preserved), or use Retry now.`;
+    return `Now: Planner load-limited — backing off${cdText ? ` (${cdText})` : ''}… Next: wait for the cooldown to expire (queued reports preserved), or use Retry now to clear the cooldown and retry immediately (may be deferred again).`;
   }
   const phase = (eng && eng.phase) || '';
   const status = (eng && eng.status) || '';

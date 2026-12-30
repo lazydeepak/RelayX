@@ -1488,22 +1488,33 @@ assert.match(model.title, /maximum length/);
 assert.match(model.next, /rotate the Planner binding/);
 assert.match(model.action, /will not help/);
 assert.match(flowNarrationText([], eng), /rotate the Planner binding, then start fresh/);
+// Stopped max-length slot: no Stop step (Stop is inert when stopped).
+let stoppedMax = cockpitNowModel({ ...base(), status: 'stopped', phase: 'stopped', error: eng.error }, pair);
+assert.match(stoppedMax.next, /^Rotate the Planner binding/);
+assert.doesNotMatch(stoppedMax.next, /Stop the relay/);
+assert.doesNotMatch(stoppedMax.action, /^Stop this slot/);
+assert.doesNotMatch(flowNarrationText([], { ...base(), status: 'stopped', phase: 'stopped', error: eng.error }), /stop the relay/);
 // Load-limit: card, ticker, and narration all name the cooldown/backoff.
 eng = { ...base(), planner_cooldown: { active: true, reason: 'load-limit', remaining_seconds: 60, attempt: 1 } };
 model = cockpitNowModel(eng, pair);
 assert.match(model.title, /load-limited — backing off/);
 assert.match(model.summary, /Load limit/);
 assert.match(model.next, /cooldown/);
+assert.match(model.next, /Retry now — clears the cooldown and retries immediately/);
+assert.match(model.action, /clears the cooldown and retries immediately/);
 assert.match(tickerText(model, eng), /Rate limited · Load limit/);
 assert.match(flowNarrationText([], eng), /load-limited — backing off/);
-assert.match(flowNarrationText([], eng), /Retry now/);
+assert.match(flowNarrationText([], eng), /clear the cooldown and retry immediately/);
 // Loop-detector paused: guidance points at detector evidence/Reset, ticker
 // must not claim a plain "resume ready".
 eng = { ...base(), status: 'stopped', phase: 'paused', counters: { ...base().counters, paused: true },
   loop_detector: { streak: 2, last_action: 'pause', paused_at_streak: 2, last_reason: 'bare-short streak' } };
 model = cockpitNowModel(eng, pair);
 assert.match(model.next, /detector evidence in Relay Monitoring/);
-assert.match(model.action, /Reset detector/);
+assert.match(model.next, /Reset detector if the streak should be cleared/);
+assert.match(model.action, /Reset detector clears the streak\/evidence only/);
+assert.doesNotMatch(model.next, /Notify/);
+assert.doesNotMatch(model.action, /Notify both ends/);
 const tick = tickerText(model, eng);
 assert.match(tick, /detector hold — review before resume/);
 assert.doesNotMatch(tick, /resume ready/);
