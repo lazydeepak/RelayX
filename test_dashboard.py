@@ -1155,6 +1155,38 @@ class DashboardTests(unittest.TestCase):
         finally:
             engine.stop()
 
+    def test_start_new_session_expected_title_below_sidebar_collision_proceeds(self):
+        # Frontend preview only sees stored titles (Bot-Dev-7); a live
+        # sidebar conversation already owns Bot-Dev-7, so the backend
+        # computes Bot-Dev-8. Same prefix, higher number: proceed
+        # instead of looping forever on the mismatch retry.
+        app = self.app()
+        project = app.projects[0]
+        project["name"] = "Bot"
+        pair = app._active_pair(project)
+        pair["planner_url"] = "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/old-conv"
+        pair["title"] = "Bot-Dev-6"
+        pair["conversation_title"] = "Bot-Dev-6"
+        pair["planner_kind"] = "chatgpt"
+        app.adapters.create_planner_session = lambda gpt_url, text: {
+            "ok": True, "materialized": True, "conversation_id": "new-uuid",
+            "url": gpt_url + "/c/new-uuid"}
+        app.adapters.rename_planner_session = (
+            lambda url, title: {"ok": True, "renamed": True, "title": title})
+        app.adapters.list_planner_titles = lambda gpt_url: [
+            {"conversation_id": "other", "url": gpt_url + "/c/other",
+             "title": "Bot-Dev-7"}]
+        result = app.mutate("start_new_session",
+                            {"project_id": project["id"], "pair_id": pair["id"],
+                             "message": "continue please",
+                             "expected_title": "Bot-Dev-7"})
+        engine = app.engines[pair["id"]]
+        try:
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["session_title"], "Bot-Dev-8")
+        finally:
+            engine.stop()
+
     def test_live_event_subscribers_receive_engine_activity(self):
         app = self.app()
         subscriber = app._subscribe_live_events()

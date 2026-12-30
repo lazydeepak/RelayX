@@ -1362,7 +1362,7 @@ function updateCockpit() {
               ? nextSessionTitlePreview(project, pair) : null;
             items.push(makeStartItem(
               armed ? `Confirm new session ${expectedTitle || ''} and switch` : 'Start with new session…',
-              startNewSession, !isChatgptPlanner || !!requestBusy));
+              startNewSession, !isChatgptPlanner || !!requestBusy || !!eng.pending || !!eng.unresolved));
             if (typeof startMenu.replaceChildren === 'function' && typeof document.createElement === 'function') {
               startMenu.replaceChildren(...items);
             }

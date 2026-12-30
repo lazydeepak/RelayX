@@ -3322,6 +3322,8 @@ jobs:
     editors moved from permanent panel textareas into a linked drawer.
     Cockpit layout is compact and folded by default with the payload
     promoted below the start flow. Planner/Owner acceptance pending.
+  evidence:
+  - 'Flow re-check 2026-12-30: fixed a permanent mismatch loop where the frontend preview (stored titles only) could never match the backend title when live sidebar conversations owned the next number (e.g. Bot-Dev-7/8 spikes) - same-prefix higher computed numbers now proceed, other moves still hard-fail; menu item disabled while pending/unresolved; duplicate running/stopped swap branches merged. Backend changes need the next authorized restart to go live (restart of 2026-12-30 already loaded the pre-fix backend, so the mismatch fix applies after the following restart).'
   provenance:
     derived_from: []
   extensions:

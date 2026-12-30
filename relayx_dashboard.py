@@ -4229,7 +4229,21 @@ class App:
         title = next_session_title(project.get("name"), pair.get("slot"),
                                    pair.get("name"), used_titles)
         if expected_title and expected_title != title:
-            raise ValueError(f"Proposed next session title changed (now {title}); retry to confirm")
+            # The frontend preview only sees stored titles; the backend
+            # scan above also skips live sidebar titles, so the computed
+            # number can legitimately be higher than the confirmed one.
+            # Same prefix + higher number = same intended session, safe
+            # to proceed (renaming to the confirmed number would collide
+            # with the existing sidebar conversation). Anything else is
+            # a genuine move and must be reconfirmed.
+            def _split_num(value):
+                head, sep, tail = str(value).rpartition("-")
+                return (head, int(tail)) if sep and tail.isdigit() else (str(value), None)
+            exp_head, exp_num = _split_num(expected_title)
+            got_head, got_num = _split_num(title)
+            if not (exp_num is not None and got_num is not None
+                    and exp_head == got_head and got_num > exp_num):
+                raise ValueError(f"Proposed next session title changed (now {title}); retry to confirm")
         behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
         try:
             counters = (engine.status() or {}).get("counters") or {}
@@ -4279,12 +4293,10 @@ class App:
                                      self.history_retention_days,
                                      self.background_submission, self.background_method)
             rotated = True
-            if engine.running:
-                engine.swap_connection(created_url, worker_session, kickoff=False,
-                                       heal=heal, consume_existing_prompt=True)
-            else:
-                engine.swap_connection(created_url, worker_session, kickoff=False,
-                                       heal=heal, consume_existing_prompt=True)
+            was_running = bool(engine.running)
+            engine.swap_connection(created_url, worker_session, kickoff=False,
+                                   heal=heal, consume_existing_prompt=True)
+            if not was_running:
                 shared = self._planner_shared_with_other_pair(project_id, pair_key)
                 engine.start(kickoff=False, heal=heal, shared_planner=shared,
                              consume_existing_prompt=True)
