@@ -4367,7 +4367,13 @@ class App:
             with self.lock:
                 stored_project = next((p for p in self.projects if p.get("id") == project_id), project)
                 stored_pair = self._pair_for(stored_project, pair_id=pair_key) or pair
-                _archive_pair_binding(stored_project, "new session start", stored_pair)
+                # Release, do not archive: the previous conversation stays
+                # in the ChatGPT sidebar as a reusable prepared session
+                # (owner pre-creates them for upcoming jobs). Archiving
+                # it would permanently exclude its URL from the reuse
+                # pool. Evidence of the release is the journal/activity
+                # event recorded after the switch below.
+                pass
                 stored_pair["planner_url"] = created_url
                 stored_pair["title"] = title
                 stored_pair["conversation_title"] = title
@@ -4396,6 +4402,12 @@ class App:
         finally:
             self._host_end_admission(pair_key)
         self.last_error = None
+        try:
+            engine._event("session",
+                          f"Released previous planner session {previous_title or 'unknown'} "
+                          "without archiving; conversation remains in the ChatGPT sidebar for reuse")
+        except Exception:
+            pass
         return {"ok": True, "status": "running", "project_id": project_id,
                 "pair_id": pair_key, "session_title": title,
                 "planner_url": created_url, "reused_existing": bool(reuse_url),

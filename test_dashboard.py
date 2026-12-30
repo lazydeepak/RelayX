@@ -1133,8 +1133,10 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(pair["planner_url"].endswith("/c/new-uuid"))
             self.assertEqual(pair["title"], "Bot-Dev-7")
             archived = project.get("archived_pairs") or []
-            self.assertTrue(any(str(a.get("planner_url") or "").endswith("/c/old-conv")
-                                for a in archived))
+            # Released, not archived: the previous conversation stays
+            # reusable as a prepared sidebar session for a later switch.
+            self.assertFalse(any(str(a.get("planner_url") or "").endswith("/c/old-conv")
+                                 for a in archived))
             self.assertTrue(engine.running)
         finally:
             engine.stop()
