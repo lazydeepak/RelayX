@@ -989,6 +989,80 @@ class DashboardTests(unittest.TestCase):
         app.adapters.available_worker_models = ["openai/gpt-5", "anthropic/claude-x"]
         self.assertEqual(app._cached_worker_models(), ["openai/gpt-5"])
 
+    def test_start_new_session_surfaces_swap_refusal(self):
+        app = self.app()
+        project = app.projects[0]
+        project["name"] = "Bot"
+        pair = app._active_pair(project)
+        pair["planner_url"] = "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/old-conv"
+        pair["title"] = "Bot-Dev-6"
+        pair["conversation_title"] = "Bot-Dev-6"
+        pair["planner_kind"] = "chatgpt"
+        app.adapters.create_planner_session = lambda gpt_url, text: {
+            "ok": True, "materialized": True, "conversation_id": "new-uuid",
+            "url": gpt_url + "/c/new-uuid"}
+        app.adapters.rename_planner_session = (
+            lambda url, title: {"ok": True, "renamed": True, "title": title})
+        engine = app._engine_for_pair(project["id"], pair_id=pair["id"])
+        engine.running = False
+        engine.swap_connection = lambda *args, **kwargs: {"ok": False, "status": "stopping"}
+        try:
+            with self.assertRaisesRegex(ValueError, "Binding rotated"):
+                app.mutate("start_new_session",
+                           {"project_id": project["id"], "pair_id": pair["id"],
+                            "message": "continue please"})
+            # Binding persisted before the refused swap (documented semantics):
+            # the new URL is stored and the operator is told to press Start.
+            self.assertTrue(pair["planner_url"].endswith("/c/new-uuid"))
+        finally:
+            engine.stop()
+
+    def test_database_gating_covers_starting_engines(self):
+        app = self.app()
+
+        class StartingEngine:
+            running = False
+
+            def status(self):
+                return {"status": "starting"}
+
+        app.engines = {"pair-x": StartingEngine()}
+        self.assertEqual(app._database_running_count(), 1)
+        with self.assertRaisesRegex(RuntimeError, "Stop all running pairs"):
+            app.database_vacuum()
+        with self.assertRaisesRegex(RuntimeError, "Stop all running pairs"):
+            app.database_repair()
+        with self.assertRaisesRegex(RuntimeError, "Stop all running pairs"):
+            app.database_import({"kind": "database", "contents_b64": "eA=="})
+
+    def test_database_backup_names_are_unique(self):
+        app = self.app()
+        app.database_init()
+        first = app.database_backup()
+        second = app.database_backup()
+        self.assertNotEqual(first["name"], second["name"])
+        for name in (first["name"], second["name"]):
+            self.assertTrue((Path(app.runtime) / "backups" / name).is_file(), name)
+
+    def test_prompt_save_is_atomic_and_create_is_exclusive(self):
+        app = self.app()
+        slug = "relayx-p5-atomic-check"
+        target = ROOT / "prompts" / f"{slug}.txt"
+        try:
+            app.prompt_create({"seat": "planner", "name": slug, "text": "one"})
+            self.assertEqual(target.read_text(encoding="utf8"), "one")
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                app.prompt_create({"seat": "planner", "name": slug, "text": "two"})
+            app.prompt_save({"path": f"{slug}.txt", "text": "two"})
+            self.assertEqual(target.read_text(encoding="utf8"), "two")
+            leftovers = [p.name for p in (ROOT / "prompts").glob(".tmp-*")]
+            self.assertEqual(leftovers, [])
+            with self.assertRaisesRegex(ValueError, "text must be a string"):
+                app.prompt_save({"path": f"{slug}.txt", "text": 42})
+            self.assertEqual(target.read_text(encoding="utf8"), "two")
+        finally:
+            target.unlink(missing_ok=True)
+
     def test_prompt_save_rejects_paths_outside_prompts_and_writes_templates(self):
         app = self.app()
         prompts = app.prompts()

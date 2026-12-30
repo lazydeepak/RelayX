@@ -1567,6 +1567,7 @@ class App:
         self.dev_root = Path(dev_root).expanduser() if dev_root else DEFAULT_DEV_ROOT
         self.lock = threading.RLock()
         self._model_test_lock = threading.Lock()
+        self._database_import_lock = threading.Lock()
         self.operation_busy = False
         self._shutting_down = False
         # Pair-keyed engine registry: every configured slot (pair) of a
@@ -3906,8 +3907,20 @@ class App:
             raise ValueError("only .txt template files can be saved")
         if not target.is_file():
             raise ValueError("template file not found")
+        if not isinstance(text, str):
+            raise ValueError("text must be a string")
         try:
-            target.write_text(text, encoding="utf8")
+            fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", suffix=".txt", dir=target.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf8") as fh:
+                    fh.write(text)
+                os.replace(tmp_name, target)
+            except BaseException:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
         except OSError as exc:
             raise ValueError(f"could not write template: {exc}") from exc
         return self.prompts()
@@ -3934,10 +3947,11 @@ class App:
         root_resolved = folder.resolve()
         if root_resolved not in target.parents:
             raise ValueError("path must stay inside the prompts folder")
-        if target.exists():
-            raise ValueError(f"template already exists: {slug}.txt")
         try:
-            target.write_text(str(text_body), encoding="utf8")
+            with open(target, "x", encoding="utf8") as fh:
+                fh.write(str(text_body))
+        except FileExistsError:
+            raise ValueError(f"template already exists: {slug}.txt")
         except OSError as exc:
             raise ValueError(f"could not create template: {exc}") from exc
         return self.prompts()
@@ -4392,8 +4406,11 @@ class App:
                                      self.background_submission, self.background_method)
             rotated = True
             was_running = bool(engine.running)
-            engine.swap_connection(created_url, worker_session, kickoff=False,
+            swap_result = engine.swap_connection(created_url, worker_session, kickoff=False,
                                    heal=heal, consume_existing_prompt=has_reply)
+            if not (swap_result and swap_result.get("ok", True)):
+                swap_status = (swap_result or {}).get("status") or "not ok"
+                raise ValueError(f"Relay switch refused ({swap_status}); binding already rotated to the new session")
             if was_running:
                 if not has_reply:
                     engine.send_operator_planner_message(kickstart)
@@ -4801,8 +4818,18 @@ class App:
     # validated and staged for the next boot (current DB backed up first),
     # and repair preserves the broken file under backups/ for rescue.
     def _database_running_count(self):
-        return sum(1 for engine in getattr(self, "engines", {}).values()
-                   if getattr(engine, "running", False))
+        count = 0
+        for engine in getattr(self, "engines", {}).values():
+            if getattr(engine, "running", False):
+                count += 1
+                continue
+            try:
+                status = (engine.status() or {}).get("status")
+            except Exception:
+                status = None
+            if status in ("running", "starting"):
+                count += 1
+        return count
 
     def _require_database_stopped(self, action):
         if self._database_running_count():
@@ -4878,8 +4905,15 @@ class App:
 
     def database_backup(self):
         store = self._require_database_store()
-        name = "relayx-%s.db" % time.strftime("%Y%m%d-%H%M%S")
-        info = store.backup_to(backups_dir(self.runtime) / name)
+        stamp = time.strftime("%Y%m%d-%H%M%S") + ("-%06d" % (time.time_ns() % 1000000))
+        name = f"relayx-{stamp}.db"
+        target = backups_dir(self.runtime) / name
+        suffix = 2
+        while target.exists():
+            name = f"relayx-{stamp}-{suffix}.db"
+            target = backups_dir(self.runtime) / name
+            suffix += 1
+        info = store.backup_to(target)
         return {"ok": True, "name": name, "size_bytes": info["size_bytes"],
                 "database": self._database_light()}
 
@@ -4913,6 +4947,10 @@ class App:
         return self._require_database_store().export_bundle()
 
     def database_import(self, data):
+        with self._database_import_lock:
+            return self._database_import_locked(data)
+
+    def _database_import_locked(self, data):
         self._require_database_stopped("importing a database")
         data = data or {}
         kind = data.get("kind")
@@ -4959,6 +4997,32 @@ class Handler(BaseHTTPRequestHandler):
             if cleanup is not None:
                 try: Path(cleanup).unlink(missing_ok=True)
                 except OSError: pass
+    def _send_file(self, disk_path, filename, cleanup=None):
+        path = Path(disk_path)
+        size = path.stat().st_size
+        safe_name = Path(str(filename)).name.replace('"', '')
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-sqlite3")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            with path.open("rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            if cleanup is not None:
+                try:
+                    Path(cleanup).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def _stream_live_events(self):
         """SSE stream of engine activity events for the cockpit live area.
 
@@ -5019,11 +5083,9 @@ class Handler(BaseHTTPRequestHandler):
                 query = dict(parse_qsl(urlparse(self.path).query))
                 name = query.get("name")
                 if name:
-                    return self.send_bytes(name, "application/x-sqlite3",
-                                           self.app()._backup_path(name).read_bytes())
+                    return self._send_file(self.app()._backup_path(name), name)
                 snapshot = self.app().database_snapshot_path()
-                return self.send_bytes("relayx-backup.db", "application/x-sqlite3",
-                                       snapshot.read_bytes(), cleanup=snapshot)
+                return self._send_file(snapshot, "relayx-backup.db", cleanup=snapshot)
             if path == "/api/database/export":
                 bundle = self.app().database_export_bundle()
                 filename = "relayx-export-%s.json" % time.strftime("%Y%m%d-%H%M%S")
