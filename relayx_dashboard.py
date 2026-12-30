@@ -4241,12 +4241,17 @@ class App:
                                     if isinstance(row, dict)]
             except Exception:
                 sidebar_rows = []
+        # Duplicate titles are legal in ChatGPT (titles are labels, URLs
+        # are identity): keep EVERY url per title so a prepared duplicate
+        # is never hidden behind the bound conversation with that name.
         sidebar_by_title = {}
         for row in sidebar_rows:
             clean = _usable_conversation_title(row.get("title"))
             url = str(row.get("url") or "")
-            if clean and url and clean.casefold() not in sidebar_by_title:
-                sidebar_by_title[clean.casefold()] = url
+            if clean and url:
+                urls = sidebar_by_title.setdefault(clean.casefold(), [])
+                if url not in urls:
+                    urls.append(url)
         bound_urls = set()
         known_url_set = set()
         for proj in self.projects or []:
@@ -4271,22 +4276,24 @@ class App:
         _head, _sep, _tail = title.rpartition("-")
         prepared = []
         if _tail.isdigit():
-            for clean_title, url in sidebar_by_title.items():
+            for clean_title, urls in sidebar_by_title.items():
                 p_head, _s, p_tail = clean_title.rpartition("-")
-                if p_head.casefold() == _head.casefold() and p_tail.isdigit() \
-                        and url not in known_url_set:
-                    prepared.append((int(p_tail), clean_title, url))
+                if p_head.casefold() == _head.casefold() and p_tail.isdigit():
+                    for url in urls:
+                        if url not in known_url_set:
+                            prepared.append((int(p_tail), clean_title, url))
             prepared.sort()
         if prepared:
             _num, clean_title, reuse_url = prepared[0]
             title = f"{_head}-{_num}"
         else:
             for _attempt in range(50):
-                existing_url = sidebar_by_title.get(title.casefold())
-                if existing_url and existing_url not in bound_urls:
+                title_urls = sidebar_by_title.get(title.casefold()) or []
+                existing_url = next((u for u in title_urls if u not in bound_urls), None)
+                if existing_url:
                     reuse_url = existing_url
                     break
-                if existing_url and existing_url in bound_urls:
+                if title_urls:
                     head, _sep2, tail = title.rpartition("-")
                     if not tail.isdigit():
                         break

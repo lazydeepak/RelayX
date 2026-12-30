@@ -1242,6 +1242,41 @@ class DashboardTests(unittest.TestCase):
         finally:
             engine.stop()
 
+    def test_start_new_session_duplicate_sidebar_title_reuses_unbound_copy(self):
+        # Two sidebar conversations share the Dev-7 title (duplicate
+        # titles are legal in ChatGPT; URLs are the identity). The first
+        # is bound to another pair, the second is the prepared one and
+        # must be found despite sharing the title.
+        app = self.app()
+        project = app.projects[0]
+        project["name"] = "Bot"
+        pair = app._active_pair(project)
+        pair["planner_url"] = "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/old-conv"
+        pair["title"] = "Bot-Dev-6"
+        pair["conversation_title"] = "Bot-Dev-6"
+        pair["planner_kind"] = "chatgpt"
+        misc = app._pair_for(project, slot="misc")
+        misc["planner_url"] = "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/bound-copy"
+        app.adapters.create_planner_session = lambda gpt_url, text: {
+            "ok": True, "materialized": True, "conversation_id": "new-uuid",
+            "url": gpt_url + "/c/new-uuid"}
+        app.adapters.rename_planner_session = (
+            lambda url, title: {"ok": True, "renamed": True, "title": title})
+        app.adapters.list_planner_titles = lambda gpt_url: [
+            {"conversation_id": "bound-copy", "url": gpt_url + "/c/bound-copy", "title": "Bot-Dev-7"},
+            {"conversation_id": "prepared-copy", "url": gpt_url + "/c/prepared-copy", "title": "Bot-Dev-7"}]
+        result = app.mutate("start_new_session",
+                            {"project_id": project["id"], "pair_id": pair["id"],
+                             "message": "continue please"})
+        engine = app.engines[pair["id"]]
+        try:
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(result["reused_existing"])
+            self.assertTrue(pair["planner_url"].endswith("/c/prepared-copy"))
+            self.assertEqual(misc["planner_url"].endswith("/c/bound-copy"), True)
+        finally:
+            engine.stop()
+
     def test_live_event_subscribers_receive_engine_activity(self):
         app = self.app()
         subscriber = app._subscribe_live_events()
