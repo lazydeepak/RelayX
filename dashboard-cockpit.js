@@ -1953,7 +1953,7 @@ function updateCockpitNow(eng, pair) {
     const actionsKey = model.unconfigured
       ? `unconfigured|${configureDisabled}|${openDisabled}`
       : (model.unresolved
-        ? `unresolved|${model.operationId ? 'op' : 'no-op'}|${startDisabled}|${openDisabled}|${requestBusy}`
+        ? `unresolved|${model.operationId || 'no-op'}|${startDisabled}|${openDisabled}|${requestBusy}`
         : (model.startable ? `start|${startDisabled}|${model.feedCandidate ? 'feed' : ''}`
           : (model.retryable ? `retry|${startDisabled}|${model.paused ? 'paused' : ''}` : 'hidden')));
     if (actionsEl._actionsKey !== actionsKey) {
@@ -1978,7 +1978,16 @@ function updateCockpitNow(eng, pair) {
           const payload = typeof pairPayload === 'function'
             ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
             : { project_id: selectedProjectId };
-          if (model.operationId) payload.id = model.operationId;
+          const freshOpId = (() => {
+            if (typeof selectedSlotForOps === 'function') {
+              const e = selectedSlotForOps().eng || {};
+              const live = (e.unresolved_detail && e.unresolved_detail.operation_id)
+                || (e.unresolved && typeof e.unresolved === 'object' ? e.unresolved.operation_id : null);
+              if (live) return live;
+            }
+            return model.operationId;
+          })();
+          if (freshOpId) payload.id = freshOpId;
           const slot = {};
           const result = await post('/api/deliver_unresolved', payload, null, true, slot);
           if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
@@ -1988,25 +1997,25 @@ function updateCockpitNow(eng, pair) {
           }
           if (typeof renderActiveOverview === 'function') renderActiveOverview();
         };
-        let deliverArmed = false;
-        let deliverTimer = null;
-        const deliverBtn = makeActionButton('Deliver pending payload', 'btn small-btn danger',
+        const deliverArmKey = `deliver:${selectedProjectId || ''}:${model.operationId || ''}`;
+        let deliverArmed = typeof confirmArmActive === 'function' && confirmArmActive(deliverArmKey);
+        const deliverBtn = makeActionButton(deliverArmed ? 'Confirm delivery — may duplicate' : 'Deliver pending payload', 'btn small-btn danger',
           'Operator override: deliver the preserved unconfirmed payload now. If the original already arrived without a confirmed receipt, this can duplicate the delivery. RelayX first checks read-only for a receipt and will not resend if one is proven.',
           () => {
             if (!deliverArmed) {
               deliverArmed = true;
               deliverBtn.textContent = 'Confirm delivery — may duplicate';
               if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Confirm delivery of pending payload — may duplicate if the original already arrived');
-              if (typeof setTimeout === 'function') {
-                deliverTimer = setTimeout(() => {
+              if (typeof confirmArmStart === 'function') {
+                confirmArmStart(deliverArmKey, 5000, () => {
                   deliverArmed = false;
                   deliverBtn.textContent = 'Deliver pending payload';
                   if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Deliver pending payload');
-                }, 5000);
+                });
               }
               return;
             }
-            if (deliverTimer && typeof clearTimeout === 'function') clearTimeout(deliverTimer);
+            if (typeof confirmArmClear === 'function') confirmArmClear(deliverArmKey);
             deliverArmed = false;
             void postDeliverUnresolved();
           }, startDisabled);
@@ -2037,7 +2046,16 @@ function updateCockpitNow(eng, pair) {
             const payload = typeof pairPayload === 'function'
               ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
               : { project_id: selectedProjectId };
-            if (model.operationId) payload.id = model.operationId;
+            const freshOpId = (() => {
+              if (typeof selectedSlotForOps === 'function') {
+                const e = selectedSlotForOps().eng || {};
+                const live = (e.unresolved_detail && e.unresolved_detail.operation_id)
+                  || (e.unresolved && typeof e.unresolved === 'object' ? e.unresolved.operation_id : null);
+                if (live) return live;
+              }
+              return model.operationId;
+            })();
+            if (freshOpId) payload.id = freshOpId;
             const slot = {};
             const result = await post('/api/verify_receipt', payload, null, true, slot);
             if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
@@ -2049,25 +2067,25 @@ function updateCockpitNow(eng, pair) {
           }, startDisabled);
         // Awaiting-worker fences carry no payload operation to deliver or
         // verify; instead offer the discard break-in for that fence.
-        let feedArmed = false;
-        let feedTimer = null;
-        const feedBtn = makeActionButton('Feed Worker report to Planner', 'btn small-btn primary',
+        const feedArmKey = `feed:${selectedProjectId || ''}:${typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() || '' : ''}`;
+        let feedArmed = typeof confirmArmActive === 'function' && confirmArmActive(feedArmKey);
+        const feedBtn = makeActionButton(feedArmed ? 'Confirm feed Worker report' : 'Feed Worker report to Planner', 'btn small-btn primary',
           'Preserve the finished Worker report: archive the awaiting fence as evidence, resume expecting the Worker, and let the relay deliver the existing report to the Planner and capture its reply.',
           () => {
             if (!feedArmed) {
               feedArmed = true;
               feedBtn.textContent = 'Confirm feed Worker report';
               if (typeof feedBtn.setAttribute === 'function') feedBtn.setAttribute('aria-label', 'Confirm feed Worker report to Planner');
-              if (typeof setTimeout === 'function') {
-                feedTimer = setTimeout(() => {
+              if (typeof confirmArmStart === 'function') {
+                confirmArmStart(feedArmKey, 5000, () => {
                   feedArmed = false;
                   feedBtn.textContent = 'Feed Worker report to Planner';
                   if (typeof feedBtn.setAttribute === 'function') feedBtn.setAttribute('aria-label', 'Feed Worker report to Planner');
-                }, 5000);
+                });
               }
               return;
             }
-            if (feedTimer && typeof clearTimeout === 'function') clearTimeout(feedTimer);
+            if (typeof confirmArmClear === 'function') confirmArmClear(feedArmKey);
             feedArmed = false;
             void (async () => {
               if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
@@ -2086,25 +2104,25 @@ function updateCockpitNow(eng, pair) {
           }, startDisabled || (eng.worker_observation || {}).state === 'busy');
         let discardBtn = null;
         if (!model.operationId) {
-          let discardArmed = false;
-          let discardTimer = null;
-          discardBtn = makeActionButton('Discard awaiting report', 'btn small-btn danger',
+          const discardArmKey = `discard:${selectedProjectId || ''}:${typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() || '' : ''}`;
+          let discardArmed = typeof confirmArmActive === 'function' && confirmArmActive(discardArmKey);
+          discardBtn = makeActionButton(discardArmed ? 'Confirm discard awaiting' : 'Discard awaiting report', 'btn small-btn danger',
             'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.',
             () => {
               if (!discardArmed) {
                 discardArmed = true;
                 discardBtn.textContent = 'Confirm discard awaiting';
                 if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Confirm discard awaiting Worker report');
-                if (typeof setTimeout === 'function') {
-                  discardTimer = setTimeout(() => {
+                if (typeof confirmArmStart === 'function') {
+                  confirmArmStart(discardArmKey, 5000, () => {
                     discardArmed = false;
                     discardBtn.textContent = 'Discard awaiting report';
                     if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Discard awaiting report');
-                  }, 5000);
+                  });
                 }
                 return;
               }
-              if (discardTimer && typeof clearTimeout === 'function') clearTimeout(discardTimer);
+              if (typeof confirmArmClear === 'function') confirmArmClear(discardArmKey);
               discardArmed = false;
               void (async () => {
                 if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
@@ -2169,12 +2187,12 @@ function updateCockpitNow(eng, pair) {
         };
         const actionButtons = [];
         if (model.feedCandidate) {
-          let feedArmed2 = false;
-          let feedTimer2 = null;
+          const feedArmKey2 = `feed:${selectedProjectId || ''}:${typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() || '' : ''}`;
+          let feedArmed2 = typeof confirmArmActive === 'function' && confirmArmActive(feedArmKey2);
           const feedBtn2 = document.createElement('button');
           feedBtn2.type = 'button';
           feedBtn2.className = 'btn small-btn primary';
-          feedBtn2.textContent = 'Feed Worker report to Planner';
+          feedBtn2.textContent = feedArmed2 ? 'Confirm feed Worker report' : 'Feed Worker report to Planner';
           feedBtn2.title = 'Preserve the finished Worker report: resume expecting the Worker and let the relay deliver the existing report to the Planner and capture its reply, instead of starting fresh blind to it.';
           feedBtn2.disabled = startDisabled;
           feedBtn2.onclick = () => {
@@ -2182,16 +2200,16 @@ function updateCockpitNow(eng, pair) {
               feedArmed2 = true;
               feedBtn2.textContent = 'Confirm feed Worker report';
               if (typeof feedBtn2.setAttribute === 'function') feedBtn2.setAttribute('aria-label', 'Confirm feed Worker report to Planner');
-              if (typeof setTimeout === 'function') {
-                feedTimer2 = setTimeout(() => {
+              if (typeof confirmArmStart === 'function') {
+                confirmArmStart(feedArmKey2, 5000, () => {
                   feedArmed2 = false;
                   feedBtn2.textContent = 'Feed Worker report to Planner';
                   if (typeof feedBtn2.setAttribute === 'function') feedBtn2.setAttribute('aria-label', 'Feed Worker report to Planner');
-                }, 5000);
+                });
               }
               return;
             }
-            if (feedTimer2 && typeof clearTimeout === 'function') clearTimeout(feedTimer2);
+            if (typeof confirmArmClear === 'function') confirmArmClear(feedArmKey2);
             feedArmed2 = false;
             void (async () => {
               if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
@@ -2894,11 +2912,18 @@ function liveEventRow(entry) {
   return wrap;
 }
 
+let liveEventSeenKeys = [];
+
+function liveEventKey(entry) {
+  return `${(entry && entry.pair_id) || ''}|${(entry && entry.time) || ''}|${(entry && entry.kind) || ''}|${(entry && entry.message) || ''}`;
+}
+
 function renderCockpitLiveEvents(entries) {
   const el = typeof $ === 'function' ? $('cockpit_live_events') : null;
   if (!el || typeof el.replaceChildren !== 'function' || typeof document.createElement !== 'function') return;
   const expanded = Boolean(el.dataset && el.dataset.expanded === 'true');
   const all = Array.isArray(entries) ? entries : [];
+  liveEventSeenKeys = all.map(liveEventKey);
   const rows = all.slice(0, expanded ? 12 : 3);
   el.replaceChildren(...rows.map(liveEventRow));
   el.hidden = !rows.length;
@@ -2912,6 +2937,10 @@ function renderCockpitLiveEvents(entries) {
 function appendCockpitLiveEvent(entry) {
   const el = typeof $ === 'function' ? $('cockpit_live_events') : null;
   if (!el || typeof document.createElement !== 'function') return false;
+  const key = liveEventKey(entry);
+  if (liveEventSeenKeys.includes(key)) return false;
+  liveEventSeenKeys.push(key);
+  if (liveEventSeenKeys.length > 200) liveEventSeenKeys.splice(0, liveEventSeenKeys.length - 200);
   const row = liveEventRow(entry);
   if (typeof el.prepend === 'function') el.prepend(row);
   else if (typeof el.appendChild === 'function') el.appendChild(row);

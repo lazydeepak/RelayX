@@ -153,6 +153,8 @@ let recoveryAgentSessionsBusy = false;
 
 let recoveryAgentSessionsError = '';
 
+let engineBehaviorFormDirty = false;
+
 let devProjectNames = [];
 
 let devProjectsLoaded = false;
@@ -601,33 +603,35 @@ function render(data) {
       const st = typeof el.querySelector === 'function' ? el.querySelector('.toggle-state') : null;
       if (st) st.textContent = on ? 'On' : 'Off';
     };
-    setEbToggle('engine_behavior_start_heal_toggle', eb.start_heal_preflight);
-    setEbToggle('engine_behavior_start_kickoff_toggle', eb.start_kickoff_enabled);
-    setEbToggle('engine_behavior_resume_reverify_toggle', eb.resume_reverify);
-    setEbToggle('engine_behavior_stop_clear_toggle', eb.stop_clear_paused_position);
-    setEbToggle('engine_behavior_recovery_delegate_toggle', eb.recovery_delegate_master);
-    setEbToggle('engine_behavior_planner_recovery_toggle', eb.planner_local_recovery);
-    setEbToggle('engine_behavior_retry_clear_toggle', eb.retry_clear_cooldowns);
-    setEbToggle('engine_behavior_loop_detector_toggle', eb.loop_detector_enabled);
-    setEbToggle('engine_behavior_loop_detector_notify_toggle', eb.loop_detector_notify_ends);
-    setEbToggle('engine_behavior_monitoring_toggle', eb.monitoring_enabled);
-    const monActionEl = $('engine_behavior_monitoring_action');
-    if (monActionEl && document.activeElement !== monActionEl && eb.monitoring_action) {
-      monActionEl.value = eb.monitoring_action;
-    }
-    setEbInput('engine_behavior_monitoring_ticks', eb.monitoring_persistent_ticks);
-    setEbInput('engine_behavior_monitoring_phase_long', eb.monitoring_phase_long_seconds);
-    setEbInput('engine_behavior_monitoring_pending_long', eb.monitoring_pending_long_seconds);
-    setEbInput('engine_behavior_monitoring_browser_op_long', eb.monitoring_browser_op_long_seconds);
-    setEbInput('engine_behavior_monitoring_worker_idle', eb.monitoring_worker_idle_seconds);
-    const ebText = $('engine_behavior_kickoff_text');
-    if (ebText && document.activeElement !== ebText) ebText.value = eb.kickoff_prompt_text || '';
     const setEbInput = (id, value) => {
       const el = $(id);
       if (el && document.activeElement !== el && value != null) el.value = value;
     };
-    setEbInput('engine_behavior_worker_wait', eb.worker_wait_timeout_seconds);
-    setEbInput('engine_behavior_planner_stall', eb.planner_stall_timeout_seconds);
+    if (!engineBehaviorFormDirty) {
+      setEbToggle('engine_behavior_start_heal_toggle', eb.start_heal_preflight);
+      setEbToggle('engine_behavior_start_kickoff_toggle', eb.start_kickoff_enabled);
+      setEbToggle('engine_behavior_resume_reverify_toggle', eb.resume_reverify);
+      setEbToggle('engine_behavior_stop_clear_toggle', eb.stop_clear_paused_position);
+      setEbToggle('engine_behavior_recovery_delegate_toggle', eb.recovery_delegate_master);
+      setEbToggle('engine_behavior_planner_recovery_toggle', eb.planner_local_recovery);
+      setEbToggle('engine_behavior_retry_clear_toggle', eb.retry_clear_cooldowns);
+      setEbToggle('engine_behavior_loop_detector_toggle', eb.loop_detector_enabled);
+      setEbToggle('engine_behavior_loop_detector_notify_toggle', eb.loop_detector_notify_ends);
+      setEbToggle('engine_behavior_monitoring_toggle', eb.monitoring_enabled);
+      const monActionEl = $('engine_behavior_monitoring_action');
+      if (monActionEl && document.activeElement !== monActionEl && eb.monitoring_action) {
+        monActionEl.value = eb.monitoring_action;
+      }
+      setEbInput('engine_behavior_monitoring_ticks', eb.monitoring_persistent_ticks);
+      setEbInput('engine_behavior_monitoring_phase_long', eb.monitoring_phase_long_seconds);
+      setEbInput('engine_behavior_monitoring_pending_long', eb.monitoring_pending_long_seconds);
+      setEbInput('engine_behavior_monitoring_browser_op_long', eb.monitoring_browser_op_long_seconds);
+      setEbInput('engine_behavior_monitoring_worker_idle', eb.monitoring_worker_idle_seconds);
+      const ebText = $('engine_behavior_kickoff_text');
+      if (ebText && document.activeElement !== ebText) ebText.value = eb.kickoff_prompt_text || '';
+      setEbInput('engine_behavior_worker_wait', eb.worker_wait_timeout_seconds);
+      setEbInput('engine_behavior_planner_stall', eb.planner_stall_timeout_seconds);
+    }
     const ebDefaultInfo = $('engine_behavior_default_info');
     if (ebDefaultInfo) {
       const ebDefault = data.engine_behavior_default || null;
@@ -844,6 +848,32 @@ function showResult(text, resultTarget, isError) {
   el.textContent = text;
   el.classList.toggle('error', !!isError);
   el.classList.toggle('ok', !isError);
+}
+
+const __confirmArms = {};
+
+function confirmArmActive(key) {
+  return !!key && (__confirmArms[key] || 0) > Date.now();
+}
+
+function confirmArmStart(key, ms, onExpire) {
+  if (!key) return false;
+  const windowMs = ms || 5000;
+  const until = Date.now() + windowMs;
+  __confirmArms[key] = until;
+  if (typeof setTimeout === 'function') {
+    setTimeout(() => {
+      if (__confirmArms[key] === until) {
+        delete __confirmArms[key];
+        if (typeof onExpire === 'function') onExpire();
+      }
+    }, windowMs);
+  }
+  return true;
+}
+
+function confirmArmClear(key) {
+  if (key) delete __confirmArms[key];
 }
 
 async function post(path, data = {}, resultTarget = null, quiet = false, errSlot = null) {

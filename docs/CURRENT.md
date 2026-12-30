@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 65 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 2 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 66 · fully_accepted: 45 · claimed: 13 · verified: 0 · technically_accepted: 2 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -40,10 +40,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-NEW-SESSION-SWITCH-01** (claimed) — Start-with-new-session with auto-rotate binding and switch
 - **RELAYX-LOOP-DETECTOR-01** (technically_accepted) — Loop detector module over relayed messages
 - **RELAYX-RELAY-MONITORING-01** (technically_accepted) — Relay Monitoring system (stage 1 — slot health from existing status)
+- **RELAYX-BUTTON-AUDIT-REDESIGN-01** (claimed) — Button audit redesign (add/remove/edit/consolidate, wiring and backend hardening)
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/34
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/35
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/27
 
 Updated from register updated_at: 2026-12-28. Full record: docs/progress.yaml.

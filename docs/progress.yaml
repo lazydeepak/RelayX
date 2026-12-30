@@ -3491,6 +3491,68 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-direction-2026-12-29-relay-monitoring-stage-1
+- id: RELAYX-BUTTON-AUDIT-REDESIGN-01
+  milestone: RELAYX-MULTISLOT
+  title: Button audit redesign (add/remove/edit/consolidate, wiring and backend hardening)
+  objective: 'Implement the approved button-audit plan v2 phase by phase (P0-P8, P9 deferred):
+    wiring race fixes, confirmations, post hardening, action registry and menu consolidation,
+    interface and accessibility fixes, backend safety/integrity, bulk endpoints, and additions.'
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-APPROVAL-PLAN-V2-2026-12-30
+    text: Owner approved the button audit plan v2 and directed implementation one by one (2026-12-30).
+    scope_in:
+    - RelayX frontend buttons/menus/dialogs and JS wiring in dashboard-*.js/index.html/dashboard.css
+    - RelayX backend hardening in relayx_dashboard.py/relayx_runner.py per plan phases P5-P7
+    - Tests distinguishing fixed wiring races (arm survival, operation id freshness, dirty reset, drawer abort, revive capture)
+    - Register evidence and generated CURRENT view updated in the same commit as each phase
+    scope_out:
+    - Live dashboard restart without a separate explicit Owner authorization for that restart
+    - Starting, stopping, rebinding, or messaging any live pair during implementation or verification
+    - Phase P9 optional items (error taxonomy completion, SSE caps, loader ESM migration) unless separately approved
+  acceptance:
+    criteria:
+    - Attention and cockpit confirm arms survive poll rebuilds and always act on the current operation id
+    - Loop/monitoring dirty state resets on slot switch; monitoring slot select no longer collapses under poll
+    - Binding drawer aborts when project selection did not land; revive runs once with captured context
+    - Global resets and backup delete/restore confirm before posting; copy-to-all cannot double-launch
+    - post() busy tracking, trailing refresh, and CSRF single-flight remove stale-snapshot acceptance
+    - One action registry and one menu system replace label-matched delegation and the hidden floor row
+    - Backend swap results checked, DB gating covers starting engines, persistence failures surfaced
+    - Full check chain passes per phase (ruff, lint:js, typecheck, pytest, progress check)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: P3 post hardening (trailing refresh, busy counter, CSRF single-flight, fetch timeouts, render gating), then P4 registry/menus and interface pass.
+  evidence:
+  - 'Audit complete 2026-12-30: 141 static buttons inventoried plus dynamic sites, deep studies of interface/CSS/a11y, JS wiring/data-flow, and backend mutate/runner; plan v2 approved by Owner with direction to implement one by one.'
+  - 'P0-P2 landed: characterization tests (11 new) plus wiring race fixes — identity-keyed confirm arms surviving poll rebuilds (floor + Attention), operation id in floor actionsKey and re-pinned at click, loop/monitoring dirty reset on slot switch, monitoring slot-select rebuild gating, binding drawer abort on failed selection, revive busy guard with captured project/pair/operation context, copy-to-all and preset-to-all disable during loops, SSE live-event dedup against poll-seeded rows, engine-behavior dirty flag guarding poll writes (including fixing setEbInput use-before-definition), and window.confirm on global resets plus backup restore/delete and DB backup delete. Frontend suite 85 passed including existing extraction tests updated for new helpers/globals.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-approval-plan-v2-2026-12-30
+
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

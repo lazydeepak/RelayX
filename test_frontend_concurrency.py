@@ -122,6 +122,9 @@ let pageView = 'overview';
 let stopAllBusy = false;
 let draftEdits = {};
 let multiStarting = false;
+let monitoringFormDirty = false;
+let loopFormDirty = false;
+let engineBehaviorFormDirty = false;
 globalThis.fetch = async () => { throw new Error("fetch not stubbed"); };
 '''
 
@@ -1431,7 +1434,7 @@ console.log("current function text ok");
 
     def test_cockpit_live_events_strip_helpers(self):
         funcs = extract_functions(module_source(), [
-            "liveEventRow", "renderCockpitLiveEvents", "appendCockpitLiveEvent",
+            "liveEventRow", "liveEventKey", "renderCockpitLiveEvents", "appendCockpitLiveEvent",
             "selectedCockpitPairId"])
         script = r'''
 const els = {};
@@ -1449,8 +1452,9 @@ const document = { createElement(tag) { return { tagName: tag.toUpperCase(), cla
 let previewProjects = [{ id: 'p1', active_pair_id: 'pair-active', pairs_raw: [] }];
 let selectedProjectId = 'p1';
 function cockpitPairIdForSelected() { return 'pair-cockpit'; }
+let liveEventSeenKeys = [];
 ''' + "\n".join(str(funcs[name]) for name in (
-            "liveEventRow", "renderCockpitLiveEvents", "appendCockpitLiveEvent",
+            "liveEventRow", "liveEventKey", "renderCockpitLiveEvents", "appendCockpitLiveEvent",
             "selectedCockpitPairId")) + r'''
 import assert from "node:assert/strict";
 renderCockpitLiveEvents([{ time: 't4', kind: 'k4', message: 'm4' }, { time: 't3', kind: 'k3', message: 'm3' },
@@ -2855,6 +2859,168 @@ console.log("recovery session chooser is scoped to RelayX Worker sessions");
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         self.assertIn(".config-tabs { display: flex;", css)
         self.assertIn(".config-group[hidden] { display: none; }", css)
+
+    def test_confirm_arm_identity_store_survives_rebuilds(self):
+        source = module_source()
+        consts = extract_const(source, "__confirmArms")
+        funcs = extract_functions(source, ["confirmArmActive", "confirmArmStart", "confirmArmClear"])
+        script = STUB_PRELUDE + "\n" + consts + "\n" + "\n".join(funcs.values()) + r'''
+let ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+ok(confirmArmActive('deliver:p1:op1') === false, 'not armed initially');
+ok(confirmArmStart('deliver:p1:op1', 5000) === true, 'arm starts');
+ok(confirmArmActive('deliver:p1:op1') === true, 'armed after start');
+ok(confirmArmActive('deliver:p1:op2') === false, 'other operation not armed');
+confirmArmClear('deliver:p1:op1');
+ok(confirmArmActive('deliver:p1:op1') === false, 'cleared');
+ok(confirmArmStart('', 5000) === false, 'empty key never arms');
+console.log('ok');
+'''
+        self.assertIn("ok", run_node(script))
+
+    def test_floor_actions_key_include_operation_and_repin_at_click(self):
+        source = module_source()
+        self.assertIn("`unresolved|${model.operationId || 'no-op'}", source)
+        self.assertGreaterEqual(source.count("if (freshOpId) payload.id = freshOpId;"), 2)
+        self.assertIn("confirmArmActive(deliverArmKey)", source)
+        self.assertIn("confirmArmActive(feedArmKey)", source)
+        self.assertIn("confirmArmActive(discardArmKey)", source)
+        self.assertIn("confirmArmStart(deliverArmKey, 5000", source)
+
+    def test_attention_arms_identity_keyed(self):
+        source = module_source()
+        self.assertIn("const deliverArmKey = `deliver:${item.projectId", source)
+        self.assertIn("const discardArmKey = `discard:${item.projectId", source)
+        self.assertIn("deliverBtn.textContent = deliverArmed ? 'Confirm delivery", source)
+        self.assertIn("discardBtn.textContent = discardArmed ? 'Confirm discard awaiting'", source)
+
+    def test_slot_switch_resets_loop_monitoring_dirty(self):
+        funcs = extract_functions(module_source(), ["selectSidebarPair", "selectProject"])
+        self.assertIn("monitoringFormDirty = false;", funcs["selectSidebarPair"])
+        self.assertIn("loopFormDirty = false;", funcs["selectSidebarPair"])
+        self.assertIn("monitoringFormDirty = false; loopFormDirty = false;", funcs["selectProject"])
+
+    def test_monitoring_slot_select_rebuilds_only_when_options_change(self):
+        funcs = extract_functions(module_source(), ["renderLoopguardPage"])
+        self.assertIn("slotSelect.dataset.optionsKey", funcs["renderLoopguardPage"])
+        self.assertIn("optionsKey !== optionsKey", funcs["renderLoopguardPage"])
+
+    def test_binding_drawer_aborts_when_selection_did_not_land(self):
+        funcs = extract_functions(module_source(), ["openBindingDrawer"])
+        self.assertIn("binding drawer not opened", funcs["openBindingDrawer"])
+        self.assertGreaterEqual(funcs["openBindingDrawer"].count("selectedProjectId !== projectId"), 2)
+
+    def test_revive_busy_guard_and_captured_context(self):
+        funcs = extract_functions(module_source(), ["reviveUnresolvedTurn"])
+        body = funcs["reviveUnresolvedTurn"]
+        self.assertIn("const capturedProjectId = selectedProjectId;", body)
+        self.assertIn("capturedOpId", body)
+        self.assertIn("if (reviveBusy)", body)
+        self.assertIn("reviveBusy = true;", body)
+        self.assertIn("reviveBusy = false;", body)
+        self.assertNotIn("pairPayload(selectedProjectId, typeof cockpitPairIdForSelected", body)
+        script = STUB_PRELUDE + r'''
+let reviveBusy = false;
+selectedProjectId = 'p1';
+previewProjects = [{ id: 'p1', pairs_raw: [{ id: 'pair1' }], active_pair_id: 'pair1' }];
+globalThis.__eng = { status: 'running', unresolved: { operation_id: 'op1' },
+  unresolved_detail: { operation_id: 'op1' } };
+function cockpitPairIdForSelected() { return 'pair1'; }
+function pairEngFor(project, pair) { return globalThis.__eng; }
+function selectedSlotForOps() { return { project: null, pair: null, eng: globalThis.__eng }; }
+function pairPayload(projectId, pairId) {
+  const payload = { project_id: projectId };
+  if (pairId) payload.pair_id = pairId;
+  return payload;
+}
+const postCalls = [];
+async function post(path, data) {
+  postCalls.push([path, { ...data }]);
+  if (path === '/api/pause') {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    globalThis.__eng.status = 'paused';
+  }
+  if (path === '/api/deliver_unresolved') globalThis.__eng.unresolved = null;
+  if (path === '/api/resume') globalThis.__eng.status = 'running';
+  return { ok: true };
+}
+function renderActiveOverview() {}
+''' + "\n" + body + r'''
+(async () => {
+  const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+  const first = reviveUnresolvedTurn(null);
+  selectedProjectId = 'p2';
+  await reviveUnresolvedTurn(null);
+  await first;
+  const paths = postCalls.map(([path]) => path).join(',');
+  ok(paths === '/api/pause,/api/deliver_unresolved,/api/resume', `paths ${paths}`);
+  const deliver = postCalls[1][1];
+  ok(deliver.project_id === 'p1', `deliver project ${deliver.project_id}`);
+  ok(deliver.pair_id === 'pair1', `deliver pair ${deliver.pair_id}`);
+  ok(deliver.id === 'op1', `deliver id ${deliver.id}`);
+  ok(String(projectNotes.p1 || '').startsWith('Revive complete'), `note ${projectNotes.p1}`);
+  ok(reviveBusy === false, 'busy released');
+  console.log('ok');
+})().catch((e) => { console.error(e); process.exit(1); });
+'''
+        self.assertIn("ok", run_node(script))
+
+    def test_live_event_append_dedupes_seeded_rows(self):
+        funcs = extract_functions(module_source(), ["liveEventRow", "liveEventKey",
+                                                "renderCockpitLiveEvents", "appendCockpitLiveEvent"])
+        script = STUB_PRELUDE + r'''
+let liveEventSeenKeys = [];
+document.createElement = () => ({ children: [], className: '', textContent: '',
+  append(...xs) { this.children.push(...xs); } });
+__els['cockpit_live_events'] = {
+  dataset: {}, hidden: true, children: [],
+  prepend(row) { this.children.unshift(row); },
+  replaceChildren(...rows) { this.children = rows; },
+  appendChild(row) { this.children.push(row); },
+  removeChild(row) { const i = this.children.indexOf(row); if (i >= 0) this.children.splice(i, 1); },
+  get lastChild() { return this.children[this.children.length - 1]; },
+};
+__els['cockpit_live_events_more'] = { hidden: false, textContent: '' };
+''' + "\n" + "\n".join(funcs.values()) + r'''
+const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+const entry = { pair_id: 'pair1', time: '10:00', kind: 'Event', message: 'hello' };
+renderCockpitLiveEvents([entry]);
+ok(appendCockpitLiveEvent(entry) === false, 'seeded duplicate rejected');
+ok(appendCockpitLiveEvent({ ...entry, message: 'other' }) === true, 'new event appended');
+ok(__els['cockpit_live_events'].children.length === 2, 'two rows rendered');
+console.log('ok');
+'''
+        self.assertIn("ok", run_node(script))
+
+    def test_bulk_copy_and_preset_buttons_disable_during_loop(self):
+        source = module_source()
+        for marker in ("$('mon_copy_all_btn').onclick", "$('mon_preset_all_btn').onclick"):
+            start = source.index(marker)
+            segment = source[start:start + 2600]
+            self.assertIn(".disabled = true;", segment, marker)
+            self.assertIn(".disabled = false;", segment, marker)
+
+    def test_global_resets_and_backup_actions_confirm(self):
+        source = module_source()
+        for text in (
+            "Reset transport queue settings to your saved default?",
+            "Reset transport queue settings to factory defaults?",
+            "Clear your saved transport queue default?",
+            "Reset engine behavior to your saved default?",
+            "Reset engine behavior to factory defaults?",
+            "Clear your saved engine behavior default?",
+            "Reset timing values to defaults?",
+            "Restore engine behavior backup",
+            "Delete engine behavior backup",
+            "Delete database backup",
+        ):
+            self.assertIn(text, source)
+
+    def test_engine_behavior_dirty_flag_guards_poll_writes(self):
+        funcs = extract_functions(module_source(), ["render"])
+        self.assertIn("if (!engineBehaviorFormDirty)", funcs["render"])
+        self.assertIn("if (toggleId.startsWith('engine_behavior_')) engineBehaviorFormDirty = true;", module_source())
+        self.assertIn("if (result) engineBehaviorFormDirty = false;", module_source())
+
 
 if __name__ == "__main__":
     unittest.main()

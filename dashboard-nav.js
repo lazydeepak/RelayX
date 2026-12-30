@@ -410,19 +410,26 @@ function renderLoopguardPage() {
   }
   const slotSelect = $('monitoring_slot_select');
   if (slotSelect && typeof slotSelect.replaceChildren === 'function' && typeof document.createElement === 'function') {
-    const options = [];
+    const optionDefs = [];
     for (const project of (previewProjects || [])) {
       for (const p of (project.pairs_raw || [])) {
         if (!p || !p.id) continue;
-        const opt = document.createElement('option');
-        opt.value = `${project.id}|${p.id}`;
-        opt.textContent = formatSlotIdentity(project, p);
-        options.push(opt);
+        optionDefs.push([`${project.id}|${p.id}`, formatSlotIdentity(project, p)]);
       }
     }
     const currentValue = selected && pair ? `${selected.id}|${pair.id}` : '';
     const focused = document.activeElement === slotSelect;
-    slotSelect.replaceChildren(...options);
+    const optionsKey = optionDefs.map(([value]) => value).join('|');
+    if (!slotSelect.dataset || slotSelect.dataset.optionsKey !== optionsKey) {
+      if (slotSelect.dataset) slotSelect.dataset.optionsKey = optionsKey;
+      const options = optionDefs.map(([value, label]) => {
+        const opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = label;
+        return opt;
+      });
+      slotSelect.replaceChildren(...options);
+    }
     if (!focused && currentValue) slotSelect.value = currentValue;
   }
   const slotBarState = $('monitoring_slot_bar_state');
@@ -988,13 +995,13 @@ function updateAttentionPage() {
       // preserved payload now (two-step confirm; backend receipt-checks
       // first); Start fresh discards the attempt (evidence kept, payload
       // never resent). Both lifecycle calls pin this item's slot.
-      let deliverArmed = false;
-      let deliverTimer = null;
+      const deliverArmKey = `deliver:${item.projectId || ''}:${item.pairId || ''}:${item.operationId || ''}`;
+      let deliverArmed = typeof confirmArmActive === 'function' && confirmArmActive(deliverArmKey);
       const deliverBtn = item.operationId ? document.createElement('button') : null;
       if (deliverBtn) {
       deliverBtn.type = 'button';
       deliverBtn.className = 'btn small-btn danger';
-      deliverBtn.textContent = 'Deliver pending payload';
+      deliverBtn.textContent = deliverArmed ? 'Confirm delivery — may duplicate' : 'Deliver pending payload';
       deliverBtn.title = 'Operator override: deliver the preserved unconfirmed payload now. If the original already arrived without a confirmed receipt, this can duplicate the delivery. RelayX first checks read-only for a receipt and will not resend if one is proven.';
       deliverBtn.onclick = async (event) => {
         event.stopPropagation();
@@ -1002,16 +1009,16 @@ function updateAttentionPage() {
           deliverArmed = true;
           deliverBtn.textContent = 'Confirm delivery — may duplicate';
           if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Confirm delivery of pending payload — may duplicate if the original already arrived');
-          if (typeof setTimeout === 'function') {
-            deliverTimer = setTimeout(() => {
+          if (typeof confirmArmStart === 'function') {
+            confirmArmStart(deliverArmKey, 5000, () => {
               deliverArmed = false;
               deliverBtn.textContent = 'Deliver pending payload';
               if (typeof deliverBtn.setAttribute === 'function') deliverBtn.setAttribute('aria-label', 'Deliver pending payload');
-            }, 5000);
+            });
           }
           return;
         }
-        if (deliverTimer && typeof clearTimeout === 'function') clearTimeout(deliverTimer);
+        if (typeof confirmArmClear === 'function') confirmArmClear(deliverArmKey);
         deliverArmed = false;
         const payload = { project_id: item.projectId };
         if (item.pairId) payload.pair_id = item.pairId;
@@ -1048,12 +1055,12 @@ function updateAttentionPage() {
       if (!deliverBtn) {
         // Awaiting-worker fence (no payload operation): the break-in is
         // discarding the awaiting record, evidence retained.
-        let discardArmed = false;
-        let discardTimer = null;
+        const discardArmKey = `discard:${item.projectId || ''}:${item.pairId || ''}`;
+        let discardArmed = typeof confirmArmActive === 'function' && confirmArmActive(discardArmKey);
         const discardBtn = document.createElement('button');
         discardBtn.type = 'button';
         discardBtn.className = 'btn small-btn danger';
-        discardBtn.textContent = 'Discard awaiting report';
+        discardBtn.textContent = discardArmed ? 'Confirm discard awaiting' : 'Discard awaiting report';
         discardBtn.title = 'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.';
         discardBtn.onclick = async (event) => {
           event.stopPropagation();
@@ -1061,16 +1068,16 @@ function updateAttentionPage() {
             discardArmed = true;
             discardBtn.textContent = 'Confirm discard awaiting';
             if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Confirm discard awaiting Worker report');
-            if (typeof setTimeout === 'function') {
-              discardTimer = setTimeout(() => {
+            if (typeof confirmArmStart === 'function') {
+              confirmArmStart(discardArmKey, 5000, () => {
                 discardArmed = false;
                 discardBtn.textContent = 'Discard awaiting report';
                 if (typeof discardBtn.setAttribute === 'function') discardBtn.setAttribute('aria-label', 'Discard awaiting report');
-              }, 5000);
+              });
             }
             return;
           }
-          if (discardTimer && typeof clearTimeout === 'function') clearTimeout(discardTimer);
+          if (typeof confirmArmClear === 'function') confirmArmClear(discardArmKey);
           discardArmed = false;
           const payload = { project_id: item.projectId };
           if (item.pairId) payload.pair_id = item.pairId;
@@ -1281,6 +1288,12 @@ function closeSidebarMobile() {
 
 async function selectSidebarPair(projectId, pairId, dest = 'overview') {
   closeSidebarMobile();
+  // Switching slots drops loop/monitoring form-dirty state so the new
+  // slot's server values render instead of the previous slot's edits.
+  if (selectedProjectId !== projectId || (pairId && pairId !== cockpitPairId)) {
+    monitoringFormDirty = false;
+    loopFormDirty = false;
+  }
   delete draftEdits[projectId];
   delete configMounts[projectId];
   delete configMountStamps[projectId];

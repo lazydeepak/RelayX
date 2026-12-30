@@ -155,6 +155,7 @@ for (const toggleId of ['engine_behavior_start_heal_toggle', 'engine_behavior_st
     if (stateEl) stateEl.textContent = !on ? 'On' : 'Off';
     if (toggleId.startsWith('lg_')) loopFormDirty = true;
     if (toggleId.startsWith('mon_')) monitoringFormDirty = true;
+    if (toggleId.startsWith('engine_behavior_')) engineBehaviorFormDirty = true;
   };
 }
 
@@ -165,6 +166,10 @@ for (const dirtyInputId of ['lg_max_chars', 'lg_max_words', 'lg_jaccard', 'lg_wa
 for (const dirtyInputId of ['mon_ticks', 'mon_phase_long', 'mon_pending_long', 'mon_browser_op_long', 'mon_worker_idle', 'mon_action_select']) {
   const dirtyEl = $(dirtyInputId);
   if (dirtyEl) dirtyEl.addEventListener('input', () => { monitoringFormDirty = true; });
+}
+for (const dirtyInputId of ['engine_behavior_monitoring_action', 'engine_behavior_monitoring_ticks', 'engine_behavior_monitoring_phase_long', 'engine_behavior_monitoring_pending_long', 'engine_behavior_monitoring_browser_op_long', 'engine_behavior_monitoring_worker_idle', 'engine_behavior_kickoff_text', 'engine_behavior_worker_wait', 'engine_behavior_planner_stall']) {
+  const dirtyEl = $(dirtyInputId);
+  if (dirtyEl) dirtyEl.addEventListener('input', () => { engineBehaviorFormDirty = true; });
 }
 
 function loopDetectorBackendReady() {
@@ -278,14 +283,14 @@ if ($('lg_save_btn')) $('lg_save_btn').onclick = async () => {
   if (result) loopFormDirty = false;
 };
 
-if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
+if ($('save_engine_behavior')) $('save_engine_behavior').onclick = async () => {
   const toggleOn = (id) => !!($(id) && $(id).getAttribute('aria-checked') === 'true');
   const num = (id, fallback) => {
     const el = $(id);
     const raw = el && el.value;
     return raw === '' || raw == null ? fallback : Number(raw);
   };
-  void post('/api/settings', {
+  const result = await post('/api/settings', {
     engine_behavior: {
       start_heal_preflight: toggleOn('engine_behavior_start_heal_toggle'),
       start_kickoff_enabled: toggleOn('engine_behavior_start_kickoff_toggle'),
@@ -305,13 +310,18 @@ if ($('save_engine_behavior')) $('save_engine_behavior').onclick = () => {
       planner_stall_timeout_seconds: num('engine_behavior_planner_stall', 1800),
     },
   }, $('engine_behavior_status'));
+  if (result) engineBehaviorFormDirty = false;
 };
 
 if ($('reset_transport_queue')) $('reset_transport_queue').onclick = () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Reset transport queue settings to your saved default? Live values change immediately.')) return;
   void post('/api/runtime_default_reset', { section: 'transport_queue_tuning' }, $('transport_queue_status'));
 };
 
 if ($('reset_transport_queue_factory')) $('reset_transport_queue_factory').onclick = () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Reset transport queue settings to factory defaults? Live values change immediately.')) return;
   void post('/api/runtime_factory_reset', { section: 'transport_queue_tuning' }, $('transport_queue_status'));
 };
 
@@ -320,15 +330,23 @@ if ($('set_transport_queue_default')) $('set_transport_queue_default').onclick =
 };
 
 if ($('clear_transport_queue_default')) $('clear_transport_queue_default').onclick = () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Clear your saved transport queue default? Resets will use factory defaults.')) return;
   void post('/api/runtime_default_clear', { section: 'transport_queue_tuning' }, $('transport_queue_status'));
 };
 
-if ($('reset_engine_behavior')) $('reset_engine_behavior').onclick = () => {
-  void post('/api/runtime_default_reset', { section: 'engine_behavior' }, $('engine_behavior_status'));
+if ($('reset_engine_behavior')) $('reset_engine_behavior').onclick = async () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Reset engine behavior to your saved default? Live values change immediately.')) return;
+  const result = await post('/api/runtime_default_reset', { section: 'engine_behavior' }, $('engine_behavior_status'));
+  if (result) engineBehaviorFormDirty = false;
 };
 
-if ($('reset_engine_behavior_factory')) $('reset_engine_behavior_factory').onclick = () => {
-  void post('/api/runtime_factory_reset', { section: 'engine_behavior' }, $('engine_behavior_status'));
+if ($('reset_engine_behavior_factory')) $('reset_engine_behavior_factory').onclick = async () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Reset engine behavior to factory defaults? Live values change immediately.')) return;
+  const result = await post('/api/runtime_factory_reset', { section: 'engine_behavior' }, $('engine_behavior_status'));
+  if (result) engineBehaviorFormDirty = false;
 };
 
 if ($('set_engine_behavior_default')) $('set_engine_behavior_default').onclick = () => {
@@ -336,6 +354,8 @@ if ($('set_engine_behavior_default')) $('set_engine_behavior_default').onclick =
 };
 
 if ($('clear_engine_behavior_default')) $('clear_engine_behavior_default').onclick = () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Clear your saved engine behavior default? Resets will use factory defaults.')) return;
   void post('/api/runtime_default_clear', { section: 'engine_behavior' }, $('engine_behavior_status'));
 };
 
@@ -356,7 +376,13 @@ if (engineBackupsListEl) engineBackupsListEl.onclick = (event) => {
   if (!btn || !btn.dataset || !btn.dataset.backupAction) return;
   const path = btn.dataset.backupAction === 'restore'
     ? '/api/engine_behavior_backup_restore' : '/api/engine_behavior_backup_delete';
-  void post(path, { name: btn.dataset.backupName || '' }, $('engine_behavior_status'));
+  const backupName = btn.dataset.backupName || '';
+  const confirmText = btn.dataset.backupAction === 'restore'
+    ? `Restore engine behavior backup "${backupName}"? Live values are overwritten.`
+    : `Delete engine behavior backup "${backupName}"? This cannot be undone.`;
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm(confirmText)) return;
+  void post(path, { name: backupName }, $('engine_behavior_status'));
 };
 
 if ($('database_init_btn')) $('database_init_btn').onclick = () => { void databaseAction('/api/database/init', {}, 'Database initialized.'); };
@@ -416,7 +442,11 @@ document.querySelectorAll('[data-config-go]').forEach((button) => {
 
 $('save_timing').onclick = () => post('/api/settings', { runtime_tuning: readTimingFields() }, $('timing_status'));
 
-$('reset_timing').onclick = () => post('/api/settings', { runtime_tuning: {} }, $('timing_status'));
+$('reset_timing').onclick = () => {
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+      && !window.confirm('Reset timing values to defaults?')) return;
+  void post('/api/settings', { runtime_tuning: {} }, $('timing_status'));
+};
 
 if ($('template_add_btn')) {
   $('template_add_btn').onclick = () => {
@@ -825,13 +855,19 @@ if ($('mon_copy_all_btn')) $('mon_copy_all_btn').onclick = async () => {
     worker_idle_seconds: numVal('mon_worker_idle', 300),
     action: String((($('mon_action_select') || {}).value) || 'log_only') };
   const loopConfig = loopDetectorPageSettings();
+  const copyBtn = $('mon_copy_all_btn');
+  if (copyBtn) copyBtn.disabled = true;
   let okCount = 0;
   let failCount = 0;
-  for (const target of targets) {
-    const slot = {};
-    const r1 = await post('/api/loop_detector_config_save', { ...target, config: loopConfig }, null, true, slot);
-    const r2 = r1 ? await post('/api/monitoring_config_save', { ...target, config: monConfig }, null, true, slot) : null;
-    if (r1 && r2) okCount += 1; else failCount += 1;
+  try {
+    for (const target of targets) {
+      const slot = {};
+      const r1 = await post('/api/loop_detector_config_save', { ...target, config: loopConfig }, null, true, slot);
+      const r2 = r1 ? await post('/api/monitoring_config_save', { ...target, config: monConfig }, null, true, slot) : null;
+      if (r1 && r2) okCount += 1; else failCount += 1;
+    }
+  } finally {
+    if (copyBtn) copyBtn.disabled = false;
   }
   if (statusEl) statusEl.textContent = `Copied settings to ${okCount} slot(s)${failCount ? `, failed ${failCount} (unconfigured slots have no engine)` : ''}.`;
 };
@@ -940,16 +976,22 @@ if ($('mon_preset_all_btn')) $('mon_preset_all_btn').onclick = async () => {
   const preset = String((($('mon_preset_select') || {}).value) || 'balanced');
   if (typeof window !== 'undefined' && typeof window.confirm === 'function'
       && !window.confirm(`Apply the "${preset}" monitoring preset to ALL slots? Loop-detector settings are unchanged.`)) return;
+  const presetBtn = $('mon_preset_all_btn');
+  if (presetBtn) presetBtn.disabled = true;
   let okCount = 0;
   let failCount = 0;
-  for (const project of (previewProjects || [])) {
-    for (const pair of (project.pairs_raw || [])) {
-      if (!pair || !pair.id) continue;
-      const slot = {};
-      const result = await post('/api/monitoring_config_save',
-        { project_id: project.id, pair_id: pair.id, config: { preset } }, null, true, slot);
-      if (result) okCount += 1; else failCount += 1;
+  try {
+    for (const project of (previewProjects || [])) {
+      for (const pair of (project.pairs_raw || [])) {
+        if (!pair || !pair.id) continue;
+        const slot = {};
+        const result = await post('/api/monitoring_config_save',
+          { project_id: project.id, pair_id: pair.id, config: { preset } }, null, true, slot);
+        if (result) okCount += 1; else failCount += 1;
+      }
     }
+  } finally {
+    if (presetBtn) presetBtn.disabled = false;
   }
   if (statusEl) statusEl.textContent = `Preset "${preset}" applied to ${okCount} slot(s)${failCount ? `, failed ${failCount}` : ''}.`;
 };

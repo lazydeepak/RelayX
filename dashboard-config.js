@@ -109,6 +109,8 @@ function selectedSlotForOps() {
   return { project, pair, eng };
 }
 
+let reviveBusy = false;
+
 async function reviveUnresolvedTurn(triggerBtn) {
   if (typeof post !== 'function' || typeof selectedProjectId === 'undefined' || !selectedProjectId) return;
   if (triggerBtn) {
@@ -129,36 +131,49 @@ async function reviveUnresolvedTurn(triggerBtn) {
     triggerBtn.dataset.reviveArmUntil = '0';
     if (triggerBtn.dataset.reviveLabel) triggerBtn.textContent = triggerBtn.dataset.reviveLabel;
   }
+  const capturedProjectId = selectedProjectId;
+  const capturedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
   const noteRevive = (msg) => {
     if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
-      projectNotes[selectedProjectId] = msg;
+      projectNotes[capturedProjectId] = msg;
     }
     if (typeof renderActiveOverview === 'function') renderActiveOverview();
   };
+  const capturedEng = () => {
+    const project = (previewProjects || []).find((entry) => entry.id === capturedProjectId) || null;
+    const pair = project ? ((project.pairs_raw || []).find((entry) => entry.id === capturedPairId) || null) : null;
+    if (project && pair && typeof pairEngFor === 'function') return pairEngFor(project, pair) || {};
+    return {};
+  };
+  const capturedOpId = (() => {
+    const eng = capturedEng();
+    return (eng.unresolved_detail && eng.unresolved_detail.operation_id)
+      || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.operation_id : null);
+  })();
+  if (reviveBusy) {
+    noteRevive('Revive already in progress — wait for it to finish.');
+    return;
+  }
+  reviveBusy = true;
   const revivePayload = (withId) => {
     const p = typeof pairPayload === 'function'
-      ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
-      : { project_id: selectedProjectId };
-    if (withId && typeof selectedSlotForOps === 'function') {
-      const nowEng = selectedSlotForOps().eng || {};
-      const opId = (nowEng.unresolved_detail && nowEng.unresolved_detail.operation_id)
-        || (nowEng.unresolved && typeof nowEng.unresolved === 'object' ? nowEng.unresolved.operation_id : null);
-      if (opId) p.id = opId;
-    }
+      ? pairPayload(capturedProjectId, capturedPairId)
+      : { project_id: capturedProjectId };
+    if (withId && capturedOpId) p.id = capturedOpId;
     return p;
   };
   const waitForEng = async (predicate, timeoutMs, stepMs) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (typeof refresh === 'function') await refresh();
-      const nowEng = typeof selectedSlotForOps === 'function' ? (selectedSlotForOps().eng || {}) : {};
+      const nowEng = capturedEng();
       if (predicate(nowEng)) return nowEng;
       await new Promise((resolve) => setTimeout(resolve, stepMs));
     }
     return null;
   };
   try {
-    let slotNow = typeof selectedSlotForOps === 'function' ? (selectedSlotForOps().eng || {}) : {};
+    let slotNow = capturedEng();
     if (slotNow.status === 'running' || slotNow.status === 'starting') {
       noteRevive('Revive: pausing at the fence…');
       const pauseSlot = {};
@@ -193,6 +208,8 @@ async function reviveUnresolvedTurn(triggerBtn) {
     noteRevive('Revive complete: turn resumed — target response expected next.');
   } catch (err) {
     noteRevive(`Revive stopped safely: ${err && err.message ? err.message : err}`);
+  } finally {
+    reviveBusy = false;
   }
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
 }
@@ -1526,7 +1543,7 @@ async function selectProject(id) {
   if (projectEditing && dirty && !confirm('Switch projects and discard your unsaved edits?')) return;
   const mine = ++selectSeq;
   const result = await post('/api/projects/select', { id });
-  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; editingPairId = null; cockpitPairId = cockpitPairPrefs[id] || null; selectedProjectId = id; lastEditedProjectId = null; delete funnelCollapsed[id]; await refresh(); }
+  if (result && mine === selectSeq) { projectDraft = false; projectEditing = false; dirty = false; editingPairId = null; cockpitPairId = cockpitPairPrefs[id] || null; selectedProjectId = id; lastEditedProjectId = null; monitoringFormDirty = false; loopFormDirty = false; delete funnelCollapsed[id]; await refresh(); }
 }
 
 async function startOneProject(id, pairId) {
@@ -2448,7 +2465,18 @@ async function openBindingDrawer(projectId, pairId, triggerEl) {
   bindingDrawerReturnFocusEl = triggerEl
     || (typeof document !== 'undefined' && document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
   closeSidebarMobile();
-  if (selectedProjectId !== projectId) await selectProject(projectId);
+  if (selectedProjectId !== projectId) {
+    await selectProject(projectId);
+    if (selectedProjectId !== projectId) {
+      // Selection did not land (busy or failed): opening the drawer now
+      // would edit the wrong project and fail the save revalidation.
+      if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
+        projectNotes[projectId] = 'Could not select this project — binding drawer not opened. Try again.';
+      }
+      if (typeof renderActiveOverview === 'function') renderActiveOverview();
+      return;
+    }
+  }
   // Assign after selectProject: a successful selection clears
   // editingPairId, exactly as in openSlotConfiguration.
   editingPairId = pairId || null;
@@ -3152,7 +3180,11 @@ function renderDatabasePanel(db) {
       del.type = 'button';
       del.className = 'btn small-btn danger';
       del.textContent = 'Delete';
-      del.onclick = () => { void databaseAction('/api/database/backup_delete', { name: backup.name }, 'Backup deleted.'); };
+      del.onclick = () => {
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+            && !window.confirm(`Delete database backup "${backup.name}"? This cannot be undone.`)) return;
+        void databaseAction('/api/database/backup_delete', { name: backup.name }, 'Backup deleted.');
+      };
       row.appendChild(del);
       backups.appendChild(row);
     }
