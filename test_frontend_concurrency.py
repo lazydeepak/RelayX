@@ -1453,6 +1453,15 @@ assert.equal(notifyResultText(undefined), '');
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_batch3_selected_slot_caption_and_stopped_pause_presentation(self):
+        shipped = module_source()
+        # Monitoring slot bar explicitly captions the shared selected slot.
+        self.assertIn("Selected slot: ${formatSlotIdentity(selected, pair)}", shipped)
+        # Attention monitoring items carry the slot status so Pause can be
+        # presented as not applicable when nothing is running.
+        self.assertIn("slotStatus: eng.status || 'unknown'", shipped)
+        self.assertIn("pause is not applicable (nothing is running to pause)", shipped)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''

@@ -489,9 +489,9 @@ function renderLoopguardPage() {
       dot.setAttribute('aria-hidden', 'true');
       if (typeof slotBarState.replaceChildren === 'function') {
         slotBarState.replaceChildren(dot, document.createTextNode(
-          `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`));
+          `Selected slot: ${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`));
       } else {
-        slotBarState.textContent = `${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`;
+        slotBarState.textContent = `Selected slot: ${formatSlotIdentity(selected, pair)} · ${sev}${eng ? ` · ${eng.phase || eng.status || ''}` : ''}${stoppedNote}`;
       }
     }
   }
@@ -996,7 +996,7 @@ function updateAttentionPage() {
       const monAttention = monActive.filter((sig) => sig.level === 'ATTENTION');
       if (monAttention.length) {
         const frozenNoteAttn = frozenWatcherNote(eng);
-        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', monitoringAttention: true,
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', monitoringAttention: true, slotStatus: eng.status || 'unknown',
           title: `${titlePrefix} — Monitoring: ${monAttention.map((s) => `${frozenNoteAttn ? 'recorded' : 'watcher'}: ${s.label}`).join(' · ')}`,
           detail: frozenNoteAttn
             ? 'Recorded watcher episode persists from a previous run. It is not live, and its last update time is unavailable. Open Relay Monitoring to review.'
@@ -1228,6 +1228,11 @@ function updateAttentionPage() {
       pauseBtn.type = 'button';
       pauseBtn.className = 'btn ghost small-btn';
       pauseBtn.textContent = 'Pause slot';
+      const pauseApplicable = item.slotStatus === 'running' || item.slotStatus === 'starting';
+      pauseBtn.disabled = !pauseApplicable;
+      pauseBtn.title = pauseApplicable
+        ? 'Pause this slot at the next safe boundary.'
+        : `Slot is ${item.slotStatus || 'unknown'} — pause is not applicable (nothing is running to pause)`;
       pauseBtn.onclick = async (event) => {
         event.stopPropagation();
         const payload = { project_id: item.projectId };
