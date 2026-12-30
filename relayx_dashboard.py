@@ -4248,28 +4248,51 @@ class App:
             if clean and url and clean.casefold() not in sidebar_by_title:
                 sidebar_by_title[clean.casefold()] = url
         bound_urls = set()
+        known_url_set = set()
         for proj in self.projects or []:
             for entry in proj.get("pairs") or []:
                 if isinstance(entry, dict) and entry.get("planner_url"):
                     bound_urls.add(str(entry["planner_url"]))
+                    known_url_set.add(str(entry["planner_url"]))
+            for entry in proj.get("archived_pairs") or []:
+                if isinstance(entry, dict) and entry.get("planner_url"):
+                    known_url_set.add(str(entry["planner_url"]))
         current_title = _usable_conversation_title(
             pair.get("title") or pair.get("conversation_title"))
         title = next_session_title(project.get("name"), pair.get("slot"),
                                    pair.get("name"), used_titles,
                                    current_title=current_title)
         reuse_url = None
-        for _attempt in range(50):
-            existing_url = sidebar_by_title.get(title.casefold())
-            if existing_url and existing_url not in bound_urls:
-                reuse_url = existing_url
-                break
-            if existing_url and existing_url in bound_urls:
-                head, _sep, tail = title.rpartition("-")
-                if not tail.isdigit():
+        # Prepared queue first: the lowest sidebar number for this
+        # prefix whose conversation RelayX has never bound (the owner
+        # pre-creates these for upcoming jobs). Reusing it beats
+        # creating current+1 beyond it. Archived/bound conversations
+        # are known and never reselected.
+        _head, _sep, _tail = title.rpartition("-")
+        prepared = []
+        if _tail.isdigit():
+            for clean_title, url in sidebar_by_title.items():
+                p_head, _s, p_tail = clean_title.rpartition("-")
+                if p_head.casefold() == _head.casefold() and p_tail.isdigit() \
+                        and url not in known_url_set:
+                    prepared.append((int(p_tail), clean_title, url))
+            prepared.sort()
+        if prepared:
+            _num, clean_title, reuse_url = prepared[0]
+            title = f"{_head}-{_num}"
+        else:
+            for _attempt in range(50):
+                existing_url = sidebar_by_title.get(title.casefold())
+                if existing_url and existing_url not in bound_urls:
+                    reuse_url = existing_url
                     break
-                title = f"{head}-{int(tail) + 1}"
-                continue
-            break
+                if existing_url and existing_url in bound_urls:
+                    head, _sep2, tail = title.rpartition("-")
+                    if not tail.isdigit():
+                        break
+                    title = f"{head}-{int(tail) + 1}"
+                    continue
+                break
         if expected_title and expected_title != title:
             # Same prefix = same intended next session (exact number is
             # derived deterministically from current+1 and reuse/bound
@@ -4277,7 +4300,7 @@ class App:
             def _head(value):
                 head, sep, tail = str(value).rpartition("-")
                 return head if sep and tail.isdigit() else str(value)
-            if _head(expected_title) != _head(title):
+            if _head(expected_title).casefold() != _head(title).casefold():
                 raise ValueError(f"Proposed next session title changed (now {title}); retry to confirm")
         behavior = _validate_engine_behavior(getattr(self, "engine_behavior", None))
         try:

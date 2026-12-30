@@ -1205,6 +1205,41 @@ class DashboardTests(unittest.TestCase):
         finally:
             engine.stop()
 
+    def test_start_new_session_reuses_lowest_prepared_sidebar_number(self):
+        # Owner pre-creates next sessions in ChatGPT (e.g. Dev-8..11)
+        # while current bound is Dev-12: the lowest never-bound
+        # prepared conversation (Dev-8) is reused, not current+1=13.
+        app = self.app()
+        project = app.projects[0]
+        project["name"] = "OdareHub"
+        pair = app._active_pair(project)
+        pair["planner_url"] = "https://chatgpt.com/g/g-p-0123456789abcdef-bot/c/old-conv"
+        pair["title"] = "OdareHub-Dev-12"
+        pair["conversation_title"] = "OdareHub-Dev-12"
+        pair["planner_kind"] = "chatgpt"
+        created = []
+        app.adapters.create_planner_session = lambda gpt_url, text: created.append(text) or {
+            "ok": True, "materialized": True, "conversation_id": "new-uuid",
+            "url": gpt_url + "/c/new-uuid"}
+        app.adapters.rename_planner_session = (
+            lambda url, title: {"ok": True, "renamed": True, "title": title})
+        app.adapters.list_planner_titles = lambda gpt_url: [
+            {"conversation_id": "c11", "url": gpt_url + "/c/c11", "title": "OdareHub-Dev-11"},
+            {"conversation_id": "c8", "url": gpt_url + "/c/c8", "title": "OdareHub-Dev-8"}]
+        result = app.mutate("start_new_session",
+                            {"project_id": project["id"], "pair_id": pair["id"],
+                             "message": "continue please",
+                             "expected_title": "OdareHub-Dev-13"})
+        engine = app.engines[pair["id"]]
+        try:
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["session_title"], "OdareHub-Dev-8")
+            self.assertTrue(result["reused_existing"])
+            self.assertEqual(created, [])
+            self.assertTrue(pair["planner_url"].endswith("/c/c8"))
+        finally:
+            engine.stop()
+
     def test_live_event_subscribers_receive_engine_activity(self):
         app = self.app()
         subscriber = app._subscribe_live_events()
