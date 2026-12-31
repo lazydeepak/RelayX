@@ -14,11 +14,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 68 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 1 · proposed: 4 · blocked: 0
+- Jobs: 68 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 5 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
-- **RELAYX-UIUX-RECOVERY-GUIDANCE-01** — RelayX recovery guidance implementation (auth, awaiting Worker, pending question, Retry labels, feedback surfaces)
+- (none)
 
 ## Blocked
 
@@ -42,6 +42,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-RELAY-MONITORING-01** (technically_accepted) — Relay Monitoring system (stage 1 — slot health from existing status)
 - **RELAYX-BUTTON-AUDIT-REDESIGN-01** (technically_accepted) — Button audit redesign (add/remove/edit/consolidate, wiring and backend hardening)
 - **RELAYX-UIUX-FINDINGS-01** (technically_accepted) — RelayX UI/UX findings implementation (Notify disclosure, frozen episodes, context, guidance, binding sequence)
+- **RELAYX-UIUX-RECOVERY-GUIDANCE-01** (technically_accepted) — RelayX recovery guidance implementation (auth, awaiting Worker, pending question, Retry labels, feedback surfaces)
 
 ## Milestones
 
