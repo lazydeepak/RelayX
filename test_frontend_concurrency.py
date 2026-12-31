@@ -1925,17 +1925,26 @@ console.log("attention fence render ok");
     def test_batch5_originating_surface_feedback_helpers_and_wiring(self):
         shipped = module_source()
         self.assertIn('id="attention_result"', INDEX.read_text(encoding="utf8"))
+        self.assertIn('id="cockpit_action_result"', INDEX.read_text(encoding="utf8"))
         self.assertGreaterEqual(shipped.count("showAttentionResult("), 5)
         self.assertGreaterEqual(shipped.count("showCockpitActionResult("), 5)
-        funcs = extract_functions(module_source(), ["showAttentionResult", "showCockpitActionResult"])
-        script = funcs["showAttentionResult"] + "\n" + funcs["showCockpitActionResult"] + r'''
+        funcs = extract_functions(module_source(), ["showAttentionResult", "showCockpitActionResult", "cockpitSlotAttribution"])
+        script = funcs["showAttentionResult"] + "\n" + funcs["cockpitSlotAttribution"] + "\n" + funcs["showCockpitActionResult"] + r'''
 import assert from "node:assert/strict";
-const els = { attention_result: { textContent: "" }, cockpit_kickoff_status: { textContent: "" } };
+const els = { attention_result: { textContent: "" }, cockpit_action_result: { textContent: "" }, cockpit_kickoff_status: { textContent: "" } };
 let $ = (id) => els[id] || null;
+let previewProjects = [{ id: "p1", name: "ProjOne", pairs_raw: [{ id: "pair1", name: "Dev" }] },
+  { id: "p2", name: "ProjTwo", pairs_raw: [{ id: "pair2", name: "Misc" }] }];
+let selectedProjectId = "p1";
 showAttentionResult("OdareHub.Dev: Retry now failed: fenced");
 assert.equal(els.attention_result.textContent, "OdareHub.Dev: Retry now failed: fenced");
+// Captured originating ids attribute the result even after selection moves.
+showCockpitActionResult("Retry now failed: fenced", "p1", "pair1");
+selectedProjectId = "p2";
+assert.equal(els.cockpit_action_result.textContent, "ProjOne · Dev: Retry now failed: fenced");
+assert.equal(els.cockpit_kickoff_status.textContent, "ProjOne · Dev: Retry now failed: fenced");
 showCockpitActionResult("Retry requested — checking the Planner for a new message now.");
-assert.equal(els.cockpit_kickoff_status.textContent, "Retry requested — checking the Planner for a new message now.");
+assert.equal(els.cockpit_action_result.textContent, "Retry requested — checking the Planner for a new message now.");
 // Missing elements (other page / stub env) must not throw.
 delete els.attention_result; delete els.cockpit_kickoff_status;
 showAttentionResult("ignored");

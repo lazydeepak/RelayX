@@ -1064,10 +1064,29 @@ function showAttentionResult(text) {
   if (el) el.textContent = text || '';
 }
 
-function showCockpitActionResult(text) {
+function cockpitSlotAttribution(projectId, pairId) {
+  if (!projectId) return '';
+  try {
+    const projs = (typeof previewProjects !== 'undefined' && Array.isArray(previewProjects)) ? previewProjects : null;
+    const proj = projs ? projs.find((p) => p && p.id === projectId) : null;
+    if (!proj) return String(projectId).slice(0, 8);
+    const pairs = proj.pairs_raw || [];
+    const pair = pairId ? pairs.find((x) => x && x.id === pairId) : null;
+    const slotName = pair ? (pair.name || pair.slot || '') : (proj.pair_name || proj.active_slot || '');
+    return slotName ? `${proj.name} · ${slotName}` : String(proj.name || projectId).slice(0, 40);
+  } catch (e) {
+    return String(projectId).slice(0, 8);
+  }
+}
+
+function showCockpitActionResult(text, projectId, pairId) {
   if (typeof $ !== 'function') return;
-  const el = $('cockpit_kickoff_status');
-  if (el) el.textContent = text || '';
+  const label = projectId && typeof cockpitSlotAttribution === 'function' ? cockpitSlotAttribution(projectId, pairId) : '';
+  const attributed = label ? `${label}: ${text || ''}` : (text || '');
+  const el = $('cockpit_action_result');
+  if (el) el.textContent = attributed;
+  const legacy = $('cockpit_kickoff_status');
+  if (legacy) legacy.textContent = attributed;
 }
 
 async function deliverUnresolvedAction(projectId, pairId, operationId) {
@@ -1081,7 +1100,7 @@ async function deliverUnresolvedAction(projectId, pairId, operationId) {
     : `Deliver pending payload failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
   if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
   showAttentionResult(noteText);
-  showCockpitActionResult(noteText);
+  showCockpitActionResult(noteText, projectId, pairId);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }
@@ -1097,7 +1116,7 @@ async function verifyReceiptAction(projectId, pairId, operationId) {
     : `Receipt not confirmed — fence unchanged: ${(result && (result.reason || result.error)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'no receipt observed'}`;
   if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
   showAttentionResult(noteText);
-  showCockpitActionResult(noteText);
+  showCockpitActionResult(noteText, projectId, pairId);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }
@@ -1112,7 +1131,7 @@ async function feedAwaitingReportAction(projectId, pairId) {
     : `Feed Worker report failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
   if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
   showAttentionResult(noteText);
-  showCockpitActionResult(noteText);
+  showCockpitActionResult(noteText, projectId, pairId);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }
@@ -1127,7 +1146,7 @@ async function discardAwaitingAction(projectId, pairId) {
     : `Discard awaiting failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
   if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
   showAttentionResult(noteText);
-  showCockpitActionResult(noteText);
+  showCockpitActionResult(noteText, projectId, pairId);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }
@@ -1142,7 +1161,7 @@ async function retryNowAction(projectId, pairId, successNote) {
     : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
   if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
   showAttentionResult(noteText);
-  showCockpitActionResult(noteText);
+  showCockpitActionResult(noteText, projectId, pairId);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }

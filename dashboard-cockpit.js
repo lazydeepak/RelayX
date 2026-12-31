@@ -662,15 +662,16 @@ function openFlowNodeMenu(seat, index, trigger) {
       closeFlowNodeMenu(false);
       if (!selectedProjectId || typeof post !== 'function') return;
       const slot = {};
-      const payload = { project_id: selectedProjectId, message: text, template_id: templateId };
+      const originProjectId = selectedProjectId;
+      const payload = { project_id: originProjectId, message: text, template_id: templateId };
       const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
       if (pinnedPairId) payload.pair_id = pinnedPairId;
       const result = await post('/api/send_planner_message', payload, null, true, slot);
       const noteText = result && result.ok
         ? (result.message || 'Custom Planner message queued.')
         : `Send to Planner failed: ${slot.error || lastPostError || 'unknown error'}`;
-      projectNotes[selectedProjectId] = noteText;
-      showCockpitActionResult(noteText);
+      projectNotes[originProjectId] = noteText;
+      showCockpitActionResult(noteText, originProjectId, pinnedPairId || null);
       if (typeof renderActiveOverview === 'function') renderActiveOverview();
     };
     // Prompt files (prompts/*.txt) served by /api/prompts; the fallback
@@ -738,7 +739,8 @@ function openFlowNodeMenu(seat, index, trigger) {
     const sendWorkerText = async (templateId, text) => {
       closeFlowNodeMenu(false);
       if (!selectedProjectId || typeof post !== 'function') return;
-      const payload = { project_id: selectedProjectId, message: text, template_id: templateId };
+      const originProjectId = selectedProjectId;
+      const payload = { project_id: originProjectId, message: text, template_id: templateId };
       const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
       if (pinnedPairId) payload.pair_id = pinnedPairId;
       const slot = {};
@@ -746,8 +748,8 @@ function openFlowNodeMenu(seat, index, trigger) {
       const noteText = result && result.ok
         ? (result.queued ? 'Worker message queued.' : 'Worker message submitted.')
         : `Send to Worker failed: ${slot.error || lastPostError || 'unknown error'}`;
-      projectNotes[selectedProjectId] = noteText;
-      showCockpitActionResult(noteText);
+      projectNotes[originProjectId] = noteText;
+      showCockpitActionResult(noteText, originProjectId, pinnedPairId || null);
       if (typeof renderActiveOverview === 'function') renderActiveOverview();
     };
     const WORKER_PROMPT_FALLBACK = [
@@ -792,7 +794,8 @@ function openFlowNodeMenu(seat, index, trigger) {
       const answerQuestion = async (label) => {
         closeFlowNodeMenu(false);
         if (!selectedProjectId || typeof post !== 'function') return;
-        const payload = { project_id: selectedProjectId, option_label: label, form_id: pendingQ.form_id || '' };
+        const originProjectId = selectedProjectId;
+        const payload = { project_id: originProjectId, option_label: label, form_id: pendingQ.form_id || '' };
         const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
         if (pinnedPairId) payload.pair_id = pinnedPairId;
         const slot = {};
@@ -805,8 +808,8 @@ function openFlowNodeMenu(seat, index, trigger) {
         const noteText = result && result.ok
           ? `Worker question answered: ${label}.${relayNote}`
           : `Answer Worker question failed: ${slot.error || lastPostError || 'unknown error'}`;
-        projectNotes[selectedProjectId] = noteText;
-        showCockpitActionResult(noteText);
+        projectNotes[originProjectId] = noteText;
+        showCockpitActionResult(noteText, originProjectId, pinnedPairId || null);
         if (typeof renderActiveOverview === 'function') renderActiveOverview();
       };
       const showQuestionChoices = () => {
@@ -858,7 +861,8 @@ function openFlowNodeMenu(seat, index, trigger) {
       const applyModel = async (model) => {
         closeFlowNodeMenu(false);
         if (!selectedProjectId || typeof post !== 'function') return;
-        const payload = { project_id: selectedProjectId, model: model || '' };
+        const originProjectId = selectedProjectId;
+        const payload = { project_id: originProjectId, model: model || '' };
         const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
         if (pinnedPairId) payload.pair_id = pinnedPairId;
         const slot = {};
@@ -866,8 +870,8 @@ function openFlowNodeMenu(seat, index, trigger) {
         const noteText = result && result.ok
           ? `Worker model changed to ${result.model || 'session default'} (applies to subsequent deliveries).`
           : `Change model failed: ${slot.error || lastPostError || 'unknown error'}`;
-        projectNotes[selectedProjectId] = noteText;
-        showCockpitActionResult(noteText);
+        projectNotes[originProjectId] = noteText;
+        showCockpitActionResult(noteText, originProjectId, pinnedPairId || null);
         if (typeof renderActiveOverview === 'function') renderActiveOverview();
       };
       const fallbackModels = (typeof modelRanking !== 'undefined' && Array.isArray(modelRanking))
@@ -985,13 +989,14 @@ function openFlowNodeMenu(seat, index, trigger) {
         closeFlowNodeMenu(false);
         if (!selectedProjectId || typeof post !== 'function') return;
         const slot = {};
-        const payload = { id: openRequest.id, project_id: selectedProjectId };
+        const originProjectId = selectedProjectId;
+        const payload = { id: openRequest.id, project_id: originProjectId };
         if (pair.id) payload.pair_id = pair.id;
         const result = await post('/api/recovery_dismiss', payload, null, true, slot);
         const noteText = result ? 'Recovery request marked handled.'
           : `Recovery dismiss failed: ${slot.error || lastPostError || 'unknown error'}`;
-        projectNotes[selectedProjectId] = noteText;
-        showCockpitActionResult(noteText);
+        projectNotes[originProjectId] = noteText;
+        showCockpitActionResult(noteText, originProjectId, pair.id || null);
         if (typeof renderActiveOverview === 'function') renderActiveOverview();
       }));
     }
