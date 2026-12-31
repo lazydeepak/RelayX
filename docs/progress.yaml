@@ -127,7 +127,7 @@ jobs:
     criteria: []
     technical:
       mode: planner_required
-      state: accepted
+      state: pending
       by: legacy_inherited
     verification: legacy_unmeasured
     owner:
@@ -146,6 +146,10 @@ jobs:
     derived_from: []
   extensions:
     migration: pre-v1-2026-12-25
+  verification: legacy_unmeasured
+  owner:
+    state: pending
+    by: null
 - id: RELAYX-WATCH-SLIM-TITLEBAR
   milestone: RELAYX-BEACON-ALIGNMENT
   title: 'Slim titlebar: status, attention bell, activity, stop-all'

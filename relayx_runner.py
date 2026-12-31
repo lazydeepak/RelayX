@@ -5798,7 +5798,10 @@ class RelayRunner:
         # any other final non-RESOLVED outcome), the operation was parked for
         # operator intervention. On restart we must NOT auto-resume or submit;
         # the operator must explicitly decide. The latch decision is read from
-        # the journal and checked before the resume record's intent.
+        # the journal and checked before the resume record's intent. The latch
+        # is preserved across restart; explicit operator Resume is the action
+        # that clears it. Operator intent is also set to "paused" in the journal
+        # so the auto-resume path cannot override the park decision.
         try:
             journal = self._read_pair_journal()
         except Exception:
@@ -5806,12 +5809,18 @@ class RelayRunner:
         latch = journal.get("worker_busy_stall_episode") or {}
         latch_decision = latch.get("decision")
         if latch_decision is not None and latch_decision != "RESOLVED":
+            # Persist operator intent as "paused" so the dashboard auto-resume
+            # path (which reads operator_intent from the journal) also blocks
+            # continuation until the operator explicitly Resumes.
+            journal["operator_intent"] = {"value": "paused", "updated_at": time.time()}
+            self._write_pair_journal(journal)
             self.state["phase"] = "paused"
             self.state["pending"] = dict(latch.get("pending") or {})
-            self._clear_worker_busy_stall_latch()
+            # Do NOT clear the latch here; it persists across restart and is
+            # cleared only by explicit operator Resume (_clear_worker_busy_stall_latch).
             self._event("master", f"Restart: non-RESOLVED worker busy-stall "
-                            f"latch (decision={latch_decision}) takes precedence; "
-                            f"phase set to paused for operator intervention")
+                                f"latch (decision={latch_decision}) takes precedence; "
+                                f"phase set to paused, latch preserved for operator intervention")
             return
         # --- end new block ---
         intent = record.get("intent")
