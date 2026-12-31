@@ -666,9 +666,11 @@ function openFlowNodeMenu(seat, index, trigger) {
       const pinnedPairId = typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null;
       if (pinnedPairId) payload.pair_id = pinnedPairId;
       const result = await post('/api/send_planner_message', payload, null, true, slot);
-      projectNotes[selectedProjectId] = result && result.ok
+      const noteText = result && result.ok
         ? (result.message || 'Custom Planner message queued.')
         : `Send to Planner failed: ${slot.error || lastPostError || 'unknown error'}`;
+      projectNotes[selectedProjectId] = noteText;
+      showCockpitActionResult(noteText);
       if (typeof renderActiveOverview === 'function') renderActiveOverview();
     };
     // Prompt files (prompts/*.txt) served by /api/prompts; the fallback
@@ -741,9 +743,11 @@ function openFlowNodeMenu(seat, index, trigger) {
       if (pinnedPairId) payload.pair_id = pinnedPairId;
       const slot = {};
       const result = await post('/api/send_worker_message', payload, null, true, slot);
-      projectNotes[selectedProjectId] = result && result.ok
+      const noteText = result && result.ok
         ? (result.queued ? 'Worker message queued.' : 'Worker message submitted.')
         : `Send to Worker failed: ${slot.error || lastPostError || 'unknown error'}`;
+      projectNotes[selectedProjectId] = noteText;
+      showCockpitActionResult(noteText);
       if (typeof renderActiveOverview === 'function') renderActiveOverview();
     };
     const WORKER_PROMPT_FALLBACK = [
@@ -798,9 +802,11 @@ function openFlowNodeMenu(seat, index, trigger) {
           : (typeof isPairPaused === 'function' && isPairPaused(eng))
             ? ' RelayX is paused — Resume turn flow to continue the relay.'
             : ' RelayX stays stopped — Feed the finished report once ready, or Start fresh.';
-        projectNotes[selectedProjectId] = result && result.ok
+        const noteText = result && result.ok
           ? `Worker question answered: ${label}.${relayNote}`
           : `Answer Worker question failed: ${slot.error || lastPostError || 'unknown error'}`;
+        projectNotes[selectedProjectId] = noteText;
+        showCockpitActionResult(noteText);
         if (typeof renderActiveOverview === 'function') renderActiveOverview();
       };
       const showQuestionChoices = () => {
@@ -857,9 +863,11 @@ function openFlowNodeMenu(seat, index, trigger) {
         if (pinnedPairId) payload.pair_id = pinnedPairId;
         const slot = {};
         const result = await post('/api/change_worker_model', payload, null, true, slot);
-        projectNotes[selectedProjectId] = result && result.ok
+        const noteText = result && result.ok
           ? `Worker model changed to ${result.model || 'session default'} (applies to subsequent deliveries).`
           : `Change model failed: ${slot.error || lastPostError || 'unknown error'}`;
+        projectNotes[selectedProjectId] = noteText;
+        showCockpitActionResult(noteText);
         if (typeof renderActiveOverview === 'function') renderActiveOverview();
       };
       const fallbackModels = (typeof modelRanking !== 'undefined' && Array.isArray(modelRanking))
@@ -980,8 +988,10 @@ function openFlowNodeMenu(seat, index, trigger) {
         const payload = { id: openRequest.id, project_id: selectedProjectId };
         if (pair.id) payload.pair_id = pair.id;
         const result = await post('/api/recovery_dismiss', payload, null, true, slot);
-        projectNotes[selectedProjectId] = result ? 'Recovery request marked handled.'
+        const noteText = result ? 'Recovery request marked handled.'
           : `Recovery dismiss failed: ${slot.error || lastPostError || 'unknown error'}`;
+        projectNotes[selectedProjectId] = noteText;
+        showCockpitActionResult(noteText);
         if (typeof renderActiveOverview === 'function') renderActiveOverview();
       }));
     }

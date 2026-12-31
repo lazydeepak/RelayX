@@ -1111,9 +1111,11 @@ function updateAttentionPage() {
         touchedProjects.add(item.projectId);
         if (result) okCount += 1; else failCount += 1;
       }
+      const markAllSummary = `Marked ${okCount} recovery item(s) handled${failCount ? `, ${failCount} failed` : ''}.`;
       for (const pid of touchedProjects) {
-        projectNotes[pid] = `Marked ${okCount} recovery item(s) handled${failCount ? `, ${failCount} failed` : ''}.`;
+        projectNotes[pid] = markAllSummary;
       }
+      showAttentionResult(markAllSummary);
       renderActiveOverview();
       if (typeof updateAttentionPage === 'function') updateAttentionPage();
     };
@@ -1164,6 +1166,7 @@ function updateAttentionPage() {
         deliverArmed = false;
         if (typeof deliverUnresolvedAction === 'function') {
           await deliverUnresolvedAction(item.projectId, item.pairId || null, item.operationId);
+          showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
         }
         if (typeof updateAttentionPage === 'function') updateAttentionPage();
       };
@@ -1177,6 +1180,7 @@ function updateAttentionPage() {
         event.stopPropagation();
         if (typeof verifyReceiptAction === 'function') {
           await verifyReceiptAction(item.projectId, item.pairId || null, item.operationId);
+          showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
         }
         if (typeof updateAttentionPage === 'function') updateAttentionPage();
       };
@@ -1213,6 +1217,7 @@ function updateAttentionPage() {
           feedArmedAttn = false;
           if (typeof feedAwaitingReportAction === 'function') {
             await feedAwaitingReportAction(item.projectId, item.pairId || null);
+            showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
           }
           if (typeof updateAttentionPage === 'function') updateAttentionPage();
         };
@@ -1243,6 +1248,7 @@ function updateAttentionPage() {
           discardArmed = false;
           if (typeof discardAwaitingAction === 'function') {
             await discardAwaitingAction(item.projectId, item.pairId || null);
+            showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
           }
           if (typeof updateAttentionPage === 'function') updateAttentionPage();
         };
@@ -1304,6 +1310,7 @@ function updateAttentionPage() {
         projectNotes[item.projectId] = result
           ? notifyResultText(result)
           : `Notify both ends failed: ${slot.error || lastPostError || 'unknown error'}`;
+        showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
         renderActiveOverview();
         if (typeof updateAttentionPage === 'function') updateAttentionPage();
       };
@@ -1326,6 +1333,7 @@ function updateAttentionPage() {
         projectNotes[item.projectId] = result
           ? 'Pause requested for this slot — it stops at the next safe boundary.'
           : `Pause failed: ${slot.error || lastPostError || 'unknown error'}`;
+        showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
         renderActiveOverview();
         if (typeof updateAttentionPage === 'function') updateAttentionPage();
       };
@@ -1380,6 +1388,7 @@ function updateAttentionPage() {
         projectNotes[item.projectId] = result && result.ok
           ? 'Retry requested — the current step resumes now.'
           : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || lastPostError || 'unknown error'}`;
+        showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
         renderActiveOverview();
         if (typeof updateAttentionPage === 'function') updateAttentionPage();
       };
@@ -1407,6 +1416,7 @@ function updateAttentionPage() {
         const result = await post('/api/recovery_dismiss', dismissPayload, null, true, slot);
         projectNotes[item.projectId] = result ? 'Recovery request marked handled.'
           : `Recovery dismiss failed: ${slot.error || lastPostError || 'unknown error'}`;
+        showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
         renderActiveOverview();
       };
       actions.append(handleBtn);

@@ -137,6 +137,7 @@ async function reviveUnresolvedTurn(triggerBtn) {
     if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
       projectNotes[capturedProjectId] = msg;
     }
+    if (typeof showCockpitActionResult === 'function') showCockpitActionResult(msg);
     if (typeof renderActiveOverview === 'function') renderActiveOverview();
   };
   const capturedEng = () => {
@@ -3033,7 +3034,9 @@ async function connectionAction(action, id, label, pairId) {
   if (pairId) payload.pair_id = pairId;
   try {
     const result = await post(`/api/${action}`, payload, null, true, slot);
-    projectNotes[id] = result ? `${label}.` : `${label} failed: ${slot.error || lastPostError || 'unknown error'}`;
+    const noteText = result ? `${label}.` : `${label} failed: ${slot.error || lastPostError || 'unknown error'}`;
+    projectNotes[id] = noteText;
+    if (typeof showCockpitActionResult === 'function') showCockpitActionResult(noteText);
   } finally {
     delete cardBusy[id];
     renderProjects();

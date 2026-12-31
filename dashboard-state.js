@@ -1054,17 +1054,34 @@ function feedArmKeyFor(projectId, pairId) {
   return `feed:${projectId || ''}:${pairId || ''}`;
 }
 
+// Originating-surface result lines: Attention actions report on the
+// Attention page itself (the global #message banner lives in the Overview
+// section, hidden while Attention is open), and Cockpit/flow-menu actions
+// report in the Cockpit status area instead of only the global banner.
+function showAttentionResult(text) {
+  if (typeof $ !== 'function') return;
+  const el = $('attention_result');
+  if (el) el.textContent = text || '';
+}
+
+function showCockpitActionResult(text) {
+  if (typeof $ !== 'function') return;
+  const el = $('cockpit_kickoff_status');
+  if (el) el.textContent = text || '';
+}
+
 async function deliverUnresolvedAction(projectId, pairId, operationId) {
   if (typeof post !== 'function' || !projectId) return null;
   const payload = pairPayload(projectId, pairId);
   if (operationId) payload.id = operationId;
   const slot = {};
   const result = await post('/api/deliver_unresolved', payload, null, true, slot);
-  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
-    projectNotes[projectId] = result
-      ? 'Manual delivery of the pending payload started — watch Current Activity.'
-      : `Deliver pending payload failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
-  }
+  const noteText = result
+    ? 'Manual delivery of the pending payload started — watch Current Activity.'
+    : `Deliver pending payload failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
+  showAttentionResult(noteText);
+  showCockpitActionResult(noteText);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }
@@ -1075,11 +1092,12 @@ async function verifyReceiptAction(projectId, pairId, operationId) {
   if (operationId) payload.id = operationId;
   const slot = {};
   const result = await post('/api/verify_receipt', payload, null, true, slot);
-  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
-    projectNotes[projectId] = result && result.ok
-      ? 'Pending receipt verified — delivery confirmed without resending.'
-      : `Receipt not confirmed — fence unchanged: ${(result && (result.reason || result.error)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'no receipt observed'}`;
-  }
+  const noteText = result && result.ok
+    ? 'Pending receipt verified — delivery confirmed without resending.'
+    : `Receipt not confirmed — fence unchanged: ${(result && (result.reason || result.error)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'no receipt observed'}`;
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
+  showAttentionResult(noteText);
+  showCockpitActionResult(noteText);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }
@@ -1089,11 +1107,12 @@ async function feedAwaitingReportAction(projectId, pairId) {
   const payload = pairPayload(projectId, pairId);
   const slot = {};
   const result = await post('/api/feed_awaiting_report', payload, null, true, slot);
-  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
-    projectNotes[projectId] = result && result.ok
-      ? 'Finished Worker report will be delivered to Planner by the resumed relay.'
-      : `Feed Worker report failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
-  }
+  const noteText = result && result.ok
+    ? 'Finished Worker report will be delivered to Planner by the resumed relay.'
+    : `Feed Worker report failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
+  showAttentionResult(noteText);
+  showCockpitActionResult(noteText);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }
@@ -1103,11 +1122,12 @@ async function discardAwaitingAction(projectId, pairId) {
   const payload = pairPayload(projectId, pairId);
   const slot = {};
   const result = await post('/api/clear_awaiting_worker', payload, null, true, slot);
-  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
-    projectNotes[projectId] = result && result.ok
-      ? 'Awaiting Worker report discarded — pair paused at the Planner boundary.'
-      : `Discard awaiting failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
-  }
+  const noteText = result && result.ok
+    ? 'Awaiting Worker report discarded — pair paused at the Planner boundary.'
+    : `Discard awaiting failed: ${slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
+  showAttentionResult(noteText);
+  showCockpitActionResult(noteText);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }
@@ -1117,11 +1137,12 @@ async function retryNowAction(projectId, pairId, successNote) {
   const payload = pairPayload(projectId, pairId);
   const slot = {};
   const result = await post('/api/retry_now', payload, null, true, slot);
-  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') {
-    projectNotes[projectId] = result && result.ok
-      ? (successNote || 'Retry requested — the current step resumes now.')
-      : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
-  }
+  const noteText = result && result.ok
+    ? (successNote || 'Retry requested — the current step resumes now.')
+    : `Retry now failed: ${(result && (result.error || result.status)) || slot.error || (typeof lastPostError !== 'undefined' ? lastPostError : '') || 'unknown error'}`;
+  if (typeof projectNotes !== 'undefined' && projectNotes && typeof projectNotes === 'object') projectNotes[projectId] = noteText;
+  showAttentionResult(noteText);
+  showCockpitActionResult(noteText);
   if (typeof renderActiveOverview === 'function') renderActiveOverview();
   return result;
 }

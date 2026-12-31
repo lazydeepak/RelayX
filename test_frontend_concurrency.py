@@ -1922,6 +1922,31 @@ console.log("attention fence render ok");
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("attention fence render ok", result.stdout + result.stderr)
 
+    def test_batch5_originating_surface_feedback_helpers_and_wiring(self):
+        shipped = module_source()
+        self.assertIn('id="attention_result"', INDEX.read_text(encoding="utf8"))
+        self.assertGreaterEqual(shipped.count("showAttentionResult("), 5)
+        self.assertGreaterEqual(shipped.count("showCockpitActionResult("), 5)
+        funcs = extract_functions(module_source(), ["showAttentionResult", "showCockpitActionResult"])
+        script = funcs["showAttentionResult"] + "\n" + funcs["showCockpitActionResult"] + r'''
+import assert from "node:assert/strict";
+const els = { attention_result: { textContent: "" }, cockpit_kickoff_status: { textContent: "" } };
+let $ = (id) => els[id] || null;
+showAttentionResult("OdareHub.Dev: Retry now failed: fenced");
+assert.equal(els.attention_result.textContent, "OdareHub.Dev: Retry now failed: fenced");
+showCockpitActionResult("Retry requested — checking the Planner for a new message now.");
+assert.equal(els.cockpit_kickoff_status.textContent, "Retry requested — checking the Planner for a new message now.");
+// Missing elements (other page / stub env) must not throw.
+delete els.attention_result; delete els.cockpit_kickoff_status;
+showAttentionResult("ignored");
+showCockpitActionResult("ignored");
+console.log("batch5 feedback helpers ok");
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("batch5 feedback helpers ok", result.stdout + result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''
@@ -2092,7 +2117,7 @@ console.log("relay notifications deduped and labelled");
 
     def test_update_cockpit_start_stop_states_without_scope_errors(self):
         source = module_source()
-        funcs = extract_functions(source, ["updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "backendOperationLabel", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor", "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction", "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction", "feedArmKeyFor", "feedAwaitingWithArm", "confirmArmActive", "confirmArmStart", "confirmArmClear"])
+        funcs = extract_functions(source, ["updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "backendOperationLabel", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor", "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction", "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction", "showAttentionResult", "showCockpitActionResult", "feedArmKeyFor", "feedAwaitingWithArm", "confirmArmActive", "confirmArmStart", "confirmArmClear"])
         script = r"""
 const elements = {};
 function fakeEl(id) {
@@ -2468,7 +2493,7 @@ console.log("relay flow svg states ok");
         source = module_source()
         funcs = extract_functions(source, [
             "flowPairFor", "flowEndpointLabel", "flowTitleText",
-            "closeFlowNodeMenu", "openFlowNodeMenu", "retryNowAction",
+            "closeFlowNodeMenu", "openFlowNodeMenu", "retryNowAction", "showAttentionResult", "showCockpitActionResult",
             "openKickstartDrawer", "closeKickstartDrawer"])
         script = r'''
 class El {
@@ -3623,7 +3648,7 @@ console.log("csrf single-flight ok");
     def test_registry_actions_pin_and_note(self):
         funcs = extract_functions(module_source(), [
             "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction",
-            "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction",
+            "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction", "showAttentionResult", "showCockpitActionResult",
             "feedArmKeyFor", "feedAwaitingWithArm",
             "confirmArmActive", "confirmArmStart", "confirmArmClear"])
         consts = extract_const(module_source(), "__confirmArms")
@@ -3634,7 +3659,7 @@ async function post(path, data) { calls.push([path, { ...data }]); return { ok: 
 function renderActiveOverview() {}
 ''' + "\n" + "\n".join(str(funcs[name]) for name in (
             "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction",
-            "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction",
+            "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction", "showAttentionResult", "showCockpitActionResult",
             "feedArmKeyFor", "feedAwaitingWithArm",
             "confirmArmActive", "confirmArmStart", "confirmArmClear")) + r'''
 import assert from "node:assert/strict";
