@@ -1845,6 +1845,8 @@ class RelayRunnerTests(unittest.TestCase):
         operation = runner._new_operation("planner_to_worker", "planner-safe", "safe HELLO-15")
         operation["destination_baseline_ids"] = []
         runner._begin_operation(operation)
+        operation["stage"] = "prepared"
+        runner._set_operation(operation, "delivering_to_worker")
         self.assertTrue(runner._queued_safe_pending(operation))
         operation["submission_attempted"] = True
         operation["prompt_message_id"] = "msg_attempted"
@@ -2187,6 +2189,59 @@ class RelayRunnerTests(unittest.TestCase):
             journal.pop("worker_busy_stall_episode", None)
             second._write_pair_journal(journal)
             second.state["pending"] = None
+
+    def test_restore_refuses_manual_redelivery_reset_records(self):
+        planner = {"id": "planner-ack", "role": "assistant", "completed": True,
+                   "text": "restore HELLO-20"}
+        worker_state = {"busy": False, "latest_completed": {"id": "w-old"}}
+        for mode in ("crash_after_reset", "failed_redelivery_marker"):
+            with tempfile.TemporaryDirectory() as tmp:
+                adapters = FakeAdapters()
+                adapters.planner = {"id": "planner-ack", "text": "restore HELLO-20",
+                                    "role": "assistant", "completed": True,
+                                    "all_turns": [{"id": "planner-prev"}, {"id": "planner-ack"}]}
+                first = RelayRunner(tmp, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                                    interval=.01, watermark=False)
+                first.state["last_planner_id"] = "planner-prev"
+                first._record_operator_intent("running")
+                operation = first._new_operation("planner_to_worker", "planner-ack", "restore HELLO-20")
+                operation["raw_payload_sha256"] = first._payload_fingerprint("restore HELLO-20")[0]
+                first._begin_operation(operation)
+                # A genuine earlier attempt reached the submit boundary.
+                operation["prompt_message_id"] = "msg_prior_attempt"
+                operation["submission_attempted"] = True
+                operation["stage"] = "submitting"
+                first._set_operation(operation, "submitting")
+                # Manual redelivery reset (crash before any new submission,
+                # or failure which stamps operator_redelivery_at).
+                reset = dict(operation)
+                for stale in ("prompt_message_id", "accepted_message_id"):
+                    reset.pop(stale, None)
+                reset["submission_attempted"] = False
+                reset["destination_baseline_ids"] = None
+                if mode == "crash_after_reset":
+                    reset["stage"] = "preparing"
+                else:
+                    reset["stage"] = "prepared"
+                    reset["operator_redelivery_at"] = time.time()
+                journal = first._read_pair_journal()
+                journal["uncertain"] = {k: v for k, v in reset.items() if k != "original_text"}
+                first._write_pair_journal(journal)
+                self.assertTrue(first._provably_unsubmitted(reset))
+                self.assertFalse(first._is_original_prepared_planner_operation(reset))
+                second = RelayRunner(tmp, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                                     interval=.01, watermark=False)
+                second.state["pending"] = dict(reset)
+                self.assertFalse(second._queued_safe_pending(second.state["pending"]))
+                second.state["phase"] = "paused"
+                refused = second.resume(reverify=False)
+                self.assertFalse(refused["ok"])
+                self.assertEqual(refused["status"], "reconciliation_required")
+                second.state["pending"] = None
+                self.assertTrue(second._restore_continuity(planner, worker_state))
+                self.assertIsNone(second.state.get("pending"))
+                self.assertIn("attempted", second.resume_unavailable_reason)
+                self.assertEqual(adapters.sent_worker, [])
 
     def _early_worker_operation(self, runner, text="early HELLO-10"):
         operation = runner._new_operation("planner_to_worker", "planner-early", text)

@@ -3536,6 +3536,22 @@ class RelayRunner:
                     and not operation.get("prompt_message_id")
                     and not operation.get("accepted_message_id"))
 
+    def _is_original_prepared_planner_operation(self, operation):
+        """Positive evidence of an original, never-redelivered prepared op.
+
+        Manual redelivery resets a copy to stage ``preparing`` with the
+        attempt fields cleared (and stamps ``operator_redelivery_at``
+        when that attempt fails), so flag absence alone cannot tell a
+        reset record from an original prepared operation. Automatic
+        restoration/reuse requires the original ``prepared`` stage and
+        no redelivery marker on top of the unsubmitted predicate.
+        """
+        return bool(operation
+                    and operation.get("direction") == "planner_to_worker"
+                    and operation.get("stage") == "prepared"
+                    and "operator_redelivery_at" not in operation
+                    and self._provably_unsubmitted(operation))
+
     def _queued_safe_pending(self, queued=None):
         """Pending op the loop may proceed with despite journal ``uncertain``.
 
@@ -3547,7 +3563,10 @@ class RelayRunner:
             queued = self.state.get("pending")
         if not queued or queued.get("direction") not in ("worker_to_planner", "planner_to_worker"):
             return False
-        if not self._provably_unsubmitted(queued):
+        if queued.get("direction") == "planner_to_worker":
+            if not self._is_original_prepared_planner_operation(queued):
+                return False
+        elif not self._provably_unsubmitted(queued):
             return False
         unsafe = self._unsafe_operation()
         return bool(unsafe and unsafe.get("operation_id") == queued.get("operation_id"))
@@ -5337,9 +5356,9 @@ class RelayRunner:
                 try:
                     unsafe = self._unsafe_operation()
                     queued = self.state.get("pending")
-                    queued_safe = (unsafe and queued and self._provably_unsubmitted(queued)
-                                   and unsafe.get("operation_id") == queued.get("operation_id")
-                                   and queued.get("direction") in ("worker_to_planner", "planner_to_worker"))
+                    queued_safe = bool(unsafe and queued
+                                     and unsafe.get("operation_id") == queued.get("operation_id")
+                                     and self._queued_safe_pending(queued))
                     if self.state.get("unresolved") or (unsafe and not queued_safe):
                         if self.state.get("phase") != "unresolved":
                             self.state["phase"] = "unresolved"
@@ -5391,7 +5410,7 @@ class RelayRunner:
                     operation = self.state.get("pending")
                     busy_stall_handled = False
                     if (isinstance(exc, WorkerBusyNoProgress) and operation
-                            and self._provably_unsubmitted(operation)):
+                            and self._is_original_prepared_planner_operation(operation)):
                         busy_stall_handled = self._handle_worker_busy_stall(operation, exc)
                         resolved = busy_stall_handled
                     queued_planner_delivery = (operation
@@ -5818,8 +5837,7 @@ class RelayRunner:
                 "receipt_ambiguous": record.get("receipt_ambiguous"),
             })
             pending_ref = record.get("pending_ref") or {}
-            if (live_uncertain.get("direction") == "planner_to_worker"
-                    and self._provably_unsubmitted(live_uncertain)
+            if (self._is_original_prepared_planner_operation(live_uncertain)
                     and live_uncertain.get("operation_id")
                     and live_uncertain.get("operation_id") == uncertain_ref.get("operation_id")
                     and live_uncertain.get("operation_id") == pending_ref.get("operation_id")):
@@ -5892,8 +5910,7 @@ class RelayRunner:
                 if live.get("operation_id") != uncertain_ref.get("operation_id"):
                     self._park_resume("resume evidence conflicts with the delivery journal")
                     return True
-                if (live.get("direction") == "planner_to_worker"
-                        and self._provably_unsubmitted(live)
+                if (self._is_original_prepared_planner_operation(live)
                         and planner and planner.get("role") == "assistant"
                         and planner.get("completed")
                         and planner.get("id") == live.get("source_id")):
@@ -6291,7 +6308,7 @@ class RelayRunner:
         if (queued and queued.get("direction") == "planner_to_worker"
                 and queued.get("source_id") == msg["id"]
                 and queued_raw == prompt_digest
-                and self._provably_unsubmitted(queued)):
+                and self._is_original_prepared_planner_operation(queued)):
             # Reuse the queued identity (mirrors _worker_turn): the
             # watermark embeds a timestamp, so re-minting would derive a
             # new operation_id and _record_attempt would refuse it while
