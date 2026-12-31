@@ -1861,7 +1861,7 @@ a.btn.is-disabled { pointer-events: none; opacity: .5; cursor: not-allowed; }
 }
 /* Template lanes are single-column until both lanes can show a title of
    at least ~24 characters beside the inline Copy/Edit/Delete actions. */
-@media (max-width: 1024px) {
+@media (max-width: 1200px) {
   .templates-lanes { grid-template-columns: minmax(0, 1fr); }
 }
 .config-grid .subpanel-wide { grid-column: 1 / -1; }
