@@ -1848,7 +1848,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 .config-shortcuts { flex-wrap: wrap; }
 .config-tab-short { display: none; }
 .templates-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
-#templates_planner_list, #templates_worker_list { display: grid; gap: 6px; margin-top: 6px; }
+#templates_planner_list, #templates_worker_list { display: grid; gap: 6px; margin-top: 6px; container-type: inline-size; }
 .template-file { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 .template-file.is-active { border-color: var(--accent); background: var(--accent-bg); color: var(--text); }
 a.btn.is-disabled { pointer-events: none; opacity: .5; cursor: not-allowed; }
@@ -2140,10 +2140,11 @@ h2.summary-title, h3.subpanel-title { margin: 0; }
 .template-row-actions { display: flex; gap: 4px; flex: none; }
 .template-actions-menu-toggle { display: none; flex: none; }
 .template-row.is-expanded { flex-wrap: wrap; }
-/* Very narrow widths: actions stay visible on their own wrapped line so
-   the title keeps its full row width (at least ~24 characters). Above
-   this width they fit inline beside even a 24-character title. */
-@media (max-width: 480px) {
+/* Narrow lanes: actions stay visible on their own wrapped line so the
+   title keeps its full row width (at least ~24 characters). Keyed on the
+   lane container width (row inner = container - 18px padding/border):
+   inline fits once the inner width reaches ~365px. */
+@container (max-width: 383px) {
   .template-row { flex-wrap: wrap; }
   .template-row-actions { flex-basis: 100%; justify-content: flex-end; }
 }
