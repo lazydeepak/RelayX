@@ -5161,7 +5161,7 @@ jobs:
   title: Automatic busy-wait recovery (no fence for never-submitted deliveries)
   objective: A Worker-busy deferral before submission must preserve the prepared operation
     instead of fencing it unresolved
-  status: ready
+  status: technically_accepted
   priority:
     value: null
     set_by: documented_order
@@ -5211,9 +5211,9 @@ jobs:
       diff limited to relayx_runner.py, test_relayx_runner.py and register docs
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: legacy_unmeasured
+      state: accepted
+      by: Planner
+    verification: measured
     owner:
       state: pending
       by: null
@@ -5227,9 +5227,9 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implementation landed 2026-12-31 pending Planner technical review.
-    Technical acceptance pending that review; Owner acceptance pending separately.
-    Job B remains unauthorized.
+  next_action: Planner technical acceptance recorded 2026-12-31 for commit be64a19;
+    Owner acceptance pending separately. CI run 52986482751 is red (see evidence);
+    Job B remains proposed and unauthorized.
   evidence:
   - 'Incident basis 2026-12-31 (read-only): Bot.Master pair journal shows Planner
     message extracted 13:42:07, busy-wait deferral event 13:42:07, Recovery escalation
@@ -5317,6 +5317,7 @@ jobs:
     clean, progress check ok. Technical acceptance remains pending Planner re-review;
     Job B proposed and unauthorized.'
   - 'Correction 4+5 verified 2026-12-31 in an isolated copy (base 38cdf25 plus the uncommitted relayx_runner.py patch): _park_pending_paused persists operator_intent paused before _save; _apply_restored_resume treats any non-RESOLVED worker_busy_stall_episode latch (pending, UNRESOLVED, STOP_AUTOMATION, unverified) as parked, persists paused intent, preserves the latch until successful explicit Resume, and reconstructs pending only from journal.uncertain when its operation_id matches the latch and _is_original_prepared_planner_operation passes. Focused tests test_nonresolved_latch_restore_zero_sends_then_resume_delivers_once (pending, UNRESOLVED, STOP_AUTOMATION subtests: zero sends on restore, Resume delivers the same operation exactly once, latch cleared), test_nonresolved_latch_mismatched_operation_stays_parked and test_nonresolved_latch_invalid_prepared_evidence_stays_parked (parked, latch preserved, zero sends) pass. Full suite python3 -m pytest -q: 948 passed. Technical acceptance remains pending Planner re-review; Job B proposed and unauthorized.'
+  - 'Planner technical acceptance recorded 2026-12-31 for commit be64a19a30c2e53c027aaa848324da6006af5d98: latch restoration and focused tests meet the Job A criteria. Local verification: python3 -m pytest -q 948 passed (948 collected) in an isolated copy (focused latch tests 3 passed); ruff check, npm run lint:js, npm run typecheck, git diff --check and progress_tool generate/check passed. CI run 52986482751 is RED (939 passed, 3 failed, 6 skipped) and is not recorded as passing: frontend Argument list too long classified environment-sensitive, runner paused-intent KeyError classified as a pre-existing test race (wait observed send before last_confirmed set; isolated synchronization fix proposed, not integrated), shutdown uncertain-refusal classified as a pre-existing started-loop fixture race; all three pass individually on be64a19, parent 110db1e and intermediate 38cdf25 locally, so none is conclusively introduced by Job A. Owner acceptance remains pending; Job B remains proposed and unauthorized. Technical acceptance is Planner-level only and does not imply fully_accepted.'
   provenance:
     derived_from: []
   extensions:

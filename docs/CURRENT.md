@@ -14,12 +14,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 75 · fully_accepted: 45 · claimed: 11 · verified: 0 · technically_accepted: 5 · active: 0 · ready: 2 · proposed: 10 · blocked: 0
+- Jobs: 75 · fully_accepted: 45 · claimed: 11 · verified: 0 · technically_accepted: 6 · active: 0 · ready: 1 · proposed: 10 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
 - **RELAYX-WATCH-CHECKPOINT-CHIPS** — Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
-- **RELAYX-BUSY-WAIT-RECOVERY-01** — Automatic busy-wait recovery (no fence for never-submitted deliveries)
 
 ## Blocked
 
@@ -43,6 +42,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-BUTTON-AUDIT-REDESIGN-01** (technically_accepted) — Button audit redesign (add/remove/edit/consolidate, wiring and backend hardening)
 - **RELAYX-UIUX-FINDINGS-01** (technically_accepted) — RelayX UI/UX findings implementation (Notify disclosure, frozen episodes, context, guidance, binding sequence)
 - **RELAYX-UIUX-RECOVERY-GUIDANCE-01** (technically_accepted) — RelayX recovery guidance implementation (auth, awaiting Worker, pending question, Retry labels, feedback surfaces)
+- **RELAYX-BUSY-WAIT-RECOVERY-01** (technically_accepted) — Automatic busy-wait recovery (no fence for never-submitted deliveries)
 
 ## Milestones
 
