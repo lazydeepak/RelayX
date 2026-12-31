@@ -973,17 +973,20 @@ function updateAttentionPage() {
           ? 'Payload preserved — Start fresh begins a new session; it is never resent.'
           : 'Start fresh begins a new session.');
         const obsAttn = eng.worker_observation || {};
-        const feedOkAttn = !ud.operation_id && obsAttn.state === 'idle' && !!obsAttn.latest_completed_id
+        const feedOkAttn = !ud.operation_id && eng.status !== 'running' && eng.status !== 'starting'
+          && obsAttn.state === 'idle' && !!obsAttn.latest_completed_id
           && !obsAttn.pending_question
           && obsAttn.latest_completed_id !== eng.last_worker_id
           && obsAttn.latest_completed_id !== eng.worker_response_baseline_id;
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', unresolved: true,
           feedCandidate: feedOkAttn,
-          feedReason: feedOkAttn ? '' : (obsAttn.pending_question
-            ? 'Worker blocked on a pending question — answer it first'
-            : obsAttn.state === 'busy'
-              ? 'Worker still executing — report not feedable yet'
-              : 'No completed Worker report available to feed yet'),
+          feedReason: feedOkAttn ? '' : ((eng.status === 'running' || eng.status === 'starting')
+            ? 'Relay is running — the loop will extract the report itself'
+            : obsAttn.pending_question
+              ? 'Worker blocked on a pending question — answer it first'
+              : obsAttn.state === 'busy'
+                ? 'Worker still executing — report not feedable yet'
+                : 'No completed Worker report available to feed yet'),
           operationId: ud.operation_id || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.operation_id : undefined),
           payloadText: typeof ud.text === 'string' && ud.text ? ud.text : null,
           payloadBytes: typeof ud.payload_bytes === 'number' ? ud.payload_bytes : null,

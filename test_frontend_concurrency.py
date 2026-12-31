@@ -1633,6 +1633,8 @@ console.log("template slug ok");
         self.assertIn("Feed Worker report to Planner", nav_src)
         self.assertIn("feedAwaitingReportAction(item.projectId, item.pairId || null)", nav_src)
         self.assertIn("feedBtn.disabled = !item.feedCandidate;", nav_src)
+        self.assertIn("Relay is running — the loop will extract the report itself", shipped)
+        self.assertIn("eng.status !== 'running' && eng.status !== 'starting'", shipped)
         funcs = extract_functions(module_source(), [
             "cockpitNowModel", "plannerObservationView", "phaseLabel", "stageLabel",
             "formatDurationHMS", "plannerCooldownText", "isPairPaused", "pairConfigured"])
@@ -1665,6 +1667,11 @@ model = cockpitNowModel(awaiting({ state: 'idle', busy: false, latest_completed_
 assert.equal(model.feedCandidate, false);
 assert.match(model.action, /No completed Worker report is extractable yet/);
 assert.doesNotMatch(model.action, /Deliver pending payload/);
+// Running relay with an idle Worker and a new completed report: Feed must
+// stay unavailable — the running loop extracts the report itself and the
+// backend refuses feed_awaiting_worker_report while running.
+model = cockpitNowModel({ ...awaiting({ state: 'idle', busy: false, latest_completed_id: 'w-new' }), status: 'running', phase: 'waiting_for_worker' }, pair);
+assert.equal(model.feedCandidate, false);
 console.log("batch2 awaiting ok");
 """
         result = subprocess.run(["node", "--input-type=module", "-e", script],

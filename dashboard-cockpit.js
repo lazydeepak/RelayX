@@ -1771,11 +1771,13 @@ function updateCockpitNow(eng, pair) {
         });
         feedItem.disabled = !!requestBusy || workerBusyNow || !model.feedCandidate;
         if (!model.feedCandidate) {
-          feedItem.title = model.pendingQuestion
-            ? 'Worker blocked on a pending question — answer it first (Worker flow menu)'
-            : workerBusyNow
-              ? 'Worker still executing — report not feedable yet'
-              : 'No completed Worker report available to feed yet';
+          feedItem.title = (eng.status === 'running' || eng.status === 'starting')
+            ? 'Relay is running — the loop will extract the report itself'
+            : model.pendingQuestion
+              ? 'Worker blocked on a pending question — answer it first (Worker flow menu)'
+              : workerBusyNow
+                ? 'Worker still executing — report not feedable yet'
+                : 'No completed Worker report available to feed yet';
         }
         const discardItem = menuItem('Discard awaiting report', 'btn small-btn danger',
           'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.',
@@ -2116,7 +2118,8 @@ function cockpitNowModel(eng, pair) {
   const awaitingFence = !!e.unresolved && e.unresolved_detail
     && typeof e.unresolved_detail.reason === 'string'
     && e.unresolved_detail.reason.includes('awaits report');
-  const feedCandidate = !!(obs.state === 'idle' && obs.latest_completed_id
+  const feedCandidate = !!(e.status !== 'running' && e.status !== 'starting'
+    && obs.state === 'idle' && obs.latest_completed_id
     && obs.latest_completed_id !== e.last_worker_id
     && obs.latest_completed_id !== e.worker_response_baseline_id
     && (awaitingFence || (lcd && lcd.direction === 'planner_to_worker')));
