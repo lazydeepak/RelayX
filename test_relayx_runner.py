@@ -1971,6 +1971,113 @@ class RelayRunnerTests(unittest.TestCase):
         finally:
             runner.stop()
 
+    def _seed_latch_journal(self, tmp, session="ses_one", *, decision="UNRESOLVED",
+                            latch_operation_id=None, corrupt_uncertain=False):
+        """Persist one coherent pair journal: running resume record, matching
+        original-prepared uncertain operation, and a non-RESOLVED stall latch,
+        all through the runner's own journal writes before any fresh runner."""
+        seed_adapters = FakeAdapters()
+        first = RelayRunner(tmp, "https://chatgpt.com/c/planner", session, seed_adapters,
+                            interval=.01, watermark=False)
+        first.state["last_planner_id"] = "planner-prev"
+        first._record_operator_intent("running")
+        operation = self._prepared_planner_op(first)
+        journal = first._read_pair_journal()
+        self.assertEqual((journal.get("operator_intent") or {}).get("value"), "running")
+        resume = journal.get("engine_resume") or {}
+        self.assertEqual(resume.get("intent"), "running")
+        self.assertEqual((resume.get("uncertain_ref") or {}).get("operation_id"),
+                         operation["operation_id"])
+        self.assertEqual((resume.get("pending_ref") or {}).get("operation_id"),
+                         operation["operation_id"])
+        self.assertEqual(journal["uncertain"]["operation_id"], operation["operation_id"])
+        if corrupt_uncertain:
+            journal["uncertain"] = {**journal["uncertain"], "stage": "preparing",
+                                    "operator_redelivery_at": 123.0}
+        journal["worker_busy_stall_episode"] = {
+            "operation_id": latch_operation_id or operation["operation_id"],
+            "progress_marker": 42, "latest_completed_id": "w-99", "episode_no": 1,
+            "decision": decision, "escalated_at": time.time()}
+        first._write_pair_journal(journal)
+        return operation
+
+    def _fresh_latch_runner(self, tmp, session="ses_one"):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-ack", "text": "restore HELLO-20",
+                            "role": "assistant", "completed": True,
+                            "all_turns": [{"id": "planner-prev"}, {"id": "planner-ack"}]}
+        runner = RelayRunner(tmp, "https://chatgpt.com/c/planner", session, adapters,
+                             interval=.01, watermark=False)
+        return runner, adapters
+
+    def test_nonresolved_latch_restore_zero_sends_then_resume_delivers_once(self):
+        for decision in ("pending", "UNRESOLVED", "STOP_AUTOMATION"):
+            with self.subTest(decision=decision), tempfile.TemporaryDirectory() as tmp:
+                operation = self._seed_latch_journal(tmp, decision=decision)
+                runner, adapters = self._fresh_latch_runner(tmp)
+                try:
+                    # Restore (in __init__): parked, reconstructed, latch and
+                    # paused intent persisted, and nothing sent automatically.
+                    self.assertEqual(runner.state["phase"], "paused")
+                    self.assertEqual(runner.state["pending"]["operation_id"],
+                                     operation["operation_id"])
+                    journal = runner._read_pair_journal()
+                    self.assertEqual((journal.get("operator_intent") or {}).get("value"), "paused")
+                    self.assertEqual(journal["worker_busy_stall_episode"]["decision"], decision)
+                    self.assertEqual(journal["worker_busy_stall_episode"]["operation_id"],
+                                     operation["operation_id"])
+                    self.assertEqual(adapters.sent_worker, [])
+                    self.assertEqual(adapters.sent_planner, [])
+                    # Explicit operator Resume delivers the same prepared
+                    # operation exactly once and clears the latch.
+                    result = runner.resume()
+                    self.assertTrue(result["ok"], result)
+                    self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+                finally:
+                    runner.stop()
+                self.assertEqual(len(adapters.sent_worker), 1)
+                self.assertIn("restore HELLO-20", adapters.sent_worker[0][1])
+                self.assertNotIn("worker_busy_stall_episode", runner._read_pair_journal())
+
+    def test_nonresolved_latch_mismatched_operation_stays_parked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            operation = self._seed_latch_journal(
+                tmp, latch_operation_id="different-operation-id")
+            runner, adapters = self._fresh_latch_runner(tmp)
+            self.assertEqual(runner.state["phase"], "paused")
+            self.assertIsNone(runner.state.get("pending"))
+            journal = runner._read_pair_journal()
+            self.assertEqual((journal.get("operator_intent") or {}).get("value"), "paused")
+            self.assertEqual(journal["worker_busy_stall_episode"]["operation_id"],
+                             "different-operation-id")
+            self.assertEqual(adapters.sent_worker, [])
+            self.assertEqual(adapters.sent_planner, [])
+            result = runner.resume()
+            self.assertFalse(result["ok"], result)
+            self.assertEqual(result.get("status"), "reconciliation_required")
+            self.assertIn("worker_busy_stall_episode", runner._read_pair_journal())
+            self.assertEqual(adapters.sent_worker, [])
+            self.assertEqual(adapters.sent_planner, [])
+            self.assertEqual(operation["operation_id"], journal["uncertain"]["operation_id"])
+
+    def test_nonresolved_latch_invalid_prepared_evidence_stays_parked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._seed_latch_journal(tmp, corrupt_uncertain=True)
+            runner, adapters = self._fresh_latch_runner(tmp)
+            self.assertEqual(runner.state["phase"], "paused")
+            self.assertIsNone(runner.state.get("pending"))
+            journal = runner._read_pair_journal()
+            self.assertEqual((journal.get("operator_intent") or {}).get("value"), "paused")
+            self.assertIn("worker_busy_stall_episode", journal)
+            self.assertEqual(adapters.sent_worker, [])
+            self.assertEqual(adapters.sent_planner, [])
+            result = runner.resume()
+            self.assertFalse(result["ok"], result)
+            self.assertEqual(result.get("status"), "reconciliation_required")
+            self.assertIn("worker_busy_stall_episode", runner._read_pair_journal())
+            self.assertEqual(adapters.sent_worker, [])
+            self.assertEqual(adapters.sent_planner, [])
+
     def _prepared_planner_op(self, runner, source="planner-ack", text="restore HELLO-20"):
         operation = runner._new_operation("planner_to_worker", source, text)
         operation["raw_payload_sha256"] = runner._payload_fingerprint(text)[0]

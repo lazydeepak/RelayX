@@ -5809,19 +5809,38 @@ class RelayRunner:
         latch = journal.get("worker_busy_stall_episode") or {}
         latch_decision = latch.get("decision")
         if latch_decision is not None and latch_decision != "RESOLVED":
-            # Persist operator intent as "paused" so the dashboard auto-resume
-            # path (which reads operator_intent from the journal) also blocks
-            # continuation until the operator explicitly Resumes.
-            journal["operator_intent"] = {"value": "paused", "updated_at": time.time()}
-            self._write_pair_journal(journal)
-            self.state["phase"] = "paused"
-            self.state["pending"] = dict(latch.get("pending") or {})
-            # Do NOT clear the latch here; it persists across restart and is
-            # cleared only by explicit operator Resume (_clear_worker_busy_stall_latch).
-            self._event("master", f"Restart: non-RESOLVED worker busy-stall "
-                                f"latch (decision={latch_decision}) takes precedence; "
-                                f"phase set to paused, latch preserved for operator intervention")
-            return
+            # Stronger stop/emergency intent wins: fall through to the
+            # existing intent handling below with the latch retained and
+            # no intent write (never overwrite stopped/emergency state).
+            stronger_stop = bool(journal.get("emergency_stopped")) or record.get("intent") == "stopped"
+            if not stronger_stop:
+                # Persist operator intent as "paused" so the dashboard
+                # auto-resume path (which reads operator_intent from the
+                # journal) also blocks continuation until the operator
+                # explicitly Resumes. The latch itself is preserved across
+                # restart and cleared only by successful Resume.
+                journal["operator_intent"] = {"value": "paused", "updated_at": time.time()}
+                self._write_pair_journal(journal)
+                # Admission reads the in-memory resume record loaded at
+                # init; align it so _restore_continuity cannot auto-resume
+                # this episode from the stale "running" intent.
+                if self._restored_resume is not None:
+                    self._restored_resume["intent"] = "paused"
+                self.state["phase"] = "paused"
+                self.state["resumable_phase"] = record.get("resumable_phase")
+                self.state["expected_speaker"] = record.get("expected_speaker") or "planner"
+                self.state["last_planner_id"] = record.get("last_planner_id")
+                self.state["last_worker_id"] = record.get("last_worker_id")
+                live_uncertain = journal.get("uncertain") or {}
+                if (live_uncertain.get("operation_id") == latch.get("operation_id")
+                        and self._is_original_prepared_planner_operation(live_uncertain)):
+                    self.state["pending"] = dict(live_uncertain)
+                else:
+                    self.state["pending"] = None
+                self._event("master", f"Restart: non-RESOLVED worker busy-stall "
+                                    f"latch (decision={latch_decision}) takes precedence; "
+                                    f"phase set to paused, latch preserved for operator intervention")
+                return
         # --- end new block ---
         intent = record.get("intent")
         cycle = record.get("cycle") or {}
