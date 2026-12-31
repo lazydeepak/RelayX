@@ -1764,7 +1764,9 @@ console.log("batch3 pending question ok");
         self.assertIn("Retry now cannot resolve this", nav_src)
         self.assertIn("Rotate the binding (Configure slot), then Start fresh in the new conversation", nav_src)
         self.assertIn("Retry is not available while stopped without a paused turn", nav_src)
-        self.assertIn("const retryUsableAttn = eng.status === 'running'", nav_src)
+        self.assertIn("const retryUsableAttn = !eng.unresolved && (eng.status === 'running'", nav_src)
+        self.assertIn("const retryUsableAttn = !eng.unresolved &&", nav_src)
+        self.assertIn("Delivery is fenced — use Deliver pending payload or Verify receipt (see the unresolved item above).", nav_src)
 
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])

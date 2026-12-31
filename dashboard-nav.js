@@ -1005,13 +1005,15 @@ function updateAttentionPage() {
       if (eng.error) {
         const maxLenAttn = /maximum length/i.test(String(eng.error || ''));
         const authAttn = /not authenticated|not rendered/i.test(String(eng.error || ''));
-        const retryUsableAttn = eng.status === 'running' || eng.status === 'starting'
-          || eng.phase === 'paused' || (eng.resume && eng.resume.available);
+        const retryUsableAttn = !eng.unresolved && (eng.status === 'running' || eng.status === 'starting'
+          || eng.phase === 'paused' || (eng.resume && eng.resume.available));
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', retryable: retryUsableAttn && !maxLenAttn,
           title: `${titlePrefix} — ${eng.error}`,
           detail: maxLenAttn
             ? 'Planner conversation reached its maximum length. Rotate the binding (Configure slot), then Start fresh in the new conversation — Retry now cannot resolve this.'
-            : authAttn
+            : eng.unresolved
+              ? 'Runtime error on this slot. Delivery is fenced — use Deliver pending payload or Verify receipt (see the unresolved item above).'
+              : authAttn
               ? 'Runtime error on this slot. Open Planner to fix sign-in/rendering, Refresh only if a reload is needed, then Verify connection before Start.'
               : retryUsableAttn
                 ? 'Runtime error on this slot.'
