@@ -1596,6 +1596,28 @@ console.log("batch1 auth guidance ok");
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("batch1 auth guidance ok", result.stdout + result.stderr)
 
+    def test_template_slug_mirrors_backend_and_rename_wiring(self):
+        shipped = module_source()
+        self.assertIn('id="template_editor_name"', INDEX.read_text(encoding="utf8"))
+        self.assertIn("Rename failed — old template unchanged", shipped)
+        self.assertIn("both templates now exist", shipped)
+        funcs = extract_functions(module_source(), ["templateSlug"])
+        script = funcs["templateSlug"] + r'''
+import assert from "node:assert/strict";
+assert.equal(templateSlug('Continue Priority'), 'continue-priority');
+assert.equal(templateSlug('My Template.txt'), 'my-template');
+assert.equal(templateSlug('a/b/My Prompt'), 'my-prompt');
+assert.equal(templateSlug('  spaced   name  '), 'spaced-name');
+assert.equal(templateSlug('under_score.keep'), 'under_score.keep');
+assert.equal(templateSlug('---'), '');
+assert.equal(templateSlug(''), '');
+console.log("template slug ok");
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("template slug ok", result.stdout + result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''
