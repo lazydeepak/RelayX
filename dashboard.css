@@ -1847,7 +1847,8 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 .config-group-purpose { margin: 0; }
 .config-shortcuts { flex-wrap: wrap; }
 .config-tab-short { display: none; }
-.templates-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
+#cfg-templates { container-type: inline-size; }
+.templates-lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 #templates_planner_list, #templates_worker_list { display: grid; gap: 6px; margin-top: 6px; container-type: inline-size; }
 .template-file { display: block; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 .template-file.is-active { border-color: var(--accent); background: var(--accent-bg); color: var(--text); }
@@ -1859,9 +1860,11 @@ a.btn.is-disabled { pointer-events: none; opacity: .5; cursor: not-allowed; }
   .config-tab-full { display: none; }
   .config-tab-short { display: inline; }
 }
-/* Template lanes are single-column until both lanes can show a title of
-   at least ~24 characters beside the inline Copy/Edit/Delete actions. */
-@media (max-width: 1200px) {
+/* Template lanes are two-column only when the container gives each lane
+   ~400px — enough for a >=24-character title beside inline actions
+   (~170px title + ~188px actions + padding/gaps). Below that, single
+   column (same calculation as the per-lane actions wrap). */
+@container (max-width: 811px) {
   .templates-lanes { grid-template-columns: minmax(0, 1fr); }
 }
 .config-grid .subpanel-wide { grid-column: 1 / -1; }
