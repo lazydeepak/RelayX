@@ -1672,6 +1672,23 @@ assert.doesNotMatch(model.action, /Deliver pending payload/);
 // backend refuses feed_awaiting_worker_report while running.
 model = cockpitNowModel({ ...awaiting({ state: 'idle', busy: false, latest_completed_id: 'w-new' }), status: 'running', phase: 'waiting_for_worker' }, pair);
 assert.equal(model.feedCandidate, false);
+// Source-reachable running awaiting states (dashboard suppresses the awaiting
+// detail only when running + Worker-expected; _unsafe_operation surfaces it
+// during starting and when running with another expected speaker): card
+// title/next/action must say the loop extracts, never Deliver-payload text.
+const runningAwait = (status, phase, expected) => ({
+  ...awaiting({ state: 'idle', busy: false, latest_completed_id: 'w-new' }),
+  status, phase, expected_speaker: expected,
+  unresolved_detail: { reason: 'Confirmed Worker delivery still awaits report/reconciliation' } });
+for (const fx of [runningAwait('starting', 'starting', 'worker'), runningAwait('running', 'waiting_for_planner', 'planner')]) {
+  const rm = cockpitNowModel(fx, pair);
+  assert.equal(rm.feedCandidate, false);
+  assert.match(rm.title, /Awaiting Worker report/);
+  assert.match(rm.next, /loop extracts the Worker report/);
+  assert.match(rm.action, /loop extracts the Worker report itself/);
+  assert.doesNotMatch(rm.action, /Deliver pending payload/);
+  assert.doesNotMatch(rm.next, /Deliver pending payload/);
+}
 console.log("batch2 awaiting ok");
 """
         result = subprocess.run(["node", "--input-type=module", "-e", script],

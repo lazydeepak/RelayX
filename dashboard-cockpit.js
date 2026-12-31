@@ -2131,7 +2131,17 @@ function cockpitNowModel(eng, pair) {
   } else if (unresolved) {
     title = 'Delivery unresolved';
     const awaitingReport = !unresolvedOperationId && awaitingFence;
-    if (awaitingReport && e.status !== 'running' && e.status !== 'starting') {
+    if (awaitingReport && (e.status === 'running' || e.status === 'starting')) {
+      // Running/starting with an awaiting fence (detail visible whenever the
+      // expected speaker is not the Worker, and during admission): the loop
+      // itself extracts the report — Feed is a stopped/paused-only action.
+      title = 'Awaiting Worker report';
+      pendingText = obs.state === 'busy'
+        ? 'Worker turn still executing; the loop will extract its report when it finishes'
+        : 'finished Worker report is ready for the loop to extract and deliver';
+      summary = `Completed: ${completedText}. Pending: ${pendingText}.` + turnBitText;
+      next = 'Running loop extracts the Worker report and delivers it to the Planner — no Feed needed while running';
+    } else if (awaitingReport) {
       pendingText = feedCandidate
         ? 'finished Worker report not yet delivered to Planner — ready to feed'
         : obs.state === 'busy'
@@ -2149,7 +2159,9 @@ function cockpitNowModel(eng, pair) {
         ? 'Pause at fence → Deliver pending payload → Resume → target responds'
         : 'Deliver pending payload → Resume → target responds · Start fresh → new session';
     }
-    receipt = { text: 'Unresolved', tone: 'bad' };
+    receipt = (awaitingReport && (e.status === 'running' || e.status === 'starting'))
+      ? { text: 'Awaiting report', tone: 'pending' }
+      : { text: 'Unresolved', tone: 'bad' };
   } else if (paused) {
     title = 'Paused at a safe boundary';
     const savedPhase = (e.resume && e.resume.saved_phase) || '';
@@ -2305,7 +2317,9 @@ function cockpitNowModel(eng, pair) {
   let action = '';
   const awaitingReportAction = unresolved && !unresolvedOperationId && awaitingFence;
   if (unresolved) action = awaitingReportAction
-    ? (feedCandidate
+    ? ((e.status === 'running' || e.status === 'starting')
+      ? 'While running, the loop extracts the Worker report itself and delivers it to the Planner. Feed is only for a stopped/paused relay.'
+      : feedCandidate
       ? 'Feed the finished Worker report to the Planner via the resumed relay. Discard awaiting report or Start fresh archives the awaiting record instead — its report will not be re-delivered by a new run.'
       : obs.state === 'busy'
         ? 'Worker is still executing — wait for its report to finish, then Feed. Start fresh archives the awaiting record and the report will not be re-delivered.'
