@@ -1854,6 +1854,9 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 a.btn.is-disabled { pointer-events: none; opacity: .5; cursor: not-allowed; }
 @media (max-width: 900px) {
   .config-tab { min-height: 40px; padding: 8px 10px; }
+  /* Stack the template lanes at narrow widths so template names keep room
+     beside their Copy/Edit/Delete actions instead of truncating. */
+  .templates-lanes { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
   .config-tab-full { display: none; }
