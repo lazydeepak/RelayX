@@ -1266,8 +1266,11 @@ function updateAttentionPage() {
       startBtn.onclick = async (event) => {
         event.stopPropagation();
         if (typeof startProject === 'function') {
-          await startProject(item.projectId, item.pairId || null);
-          showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${(typeof projectNotes !== 'undefined' && projectNotes[item.projectId]) || ''}`);
+          const outcome = await startProject(item.projectId, item.pairId || null);
+          const noteText = outcome && outcome.ok
+            ? (outcome.already ? 'Already running.' : 'Started.')
+            : `Start failed: ${(outcome && outcome.error) || 'unknown error'}`;
+          showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${noteText}`);
         }
       };
       actions.append(startBtn);

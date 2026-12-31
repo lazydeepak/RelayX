@@ -1562,7 +1562,7 @@ async function startOneProject(id, pairId) {
   if (!id || projectDraft) return { ok: false, error: 'No project' };
   const eng = engineForPairByIds(id, pairId);
   if (eng && eng.status === 'running') { projectNotes[id] = 'Already running.'; return { ok: true, already: true }; }
-  if (cardBusy[id]) return { ok: false, error: 'Start already in progress' };
+  if (cardBusy[id]) { projectNotes[id] = 'Start failed: Start already in progress'; return { ok: false, error: 'Start already in progress' }; }
   cardBusy[id] = true; renderProjects();
   const slot = {};
   try {
@@ -1576,10 +1576,18 @@ async function startOneProject(id, pairId) {
 }
 
 async function startProject(id, pairId) {
-  if (!id || projectDraft || requestBusy) return;
+  if (!id || projectDraft || requestBusy) {
+    const err = !id ? 'No project' : projectDraft ? 'Project draft in progress' : 'Another dashboard operation is in progress';
+    const noteText = `Start failed: ${err}`;
+    if (id && typeof projectNotes !== 'undefined' && projectNotes) projectNotes[id] = noteText;
+    if (id && typeof showCockpitActionResult === 'function') showCockpitActionResult(noteText, id, pairId || null);
+    return { ok: false, error: err };
+  }
   const result = await startOneProject(id, pairId);
-  const noteText = (typeof projectNotes !== 'undefined' && projectNotes[id])
-    || (result && result.ok ? 'Started.' : `Start failed: ${(result && result.error) || 'unknown error'}`);
+  const noteText = result && result.ok
+    ? (result.already ? 'Already running.' : 'Started.')
+    : `Start failed: ${(result && result.error) || 'unknown error'}`;
+  if (typeof projectNotes !== 'undefined' && projectNotes) projectNotes[id] = noteText;
   if (typeof showCockpitActionResult === 'function') showCockpitActionResult(noteText, id, pairId || null);
   if (result && result.ok !== undefined) renderProjects();
   return result;

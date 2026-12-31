@@ -1936,6 +1936,12 @@ assert.match($("attention_result").textContent, /Planner tab opened failed: nope
 // Start fresh success lands on the Attention result line too.
 await clickBtn("Start fresh");
 assert.match($("attention_result").textContent, /Started\./);
+// Start refusal must show the CURRENT outcome, not a stale cached note:
+// the stub leaves projectNotes at "Started." but returns a busy refusal.
+startProject = async (id) => { projectNotes[id] = 'Started.'; return { ok: false, error: 'busy refusal' }; };
+await clickBtn("Start fresh");
+assert.match($("attention_result").textContent, /Start failed: busy refusal/);
+assert.doesNotMatch($("attention_result").textContent, /: Started\.$/);
 // Reset detector success lands on the Attention result line.
 pairEngineState = { s1: { status: "stopped", phase: "stopped",
   worker_observation: { state: "idle", busy: false },
@@ -1997,7 +2003,7 @@ let projectNotes = {};
 let startBehavior = () => ({ ok: true });
 async function startOneProject(id) {
   const r = startBehavior();
-  projectNotes[id] = r.ok ? (r.already ? 'Already running.' : 'Started.') : `Start failed: ${r.error}`;
+  if (!r._skipNote) projectNotes[id] = r.ok ? (r.already ? 'Already running.' : 'Started.') : `Start failed: ${r.error}`;
   return r;
 }
 function renderProjects() {}
@@ -2014,6 +2020,19 @@ assert.equal(els.cockpit_action_result.textContent, "ProjOne · Dev: Start faile
 startBehavior = () => ({ ok: true, already: true });
 r = await startProject("p1", "pair1");
 assert.equal(els.cockpit_action_result.textContent, "ProjOne · Dev: Already running.");
+// Busy refusal must not resurrect a stale "Started." note.
+projectNotes.p1 = 'Started.';
+startBehavior = () => ({ ok: false, error: 'Start already in progress', _skipNote: true });
+r = await startProject("p1", "pair1");
+assert.equal(r.ok, false);
+assert.equal(els.cockpit_action_result.textContent, "ProjOne · Dev: Start failed: Start already in progress");
+assert.equal(projectNotes.p1, "Start failed: Start already in progress");
+// requestBusy early refusal publishes its own attributed outcome.
+requestBusy = true;
+r = await startProject("p1", "pair1");
+requestBusy = false;
+assert.equal(r.ok, false);
+assert.match(els.cockpit_action_result.textContent, /ProjOne · Dev: Start failed: Another dashboard operation is in progress/);
 console.log("start project feedback ok");
 '''
         result = subprocess.run(["node", "--input-type=module", "-e", script],
