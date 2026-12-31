@@ -2151,10 +2151,10 @@ h2.summary-title, h3.subpanel-title { margin: 0; }
   .template-row { flex-wrap: wrap; }
   .template-row-actions { flex-basis: 100%; justify-content: flex-end; }
 }
-dialog.template-overlay { border: 0; margin: 0; padding: 0; max-width: none; max-height: none; background: transparent; }
+dialog.template-overlay { border: 0; margin: 0; padding: 0; width: 100vw; max-width: none; max-height: none; background: transparent; }
 dialog.template-overlay::backdrop { background: rgba(0,0,0,.62); }
 .template-overlay[open] { position: fixed; inset: 0; z-index: 1200; background: rgba(0, 0, 0, 0.62); display: flex; align-items: center; justify-content: center; padding: 20px; }
-.template-overlay-card { width: min(1100px, 100%); height: min(92vh, 960px); background: var(--panel); border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); }
+.template-overlay-card { width: min(1100px, calc(100vw - 40px)); height: min(92vh, 960px); background: var(--panel); border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); }
 .template-overlay-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .template-overlay-textarea { flex: 1; min-height: 240px; width: 100%; resize: none; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; padding: 12px; }
 
