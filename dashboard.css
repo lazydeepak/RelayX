@@ -2141,8 +2141,9 @@ h2.summary-title, h3.subpanel-title { margin: 0; }
 .template-actions-menu-toggle { display: none; flex: none; }
 .template-row.is-expanded { flex-wrap: wrap; }
 /* Very narrow widths: actions stay visible on their own wrapped line so
-   the title keeps its full row width (at least ~24 characters). */
-@media (max-width: 560px) {
+   the title keeps its full row width (at least ~24 characters). Above
+   this width they fit inline beside even a 24-character title. */
+@media (max-width: 480px) {
   .template-row { flex-wrap: wrap; }
   .template-row-actions { flex-basis: 100%; justify-content: flex-end; }
 }
