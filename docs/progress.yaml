@@ -87,7 +87,7 @@ milestones:
     text: null
     scope_in: []
     scope_out: []
-  next_action: Job A (busy-wait recovery) implemented 2026-12-31 pending Planner review; Job B (Catch) remains proposed pending its durable no-submission proof approval; RELAYX-URL-BINDING-IDENTITY-01 (G1+G2) proposed 2026-12-31 pending Planner agreement and authorization.
+  next_action: Job A (busy-wait recovery) implemented 2026-12-31 pending Planner review; Job B (Catch) remains proposed pending its durable no-submission proof approval; URL-binding proposals recorded 2026-12-31 as RELAYX-URL-BINDING-IDENTITY-01 (P1), RELAYX-BINDING-VERIFY-GATE-01 (P2), RELAYX-BINDING-CONTINUITY-01 (P3a) and RELAYX-BINDING-VALIDATION-01 (P3b), all proposed/unauthorized; archive-restore and release/unbind remain undecided product questions with no jobs created.
   records:
     record: docs/progress.yaml
     history: docs/progress.yaml
@@ -3927,8 +3927,159 @@ jobs:
   next_action: Proposed only (2026-12-31). Await Planner agreement and a recorded implementation authorization ref; then implement comparison-only canonical identity in _check_connection_duplicate, frontend duplicateBindingMessage and _start_new_session known-set. G3/G4/G5 remain separate.
   evidence:
     - 'Audit baseline 2026-12-31 (read-only probe via _check_connection_duplicate on the fixture app): exact gizmo-form planner duplicate RAISED (PASS, existing); same conversation via short /c/ form ALLOWED (FAIL, G1); candidate Worker ChatGPT URL equal to a bound Planner URL ALLOWED (FAIL, G2 cross-role); distinct conversation ALLOWED (PASS). Existing focused tests (exact duplicate, gizmo/short identity parsing, connection-replace archives, candidate verify, duplicate-bot merge, load dedupe, save-create-stopped) pass: 7 passed. Code refs: duplicate check relayx_dashboard.py:3287-3321 (full-path normalize only, planner-vs-planner + session-vs-session); journal identity pair_binding_key relayx_runner.py:206-218 (legacy raw-URL form, must not change); cycle key already conversation-keyed relayx_runner.py:117-131; _binding_id raw-URL hash relayx_runner.py:200-203 also used for transport owner identity, leave unchanged; prepared-reuse exact-string known set relayx_dashboard.py:4429-4438 (G6).'
+    - 'UI coverage matrix 2026-12-31 (read-only): three save surfaces reach the same backend — binding drawer (verify-gated, Rotate & archive label), project funnel/card commitProject (duplicate pre-check only, no verify gate), and slot-config Bind session (no verify gate, no confirm); all gain duplicate protection from the backend check in this job. Archive is an automatic side effect of replace-on-change only (no archive button; read-only history lists in drawer/funnel); restore of an archived binding is unsupported (no endpoint/control — manual re-entry via Verify+Save is the workaround, archived URLs remain reusable); release/unbind is unsupported (no endpoint/control; clearing fields fails validation). Restore/release remain explicit Owner product decisions with no jobs created here.'
   provenance:
     derived_from: []
+  extensions:
+    origin: url-binding-audit-2026-12-31
+- id: RELAYX-BINDING-VERIFY-GATE-01
+  milestone: RELAYX-RELAY-RELIABILITY
+  title: Verification-gate parity across binding save surfaces
+  objective: Drawer, funnel/card and Bind-session saves follow one verify-before-save semantic, and a title-less probe never counts as verified
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out:
+      - 'Not authorized yet: proposed 2026-12-31 from the UI coverage matrix. Implementation requires a recorded Owner/Planner authorization ref and a recorded parity-direction decision (drawer verify-gate standard everywhere, or an explicit unverified-confirm everywhere) before any code change.'
+      - 'Excluded: backend API-side verification enforcement (API continues to accept unverified saves unless separately decided), candidate tab-opening (G3), duplicate identity semantics (RELAYX-URL-BINDING-IDENTITY-01)'
+  acceptance:
+    criteria:
+      - 'All three save surfaces (binding drawer, project funnel/card commitProject, slot-config Bind session) apply the same verify-before-save gate for the exact entered Planner URL + Worker session, or the same explicit unverified-confirm affordance, per the recorded parity decision'
+      - 'Title-less verification never marks a destination verified: probe success requires a real conversation title or a distinct unverified state the UI does not present as verified'
+      - 'Gate state keys on the exact entered values (URL + worker session + folder) and invalidates on any edit, matching drawer bindingVerifyKeyFor semantics on every surface'
+      - 'No backend endpoint/payload changes; _save_project validation and duplicate/continuity checks unchanged'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+    - 'python3 -m pytest test_frontend_concurrency.py -q -k "binding or funnel or drawer"'
+    - 'ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q'
+    - 'python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check'
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Proposed only (2026-12-31). Stop until the parity direction is decided and recorded and an authorization ref exists; backend API enforcement and candidate tab-opening stay excluded.
+  evidence:
+    - 'UI matrix baseline 2026-12-31: drawer Save disabled until verify-key matches (dashboard-config.js:2615) but funnel commitProject posts without any verify gate (:1661) and Bind session posts immediately with no verify or confirm (:1145). Title-only probe returns ok=True with conversation_title=None (relayx_dashboard.py:3753) and the drawer presents that as Verified with title not available (:2995).'
+  provenance:
+    derived_from:
+      - RELAYX-URL-BINDING-IDENTITY-01
+  extensions:
+    origin: url-binding-audit-2026-12-31
+- id: RELAYX-BINDING-CONTINUITY-01
+  milestone: RELAYX-RELAY-RELIABILITY
+  title: GPT continuity for short-form ChatGPT URLs
+  objective: Binding rotation cannot silently move a slot to a different ChatGPT project when either the previous or candidate URL is short-form
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out:
+      - 'Not authorized yet: proposed 2026-12-31. Implementation requires a recorded authorization ref. Prerequisite stop: if no existing verify/extractor payload establishes GPT identity for a short-form conversation, this proposal stops at documenting the limitation (gizmo-to-gizmo enforcement only) rather than inventing identity from the URL.'
+      - 'Excluded: URL validation tightening (separate RELAYX-BINDING-VALIDATION-01), stored-URL canonicalization or migration, duplicate identity semantics (RELAYX-URL-BINDING-IDENTITY-01)'
+  acceptance:
+    criteria:
+      - 'Prerequisite evidence recorded first: the exact existing payload/field that establishes GPT identity for a short /c/ conversation at verify/save time, or a documented stop if none exists'
+      - 'With an identity source: saves that would move a slot across GPTs are rejected fail-closed (previous gizmo -> short candidate, short previous -> gizmo candidate) with the matched projects named; same-GPT rotations still succeed'
+      - 'Without an identity source: behavior is explicitly documented as gizmo-to-gizmo only, and short-form saves carry the recorded limitation (no silent claim of continuity enforcement)'
+      - 'Existing gizmo-to-gizmo continuity tests still pass; no stored URL or journal identity changes'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+    - 'python3 -m pytest test_dashboard.py -q -k "gpt_continuity or connection_replace or planner_project"'
+    - 'ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q'
+    - 'python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check'
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Proposed only (2026-12-31). First step on agreement is the identity-source evidence check; stop there if no source exists. Authorization ref required before any code change.
+  evidence:
+    - '_check_gpt_continuity (relayx_dashboard.py:3081) compares _planner_project ids only when both sides parse as gizmo URLs; short /c/ URLs parse to None (:608-618) on either side and the check is skipped entirely. Audit baseline: gizmo-to-gizmo GPT switch rejected (test_connection_replace_blocks_gpt_switch :2075 PASS); short-form involvement untested and unenforced by inspection.'
+  provenance:
+    derived_from:
+      - RELAYX-URL-BINDING-IDENTITY-01
+  extensions:
+    origin: url-binding-audit-2026-12-31
+- id: RELAYX-BINDING-VALIDATION-01
+  milestone: RELAYX-RELAY-RELIABILITY
+  title: ChatGPT URL validation hardening for binding saves
+  objective: Binding saves reject non-ChatGPT hosts and malformed conversation segments without disturbing existing stored bindings
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out:
+      - 'Not authorized yet: proposed 2026-12-31. Implementation requires a recorded authorization ref before any code change.'
+      - 'Excluded: stored-URL canonicalization or rewriting (journal-identity fork risk; separate migration design if ever wanted), duplicate identity semantics, GPT continuity, verify-gate changes, load-path revalidation of already-stored bindings'
+  acceptance:
+    criteria:
+      - 'ChatGPT-kind endpoint saves require an https chatgpt.com host (exact allowlist incl. subdomains enumerated in the implementation record) and a well-formed conversation segment after /c/'
+      - 'Existing stored bindings load and run unchanged: validation tightening applies at save/verify-settings time only, never as a load-time rejection of persisted pairs'
+      - 'OpenCode-kind endpoints and session-id validation unchanged; legitimate gizmo and short ChatGPT URLs in existing tests still save'
+      - 'Full check chain passes; diff limited to relayx_dashboard.py validation, frontend mirror if any, tests and register docs'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+    - 'python3 -m pytest test_dashboard.py -q -k "validate or planner_project or save_project"'
+    - 'ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q'
+    - 'python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check'
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Proposed only (2026-12-31). Await agreement and a recorded authorization ref; keep separate from continuity work (different dependencies).
+  evidence:
+    - 'validate_settings (relayx_dashboard.py:443-462) accepts any http(s) host whose path contains /c/ with a non-empty remainder, for both ChatGPT planner and worker URLs; no host allowlist or conversation-id format check exists. Stored URLs are kept as entered (descriptor strip only, :141-152), so tightening is save-time only by design in this proposal.'
+  provenance:
+    derived_from:
+      - RELAYX-URL-BINDING-IDENTITY-01
   extensions:
     origin: url-binding-audit-2026-12-31
 
