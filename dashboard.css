@@ -1854,13 +1854,14 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 a.btn.is-disabled { pointer-events: none; opacity: .5; cursor: not-allowed; }
 @media (max-width: 900px) {
   .config-tab { min-height: 40px; padding: 8px 10px; }
-  /* Stack the template lanes at narrow widths so template names keep room
-     beside their Copy/Edit/Delete actions instead of truncating. */
-  .templates-lanes { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
   .config-tab-full { display: none; }
   .config-tab-short { display: inline; }
+  /* Stack the template lanes only at phone widths so template names keep
+     room beside their Copy/Edit/Delete actions instead of truncating;
+     wider panes keep two lanes without stretched full-width rows. */
+  .templates-lanes { grid-template-columns: minmax(0, 1fr); }
 }
 .config-grid .subpanel-wide { grid-column: 1 / -1; }
 .agent-cards-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); margin-top: 10px; }
