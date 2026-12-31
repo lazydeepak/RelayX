@@ -793,8 +793,13 @@ function openFlowNodeMenu(seat, index, trigger) {
         if (pinnedPairId) payload.pair_id = pinnedPairId;
         const slot = {};
         const result = await post('/api/answer_worker_question', payload, null, true, slot);
+        const relayNote = (eng.status === 'running' || eng.status === 'starting')
+          ? ' The running loop will observe it clear.'
+          : (typeof isPairPaused === 'function' && isPairPaused(eng))
+            ? ' RelayX is paused — Resume turn flow to continue the relay.'
+            : ' RelayX stays stopped — Feed the finished report once ready, or Start fresh.';
         projectNotes[selectedProjectId] = result && result.ok
-          ? `Worker question answered: ${label}`
+          ? `Worker question answered: ${label}.${relayNote}`
           : `Answer Worker question failed: ${slot.error || lastPostError || 'unknown error'}`;
         if (typeof renderActiveOverview === 'function') renderActiveOverview();
       };
@@ -2075,6 +2080,7 @@ function cockpitNowModel(eng, pair) {
   const cooldownTextNow = cooldownActive && typeof plannerCooldownText === 'function' ? plannerCooldownText(cooldown) : '';
   const loopDet = e.loop_detector || {};
   const loopPaused = paused && (Number(loopDet.paused_at_streak || 0) > 0 || loopDet.last_action === 'pause');
+  const pendingQNow = !!obs.pending_question;
   const expected = e.expected_speaker || null;
   const plannerWait = e.planner_wait_seconds_remaining;
   const unresolvedOperationId = (e.unresolved_detail && e.unresolved_detail.operation_id)
@@ -2136,23 +2142,33 @@ function cockpitNowModel(eng, pair) {
       // expected speaker is not the Worker, and during admission): the loop
       // itself extracts the report — Feed is a stopped/paused-only action.
       title = 'Awaiting Worker report';
-      pendingText = obs.state === 'busy'
-        ? 'Worker turn still executing; the loop will extract its report when it finishes'
-        : 'finished Worker report is ready for the loop to extract and deliver';
+      pendingText = pendingQNow
+        ? 'Worker blocked on a pending question — automatic Planner handling is primary while running; if it does not clear, answer manually from the Worker flow menu'
+        : obs.state === 'busy'
+          ? 'Worker turn still executing; the loop will extract its report when it finishes'
+          : 'finished Worker report is ready for the loop to extract and deliver';
       summary = `Completed: ${completedText}. Pending: ${pendingText}.` + turnBitText;
-      next = 'Running loop extracts the Worker report and delivers it to the Planner — no Feed needed while running';
+      next = pendingQNow
+        ? 'Automatic Planner handling first; if the question does not clear, answer it manually (Worker flow menu) → loop extracts the report'
+        : 'Running loop extracts the Worker report and delivers it to the Planner — no Feed needed while running';
     } else if (awaitingReport) {
-      pendingText = feedCandidate
-        ? 'finished Worker report not yet delivered to Planner — ready to feed'
-        : obs.state === 'busy'
-          ? 'Worker turn still executing; its report becomes feedable when it finishes'
-          : 'a Worker report is expected but none is extractable yet';
+      pendingText = pendingQNow
+        ? 'Worker blocked on a pending question — answer it from the Worker flow menu (Answer Worker question…)'
+        : feedCandidate
+          ? 'finished Worker report not yet delivered to Planner — ready to feed'
+          : obs.state === 'busy'
+            ? 'Worker turn still executing; its report becomes feedable when it finishes'
+            : 'a Worker report is expected but none is extractable yet';
       summary = `Completed: ${completedText}. Pending: ${pendingText}.` + turnBitText;
-      next = feedCandidate
-        ? 'Feed Worker report to Planner → relay continues with the Planner reply · or Start fresh to discard it'
-        : obs.state === 'busy'
-          ? 'Wait for the Worker to finish → feed its report · or Start fresh now'
-          : 'Feed the Worker report when it is extractable · or Start fresh';
+      next = pendingQNow
+        ? (paused
+          ? 'Answer the Worker question (Worker flow menu) → Resume to continue the relay'
+          : 'Answer the Worker question (Worker flow menu) → Feed its finished report when ready')
+        : feedCandidate
+          ? 'Feed Worker report to Planner → relay continues with the Planner reply · or Start fresh to discard it'
+          : obs.state === 'busy'
+            ? 'Wait for the Worker to finish → feed its report · or Start fresh now'
+            : 'Feed the Worker report when it is extractable · or Start fresh';
     } else {
       summary = 'The last delivery could not be confirmed. The payload is preserved and will not be resent automatically.';
       next = (e.status === 'running' || e.status === 'starting')
@@ -2168,11 +2184,13 @@ function cockpitNowModel(eng, pair) {
     const savedLabel = savedPhase ? (phaseLabel(savedPhase) || savedPhase) : '';
     pendingText = pending
       ? `delivery in flight (${dir || 'handoff'}${stage ? ` · ${stage}` : ''})`
-      : expected === 'worker'
-        ? `Worker report not yet extracted${obs.state === 'busy' ? ' (Worker still executing)' : ''}`
-        : expected === 'planner'
-          ? 'waiting for the next Planner reply'
-          : 'the remembered turn position';
+      : pendingQNow
+        ? 'Worker blocked on a pending question — answer it from the Worker flow menu'
+        : expected === 'worker'
+          ? `Worker report not yet extracted${obs.state === 'busy' ? ' (Worker still executing)' : ''}`
+          : expected === 'planner'
+            ? 'waiting for the next Planner reply'
+            : 'the remembered turn position';
     const where = savedLabel
       ? `Paused at ${savedLabel}`
       : `Paused while waiting for ${expected === 'worker' ? 'the Worker turn' : expected === 'planner' ? 'the Planner boundary' : 'the next step'}`;
@@ -2181,11 +2199,15 @@ function cockpitNowModel(eng, pair) {
     if (loopPaused) {
       pausedAction = `Loop detector paused this slot at a safe boundary (streak ${loopDet.streak}, ${loopDet.last_reason || 'repeated bare-short relayed messages'}). Review the detector evidence in Relay Monitoring. Reset detector clears the streak/evidence only (the relay itself is untouched); then Resume consciously if the work should continue.`;
     }
+    if (pendingQNow) {
+      pausedAction = 'Answer the Worker question from the Worker flow menu first — answering unblocks the Worker session but does not restart RelayX. Then Resume turn flow to continue the relay.';
+    }
     receipt = { text: 'Paused', tone: 'paused' };
     next = expected === 'worker'
       ? 'Resume → extract the Worker report → deliver to Planner'
       : 'Resume → continue the remembered turn';
     if (loopPaused) next = 'Review detector evidence in Relay Monitoring → Reset detector if the streak should be cleared → then Resume';
+    if (pendingQNow) next = 'Answer the Worker question (Worker flow menu) → Resume turn flow';
   } else if (e.status === 'starting') {
     title = 'Starting relay';
     const steps = (Array.isArray(e.flow_steps) && e.flow_steps.length ? e.flow_steps : e.start_steps) || [];
@@ -2279,8 +2301,14 @@ function cockpitNowModel(eng, pair) {
     next = 'Planner replies → prompt captured · or Retry now to accelerate recovery';
   } else if (obs.state === 'busy') {
     title = 'Worker executing';
-    summary = 'RelayX is waiting for the Worker to finish this turn. No delivery is in flight.';
-    next = 'Worker finishes → RelayX sends the report to Planner';
+    if (pendingQNow) {
+      title = 'Waiting for Worker';
+      summary = 'Worker is blocked on a pending question. Automatic Planner handling is primary while running; if it does not clear, answer manually from the Worker flow menu.';
+      next = 'Automatic handling first; if the question does not clear, answer it manually (Worker flow menu) → Worker finishes → report to Planner';
+    } else {
+      summary = 'RelayX is waiting for the Worker to finish this turn. No delivery is in flight.';
+      next = 'Worker finishes → RelayX sends the report to Planner';
+    }
   } else if (expected === 'planner') {
     const plannerView = plannerObservationView(e);
     title = 'Waiting for Planner';
@@ -2293,8 +2321,13 @@ function cockpitNowModel(eng, pair) {
     next = 'Planner replies with the next Worker prompt';
   } else if (expected === 'worker') {
     title = 'Waiting for Worker';
-    summary = 'RelayX is waiting for the Worker to complete its turn.';
-    next = 'Worker finishes → RelayX sends the report to Planner';
+    if (pendingQNow) {
+      summary = 'Worker is blocked on a pending question. Automatic Planner handling is primary while running; if it does not clear, answer manually from the Worker flow menu.';
+      next = 'Automatic handling first; if the question does not clear, answer it manually (Worker flow menu) → Worker finishes → report to Planner';
+    } else {
+      summary = 'RelayX is waiting for the Worker to complete its turn.';
+      next = 'Worker finishes → RelayX sends the report to Planner';
+    }
   }
   let stuck = '';
   if (unresolved) {
@@ -2319,7 +2352,11 @@ function cockpitNowModel(eng, pair) {
   if (unresolved) action = awaitingReportAction
     ? ((e.status === 'running' || e.status === 'starting')
       ? 'While running, the loop extracts the Worker report itself and delivers it to the Planner. Feed is only for a stopped/paused relay.'
-      : feedCandidate
+      : pendingQNow
+        ? (paused
+          ? 'Answer the Worker question from the Worker flow menu first — answering unblocks the Worker session but does not restart RelayX. Then Resume turn flow to continue the relay.'
+          : 'Answer the Worker question from the Worker flow menu first — answering unblocks the Worker session but does not restart RelayX. Once the Worker finishes, Feed its finished report to continue.')
+        : feedCandidate
       ? 'Feed the finished Worker report to the Planner via the resumed relay. Discard awaiting report or Start fresh archives the awaiting record instead — its report will not be re-delivered by a new run.'
       : obs.state === 'busy'
         ? 'Worker is still executing — wait for its report to finish, then Feed. Start fresh archives the awaiting record and the report will not be re-delivered.'

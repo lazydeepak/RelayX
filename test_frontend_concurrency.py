@@ -1696,6 +1696,58 @@ console.log("batch2 awaiting ok");
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("batch2 awaiting ok", result.stdout + result.stderr)
 
+    def test_batch3_pending_question_guidance_state_aware(self):
+        shipped = module_source()
+        # Answer handler result note explains the separate relay continuation.
+        self.assertIn("RelayX stays stopped — Feed the finished report once ready, or Start fresh.", shipped)
+        self.assertIn("RelayX is paused — Resume turn flow to continue the relay.", shipped)
+        funcs = extract_functions(module_source(), [
+            "cockpitNowModel", "plannerObservationView", "phaseLabel", "stageLabel",
+            "formatDurationHMS", "plannerCooldownText", "isPairPaused", "pairConfigured"])
+        script = r"""
+let transportSnapshot = null;
+""" + "\n" + "\n".join(funcs.values()) + r"""
+import assert from "node:assert/strict";
+const pair = { id: 'slot1', slot: 'development', name: 'Development',
+  planner_url: 'https://x/c/1', worker_session: 'ses_1' };
+const q = { form_id: 'f1', header: 'Q', question: 'Pick one', questions: [{ options: [{ label: 'A' }] }] };
+const base = (over) => ({ status: 'stopped', phase: 'stopped', expected_speaker: 'worker',
+  pending_detail: null, unresolved: false, error: null, recovery_open: 0,
+  last_worker_id: 'w-old', worker_response_baseline_id: 'w-old',
+  last_confirmed_delivery: { direction: 'planner_to_worker' },
+  counters: { cycle_count: 1, total_cycle_count: 9, turn_elapsed_seconds: 65, run_elapsed_seconds: 125, paused: false },
+  worker_observation: { state: 'busy', busy: true, latest_completed_id: 'w-old', pending_question: q },
+  recent_activity: [], ...over });
+// Stopped awaiting + pending question: answer first, then Feed; never plain "still executing".
+let model = cockpitNowModel({ ...base(), unresolved: { reason: 'awaiting_worker: awaits report' },
+  unresolved_detail: { reason: 'awaiting_worker: awaits report' } }, pair);
+assert.match(model.summary, /blocked on a pending question/);
+assert.match(model.next, /Answer the Worker question \(Worker flow menu\) → Feed its finished report/);
+assert.match(model.action, /Answer the Worker question from the Worker flow menu first/);
+assert.match(model.action, /does not restart RelayX/);
+assert.doesNotMatch(model.next, /Wait for the Worker to finish/);
+// Paused + pending question: answer first, then Resume.
+model = cockpitNowModel({ ...base(), phase: 'paused', counters: { ...base().counters, paused: true } }, pair);
+assert.match(model.summary, /blocked on a pending question/);
+assert.match(model.action, /Answer the Worker question from the Worker flow menu first/);
+assert.match(model.action, /Then Resume turn flow to continue the relay/);
+assert.match(model.next, /Answer the Worker question \(Worker flow menu\) → Resume turn flow/);
+// Running, Worker-expected, no fence: automatic handling primary, manual fallback named.
+model = cockpitNowModel({ ...base(), status: 'running', phase: 'waiting_for_worker' }, pair);
+assert.match(model.summary, /Automatic Planner handling is primary while running/);
+assert.match(model.next, /Automatic handling first; if the question does not clear, answer it manually/);
+// Running awaiting (starting): automatic primary wording, no Feed promise.
+model = cockpitNowModel({ ...base(), status: 'starting', phase: 'starting',
+  unresolved: { reason: 'Confirmed Worker delivery still awaits report/reconciliation' },
+  unresolved_detail: { reason: 'Confirmed Worker delivery still awaits report/reconciliation' } }, pair);
+assert.match(model.next, /Automatic Planner handling first/);
+console.log("batch3 pending question ok");
+"""
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("batch3 pending question ok", result.stdout + result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''
