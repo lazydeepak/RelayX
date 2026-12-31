@@ -972,8 +972,10 @@ function updateAttentionPage() {
       const pair = (project.pairs_raw || []).find((entry) => entry.id === pairId) || {};
       const slotLabel = formatSlotName(pair);
       const titlePrefix = formatSlotIdentity(project, pair);
+      const ud = eng.unresolved_detail || {};
+      const fenceOperationId = ud.operation_id
+        || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.operation_id : undefined);
       if (eng.unresolved) {
-        const ud = eng.unresolved_detail || {};
         const dirText = ud.direction === 'worker_to_planner' ? 'Worker report to Planner'
           : ud.direction === 'planner_to_worker' ? 'Planner prompt to Worker' : '';
         const baseDetail = ud.reason || eng.extraction || 'Reconciliation required.';
@@ -984,7 +986,7 @@ function updateAttentionPage() {
           ? 'Payload preserved — Start fresh begins a new session; it is never resent.'
           : 'Start fresh begins a new session.');
         const obsAttn = eng.worker_observation || {};
-        const feedOkAttn = !ud.operation_id && eng.status !== 'running' && eng.status !== 'starting'
+        const feedOkAttn = !fenceOperationId && eng.status !== 'running' && eng.status !== 'starting'
           && obsAttn.state === 'idle' && !!obsAttn.latest_completed_id
           && !obsAttn.pending_question
           && obsAttn.latest_completed_id !== eng.last_worker_id
@@ -998,7 +1000,7 @@ function updateAttentionPage() {
               : obsAttn.state === 'busy'
                 ? 'Worker still executing — report not feedable yet'
                 : 'No completed Worker report available to feed yet'),
-          operationId: ud.operation_id || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.operation_id : undefined),
+          operationId: fenceOperationId,
           payloadText: typeof ud.text === 'string' && ud.text ? ud.text : null,
           payloadBytes: typeof ud.payload_bytes === 'number' ? ud.payload_bytes : null,
           payloadSha: typeof ud.payload_sha256 === 'string' ? ud.payload_sha256 : null,
@@ -1022,7 +1024,7 @@ function updateAttentionPage() {
           detail: maxLenAttn
             ? 'Planner conversation reached its maximum length. Rotate the binding (Configure slot), then Start fresh in the new conversation — Retry now cannot resolve this.'
             : eng.unresolved
-              ? (ud.operation_id
+              ? (fenceOperationId
                 ? 'Runtime error on this slot. Delivery is fenced — use Deliver pending payload or Verify receipt (see the unresolved item above).'
                 : 'Runtime error on this slot. Awaiting Worker report is fenced — Feed it when ready, or Discard awaiting report (see the unresolved item above).')
               : authAttn

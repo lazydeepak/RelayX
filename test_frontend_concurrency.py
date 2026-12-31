@@ -1796,6 +1796,79 @@ console.log("attention retry usable ok");
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("attention retry usable ok", result.stdout + result.stderr)
 
+    def test_attention_render_payload_and_awaiting_fences_with_errors(self):
+        funcs = extract_functions(module_source(), [
+            "updateAttentionPage", "attentionRetryUsable", "frozenWatcherNote",
+            "phaseLabel", "displayName", "projectPairEngines", "pairLabel", "pairConfigured", "shortId", "shortPlanner", "pairEngFor", "pairEngine"])
+        script = r'''
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = "";
+    this.className = ""; this.disabled = false; this.title = ""; this.attrs = {};
+    this.dataset = {}; this.style = {}; this.onclick = null;
+    const self = this; this._cls = new Set();
+    this.classList = { add: (c) => self._cls.add(c), remove: (c) => self._cls.delete(c),
+      toggle: (c, on) => { if (on === undefined ? !self._cls.has(c) : on) self._cls.add(c); else self._cls.delete(c); },
+      contains: (c) => self._cls.has(c) || (self.className || '').split(/\s+/).includes(c) }; }
+  append(...kids) { this.children.push(...kids); }
+  replaceChildren(...kids) { this.children = kids; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  querySelectorAll() { return []; }
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new El("div"); return __els[id]; }
+const document = { createElement: (tag) => new El(tag), createTextNode: (text) => ({ textContent: text, children: [] }) };
+let previewProjects = [{ id: "p1", name: "Proj", active_pair_id: "s1",
+  pairs_raw: [{ id: "s1", slot: "development", name: "Development", planner_url: "https://x/c/1", worker_session: "ses_1" }] }];
+let pairEngineState = {};
+let engineState = {};
+let pageView = "attention";
+let projectNotes = {};
+function confirmArmActive() { return false; }
+function confirmArmStart() { return true; }
+function confirmArmClear() {}
+async function post() { return { ok: true }; }
+function renderActiveOverview() {}
+function selectSidebarPair() {}
+
+''' + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+const allText = (el) => (el.textContent || "") + " " + (el.children || []).map(allText).join(" ");
+const btnLabels = (root) => { const out = []; const walk = (el) => { if (el.tag === "button") out.push(el.textContent || ""); (el.children || []).forEach(walk); }; walk(root); return out; };
+const rows = () => $("attention_list").children;
+// Payload fence + runtime error: rendering must not throw, error item must
+// point at Deliver/Verify and offer no Retry now.
+pairEngineState = { s1: { status: "stopped", phase: "stopped", error: "boom",
+  unresolved: { operation_id: "op1" },
+  unresolved_detail: { operation_id: "op1", direction: "planner_to_worker", reason: "receipt timeout", stage: "verifying", text: "payload", payload_bytes: 7 },
+  worker_observation: { state: "idle", busy: false }, last_worker_id: "w-old",
+  last_confirmed_delivery: { direction: "planner_to_worker" }, counters: {} } };
+updateAttentionPage();
+let texts = rows().map(allText);
+assert.ok(texts.some((t) => /Delivery is fenced — use Deliver pending payload or Verify receipt/.test(t)), texts.join(" | "));
+assert.ok(texts.some((t) => /Delivery unresolved/.test(t)), texts.join(" | "));
+assert.ok(!btnLabels($("attention_list")).includes("Retry now"), btnLabels($("attention_list")).join(","));
+// Awaiting fence (no operation ID) + runtime error: Feed/Discard route, no
+// Deliver/Verify buttons on the awaiting item, no Retry on the error item.
+pairEngineState = { s1: { status: "stopped", phase: "stopped", error: "boom2",
+  unresolved: { reason: "awaiting_worker: awaits report" },
+  unresolved_detail: { reason: "awaiting_worker: awaits report" },
+  worker_observation: { state: "idle", busy: false, latest_completed_id: "w-new" },
+  last_worker_id: "w-old", worker_response_baseline_id: "w-old",
+  last_confirmed_delivery: { direction: "planner_to_worker" }, counters: {} } };
+updateAttentionPage();
+texts = rows().map(allText);
+assert.ok(texts.some((t) => /Awaiting Worker report is fenced — Feed it when ready, or Discard awaiting report/.test(t)), texts.join(" | "));
+const labels2 = btnLabels($("attention_list"));
+assert.ok(labels2.includes("Feed Worker report to Planner"), labels2.join(","));
+assert.ok(!labels2.includes("Retry now"), labels2.join(","));
+console.log("attention fence render ok");
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("attention fence render ok", result.stdout + result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''
