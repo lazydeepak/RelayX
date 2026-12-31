@@ -2343,6 +2343,24 @@ assert.equal(elements.cockpit_pause.disabled, true);
 assert.equal(elements.cockpit_now_title.textContent, 'Relay stopped · Worker still running');
 assert.match(elements.cockpit_now_summary.textContent, /Completed: no handoff confirmed yet in this session\. Pending: Worker turn still executing in its session/);
 assert.equal(elements.cockpit_now_health_row.hidden, true);
+// Unconfigured slot (no Planner/Worker binding, e.g. RelayX.Misc): Start
+// stays disabled even when stopped and idle, the start-menu start items
+// follow, and Edit kickstart remains reachable.
+previewProjects[0].pairs_raw[0].planner_url = '';
+previewProjects[0].pairs_raw[0].worker_session = '';
+updateCockpit();
+assert.equal(elements.cockpit_start.disabled, true);
+assert.match(elements.cockpit_start.title, /Configure this slot first/);
+elements.cockpit_start_menu_btn.onclick();
+assert.ok(elements.cockpit_start_menu.children.some((b) => b.textContent.startsWith('Start fresh') && b.disabled));
+assert.ok(elements.cockpit_start_menu.children.some((b) => b.textContent === 'Start with prompt above' && b.disabled));
+assert.ok(elements.cockpit_start_menu.children.some((b) => b.textContent.startsWith('Start with new session') && b.disabled));
+assert.ok(elements.cockpit_start_menu.children.some((b) => b.textContent.startsWith('Edit kickstart') && !b.disabled));
+elements.cockpit_start_menu.hidden = true;
+previewProjects[0].pairs_raw[0].planner_url = 'https://x/c/1';
+previewProjects[0].pairs_raw[0].worker_session = 'ses_1';
+updateCockpit();
+assert.equal(elements.cockpit_start.disabled, false);
 // Stopped while the Worker was busy, now finished beyond the consumed
 // baseline: the card and menu offer feeding that report vs Start fresh.
 engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped',

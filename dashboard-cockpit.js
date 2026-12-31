@@ -1252,15 +1252,18 @@ function updateCockpit() {
   const busyNow = !!cardBusy[project.id] || !!requestBusy;
   const startBtn = $('cockpit_start');
   if (startBtn) {
+    const startSlotConfigured = typeof pairConfigured === 'function' ? pairConfigured(pair) : true;
     startBtn.textContent = eng.status === 'starting' ? 'Starting…'
       : eng.status === 'running' ? 'Running' : 'Start fresh';
-    startBtn.disabled = busyNow || eng.status === 'running' || eng.status === 'starting';
+    startBtn.disabled = busyNow || eng.status === 'running' || eng.status === 'starting' || !startSlotConfigured;
     if (startBtn.classList && typeof startBtn.classList.toggle === 'function') {
       const pausedNow = isPairPaused(eng);
       startBtn.classList.toggle('primary', !pausedNow);
       startBtn.classList.toggle('ghost', pausedNow);
     }
-    startBtn.title = eng.status === 'running' || eng.status === 'starting'
+    startBtn.title = !startSlotConfigured
+      ? 'Configure this slot first — Planner and Worker bindings are missing (Configure slot)'
+      : eng.status === 'running' || eng.status === 'starting'
       ? 'Already running — Stop or Pause to change state'
       : eng.status === 'paused'
         ? 'Start fresh — discard the paused turn position and begin a new session with a fresh Planner kickoff (unresolved payload archived as evidence and never resent, awaiting Worker report archived and not re-delivered, detector state resets before verification). Use Resume turn flow to continue the paused turn instead.'
@@ -1417,14 +1420,15 @@ function updateCockpit() {
               return item;
             };
             const items = [];
+            const slotConfiguredStart = typeof pairConfigured === 'function' ? pairConfigured(pair) : true;
             items.push(makeStartItem('Start fresh — existing session', async () => {
               if (selectedProjectId && typeof startProject === 'function') {
                 startProject(selectedProjectId, cockpitPairIdForSelected());
               }
-            }, eng.status === 'running' || eng.status === 'starting',
+            }, eng.status === 'running' || eng.status === 'starting' || !slotConfiguredStart,
               'Start a new session with a fresh Planner kickoff. Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification.'));
             items.push(makeStartItem('Start with prompt above', startWithKickoffPrompt,
-              !editable || !!requestBusy));
+              !editable || !!requestBusy || !slotConfiguredStart));
             items.push(makeStartItem('Edit kickstart prompt…', async () => {
               if (typeof openKickstartDrawer === 'function') openKickstartDrawer(false);
             }));
@@ -1440,7 +1444,7 @@ function updateCockpit() {
               ? nextSessionTitlePreview(project, pair) : null;
             items.push(makeStartItem(
               armed ? `Confirm new session ${expectedTitle || ''} and switch` : 'Start with new session…',
-              startNewSession, !isChatgptPlanner || !!requestBusy || !!eng.pending || !!eng.unresolved));
+              startNewSession, !isChatgptPlanner || !!requestBusy || !!eng.pending || !!eng.unresolved || !slotConfiguredStart));
             if (typeof startMenu.replaceChildren === 'function' && typeof document.createElement === 'function') {
               startMenu.replaceChildren(...items);
             }

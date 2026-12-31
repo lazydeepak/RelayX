@@ -3762,11 +3762,11 @@ jobs:
     context added (project, slot role, previous session title and exchange total,
     unchanged worker, relay rules), creates the next project-aware session in the
     same GPT with the slot-aware dash title from the numbering helper, renames and
-    verifies it, then automatically rotates the binding (old binding archived) and
-    switches the relay over, consuming the new session first reply instead of baselining
-    it. A two-click confirm shows the proposed title first and the backend refuses
-    if the proposed title changed since confirm.
-  status: claimed
+    verifies it, then automatically rotates the binding (old binding released without
+    archiving) and switches the relay over, consuming the new session first reply
+    instead of baselining it. A two-click confirm shows the proposed title first and
+    the backend refuses if the proposed title changed since confirm.
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -3799,8 +3799,9 @@ jobs:
     - Live dashboard restart to load the backend action (separate Owner action)
   acceptance:
     criteria:
-    - New-session action creates, renames, archives old binding, rotates URL, and
-      starts the relay consumed-first-reply (dashboard test)
+    - New-session action creates, renames, releases the prior conversation without
+      archiving (keeps it reusable in the prepared pool), rotates URL, and starts
+      consuming the first reply (dashboard test)
     - Consume-existing-prompt admission dispatches the first reply instead of baselining
       it (runner test)
     - Title preview numbering in UI matches backend pattern (frontend node test)
@@ -3814,12 +3815,12 @@ jobs:
       + live verify)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: planner-verdict-2027-01-01
+    verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_dashboard.py test_relayx_runner.py test_frontend_concurrency.py
     -q
@@ -3830,16 +3831,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree with fake-adapter tests. No live switch
-    was performed during verification; the first real switch happens only on the owner
-    cockpit click after the next authorized restart loads the backend action. The
-    start panel stays visible for configured slots with a dedicated new-session message
-    field, and running unresolved deliveries block the switch until a safe boundary.
-    Sidebar enumeration augments numbering best-effort over the stored scan. Start
-    types are consolidated into the Start split-button menu, and the kickstart editors
-    moved from permanent panel textareas into a linked drawer. Cockpit layout is compact
-    and folded by default with the payload promoted below the start flow. Planner/Owner
-    acceptance pending.
+  next_action: 'Planner technical verdict recorded 2027-01-01: all seven registered criteria met under the corrected criterion-1 wording (see evidence). Worker-level technical acceptance recorded; Owner acceptance recorded 2027-01-01. No live switch was performed; the first real switch happens only on the owner cockpit click after an authorized restart loads the backend action.'
   evidence:
   - 'Flow re-check 2026-12-30: fixed a permanent mismatch loop where the frontend
     preview (stored titles only) could never match the backend title when live sidebar
@@ -3858,6 +3850,10 @@ jobs:
     prepared conversations must stay reusable; URL identity, not title, is the binding
     key), so released sessions re-enter the prepared pool instead of being permanently
     excluded.'
+  - 'Criterion 1 correction (Planner-Worker agreement, re-applied with this verdict): recorded Owner decision (commit da0ac49 body: previous ChatGPT conversation stays in the sidebar as a reusable prepared session instead of being archived into RelayX history, where its URL would be permanently excluded from the prepared-pool reuse logic; switch records a release event; numbering follows lowest never-bound prepared number; titles are labels, URL is binding identity) supersedes the stale archives-old-binding wording. Direct proof: test_dashboard.py:1399 asserts the prior URL is NOT in archived_pairs after switch (assertFalse any archived pair ending /c/old-conv); prepared-pool reuse tests (:1407 reused_existing, :1473 lowest prepared, :1508 duplicate-title unbound copy) prove released/prepared conversations are reusable. Criterion 1 end-to-end (test_start_new_session_creates_renames_rotates_and_switches :1353) also asserts title-changed and safe-boundary refusals, converted kickstart carrying the user message plus Previous planner session context, URL rotation, and engine running.'
+  - 'Criteria 2, 3, 6 (automated, clean git-archive checkout of HEAD 38cdf25): criterion 2 test_start_consume_existing_prompt_dispatches_first_reply PASS (test_relayx_runner.py:5875, pre-existing reply dispatched to Worker without kickoff send); criterion 3 test_next_session_title_preview_and_wiring PASS (test_frontend_concurrency.py:1159, current+1 preview Bot-Dev-7/Bot-Misc-2/Bot-Master-1/OdareHub-Rev-2); criterion 6 prepared-pool reuse family PASS (:1407/:1442/:1473/:1508, lowest never-bound prepared number wins, duplicate-title sidebar scan reuses unbound copy). Registered command measured on the clean checkout: pytest test_dashboard.py test_relayx_runner.py test_frontend_concurrency.py -q = 589 passed; progress_tool.py check ok. Full suite (pytest -q) is not a registered command for this job and was not run on the clean checkout - no full-suite result is claimed.'
+  - 'Criteria 4, 5, 7 (rendered review completed 2026-12-31/2027-01-01 on Planner acceptance of the Worker browser inspection): frontend tests assert the consolidated split-button Start menu with all start types and no scattered kickoff-box buttons (criterion 4), kickstart drawer structure linked from start summary/Start menu/Planner node menu/activity card menu (criterion 5), and folded-details DOM order with flow-first CSS (criterion 7). Rendered inspection by the Worker in the in-app browser (no pair actions, no Start/switch submitted, non-GET requests 0 on the capture runs): at 551px viewport menu bounds x=29 w=250 right=279 and drawer x=29 w=493 right=522, both inside the viewport, start details folded by default; at 390px read-only CDP captures menu x=29 w=250 right=279 and drawer x=29 w=332 right=361 with document scrollWidth=390. Activity card menu and Planner flow node menu entries each opened the same drawer (DOM-verified, drawer hidden true->false); the flow-node screenshot timed out and is not claimed. Screenshot files themselves were not accessible to the Planner (data-URL/relative-path/file-panel attempts did not transfer), so the verdict rests on this Worker browser inspection plus the measurements above, explicitly accepted by the Planner 2027-01-01; the Planner independent 1440px view (drawer closed) is not claimed as seeing the 551px state. No live switch was ever performed; backend mismatch-fix activation still needs an authorized restart (scope_out).'
+  - 'Planner verdict 2027-01-01: criteria 4, 5 and 7 rendered review accepted as complete on the Worker 551px inspection and confirmation (no pair actions taken); criterion 1 corrected release-without-archive wording and evidence accepted; all seven registered criteria met with the measured evidence above. Worker-level technical acceptance recorded (verification measured); acceptance.owner.state remains pending and this does not imply fully_accepted.'
   provenance:
     derived_from: []
   extensions:
@@ -5806,6 +5802,57 @@ jobs:
     - RELAYX-WATCH-MOBILE-NAV
   extensions:
     origin: responsive-navigation-audit-2026-12-31
+- id: RELAYX-UNCONFIGURED-START-GATE-01
+  milestone: RELAYX-MULTISLOT
+  title: Disable Start fresh for slots without Planner/Worker binding
+  objective: A slot whose pair has no Planner binding or no Worker binding (e.g. RelayX.Misc and RelayX.Reviewer, both planner_url/worker_session empty) must not offer an enabled Start. The floor Start fresh button and the Start-menu start items are disabled until the slot is configured, with a Configure-slot-first title; configured slots keep exactly the previous enabled behavior
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-UNCONFIGURED-START-GATE-2027-01-01
+    text: 'Owner directed in-session on 2027-01-01 ("la fix hani hala") after the Worker confirmed on the live dashboard that the unconfigured RelayX.Misc slot (and by the same logic RelayX.Reviewer) shows an enabled Start fresh button despite having no Planner/Worker binding.'
+    scope_in:
+    - 'dashboard-cockpit.js: gate floor Start fresh disabled state and Start-menu start items (existing session, prompt above, new session) on pairConfigured(pair), with Configure-this-slot-first title; Edit kickstart prompt stays reachable'
+    - 'test_frontend_concurrency.py: unconfigured-pair scenario in the cockpit start/stop harness (disabled floor + menu items, configured pair unchanged)'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Backend /api/start behavior, configured-slot start semantics, and any live pair action (no start/switch submitted; frontend is served from disk, live check is read-only)'
+    - 'Dashboard restart (separate Owner action); changes to Stop/Queue/Verify/Configure availability'
+  acceptance:
+    criteria:
+    - Unconfigured pair (Planner binding or Worker binding missing) shows floor Start fresh disabled with Configure-this-slot-first title even when stopped, idle and not busy (frontend node test)
+    - Start-menu start items (existing session, prompt above, new session) are disabled for an unconfigured pair while Edit kickstart prompt remains enabled (frontend node test)
+    - Configured stopped/paused pairs keep Start fresh enabled exactly as before (existing harness assertions unchanged and passing)
+    - Registered focused commands pass (frontend concurrency tests, lint:js, progress generate/check)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - npm run lint:js
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree under the recorded Owner direction; Planner technical review pending, Owner acceptance pending separately.
+  evidence: []
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-unconfigured-start-gate-2027-01-01
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

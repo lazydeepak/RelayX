@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 76 · fully_accepted: 45 · claimed: 11 · verified: 1 · technically_accepted: 6 · active: 0 · ready: 1 · proposed: 10 · blocked: 0
+- Jobs: 77 · fully_accepted: 46 · claimed: 11 · verified: 1 · technically_accepted: 6 · active: 0 · ready: 1 · proposed: 10 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -36,7 +36,6 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-LIVE-REPORTING-01** (claimed) — Live now/next narration on every flow surface
 - **RELAYX-LIVE-EVENTS-01** (claimed) — Instant live-events area in the cockpit via SSE push
 - **RELAYX-SESSION-GEN-01** (claimed) — Project-aware session generation and slot-aware rename (step 1)
-- **RELAYX-NEW-SESSION-SWITCH-01** (claimed) — Start-with-new-session with auto-rotate binding and switch
 - **RELAYX-LOOP-DETECTOR-01** (technically_accepted) — Loop detector module over relayed messages
 - **RELAYX-RELAY-MONITORING-01** (technically_accepted) — Relay Monitoring system (stage 1 — slot health from existing status)
 - **RELAYX-BUTTON-AUDIT-REDESIGN-01** (technically_accepted) — Button audit redesign (add/remove/edit/consolidate, wiring and backend hardening)
@@ -44,10 +43,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-UIUX-RECOVERY-GUIDANCE-01** (technically_accepted) — RelayX recovery guidance implementation (auth, awaiting Worker, pending question, Retry labels, feedback surfaces)
 - **RELAYX-BUSY-WAIT-RECOVERY-01** (technically_accepted) — Automatic busy-wait recovery (no fence for never-submitted deliveries)
 - **RELAYX-WATCH-MOBILE-NAV-CORRECTIVE-01** (verified) — Responsive navigation corrective fixes (visible labels, touch-tablet rail, resize state, focus)
+- **RELAYX-UNCONFIGURED-START-GATE-01** (claimed) — Disable Start fresh for slots without Planner/Worker binding
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/35
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 25/36
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/29
 - **RELAYX-RELAY-RELIABILITY** (active) — Relay delivery and recovery correctness · fully accepted 0/6
 
