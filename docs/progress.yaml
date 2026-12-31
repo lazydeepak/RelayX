@@ -87,7 +87,7 @@ milestones:
     text: null
     scope_in: []
     scope_out: []
-  next_action: Job A (busy-wait recovery) implemented 2026-12-31 pending Planner review; Job B (Catch) remains proposed pending its durable no-submission proof approval.
+  next_action: Job A (busy-wait recovery) implemented 2026-12-31 pending Planner review; Job B (Catch) remains proposed pending its durable no-submission proof approval; RELAYX-URL-BINDING-IDENTITY-01 (G1+G2) proposed 2026-12-31 pending Planner agreement and authorization.
   records:
     record: docs/progress.yaml
     history: docs/progress.yaml
@@ -3878,6 +3878,59 @@ jobs:
       - RELAYX-BUSY-WAIT-RECOVERY-01
   extensions:
     origin: bot-master-busy-wait-incident-2026-12-31
+- id: RELAYX-URL-BINDING-IDENTITY-01
+  milestone: RELAYX-RELAY-RELIABILITY
+  title: Conversation-identity duplicate protection for URL bindings (G1+G2, incl. G6 reuse)
+  objective: The same ChatGPT conversation cannot be bound twice to any configured Planner or Worker role, project or slot, regardless of URL form
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out:
+      - 'Not authorized yet: proposed 2026-12-31 for Planner agreement. No existing authorization covers it (checkpoint-rows auth is frontend presentation only; busy-wait Job A auth is relayx_runner.py only; this milestone auth is null). Implementation requires a recorded Owner/Planner authorization ref before any code change.'
+      - 'Exclusions (separate future jobs): G3 candidate-tab opening, G4 API-side verification enforcement on save, G5 URL validation/host allowlist changes'
+      - 'No live binding changes, service restarts or message dispatch under this proposal'
+  acceptance:
+    criteria:
+      - 'Conversation identity is compared by conversation id across short /c/<id> and gizmo /g/<gpt>/c/<id> forms (query/fragment/trailing-slash insensitive); same conversation in different forms is rejected wherever it is already bound'
+      - 'Duplicate rejection is cross-role: candidate Planner or Worker ChatGPT URL against any configured Planner or Worker ChatGPT URL in any project/slot; OpenCode session duplicate rules unchanged'
+      - 'Archived bindings remain excluded from the duplicate inventory (archived URLs/sessions reusable), matching current _check_connection_duplicate semantics'
+      - 'Frontend duplicateBindingMessage uses the same conversation-id comparison and cross-role scope as the backend, naming the matched slot'
+      - 'New-session prepared reuse (G6) excludes conversations already bound/archived by conversation identity, not only by exact URL string'
+      - 'Compatibility: no stored URL rewriting, no pair journal identity (pair_binding_key) change, no _binding_id change, no resume-fingerprint change; canonical conversation key is comparison-only at check time, so existing journals and totals cannot fork'
+      - 'Full check chain passes (ruff, lint:js, typecheck, pytest, progress generate/check); diff limited to relayx_dashboard.py, dashboard-config.js, tests and register docs'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+    - 'python3 -m pytest test_dashboard.py -q -k "duplicate or planner_project_identity or new_session"'
+    - 'ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q'
+    - 'python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check'
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Proposed only (2026-12-31). Await Planner agreement and a recorded implementation authorization ref; then implement comparison-only canonical identity in _check_connection_duplicate, frontend duplicateBindingMessage and _start_new_session known-set. G3/G4/G5 remain separate.
+  evidence:
+    - 'Audit baseline 2026-12-31 (read-only probe via _check_connection_duplicate on the fixture app): exact gizmo-form planner duplicate RAISED (PASS, existing); same conversation via short /c/ form ALLOWED (FAIL, G1); candidate Worker ChatGPT URL equal to a bound Planner URL ALLOWED (FAIL, G2 cross-role); distinct conversation ALLOWED (PASS). Existing focused tests (exact duplicate, gizmo/short identity parsing, connection-replace archives, candidate verify, duplicate-bot merge, load dedupe, save-create-stopped) pass: 7 passed. Code refs: duplicate check relayx_dashboard.py:3287-3321 (full-path normalize only, planner-vs-planner + session-vs-session); journal identity pair_binding_key relayx_runner.py:206-218 (legacy raw-URL form, must not change); cycle key already conversation-keyed relayx_runner.py:117-131; _binding_id raw-URL hash relayx_runner.py:200-203 also used for transport owner identity, leave unchanged; prepared-reuse exact-string known set relayx_dashboard.py:4429-4438 (G6).'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: url-binding-audit-2026-12-31
 
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
