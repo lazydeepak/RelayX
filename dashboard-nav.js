@@ -1252,9 +1252,11 @@ function updateAttentionPage() {
       startBtn.type = 'button';
       startBtn.className = 'btn small-btn primary';
       startBtn.textContent = 'Start fresh';
-      startBtn.title = item.operationId
+      startBtn.title = item.fenceKind === 'payload'
         ? 'Start a new session with a fresh Planner kickoff. The unconfirmed payload is archived as evidence and never resent; detector state resets before verification.'
-        : 'Start a new session with a fresh Planner kickoff. The awaiting Worker record is archived as evidence and its report will not be re-delivered by the new run; detector state resets before verification.';
+        : item.fenceKind === 'awaiting'
+          ? 'Start a new session with a fresh Planner kickoff. The awaiting Worker record is archived as evidence and its report will not be re-delivered by the new run; detector state resets before verification.'
+          : 'Start a new session with a fresh Planner kickoff. Fresh-start preparation can archive prior unresolved evidence and reset detector state before verification; this fence is neither a confirmed payload operation nor an awaiting Worker report, and admission may still fail.';
       startBtn.onclick = (event) => {
         event.stopPropagation();
         if (typeof startProject === 'function') startProject(item.projectId, item.pairId || null);

@@ -1873,10 +1873,17 @@ pairEngineState = { s1: { status: "stopped", phase: "stopped", error: "boom-lega
 updateAttentionPage();
 texts = rows().map(allText);
 assert.ok(texts.some((t) => /Unclassified fence \(Legacy unresolved delivery requires operator reconciliation\)/.test(t)), texts.join(" | "));
+const startFreshTitle = () => {
+  let found = null;
+  const walk = (el) => { if (found) return; if (el.tag === "button" && (el.textContent || "").trim() === "Start fresh") { found = el; return; } (el.children || []).forEach(walk); };
+  walk($("attention_list")); return found ? (found.title || "") : "";
+};
 const legacyLabels = btnLabels($("attention_list"));
 for (const bad of ["Deliver pending payload", "Verify receipt", "Feed Worker report to Planner", "Discard awaiting report", "Retry now"]) {
   assert.ok(!legacyLabels.includes(bad), `unsupported ${bad} offered: ${legacyLabels.join(",")}`);
 }
+assert.match(startFreshTitle(), /neither a confirmed payload operation nor an awaiting Worker report/);
+assert.doesNotMatch(startFreshTitle(), /awaiting Worker record is archived/);
 // Unreadable-journal fence + error: same unclassified treatment.
 pairEngineState = { s1: { status: "stopped", phase: "stopped", error: "boom-unreadable",
   unresolved: { reason: "Pair journal unreadable; operator reconciliation required: disk error" },
@@ -1890,6 +1897,24 @@ const unreadableLabels = btnLabels($("attention_list"));
 for (const bad of ["Deliver pending payload", "Verify receipt", "Feed Worker report to Planner", "Discard awaiting report", "Retry now"]) {
   assert.ok(!unreadableLabels.includes(bad), `unsupported ${bad} offered: ${unreadableLabels.join(",")}`);
 }
+assert.match(startFreshTitle(), /neither a confirmed payload operation nor an awaiting Worker report/);
+assert.doesNotMatch(startFreshTitle(), /awaiting Worker record is archived/);
+// Payload and awaiting fixtures keep their distinct Start fresh titles.
+pairEngineState = { s1: { status: "stopped", phase: "stopped",
+  unresolved: { operation_id: "op1" },
+  unresolved_detail: { operation_id: "op1", direction: "planner_to_worker", reason: "receipt timeout" },
+  worker_observation: { state: "idle", busy: false }, last_worker_id: "w-old",
+  last_confirmed_delivery: { direction: "planner_to_worker" }, counters: {} } };
+updateAttentionPage();
+assert.match(startFreshTitle(), /unconfirmed payload is archived as evidence and never resent/);
+pairEngineState = { s1: { status: "stopped", phase: "stopped",
+  unresolved: { reason: "awaiting_worker: awaits report" },
+  unresolved_detail: { reason: "awaiting_worker: awaits report" },
+  worker_observation: { state: "idle", busy: false, latest_completed_id: "w-new" },
+  last_worker_id: "w-old", worker_response_baseline_id: "w-old",
+  last_confirmed_delivery: { direction: "planner_to_worker" }, counters: {} } };
+updateAttentionPage();
+assert.match(startFreshTitle(), /awaiting Worker record is archived as evidence and its report will not be re-delivered/);
 console.log("attention fence render ok");
 '''
         result = subprocess.run(["node", "--input-type=module", "-e", script],
