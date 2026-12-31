@@ -3414,13 +3414,14 @@ function renderTemplateList(listEl, entries, worker) {
     const relPath = file.path || `${worker ? 'worker/' : ''}${file.id}.txt`;
     const row = document.createElement('div');
     row.className = 'template-row';
-    const mainBtn = document.createElement('button');
-    mainBtn.type = 'button';
-    mainBtn.className = 'btn small-btn ghost template-file' + (templateFile && templateFile.path === relPath ? ' is-active' : '');
-    if (mainBtn.dataset) mainBtn.dataset.templatePath = relPath;
-    mainBtn.textContent = file.label || file.id;
-    mainBtn.title = `View / edit prompts/${relPath}`;
-    mainBtn.onclick = () => openTemplateEditor(file, listEl, worker, 'edit');
+    // Title is a plain label, not an action: opening the editor lives on
+    // the Edit button (and the row menu toggle), so the name box itself is
+    // not a clickable target.
+    const titleLabel = document.createElement('span');
+    titleLabel.className = 'template-file' + (templateFile && templateFile.path === relPath ? ' is-active' : '');
+    if (titleLabel.dataset) titleLabel.dataset.templatePath = relPath;
+    titleLabel.textContent = file.label || file.id;
+    titleLabel.title = `prompts/${relPath}`;
 
     const menuBtn = document.createElement('button');
     menuBtn.type = 'button';
@@ -3485,7 +3486,7 @@ function renderTemplateList(listEl, entries, worker) {
     };
 
     actions.append(copyBtn, editBtn, delBtn);
-    row.append(mainBtn, menuBtn, actions);
+    row.append(titleLabel, menuBtn, actions);
     listEl.append(row);
   }
 }
