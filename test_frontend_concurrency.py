@@ -1560,6 +1560,10 @@ console.log("batch5 verify key ok");
         self.assertIn("The awaiting Worker record is archived as evidence and its report will not be re-delivered", shipped)
         self.assertIn("prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification", shipped)
         self.assertIn("model.authError", shipped)
+        # B1 correction: split-menu + flow-node Start fresh carry consequence
+        # titles, and the awaiting-Worker branch names the awaiting record.
+        self.assertIn("The awaiting Worker record is archived as evidence and its report will not be re-delivered by the new run; detector state resets before verification.", shipped)
+        self.assertIn("this does not retry the failed step", shipped)
         funcs = extract_functions(module_source(), [
             "cockpitNowModel", "flowNarrationText", "plannerObservationView", "phaseLabel",
             "stageLabel", "formatDurationHMS", "plannerCooldownText", "isPairPaused", "pairConfigured"])

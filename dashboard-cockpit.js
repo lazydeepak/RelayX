@@ -616,7 +616,9 @@ function openFlowNodeMenu(seat, index, trigger) {
     const source = $(id);
     const mirrorLabel = id === 'cockpit_start' || id === 'cockpit_pause';
     const label = mirrorLabel && source && source.textContent ? source.textContent : fallback;
-    return makeItem(label, id, null, false);
+    return makeItem(label, id, null, false, '', id === 'cockpit_start'
+      ? 'Start a new session with a fresh Planner kickoff. Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.'
+      : undefined);
   });
   // Waiting on the Planner (e.g. it declined for authorization and the
   // owner has since talked to it directly): offer an immediate retry so
@@ -949,7 +951,7 @@ function openFlowNodeMenu(seat, index, trigger) {
         if (selectedProjectId && typeof startProject === 'function') {
           startProject(selectedProjectId, cockpitPairIdForSelected());
         }
-      }));
+      }, false, '', 'Start a new session with a fresh Planner kickoff (this does not retry the failed step). Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.'));
     } else if (eng.error && seat === 'planner') {
       items.push(makeItem('Retry · Refresh Planner', 'cockpit_refresh'));
     } else if (eng.error) {
@@ -1332,12 +1334,13 @@ function updateCockpit() {
         startMenuBtn.onclick = () => {
           const opening = startMenu.hidden;
           if (opening) {
-            const makeStartItem = (label, handler, disabled) => {
+            const makeStartItem = (label, handler, disabled, titleText) => {
               const item = document.createElement('button');
               item.type = 'button';
               item.className = 'cockpit-flow-menu-item';
               item.setAttribute('role', 'menuitem');
               item.textContent = label;
+              if (titleText) item.title = titleText;
               item.disabled = !!disabled;
               item.onclick = async () => {
                 startMenu.hidden = true;
@@ -1351,7 +1354,8 @@ function updateCockpit() {
               if (selectedProjectId && typeof startProject === 'function') {
                 startProject(selectedProjectId, cockpitPairIdForSelected());
               }
-            }, eng.status === 'running' || eng.status === 'starting'));
+            }, eng.status === 'running' || eng.status === 'starting',
+              'Start a new session with a fresh Planner kickoff. Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.'));
             items.push(makeStartItem('Start with prompt above', startWithKickoffPrompt,
               !editable || !!requestBusy));
             items.push(makeStartItem('Edit kickstart prompt…', async () => {
@@ -1774,7 +1778,9 @@ function updateCockpitNow(eng, pair) {
         });
         discardItem.disabled = !!requestBusy;
       }
-      menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff. The unconfirmed payload is archived as evidence and never resent; detector state resets before verification.',
+      menuItem('Start fresh', 'btn small-btn primary', model.operationId
+        ? 'Start a new session with a fresh Planner kickoff. The unconfirmed payload is archived as evidence and never resent; detector state resets before verification.'
+        : 'Start a new session with a fresh Planner kickoff. The awaiting Worker record is archived as evidence and its report will not be re-delivered by the new run; detector state resets before verification.',
         closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
       menuItem('Review on Attention', 'btn small-btn ghost', 'Open the Attention page for this slot’s full history.',
         closeThen(() => {
