@@ -1558,7 +1558,8 @@ console.log("batch5 verify key ok");
         shipped = module_source()
         # State-specific Start fresh consequence disclosure on every surface.
         self.assertIn("The awaiting Worker record is archived as evidence and its report will not be re-delivered", shipped)
-        self.assertIn("prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification", shipped)
+        self.assertIn("Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification", shipped)
+        self.assertNotIn("unresolved/awaiting evidence is archived", shipped)
         self.assertIn("model.authError", shipped)
         # B1 correction: split-menu + flow-node Start fresh carry consequence
         # titles, and the awaiting-Worker branch names the awaiting record.

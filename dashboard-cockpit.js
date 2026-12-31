@@ -617,7 +617,7 @@ function openFlowNodeMenu(seat, index, trigger) {
     const mirrorLabel = id === 'cockpit_start' || id === 'cockpit_pause';
     const label = mirrorLabel && source && source.textContent ? source.textContent : fallback;
     return makeItem(label, id, null, false, '', id === 'cockpit_start'
-      ? 'Start a new session with a fresh Planner kickoff. Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.'
+      ? 'Start a new session with a fresh Planner kickoff. Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification.'
       : undefined);
   });
   // Waiting on the Planner (e.g. it declined for authorization and the
@@ -951,7 +951,7 @@ function openFlowNodeMenu(seat, index, trigger) {
         if (selectedProjectId && typeof startProject === 'function') {
           startProject(selectedProjectId, cockpitPairIdForSelected());
         }
-      }, false, '', 'Start a new session with a fresh Planner kickoff (this does not retry the failed step). Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.'));
+      }, false, '', 'Start a new session with a fresh Planner kickoff (this does not retry the failed step). Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification.'));
     } else if (eng.error && seat === 'planner') {
       items.push(makeItem('Retry · Refresh Planner', 'cockpit_refresh'));
     } else if (eng.error) {
@@ -1196,8 +1196,8 @@ function updateCockpit() {
     startBtn.title = eng.status === 'running' || eng.status === 'starting'
       ? 'Already running — Stop or Pause to change state'
       : eng.status === 'paused'
-        ? 'Start fresh — discard the paused turn position and begin a new session with a fresh Planner kickoff (prior unresolved/awaiting evidence is archived, never deleted or resent, and detector state resets before verification). Use Resume turn flow to continue the paused turn instead.'
-        : 'Start fresh — new session with a fresh Planner kickoff; Cycle resets. Before verification, prior unresolved or awaiting evidence is archived (never deleted or resent) and detector state resets';
+        ? 'Start fresh — discard the paused turn position and begin a new session with a fresh Planner kickoff (unresolved payload archived as evidence and never resent, awaiting Worker report archived and not re-delivered, detector state resets before verification). Use Resume turn flow to continue the paused turn instead.'
+        : 'Start fresh — new session with a fresh Planner kickoff; Cycle resets. Before verification, unresolved payload archived as evidence and never resent, awaiting Worker report archived and not re-delivered, detector state resets before verification';
   }
   const stopBtn = $('cockpit_stop');
   if (stopBtn) {
@@ -1355,7 +1355,7 @@ function updateCockpit() {
                 startProject(selectedProjectId, cockpitPairIdForSelected());
               }
             }, eng.status === 'running' || eng.status === 'starting',
-              'Start a new session with a fresh Planner kickoff. Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.'));
+              'Start a new session with a fresh Planner kickoff. Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification.'));
             items.push(makeStartItem('Start with prompt above', startWithKickoffPrompt,
               !editable || !!requestBusy));
             items.push(makeStartItem('Edit kickstart prompt…', async () => {
@@ -1809,8 +1809,8 @@ function updateCockpitNow(eng, pair) {
         feedItemStartable.disabled = !!requestBusy || workerBusyNow;
       }
       menuItem('Start fresh', 'btn small-btn primary', model.authError
-        ? 'Start a new session — preparation can archive prior unresolved/awaiting evidence and reset detector state before authentication verification, which this error will fail until sign-in is fixed.'
-        : 'Start a new session with a fresh Planner kickoff. Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.',
+        ? 'Start a new session — preparation can archive evidence and reset detector state before authentication verification: unresolved payload archived as evidence and never resent, awaiting Worker report archived and not re-delivered. This error will fail verification until sign-in is fixed.'
+        : 'Start a new session with a fresh Planner kickoff. Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification.',
         closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
       if (model.authError) {
         menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation to address sign-in or rendering.',
@@ -1832,7 +1832,7 @@ function updateCockpitNow(eng, pair) {
         const resumeItem = menuItem('Resume turn flow', 'btn small-btn primary', 'Resume the remembered paused turn — no fresh kickstart.',
           closeThen(clickSource('cockpit_pause')));
         resumeItem.disabled = !!requestBusy;
-        menuItem('Start fresh — discard paused turn', 'btn small-btn ghost', 'Discard the paused turn position and begin a new session with a fresh Planner kickoff. Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.',
+        menuItem('Start fresh — discard paused turn', 'btn small-btn ghost', 'Discard the paused turn position and begin a new session with a fresh Planner kickoff. Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification.',
           closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
       }
       const retryItem = menuItem('Retry now', model.paused ? 'btn small-btn ghost' : 'btn small-btn primary', 'Break in and retry the current step immediately.',
@@ -2900,7 +2900,7 @@ function renderActiveOverview() {
       btn.className = 'btn small-btn' + (label === 'Start' ? ' primary' : '');
       btn.textContent = label;
       btn.disabled = !!disabled;
-      const tip = { Start: 'Start fresh — new session + Planner kickoff; Cycle resets, paused turn position discarded; prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification',
+      const tip = { Start: 'Start fresh — new session + Planner kickoff; Cycle resets, paused turn position discarded; unresolved payload archived as evidence and never resent, awaiting Worker report archived and not re-delivered, detector state resets before verification',
         Pause: 'Pause after current turn — drains to a safe boundary; Resume continues this turn',
         Resume: 'Resume paused turn — continues the remembered turn, no fresh kickstart',
         Stop: 'Stop — ends the run; afterwards use Start fresh, Resume is unavailable' }[label] || label;
