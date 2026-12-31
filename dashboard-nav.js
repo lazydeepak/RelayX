@@ -1172,7 +1172,9 @@ function updateAttentionPage() {
       startBtn.type = 'button';
       startBtn.className = 'btn small-btn primary';
       startBtn.textContent = 'Start fresh';
-      startBtn.title = 'Start a new session with a fresh Planner kickoff. The unconfirmed payload is kept in the journal as evidence and is never resent.';
+      startBtn.title = item.operationId
+        ? 'Start a new session with a fresh Planner kickoff. The unconfirmed payload is archived as evidence and never resent; detector state resets before verification.'
+        : 'Start a new session with a fresh Planner kickoff. The awaiting Worker record is archived as evidence and its report will not be re-delivered by the new run; detector state resets before verification.';
       startBtn.onclick = (event) => {
         event.stopPropagation();
         if (typeof startProject === 'function') startProject(item.projectId, item.pairId || null);

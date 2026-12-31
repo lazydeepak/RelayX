@@ -1,5 +1,5 @@
 schema: relay-beacon/progress@v1
-updated_at: '2026-12-30'
+updated_at: '2026-12-31'
 project:
   id: relayx
   name: RelayX
@@ -3638,6 +3638,68 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-directed-uiux-findings-2026-12-30
+
+- id: RELAYX-UIUX-RECOVERY-GUIDANCE-01
+  milestone: null
+  title: RelayX recovery guidance implementation (auth, awaiting Worker, pending question, Retry labels, feedback surfaces)
+  objective: 'Implement the agreed frontend-only recovery-guidance fixes from the multi-round error-recovery audit: accurate stopped-auth next steps, state-specific Start fresh consequence disclosure distinguishing unresolved payload from awaiting Worker evidence, Feed gating and Attention Feed availability, state-aware pending-question guidance, operation-named Retry labels with usable next steps instead of misleading Retry actions, and action-result visibility on the originating surface — preserving all backend behavior.'
+  status: ready
+  priority:
+    value: null
+    set_by: user
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: PLANNER-GO-RECOVERY-GUIDANCE-B1-2026-12-31
+    text: 'Planner agreed the proposed bounded job and batch order with three scope corrections (2026-12-31), then gave GO for B1 only. Corrections: B1/B2 disclose Start fresh consequences wherever relevant, distinguishing unresolved payload evidence from awaiting Worker reports and disclosing fresh-start preparation (archive evidence, reset detector state) before authentication preflight fails — no confirmation arm required; B3 pending-question guidance is state-aware (running keeps automatic Planner handling primary, manual answer guidance when automatic handling failed or relay paused/stopped, with the separate continuation path explained); B4 disabling misleading Retry actions only where a usable next step remains (max-length keeps rotation guidance and a Configure/rotate path). B2 Feed gating uses feedCandidate + Worker busy with a visible reason; Attention Feed appears only for the awaiting-report case via the existing guarded handler. B5 feedback visibility scope as proposed.'
+    scope_in:
+    - B1 stopped-auth guidance and Start fresh consequence disclosure in dashboard-cockpit.js/dashboard-nav.js (auth branch, card-menu discoverability, consequence titles distinguishing payload vs awaiting evidence incl. pre-verification archive/reset)
+    - B2 awaiting-Worker guidance, Feed gating (feedCandidate/busy with visible reason), Attention awaiting Feed action, Start fresh consequence copy in dashboard-cockpit.js/dashboard-nav.js
+    - B3 pending-question guidance in dashboard-cockpit.js (card branches keyed on running vs paused/stopped and pending_question; answer result note explaining relay continuation)
+    - B4 Retry label/gating corrections in dashboard-cockpit.js/dashboard-nav.js (operation-named flow items; Attention Retry now suppressed/replaced with a usable route for stopped-no-resume and max-length errors)
+    - B5 result visibility on originating surfaces in dashboard-nav.js/dashboard-cockpit.js/dashboard-state.js (Attention-visible result line; cockpit-visible flow action results)
+    - Focused frontend tests per batch plus full check chain and rendered read-only verification; register evidence in the same commit as each batch
+    scope_out:
+    - Any backend change: endpoints, payloads, pinning, guards, runner precedence, transport behavior, engine defaults, recovery semantics, watcher/detector lifecycle, binding validation (stop and report if a batch proves one is required)
+    - F1 emergency-hold/manual-Start semantics (open Owner design question; copy must not imply a change)
+    - New backend fields or endpoints (including worker_question_autofeed stage exposure); new Worker free-text message capability
+    - Starting, stopping, pausing, resuming, refreshing, verifying, rebinding, dispatching, retrying, releasing, or messaging any live pair; live dashboard restart; synthetic live recovery states
+    - Confirmation arms for Start fresh (explicitly not required by this agreement)
+  acceptance:
+    criteria:
+    - Stopped auth/render error gives the accurate sequence (Open Planner to fix sign-in/rendering, Refresh only if a reload is needed, Verify, then Start), with no disabled-Stop suggestion and Open/Refresh/Verify discoverable from the stopped-error card menu
+    - Start fresh consequence copy at every relevant entry point distinguishes unresolved payload evidence from awaiting Worker evidence and discloses pre-verification archival + detector reset; archived evidence is never described as deleted or resent
+    - Awaiting-Worker Feed is gated on feedCandidate/Worker-busy with a visible unavailable reason everywhere it is offered, and Attention offers Feed (existing guarded handler, arm retained) for the awaiting-report case
+    - Pending-question card guidance is state-aware (running automatic-primary vs paused/stopped manual-answer primary) and post-answer copy explains the separate continuation (paused may Resume; stopped may Feed once a report is ready; answering does not restart RelayX)
+    - Flow-menu Retry-prefixed items are named for their actual operation (refresh/resume/pause/fresh start), and Attention Retry now is not offered where it cannot resolve the error (stopped-no-resume, maximum-length) while a usable next step (rotation/Configure route) remains visible
+    - Action results are visible on the originating surface (Attention-visible results for Attention actions; cockpit-visible results for flow-menu actions), not only in the global banner or project notes
+    - Full check chain passes per batch (ruff, lint:js, typecheck, pytest, progress check) and diffs stay within agreed frontend files plus register evidence; recovery states that cannot be rendered safely remain marked untested-rendered
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 -m pytest -q
+  - python3 scripts/progress_tool.py check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: B1 landed pending Planner review; B2-B5 follow only after review passes, per batch. F1 remains untouched.
+  evidence:
+  - 'B1 landed (Planner GO 2026-12-31, frontend-only): cockpitNowModel gained a stopped auth/render branch (title "Planner not authenticated / not rendered", next step Open Planner sign-in fix -> Refresh only if stale -> Verify -> Start, action text with no disabled-Stop suggestion and the fresh-start preparation disclosure), flowNarrationText gained the matching auth next-step line, the startable card menu now surfaces Open/Refresh/Verify items for auth-error slots, and Start fresh consequence titles across Cockpit button, card menus, project-card tip, and Attention (operationId-conditional: payload archived/never resent vs awaiting record archived/report not re-delivered, both with pre-verification archive + detector-reset disclosure) distinguish the two evidence kinds. No confirmation arm added; endpoint/payload/guard/F1 semantics unchanged. Rendered verification on the live stopped RelayX Dev auth state (navigation/menu-open only, no Start/Verify/Refresh activated): card title/next/action and card-menu items match the new copy exactly, Start title carries the consequence disclosure. Checks: Batch 1 extraction test (auth branch + consequence strings) pass, full suite 919 passed, ruff/lint/typecheck clean, progress check ok. Recovery states other than the current stopped-auth state remain untested-rendered (helper-level only).'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: planner-go-recovery-guidance-b1-2026-12-31
 
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION

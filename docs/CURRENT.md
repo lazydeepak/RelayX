@@ -14,11 +14,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 67 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 68 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 1 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
-- (none)
+- **RELAYX-UIUX-RECOVERY-GUIDANCE-01** — RelayX recovery guidance implementation (auth, awaiting Worker, pending question, Retry labels, feedback surfaces)
 
 ## Blocked
 
@@ -48,5 +48,5 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/35
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/27
 
-Updated from register updated_at: 2026-12-30. Full record: docs/progress.yaml.
+Updated from register updated_at: 2026-12-31. Full record: docs/progress.yaml.
 Worker duty: update the register + job history with verification measures before reporting complete.

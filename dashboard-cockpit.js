@@ -1194,8 +1194,8 @@ function updateCockpit() {
     startBtn.title = eng.status === 'running' || eng.status === 'starting'
       ? 'Already running — Stop or Pause to change state'
       : eng.status === 'paused'
-        ? 'Start fresh — discard the paused turn position and begin a new session with a fresh Planner kickoff (evidence kept, never re-sent). Use Resume turn flow to continue the paused turn instead.'
-        : 'Start fresh — new session with a fresh Planner kickoff; Cycle resets, unconfirmed deliveries kept as evidence, never re-sent';
+        ? 'Start fresh — discard the paused turn position and begin a new session with a fresh Planner kickoff (prior unresolved/awaiting evidence is archived, never deleted or resent, and detector state resets before verification). Use Resume turn flow to continue the paused turn instead.'
+        : 'Start fresh — new session with a fresh Planner kickoff; Cycle resets. Before verification, prior unresolved or awaiting evidence is archived (never deleted or resent) and detector state resets';
   }
   const stopBtn = $('cockpit_stop');
   if (stopBtn) {
@@ -1774,7 +1774,7 @@ function updateCockpitNow(eng, pair) {
         });
         discardItem.disabled = !!requestBusy;
       }
-      menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
+      menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff. The unconfirmed payload is archived as evidence and never resent; detector state resets before verification.',
         closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
       menuItem('Review on Attention', 'btn small-btn ghost', 'Open the Attention page for this slot’s full history.',
         closeThen(() => {
@@ -1802,8 +1802,18 @@ function updateCockpitNow(eng, pair) {
         });
         feedItemStartable.disabled = !!requestBusy || workerBusyNow;
       }
-      menuItem('Start fresh', 'btn small-btn primary', 'Start a new session with a fresh Planner kickoff.',
+      menuItem('Start fresh', 'btn small-btn primary', model.authError
+        ? 'Start a new session — preparation can archive prior unresolved/awaiting evidence and reset detector state before authentication verification, which this error will fail until sign-in is fixed.'
+        : 'Start a new session with a fresh Planner kickoff. Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.',
         closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
+      if (model.authError) {
+        menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation to address sign-in or rendering.',
+          closeThen(clickSource('cockpit_open')));
+        menuItem('Refresh Planner', 'btn small-btn ghost', 'Reload the Planner tab and re-verify the conversation. Only needed if the tab looks stale.',
+          closeThen(clickSource('cockpit_refresh')));
+        menuItem('Verify connection', 'btn small-btn ghost', 'Verify Planner conversation and Worker session identities.',
+          closeThen(clickSource('cockpit_verify')));
+      }
     } else if (model.retryable) {
       if (model.paused) {
         const infoItem = (label) => {
@@ -1816,7 +1826,7 @@ function updateCockpitNow(eng, pair) {
         const resumeItem = menuItem('Resume turn flow', 'btn small-btn primary', 'Resume the remembered paused turn — no fresh kickstart.',
           closeThen(clickSource('cockpit_pause')));
         resumeItem.disabled = !!requestBusy;
-        menuItem('Start fresh — discard paused turn', 'btn small-btn ghost', 'Discard the paused turn position and begin a new session with a fresh Planner kickoff.',
+        menuItem('Start fresh — discard paused turn', 'btn small-btn ghost', 'Discard the paused turn position and begin a new session with a fresh Planner kickoff. Prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification.',
           closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
       }
       const retryItem = menuItem('Retry now', model.paused ? 'btn small-btn ghost' : 'btn small-btn primary', 'Break in and retry the current step immediately.',
@@ -2044,6 +2054,7 @@ function cockpitNowModel(eng, pair) {
   const error = e.error ? String(e.error) : '';
   const recovery = Number(e.recovery_open) || 0;
   const maxLengthError = /maximum length/i.test(error);
+  const authError = /not authenticated|not rendered/i.test(error);
   const cooldown = e.planner_cooldown || {};
   const cooldownActive = !!(cooldown && cooldown.active);
   const cooldownTextNow = cooldownActive && typeof plannerCooldownText === 'function' ? plannerCooldownText(cooldown) : '';
@@ -2172,6 +2183,11 @@ function cockpitNowModel(eng, pair) {
       summary = 'Verifying the Planner and Worker connections before the relay loop begins.';
       next = 'Admission completes → relay begins';
     }
+  } else if (authError && e.status === 'stopped') {
+    title = 'Planner not authenticated / not rendered';
+    summary = `${error} Sign-in or rendering must be fixed in the browser before the relay can verify or start.`;
+    receipt = { text: 'Not authenticated', tone: 'bad' };
+    next = 'Open Planner (sign in / fix rendering) → Refresh Planner only if the tab looks stale → Verify connection → Start fresh';
   } else if (maxLengthError) {
     title = 'Planner conversation at maximum length';
     summary = `${error} The conversation accepts no new prompt; refreshing it will not help.`;
@@ -2274,6 +2290,7 @@ function cockpitNowModel(eng, pair) {
   if (unresolved) action = (e.status === 'running' || e.status === 'starting')
     ? 'Revive without losing this turn: Pause at the fence (loop exits to a paused boundary; turn, watermarks, and baselines preserved), then Deliver pending payload (receipt-checked first, sent once), then Resume. Start fresh abandons the turn instead; the payload stays as journal evidence and is never resent.'
     : 'Deliver pending payload (receipt-checked first; sent once only if not already landed), then Resume to continue this turn. Start fresh begins a new session instead; the payload stays in the journal as evidence and is never resent.';
+  else if (authError && e.status === 'stopped') action = 'Open Planner first to address sign-in or rendering. Refresh only if a reload is needed — Refresh also rechecks identity. Then Verify connection. Start fresh cannot pass authentication verification until this is fixed, and its preparation can archive prior evidence and reset detector state before that failure.';
   else if (maxLengthError) action = (e.status === 'running' || e.status === 'starting')
     ? 'Stop this slot, rotate the Planner binding via Configure slot, then Start fresh in the new conversation. Refreshing this conversation will not help.'
     : 'Rotate the Planner binding via Configure slot, then Start fresh in the new conversation. Refreshing this conversation will not help.';
@@ -2287,7 +2304,7 @@ function cockpitNowModel(eng, pair) {
     summary = `${summary.replace(/\.$/, '')} · ${fnText}.`;
   }
   return { title, summary, receipt, health, action, next, stuck, unresolved, operationId: unresolvedOperationId,
-           paused, completedText, pendingText, feedCandidate,
+           paused, completedText, pendingText, feedCandidate, authError,
            retryable: paused || !!error || e.phase === 'planner_timeout' || e.phase === 'planner_recovery_wait',
            startable: e.status === 'stopped' && !unresolved && !paused && configured,
            unconfigured: !configured,
@@ -2553,6 +2570,9 @@ function flowNarrationText(steps, eng, transport) {
     return doneByKind[kind] || 'Flow complete.';
   }
   if (nextPending) return `Next: ${labelOf(nextPending)}.`;
+  if (eng && /not authenticated|not rendered/i.test(String(eng.error || ''))) {
+    return `Now: ${eng.error} Next: open the Planner tab to fix sign-in or rendering, refresh only if a reload is needed, then verify.`;
+  }
   if (eng && /maximum length/i.test(String(eng.error || ''))) {
     const stopFirst = eng.status === 'running' || eng.status === 'starting';
     return `Now: ${eng.error} Next: ${stopFirst ? 'stop the relay, rotate the Planner binding, then start fresh.' : 'rotate the Planner binding, then start fresh.'}`;
@@ -2874,7 +2894,7 @@ function renderActiveOverview() {
       btn.className = 'btn small-btn' + (label === 'Start' ? ' primary' : '');
       btn.textContent = label;
       btn.disabled = !!disabled;
-      const tip = { Start: 'Start fresh — new session + Planner kickoff; Cycle resets, paused turn position discarded',
+      const tip = { Start: 'Start fresh — new session + Planner kickoff; Cycle resets, paused turn position discarded; prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification',
         Pause: 'Pause after current turn — drains to a safe boundary; Resume continues this turn',
         Resume: 'Resume paused turn — continues the remembered turn, no fresh kickstart',
         Stop: 'Stop — ends the run; afterwards use Start fresh, Resume is unavailable' }[label] || label;

@@ -1554,6 +1554,48 @@ console.log("batch5 verify key ok");
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("batch5 verify key ok", result.stdout + result.stderr)
 
+    def test_batch1_auth_stopped_guidance_and_start_consequences(self):
+        shipped = module_source()
+        # State-specific Start fresh consequence disclosure on every surface.
+        self.assertIn("The awaiting Worker record is archived as evidence and its report will not be re-delivered", shipped)
+        self.assertIn("prior unresolved/awaiting evidence is archived (never deleted or resent) and detector state resets before verification", shipped)
+        self.assertIn("model.authError", shipped)
+        funcs = extract_functions(module_source(), [
+            "cockpitNowModel", "flowNarrationText", "plannerObservationView", "phaseLabel",
+            "stageLabel", "formatDurationHMS", "plannerCooldownText", "isPairPaused", "pairConfigured"])
+        script = r"""
+let transportSnapshot = null;
+function transportLabel(op) { return op; }
+const TRANSPORT_OP_LABELS = {};
+""" + "\n" + "\n".join(funcs.values()) + r"""
+import assert from "node:assert/strict";
+const pair = { id: 'slot1', slot: 'development', name: 'Development',
+  planner_url: 'https://x/c/1', worker_session: 'ses_1' };
+const base = () => ({ status: 'stopped', phase: 'stopped', expected_speaker: 'planner',
+  pending_detail: null, unresolved: false, error: null, recovery_open: 0,
+  counters: { cycle_count: 0, total_cycle_count: 35, turn_elapsed_seconds: null, run_elapsed_seconds: null, paused: false },
+  worker_observation: { state: 'idle' }, recent_activity: [] });
+const authErr = 'ChatGPT conversation is not authenticated and rendered';
+let eng = { ...base(), error: authErr };
+let model = cockpitNowModel(eng, pair);
+assert.match(model.title, /not authenticated/);
+assert.match(model.next, /Open Planner \(sign in \/ fix rendering\) → Refresh Planner only if the tab looks stale → Verify connection → Start fresh/);
+assert.match(model.action, /Open Planner first/);
+assert.match(model.action, /Refresh only if a reload is needed/);
+assert.match(model.action, /cannot pass authentication verification/);
+assert.doesNotMatch(model.action, /Stop or Refresh Planner/);
+assert.match(flowNarrationText([], eng), /fix sign-in or rendering, refresh only if a reload is needed, then verify/);
+// Control: plain stopped slot keeps the existing Start fresh guidance.
+model = cockpitNowModel(base(), pair);
+assert.equal(model.title, 'Relay stopped');
+assert.match(model.next, /Start fresh to relay again/);
+console.log("batch1 auth guidance ok");
+"""
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("batch1 auth guidance ok", result.stdout + result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''
