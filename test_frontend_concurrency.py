@@ -1750,6 +1750,22 @@ console.log("batch3 pending question ok");
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("batch3 pending question ok", result.stdout + result.stderr)
 
+    def test_batch4_retry_labels_and_attention_gating(self):
+        shipped = module_source()
+        # Misleading Retry-prefixed labels are gone; genuine rechecks remain.
+        for gone in ("Retry · Start fresh", "Retry · Refresh Planner",
+                     "Retry · Resume turn flow", "Retry · Pause after current turn"):
+            self.assertNotIn(gone, shipped)
+        self.assertIn("Retry · Get Planner message now", shipped)
+        self.assertIn("Retry · Get Worker report now", shipped)
+        # Attention: max-length and stopped-no-resume errors get guidance
+        # instead of a Retry now that cannot resolve them.
+        nav_src = (ROOT / "dashboard-nav.js").read_text(encoding="utf8")
+        self.assertIn("Retry now cannot resolve this", nav_src)
+        self.assertIn("Rotate the binding (Configure slot), then Start fresh in the new conversation", nav_src)
+        self.assertIn("Retry is not available while stopped without a paused turn", nav_src)
+        self.assertIn("const retryUsableAttn = eng.status === 'running'", nav_src)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''
@@ -2379,7 +2395,7 @@ const errItems = $("cockpit_flow_menu_items").children;
 assert.deepEqual(errItems.map((item) => item.textContent),
   ["Refresh Planner", "Open Planner", "Configure slot", "Prompts…", "Custom message…",
    "Copy Planner URL", "View last message", "Edit kickstart prompt…",
-   "Close & reopen Planner tab", "Retry · Start fresh",
+   "Close & reopen Planner tab", "Start fresh",
    "Review on Attention page", "Mark recovery handled"]);
 errItems[7].click();
 assert.equal($("cockpit_kickoff_drawer").hidden, false);

@@ -1003,8 +1003,19 @@ function updateAttentionPage() {
           detail: `${req.issue || ''} · ${req.assignee === 'operator' ? 'Needs operator' : 'Recovery Agent engaged'}`.trim() });
       }
       if (eng.error) {
-        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', retryable: true,
-          title: `${titlePrefix} — ${eng.error}`, detail: 'Runtime error on this slot.' });
+        const maxLenAttn = /maximum length/i.test(String(eng.error || ''));
+        const authAttn = /not authenticated|not rendered/i.test(String(eng.error || ''));
+        const retryUsableAttn = eng.status === 'running' || eng.status === 'starting'
+          || eng.phase === 'paused' || (eng.resume && eng.resume.available);
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', retryable: retryUsableAttn && !maxLenAttn,
+          title: `${titlePrefix} — ${eng.error}`,
+          detail: maxLenAttn
+            ? 'Planner conversation reached its maximum length. Rotate the binding (Configure slot), then Start fresh in the new conversation — Retry now cannot resolve this.'
+            : authAttn
+              ? 'Runtime error on this slot. Open Planner to fix sign-in/rendering, Refresh only if a reload is needed, then Verify connection before Start.'
+              : retryUsableAttn
+                ? 'Runtime error on this slot.'
+                : 'Runtime error on this slot. Retry is not available while stopped without a paused turn — use Open project for the Cockpit guidance.' });
       }
       const monActive = eng.monitoring && Array.isArray(eng.monitoring.active) ? eng.monitoring.active : [];
       const monAttention = monActive.filter((sig) => sig.level === 'ATTENTION');

@@ -949,18 +949,18 @@ function openFlowNodeMenu(seat, index, trigger) {
       items.push(makeItem('Resume turn (revive)', 'cockpit_pause', null, false, '',
         'Guided revive: Pause at the fence, receipt-checked Deliver, then Resume this turn (two-click confirm)'));
     } else if (typeof isPairPaused === 'function' && isPairPaused(eng)) {
-      items.push(makeItem('Retry · Resume turn flow', 'cockpit_pause'));
+      items.push(makeItem('Resume turn flow', 'cockpit_pause'));
     } else if (eng.error && eng.status === 'stopped') {
-      items.push(makeItem('Retry · Start fresh', null, () => {
+      items.push(makeItem('Start fresh', null, () => {
         closeFlowNodeMenu(false);
         if (selectedProjectId && typeof startProject === 'function') {
           startProject(selectedProjectId, cockpitPairIdForSelected());
         }
       }, false, '', 'Start a new session with a fresh Planner kickoff (this does not retry the failed step). Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification.'));
     } else if (eng.error && seat === 'planner') {
-      items.push(makeItem('Retry · Refresh Planner', 'cockpit_refresh'));
+      items.push(makeItem('Refresh Planner', 'cockpit_refresh'));
     } else if (eng.error) {
-      items.push(makeItem('Retry · Pause after current turn', 'cockpit_pause'));
+      items.push(makeItem('Pause after current turn', 'cockpit_pause'));
     }
     if (eng.unresolved || (eng.recovery_open || 0) > 0) {
       items.push(makeItem('Review on Attention page', null, () => {
@@ -1849,11 +1849,13 @@ function updateCockpitNow(eng, pair) {
         menuItem('Start fresh — discard paused turn', 'btn small-btn ghost', 'Discard the paused turn position and begin a new session with a fresh Planner kickoff. Unresolved payload is archived as evidence and never resent; awaiting Worker report is archived and will not be re-delivered by the new run; detector state resets before verification.',
           closeThen(() => { if (selectedProjectId && typeof startProject === 'function') startProject(selectedProjectId, cockpitPairIdForSelected()); }));
       }
-      const retryItem = menuItem('Retry now', model.paused ? 'btn small-btn ghost' : 'btn small-btn primary', 'Break in and retry the current step immediately.',
-        closeThen(() => {
-          if (typeof retryNowAction === 'function') void retryNowAction(selectedProjectId, menuPairId);
-        }));
-      retryItem.disabled = !!requestBusy;
+      if (!model.paused) {
+        const retryItem = menuItem('Retry now', 'btn small-btn primary', 'Break in and retry the current step immediately.',
+          closeThen(() => {
+            if (typeof retryNowAction === 'function') void retryNowAction(selectedProjectId, menuPairId);
+          }));
+        retryItem.disabled = !!requestBusy;
+      }
     } else {
       menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation.',
         closeThen(clickSource('cockpit_open')));
