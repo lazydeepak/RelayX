@@ -367,7 +367,7 @@ console.log("transport helpers verified against corpus");
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration",
-            "updateAttentionPage",
+            "updateAttentionPage", "attentionRetryUsable",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
             "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail", "resumeView",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
@@ -609,7 +609,7 @@ console.log("connection action targeted captured project");
             "pairConfigured", "focusSignature", "captureListFocus", "restoreListFocus",
             "updateRelayNotifications", "updateStopAllButton", "closeSidebarMobile", "updateSnapshotAge",
             "applyPageVisibility", "openSlotConfiguration",
-            "updateAttentionPage",
+            "updateAttentionPage", "attentionRetryUsable",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails",
         ])
         script = "\n".join(funcs.values()) + r'''
@@ -1764,9 +1764,37 @@ console.log("batch3 pending question ok");
         self.assertIn("Retry now cannot resolve this", nav_src)
         self.assertIn("Rotate the binding (Configure slot), then Start fresh in the new conversation", nav_src)
         self.assertIn("Retry is not available while stopped without a paused turn", nav_src)
-        self.assertIn("const retryUsableAttn = !eng.unresolved && (eng.status === 'running'", nav_src)
-        self.assertIn("const retryUsableAttn = !eng.unresolved &&", nav_src)
+        self.assertIn("const retryUsableAttn = attentionRetryUsable(eng);", nav_src)
         self.assertIn("Delivery is fenced — use Deliver pending payload or Verify receipt (see the unresolved item above).", nav_src)
+        self.assertIn("Awaiting Worker report is fenced — Feed it when ready, or Discard awaiting report (see the unresolved item above).", nav_src)
+        # Behavioural: the extracted predicate itself, incl. the
+        # running/paused + unresolved combinations the source asserts miss.
+        funcs = extract_functions(module_source(), ["attentionRetryUsable"])
+        script = funcs["attentionRetryUsable"] + r'''
+import assert from "node:assert/strict";
+const eng = (over) => ({ status: 'stopped', phase: 'stopped', error: 'boom', unresolved: false, resume: {}, ...over });
+// Running / starting without a fence: retry can wake the current step.
+assert.equal(attentionRetryUsable(eng({ status: 'running' })), true);
+assert.equal(attentionRetryUsable(eng({ status: 'starting' })), true);
+// Running + unresolved fence: backend refuses — must stay false.
+assert.equal(attentionRetryUsable(eng({ status: 'running', unresolved: { reason: 'x' } })), false);
+// Paused with a resumable turn: true; paused + unresolved: false.
+assert.equal(attentionRetryUsable(eng({ phase: 'paused' })), true);
+assert.equal(attentionRetryUsable(eng({ phase: 'paused', unresolved: { reason: 'x' } })), false);
+// Stopped without a resumable turn: false; resumable saved turn: true.
+assert.equal(attentionRetryUsable(eng({})), false);
+assert.equal(attentionRetryUsable(eng({ resume: { available: true } })), true);
+// Maximum-length can never be resolved by retrying the same conversation.
+assert.equal(attentionRetryUsable(eng({ status: 'running', error: 'Planner conversation reached its maximum length' })), false);
+// Awaiting fence without an operation ID is still unresolved for gating.
+assert.equal(attentionRetryUsable(eng({ status: 'running', unresolved: { reason: 'awaits report' } })), false);
+assert.equal(attentionRetryUsable(null), false);
+console.log("attention retry usable ok");
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("attention retry usable ok", result.stdout + result.stderr)
 
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])

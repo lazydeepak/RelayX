@@ -268,6 +268,17 @@ function frozenWatcherNote(eng) {
   return `Recorded watcher episode persists (${bits.join('; ')}) — not a live signal; episode last update time not available`;
 }
 
+// Whether Retry now can do anything for an Attention error item: the
+// backend refuses while a delivery is fenced (unresolved), and a retry
+// cannot resolve a maximum-length conversation. Usable only while running/
+// starting, while paused, or with a resumable saved turn.
+function attentionRetryUsable(eng) {
+  if (!eng || eng.unresolved) return false;
+  if (/maximum length/i.test(String(eng.error || ''))) return false;
+  return eng.status === 'running' || eng.status === 'starting'
+    || eng.phase === 'paused' || !!(eng.resume && eng.resume.available);
+}
+
 // Fleet-wide rollup for the digest strip: pure function of per-slot
 // {severity, signalLabels} entries.
 function monitoringFleetDigest(entries) {
@@ -1005,14 +1016,15 @@ function updateAttentionPage() {
       if (eng.error) {
         const maxLenAttn = /maximum length/i.test(String(eng.error || ''));
         const authAttn = /not authenticated|not rendered/i.test(String(eng.error || ''));
-        const retryUsableAttn = !eng.unresolved && (eng.status === 'running' || eng.status === 'starting'
-          || eng.phase === 'paused' || (eng.resume && eng.resume.available));
+        const retryUsableAttn = attentionRetryUsable(eng);
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', retryable: retryUsableAttn && !maxLenAttn,
           title: `${titlePrefix} — ${eng.error}`,
           detail: maxLenAttn
             ? 'Planner conversation reached its maximum length. Rotate the binding (Configure slot), then Start fresh in the new conversation — Retry now cannot resolve this.'
             : eng.unresolved
-              ? 'Runtime error on this slot. Delivery is fenced — use Deliver pending payload or Verify receipt (see the unresolved item above).'
+              ? (ud.operation_id
+                ? 'Runtime error on this slot. Delivery is fenced — use Deliver pending payload or Verify receipt (see the unresolved item above).'
+                : 'Runtime error on this slot. Awaiting Worker report is fenced — Feed it when ready, or Discard awaiting report (see the unresolved item above).')
               : authAttn
               ? 'Runtime error on this slot. Open Planner to fix sign-in/rendering, Refresh only if a reload is needed, then Verify connection before Start.'
               : retryUsableAttn
