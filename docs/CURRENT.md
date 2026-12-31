@@ -10,15 +10,15 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Next priority
 
-- **RELAYX-WATCH-CHECKPOINT-CHIPS** — Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR) (claimed)
+- **RELAYX-WATCH-CHECKPOINT-CHIPS** — Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR) (ready)
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 68 · fully_accepted: 45 · claimed: 12 · verified: 0 · technically_accepted: 5 · active: 0 · ready: 0 · proposed: 4 · blocked: 0
+- Jobs: 68 · fully_accepted: 45 · claimed: 11 · verified: 0 · technically_accepted: 5 · active: 0 · ready: 1 · proposed: 4 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
-- (none)
+- **RELAYX-WATCH-CHECKPOINT-CHIPS** — Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
 
 ## Blocked
 
@@ -27,7 +27,6 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 ## Awaiting Owner acceptance (not fully accepted)
 
 - **RELAYX-WATCH-PROJECT-GROUPED-NAV** (claimed) — Project-grouped nav pane with search + group collapse
-- **RELAYX-WATCH-CHECKPOINT-CHIPS** (claimed) — Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
 - **RELAYX-WATCH-VERIFIED-RUNNING** (claimed) — Verified-running predicate + snapshot freshness states
 - **TB-MP-TRANSPORT-SAFEGUARDS** (claimed) — Concern 1 delivery safeguards (foreground before reload, full payload check, actionability diagnostics)
 - **TB-LIVE-20261213-SEND-01** (claimed) — Planner Send click timeout incident investigation (15s actionability)

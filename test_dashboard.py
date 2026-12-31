@@ -2746,11 +2746,19 @@ class DashboardTests(unittest.TestCase):
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")
         for marker in ("relay_notifications_freshness", "function backendOperationLabel",
                        "function transportStateForProject", "function liveStateDetail",
+                       "function workerCheckpointText", "function loopDetectorCheckpointText",
+                       "function masterCheckpointText",
                        "phase_elapsed_seconds", "Backend operation", "Browser transport",
-                       "Waiting reason", "Backend state identifier"):
+                       "Waiting reason", "Backend state identifier",
+                       "['Worker', workerCheckpointText(eng)]",
+                       "['Loop detector', loopDetectorCheckpointText(eng)]",
+                       "['Master (Recovery)', masterCheckpointText(eng)]"):
             self.assertIn(marker, source)
         for marker in (".live-state-detail", ".live-state-row", ".live-state-value.mono"):
             self.assertIn(marker, css)
+        # The panel stays active-only (running/paused/starting/unresolved/error);
+        # the checkpoint rows inherit that gate unchanged.
+        self.assertIn("const active = eng && (['running', 'paused', 'starting'].includes(eng.status) || eng.unresolved || eng.error);", source)
 
     def test_activity_tab_registry_matches_dom_ids(self):
         # Guards the tab-rename bug class: the registry inside

@@ -17,8 +17,8 @@ current_assignment:
   title: Relay Beacon console alignment (watchlist process)
 next_priority:
   id: RELAYX-WATCH-CHECKPOINT-CHIPS
-  state: claimed
-  reason: 'Partial watchlist item: map worker observation + master state explicitly.'
+  state: ready
+  reason: 'Implementation landed 2026-12-31 (Worker/Loop detector/Master rows); Planner technical review pending.'
 slot_assignments: {}
 milestones:
 - id: RELAYX-MULTISLOT
@@ -64,7 +64,7 @@ milestones:
     text: null
     scope_in: []
     scope_out: []
-  next_action: Re-run Bot review (last reviewed a8abbaab, 2026-12-15) before next UI work.
+  next_action: Bot alignment reviewed through 435baa1e (2026-12-31) for RELAYX-WATCH-CHECKPOINT-CHIPS; checkpoint rows implemented pending Planner review. Re-run the watch review command before the next UI alignment pass.
   records:
     record: docs/relay-beacon-watch.md
     history: docs/relay-beacon-watch.md
@@ -308,7 +308,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
   objective: Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
-  status: claimed
+  status: ready
   priority:
     value: null
     set_by: documented_order
@@ -316,12 +316,24 @@ jobs:
   slot: null
   depends_on: []
   authorization:
-    ref: null
-    text: null
-    scope_in: []
-    scope_out: []
+    ref: OWNER-GO-CHECKPOINT-CHIPS-2026-12-31
+    text: 'Owner explicitly authorized the proposed scope with "anumati dine. go ahead." (2026-12-31) after the read-only alignment review through Bot 435baa1e confirmed existing status fields support Worker, Loop detector and Master rows. One correction to the proposal: the Master row distinguishes the current open recovery count from the latest historical issue/resolution.'
+    scope_in:
+      - 'Read-only Worker / Loop detector / Master (Recovery) checkpoint rows in liveStateDetail in dashboard-cockpit.js, using existing pair_engines fields only'
+      - 'Focused frontend tests (test_frontend_concurrency.py checkpoint texts, test_dashboard.py wiring markers incl. panel gate) for Worker busy/idle/unknown/question/degraded, Loop detector off/streak/paused/missing, Master open-count vs historical issue'
+      - 'Alignment documentation: docs/relay-beacon-watch.md reviewed Bot hash and adopt/adapt/skip findings, plus this register record in the same commit'
+    scope_out:
+      - 'Any backend change: endpoints, payloads, pinning, guards, defaults, runner/transport behavior (stop and report if new backend fields prove required)'
+      - 'F1 emergency-hold/manual-Start semantics'
+      - 'New controls, literal Bot checkpoint labels (LINKGUARD/SUPERVISOR), header chips, or Bot edits'
+      - 'Starting, stopping, pausing, resuming, refreshing, verifying, rebinding, messaging or restarting any live pair/dashboard; creating live recovery states for testing'
   acceptance:
-    criteria: []
+    criteria:
+      - 'Worker row distinguishes Busy/Idle/Unknown, shows question pending and read-degraded (observation_error) distinctly, and shows latest_completed_id when available'
+      - 'Loop detector row shows Off only when config.enabled is false, Not reported when loop_detector data is missing, and otherwise reported streak, last action/reason and paused-at streak when present'
+      - 'Master (Recovery) row shows the current open recovery count separately from the latest historical Master issue and its resolution (both directions: open>0 with resolved history, open=0 with resolved history)'
+      - 'Rows live inside the existing active-only live-state panel in Relay Details; the panel gate (running/paused/starting/unresolved/error) is unchanged; no new controls or Bot labels'
+      - 'Backend files untouched (relayx_dashboard.py, relayx_runner.py, relayx_loopguard.py); full check chain passes (ruff, lint:js, typecheck, pytest, progress generate/check); rendered evidence is isolated-fixture based and labelled as such, with actual live-state coverage recorded separately'
     technical:
       mode: planner_required
       state: pending
@@ -330,15 +342,19 @@ jobs:
     owner:
       state: pending
       by: null
-  verify_commands: []
+  verify_commands:
+    - 'ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q'
+    - 'python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check'
   records:
     record: docs/relay-beacon-watch.md
     history: docs/relay-beacon-watch.md
     decisions: []
   conversation: null
   blockers: []
-  next_action: 'Partial: live-state detail panel shows backend/transport/waiting/retry. Map worker observation
-    + master state explicitly.'
+  next_action: Implementation landed 2026-12-31 under recorded Owner authorization; Planner technical review pending. Technical acceptance pending that review; Owner acceptance pending separately. F1 untouched.
+  evidence:
+    - 'Alignment review 2026-12-31 (read-only, Bot a8abbaab..435baa1e165c, 257 watch-path commits): Bot checkpoint chips were removed 2026-12-14 before the baseline and Bot Overview was later restructured 1:1 to the RelayX cockpit (31e47c33); adopt honesty patterns (configured vs observed, stale/unverified distinct, observation failure vs execution failure), adapt semantics to RelayX names/fields, skip literal LINKGUARD/SUPERVISOR labels and Bot supervisor-delivery states. Loop detector (message-loop warn/pause, default OFF) is not Bot LinkGuard (connectivity auto-pause); RelayX Master/Recovery escalation is not Bot Supervisor queued guidance. Recorded in docs/relay-beacon-watch.md (Last reviewed 435baa1e, checkpoint mapping row Adopted adapted).'
+    - 'Implementation 2026-12-31: workerCheckpointText/loopDetectorCheckpointText/masterCheckpointText helpers plus Worker, Loop detector and Master (Recovery) rows in liveStateDetail (dashboard-cockpit.js) after Planner probe, using existing pair_engines fields only (worker_observation, loop_detector, recovery_open + master_issues). Master row keeps the current open recovery count separate from the latest historical issue/resolution. Panel gate unchanged (running/paused/starting/unresolved/error); backend files untouched. Tests: new test_checkpoint_row_texts covers Worker busy/idle/unknown/question/degraded/latest-id, Loop off/streak/paused/missing, Master open-vs-historical both directions; test_live_state_presentation_wiring markers incl. gate; existing active-overview extraction now includes the three helpers. Full chain measured: ruff/lint:js/typecheck clean, 927 passed. Rendered (Playwright against the live local dashboard, isolated synthetic active engine injected into #cockpit_details with the disclosure opened, no control activated): desktop 1360px and narrow 480px both show all three rows (Worker busy + question pending + latest completed w-999; Loop detector on streak 3 last warn; Master open recovery 2 + latest historical recovery-failed) with no overflow, and a synthetic stopped engine returns null (gate intact); screenshots checkpoint-desktop.png/checkpoint-narrow.png saved in the run temp shots dir. Actual live-state coverage separately: no live pair was in an active/recovery state for this pass and none was created, so the rows on a real running pair remain rendered-unverified; evidence is fixture-rendered plus extraction tests. Job ready pending Planner technical review; Owner acceptance pending separately, not fully_accepted.'
   provenance:
     derived_from: []
   extensions:

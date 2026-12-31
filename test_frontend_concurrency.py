@@ -369,7 +369,8 @@ console.log("transport helpers verified against corpus");
             "applyPageVisibility", "openSlotConfiguration",
             "updateAttentionPage", "attentionRetryUsable",
             "selectSidebarPair", "updateMobilePairSelector", "updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "flowSignature", "pendingDirectionTarget", "buildRelayFlowSvg", "updateCockpitDetails", "backendOperationLabel", "transportStateForProject",
-            "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail", "resumeView",
+            "liveStateWaitingReason", "liveStateRetryText", "liveStateDetail",
+            "workerCheckpointText", "loopDetectorCheckpointText", "masterCheckpointText", "resumeView",
             "connectionAction", "findByDataConfigMount", "sessionStampFor",
             "mountProjectConfig", "mountDraftConfig", "loadProjectActivity", "renderActiveOverview",
             "renderTransportPanel",
@@ -2095,6 +2096,50 @@ assert.equal(currentFunctionText({ project_id: 'p2', current_browser_op: null })
 console.log("current function text ok");
 '''
         self.assertIn("current function text ok", run_node(script))
+
+    def test_checkpoint_row_texts(self):
+        funcs = extract_functions(module_source(), [
+            "workerCheckpointText", "loopDetectorCheckpointText", "masterCheckpointText"])
+        script = funcs["workerCheckpointText"] + "\n" + funcs["loopDetectorCheckpointText"] + "\n" + funcs["masterCheckpointText"] + r'''
+import assert from "node:assert/strict";
+// Worker: busy/idle/unknown stay distinct; question and degraded reads are
+// labelled; the latest completed ID is shown when available.
+assert.equal(workerCheckpointText({ worker_observation: { state: "busy", busy: true, latest_completed_id: "w-9" } }),
+  "Busy · latest completed w-9");
+assert.equal(workerCheckpointText({ worker_observation: { state: "idle", busy: false, pending_question: { id: "q1" } } }),
+  "Idle · question pending");
+assert.equal(workerCheckpointText({ worker_observation: { state: "unknown", busy: null, observation_error: "export fallback", latest_completed_id: null } }),
+  "Unknown · read degraded: export fallback");
+assert.equal(workerCheckpointText({ worker_observation: { state: "unknown", busy: null } }), "Unknown");
+assert.equal(workerCheckpointText({}), "Unknown");
+assert.equal(workerCheckpointText({ worker_observation: { state: "busy", busy: true, pending_question: { id: "q2" }, observation_error: "timed out", latest_completed_id: "w-3" } }),
+  "Busy · question pending · read degraded: timed out · latest completed w-3");
+// Loop detector: Off is explicit only when config says so; missing data is
+// Not reported (never silently Off); streak/action/paused-at are reported.
+assert.equal(loopDetectorCheckpointText({}), "Not reported");
+assert.equal(loopDetectorCheckpointText({ loop_detector: null }), "Not reported");
+assert.equal(loopDetectorCheckpointText({ loop_detector: { config: { enabled: false }, streak: 0, last_action: "none", last_reason: "", paused_at_streak: 0 } }),
+  "Off · streak 0");
+assert.equal(loopDetectorCheckpointText({ loop_detector: { config: { enabled: true }, streak: 3, last_action: "warn", last_reason: "bare-short streak", paused_at_streak: 0 } }),
+  "On · streak 3 · last warn (bare-short streak)");
+assert.equal(loopDetectorCheckpointText({ loop_detector: { config: { enabled: true }, streak: 2, last_action: "pause", last_reason: "loop confirmed", paused_at_streak: 2 } }),
+  "On · streak 2 · last pause (loop confirmed) · paused at streak 2");
+// Master: current open recovery count is separate from the latest
+// historical issue/resolution, in both directions.
+assert.equal(masterCheckpointText({ recovery_open: 0, master_issues: [] }),
+  "open recovery 0 · no recorded Master issues");
+assert.equal(masterCheckpointText({ recovery_open: 0, master_issues: [{ issue: "worker stall", resolution: "resolved" }] }),
+  "open recovery 0 · latest historical issue (resolved): worker stall");
+assert.equal(masterCheckpointText({ recovery_open: 2, master_issues: [{ issue: "old issue", resolution: "resolved" }, { issue: "planner recovery failed", resolution: "recovery-failed" }] }),
+  "open recovery 2 · latest historical issue (recovery-failed): planner recovery failed");
+assert.equal(masterCheckpointText({ recovery_open: 1 }),
+  "open recovery 1 · no recorded Master issues");
+console.log("checkpoint row texts ok");
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("checkpoint row texts ok", result.stdout + result.stderr)
 
     def test_cockpit_live_events_strip_helpers(self):
         funcs = extract_functions(module_source(), [

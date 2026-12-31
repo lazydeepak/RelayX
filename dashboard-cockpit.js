@@ -149,6 +149,50 @@ function liveStateRetryText(eng, projectId) {
   return '—';
 }
 
+function workerCheckpointText(eng) {
+  const obs = (eng && eng.worker_observation) || {};
+  const state = obs.state === 'busy' || obs.busy === true ? 'Busy'
+    : obs.state === 'idle' ? 'Idle' : 'Unknown';
+  const parts = [state];
+  if (obs.pending_question) parts.push('question pending');
+  if (obs.observation_error) parts.push(`read degraded: ${String(obs.observation_error).replace(/\s+/g, ' ').slice(0, 140)}`);
+  if (obs.latest_completed_id) parts.push(`latest completed ${obs.latest_completed_id}`);
+  return parts.join(' · ');
+}
+
+function loopDetectorCheckpointText(eng) {
+  const det = eng && eng.loop_detector;
+  if (!det || typeof det !== 'object') return 'Not reported';
+  const parts = [];
+  const cfg = det.config && typeof det.config === 'object' ? det.config : null;
+  if (cfg && typeof cfg.enabled === 'boolean') parts.push(cfg.enabled ? 'On' : 'Off');
+  parts.push(`streak ${Number(det.streak) || 0}`);
+  const action = det.last_action ? String(det.last_action) : '';
+  if (action && action !== 'none') {
+    const reason = det.last_reason ? String(det.last_reason).replace(/\s+/g, ' ').slice(0, 140) : '';
+    parts.push(`last ${action}${reason ? ` (${reason})` : ''}`);
+  }
+  const pausedAt = Number(det.paused_at_streak) || 0;
+  if (pausedAt > 0) parts.push(`paused at streak ${pausedAt}`);
+  return parts.join(' · ');
+}
+
+function masterCheckpointText(eng) {
+  const open = Math.max(0, Number(eng && eng.recovery_open) || 0);
+  const parts = [`open recovery ${open}`];
+  const issues = eng && Array.isArray(eng.master_issues)
+    ? eng.master_issues.filter((m) => m && typeof m === 'object') : [];
+  const latest = issues[issues.length - 1];
+  if (latest) {
+    const resolution = latest.resolution ? String(latest.resolution) : 'unverified';
+    const issue = latest.issue ? String(latest.issue).replace(/\s+/g, ' ').slice(0, 140) : '';
+    parts.push(`latest historical issue (${resolution})${issue ? `: ${issue}` : ''}`);
+  } else {
+    parts.push('no recorded Master issues');
+  }
+  return parts.join(' · ');
+}
+
 function liveStateDetail(project, eng) {
   const active = eng && (['running', 'paused', 'starting'].includes(eng.status) || eng.unresolved || eng.error);
   if (!active) return null;
@@ -168,6 +212,9 @@ function liveStateDetail(project, eng) {
     ['Phase', `${phaseLabel(eng.phase || '') || 'Unknown'}${eng.phase_elapsed_seconds != null ? ` · ${formatDurationHMS(eng.phase_elapsed_seconds)}` : ''}`],
     ['Backend operation', backendOperationLabel(eng)],
     ['Planner probe', (() => { const view = plannerObservationView(eng); return `${view.state}${view.busy ? ' · busy' : view.ready ? ' · ready' : ''} · ${view.ageText}`; })()],
+    ['Worker', workerCheckpointText(eng)],
+    ['Loop detector', loopDetectorCheckpointText(eng)],
+    ['Master (Recovery)', masterCheckpointText(eng)],
     ['Expected next', expected],
     ['Browser transport', transportStateForProject(project.id)],
     ['Delivery', delivery],
