@@ -1578,7 +1578,11 @@ async function startOneProject(id, pairId) {
 async function startProject(id, pairId) {
   if (!id || projectDraft || requestBusy) return;
   const result = await startOneProject(id, pairId);
+  const noteText = (typeof projectNotes !== 'undefined' && projectNotes[id])
+    || (result && result.ok ? 'Started.' : `Start failed: ${(result && result.error) || 'unknown error'}`);
+  if (typeof showCockpitActionResult === 'function') showCockpitActionResult(noteText, id, pairId || null);
   if (result && result.ok !== undefined) renderProjects();
+  return result;
 }
 
 async function controlProject(action, id, label, pairId) {
@@ -1586,7 +1590,9 @@ async function controlProject(action, id, label, pairId) {
   cardBusy[id] = true; renderProjects();
   try {
     const result = await post(`/api/${action}`, pairPayload(id, pairId), null, true);
-    projectNotes[id] = result ? `${label}.` : `${label} failed: ${lastPostError || 'unknown error'}`;
+    const noteText = result ? `${label}.` : `${label} failed: ${lastPostError || 'unknown error'}`;
+    projectNotes[id] = noteText;
+    if (typeof showCockpitActionResult === 'function') showCockpitActionResult(noteText, id, pairId || null);
     renderProjects();
     return result;
   } finally { delete cardBusy[id]; }

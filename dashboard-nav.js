@@ -1263,9 +1263,12 @@ function updateAttentionPage() {
         : item.fenceKind === 'awaiting'
           ? 'Start a new session with a fresh Planner kickoff. The awaiting Worker record is archived as evidence and its report will not be re-delivered by the new run; detector state resets before verification.'
           : 'Start a new session with a fresh Planner kickoff. Fresh-start preparation can archive prior unresolved evidence and reset detector state before verification; this fence is neither a confirmed payload operation nor an awaiting Worker report, and admission may still fail.';
-      startBtn.onclick = (event) => {
+      startBtn.onclick = async (event) => {
         event.stopPropagation();
-        if (typeof startProject === 'function') startProject(item.projectId, item.pairId || null);
+        if (typeof startProject === 'function') {
+          await startProject(item.projectId, item.pairId || null);
+          showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${(typeof projectNotes !== 'undefined' && projectNotes[item.projectId]) || ''}`);
+        }
       };
       actions.append(startBtn);
       const plannerBtn = document.createElement('button');
@@ -1273,9 +1276,12 @@ function updateAttentionPage() {
       plannerBtn.className = 'btn ghost small-btn';
       plannerBtn.textContent = 'Open Planner';
       plannerBtn.title = 'Open the Planner conversation to inspect the connection before deciding.';
-      plannerBtn.onclick = (event) => {
+      plannerBtn.onclick = async (event) => {
         event.stopPropagation();
-        if (typeof connectionAction === 'function') connectionAction('open_planner', item.projectId, 'Planner tab opened', item.pairId || null);
+        if (typeof connectionAction === 'function') {
+          await connectionAction('open_planner', item.projectId, 'Planner tab opened', item.pairId || null);
+          showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
+        }
       };
       actions.append(plannerBtn);
     }
@@ -1368,6 +1374,7 @@ function updateAttentionPage() {
         projectNotes[item.projectId] = result
           ? 'Loop detector reset for this slot — detector state cleared.'
           : `Loop detector reset failed: ${slot.error || lastPostError || 'unknown error'}`;
+        showAttentionResult(`${(item.title || '').split(' — ')[0]}: ${projectNotes[item.projectId] || ''}`);
         renderActiveOverview();
         if (typeof updateAttentionPage === 'function') updateAttentionPage();
       };

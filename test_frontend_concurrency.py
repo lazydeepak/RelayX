@@ -1798,7 +1798,7 @@ console.log("attention retry usable ok");
 
     def test_attention_render_payload_and_awaiting_fences_with_errors(self):
         funcs = extract_functions(module_source(), [
-            "updateAttentionPage", "attentionRetryUsable", "frozenWatcherNote",
+            "updateAttentionPage", "attentionRetryUsable", "frozenWatcherNote", "showAttentionResult",
             "phaseLabel", "displayName", "projectPairEngines", "pairLabel", "pairConfigured", "shortId", "shortPlanner", "pairEngFor", "pairEngine"])
         script = r'''
 class El {
@@ -1830,6 +1830,8 @@ function confirmArmClear() {}
 async function post() { return { ok: true }; }
 function renderActiveOverview() {}
 function selectSidebarPair() {}
+async function connectionAction(action, id, label) { projectNotes[id] = `${label} failed: nope`; }
+async function startProject(id) { projectNotes[id] = 'Started.'; return { ok: true }; }
 
 ''' + "\n" + "\n".join(funcs.values()) + r'''
 import assert from "node:assert/strict";
@@ -1915,6 +1917,32 @@ pairEngineState = { s1: { status: "stopped", phase: "stopped",
   last_confirmed_delivery: { direction: "planner_to_worker" }, counters: {} } };
 updateAttentionPage();
 assert.match(startFreshTitle(), /awaiting Worker record is archived as evidence and its report will not be re-delivered/);
+const clickBtn = async (label) => {
+  let found = null;
+  const walk = (el) => { if (found) return; if (el.tag === "button" && (el.textContent || "").trim() === label) { found = el; return; } (el.children || []).forEach(walk); };
+  walk($("attention_list"));
+  assert.ok(found, `button ${label} present`);
+  await found.onclick({ stopPropagation() {} });
+};
+// Open Planner failure lands on the Attention result line, slot-attributed.
+pairEngineState = { s1: { status: "stopped", phase: "stopped", error: "boom",
+  unresolved: { operation_id: "op1" },
+  unresolved_detail: { operation_id: "op1", direction: "planner_to_worker", reason: "receipt timeout", stage: "verifying", text: "payload", payload_bytes: 7 },
+  worker_observation: { state: "idle", busy: false }, last_worker_id: "w-old",
+  last_confirmed_delivery: { direction: "planner_to_worker" }, counters: {} } };
+updateAttentionPage();
+await clickBtn("Open Planner");
+assert.match($("attention_result").textContent, /Planner tab opened failed: nope/);
+// Start fresh success lands on the Attention result line too.
+await clickBtn("Start fresh");
+assert.match($("attention_result").textContent, /Started\./);
+// Reset detector success lands on the Attention result line.
+pairEngineState = { s1: { status: "stopped", phase: "stopped",
+  worker_observation: { state: "idle", busy: false },
+  loop_detector: { streak: 3, last_action: "warn", last_reason: "bare-short streak" }, counters: {} } };
+updateAttentionPage();
+await clickBtn("Reset detector");
+assert.match($("attention_result").textContent, /Loop detector reset for this slot — detector state cleared/);
 console.log("attention fence render ok");
 '''
         result = subprocess.run(["node", "--input-type=module", "-e", script],
@@ -1955,6 +1983,43 @@ console.log("batch5 feedback helpers ok");
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("batch5 feedback helpers ok", result.stdout + result.stderr)
+
+    def test_batch5_start_project_publishes_attributed_outcome(self):
+        funcs = extract_functions(module_source(), ["startProject", "showCockpitActionResult", "cockpitSlotAttribution"])
+        script = r'''
+const els = { cockpit_action_result: { textContent: "" }, cockpit_kickoff_status: { textContent: "" } };
+function $(id) { return els[id] || null; }
+let previewProjects = [{ id: "p1", name: "ProjOne", pairs_raw: [{ id: "pair1", name: "Dev" }] },
+  { id: "p2", name: "ProjTwo", pairs_raw: [{ id: "pair2", name: "Misc" }] }];
+let selectedProjectId = "p1";
+let projectDraft = false, requestBusy = false;
+let projectNotes = {};
+let startBehavior = () => ({ ok: true });
+async function startOneProject(id) {
+  const r = startBehavior();
+  projectNotes[id] = r.ok ? (r.already ? 'Already running.' : 'Started.') : `Start failed: ${r.error}`;
+  return r;
+}
+function renderProjects() {}
+''' + "\n" + funcs["startProject"] + "\n" + funcs["cockpitSlotAttribution"] + "\n" + funcs["showCockpitActionResult"] + r'''
+import assert from "node:assert/strict";
+let r = await startProject("p1", "pair1");
+assert.equal(r.ok, true);
+assert.equal(els.cockpit_action_result.textContent, "ProjOne · Dev: Started.");
+selectedProjectId = "p2"; // selection moves after capture; attribution must stay p1
+startBehavior = () => ({ ok: false, error: "boom auth" });
+r = await startProject("p1", "pair1");
+assert.equal(r.ok, false);
+assert.equal(els.cockpit_action_result.textContent, "ProjOne · Dev: Start failed: boom auth");
+startBehavior = () => ({ ok: true, already: true });
+r = await startProject("p1", "pair1");
+assert.equal(els.cockpit_action_result.textContent, "ProjOne · Dev: Already running.");
+console.log("start project feedback ok");
+'''
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("start project feedback ok", result.stdout + result.stderr)
 
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
