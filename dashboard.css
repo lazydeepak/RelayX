@@ -1858,9 +1858,10 @@ a.btn.is-disabled { pointer-events: none; opacity: .5; cursor: not-allowed; }
 @media (max-width: 760px) {
   .config-tab-full { display: none; }
   .config-tab-short { display: inline; }
-  /* Stack the template lanes only at phone widths so template names keep
-     room beside their Copy/Edit/Delete actions instead of truncating;
-     wider panes keep two lanes without stretched full-width rows. */
+}
+/* Template lanes are single-column until both lanes can show a title of
+   at least ~24 characters beside the inline Copy/Edit/Delete actions. */
+@media (max-width: 1024px) {
   .templates-lanes { grid-template-columns: minmax(0, 1fr); }
 }
 .config-grid .subpanel-wide { grid-column: 1 / -1; }
@@ -2139,11 +2140,11 @@ h2.summary-title, h3.subpanel-title { margin: 0; }
 .template-row-actions { display: flex; gap: 4px; flex: none; }
 .template-actions-menu-toggle { display: none; flex: none; }
 .template-row.is-expanded { flex-wrap: wrap; }
-@media (max-width: 1024px) {
-  .template-actions-menu-toggle { display: inline-flex; }
-  .template-row-actions { display: none; flex-basis: 100%; justify-content: flex-end; }
-  .template-row.is-expanded .template-row-actions { display: flex; }
-  .template-row .template-file { min-width: 0; }
+/* Very narrow widths: actions stay visible on their own wrapped line so
+   the title keeps its full row width (at least ~24 characters). */
+@media (max-width: 560px) {
+  .template-row { flex-wrap: wrap; }
+  .template-row-actions { flex-basis: 100%; justify-content: flex-end; }
 }
 dialog.template-overlay { border: 0; margin: 0; padding: 0; max-width: none; max-height: none; background: transparent; }
 dialog.template-overlay::backdrop { background: rgba(0,0,0,.62); }
