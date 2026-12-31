@@ -1296,15 +1296,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-sidebar .section-label,
   .console-sidebar .sidebar-summary,
   .console-sidebar .nav-label,
-  .console-sidebar .nav-badge,
-  .console-sidebar .sidebar-project-sub,
-  .console-sidebar .sidebar-pairs-head,
-  .console-sidebar .sidebar-search,
-  .console-sidebar .sidebar-selected-hidden,
-  .console-sidebar .sidebar-group-count { display: revert; }
-  .console-sidebar .sidebar-project-text { display: grid; }
-  .console-sidebar .sidebar-add { font-size: var(--text-base); }
-  .console-sidebar .sidebar-add::after { content: none; }
+  .console-sidebar .nav-badge { display: revert; }
   .titlebar-crumb { max-width: 26vw; }
   .status-pill .phase { max-width: 90px; }
 }
@@ -1341,6 +1333,36 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-sidebar:focus-within .sidebar-nav-btn,
   .console-sidebar:focus-within .sidebar-project-btn { justify-content: flex-start; padding-inline: 10px; }
 }
+/* Touch tablets (761-1020px, coarse pointer): always show the expanded,
+   labelled rail instead of depending on hover/focus. The .console-body
+   prefix plus is-collapsed variants outrank the rail clip/width rules when
+   the persisted collapsed preference is on; the fold control is hidden only
+   while this width forces the rail open. Desktop (>1020px) and non-coarse
+   tablet hover behavior are unchanged. */
+@media (min-width: 761px) and (max-width: 1020px) and (pointer: coarse) {
+  .console-body .console-sidebar,
+  .console-body .console-sidebar.is-collapsed { width: 224px; flex-basis: 224px; padding-inline: var(--space-3); }
+  .console-body .console-sidebar .brand-copy,
+  .console-body .console-sidebar.is-collapsed .brand-copy,
+  .console-body .console-sidebar .section-label,
+  .console-body .console-sidebar.is-collapsed .section-label { visibility: visible; opacity: 1; width: auto; }
+  .console-body .console-sidebar .sidebar-summary,
+  .console-body .console-sidebar.is-collapsed .sidebar-summary,
+  .console-body .console-sidebar .nav-badge,
+  .console-body .console-sidebar.is-collapsed .nav-badge,
+  .console-body .console-sidebar .sidebar-project-sub,
+  .console-body .console-sidebar.is-collapsed .sidebar-project-sub { display: revert; }
+  .console-body .console-sidebar .nav-label,
+  .console-body .console-sidebar.is-collapsed .nav-label { position: static; width: auto; height: auto; min-width: 0; margin: 0; overflow: visible; clip: auto; white-space: normal; }
+  .console-body .console-sidebar .sidebar-nav-btn,
+  .console-body .console-sidebar.is-collapsed .sidebar-nav-btn { justify-content: flex-start; padding-inline: 10px; }
+  .console-body .console-sidebar .sidebar-add,
+  .console-body .console-sidebar.is-collapsed .sidebar-add { font-size: var(--text-base); }
+  .console-body .console-sidebar .sidebar-add::after,
+  .console-body .console-sidebar.is-collapsed .sidebar-add::after { content: none; }
+  .console-body .console-sidebar .nav-icon { display: none; }
+  .console-body .console-sidebar .sidebar-fold-toggle { display: none; }
+}
 .sidebar-scrim { display: none; }
 @media (max-width: 1280px) {
   .sidebar-scrim {
@@ -1367,9 +1389,10 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 /* Small-screen navigation like Bot Relay Beacon (<=760px): no side drawer.
    A tall fixed bottom Menu bar stays visible/tappable; the workspace panel
    opens anchored above it with 52px targets in a 3-column grid (2 columns
-   <=400px), mirroring Bot's bottom-bar popover. RelayX adaptation:
-   pairs search/groups stay full-width touch rows inside the scrollable
-   panel. This supersedes the earlier <=740px left-drawer rules above. */
+   <=560px, so the longest labels fit without mid-word breaks), mirroring
+   Bot's bottom-bar popover. RelayX adaptation: the sheet holds workspace
+   navigation only; project/slot switching uses the main selector. This
+   supersedes the earlier <=740px left-drawer rules above. */
 @media (max-width: 760px) {
   html { scroll-padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
   .console-body { flex-direction: column; padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
@@ -1408,15 +1431,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .console-body .console-sidebar .brand-copy,
   .console-body .console-sidebar .section-label,
   .console-body .console-sidebar .nav-label,
-  .console-body .console-sidebar .nav-badge,
-  .console-body .console-sidebar .sidebar-project-sub,
-  .console-body .console-sidebar .sidebar-pairs-head,
-  .console-body .console-sidebar .sidebar-search,
-  .console-body .console-sidebar .sidebar-selected-hidden,
-  .console-body .console-sidebar .sidebar-group-count { display: revert; }
-  .console-body .console-sidebar .sidebar-project-text { display: grid; }
-  .console-body .console-sidebar .sidebar-add { font-size: var(--text-base); }
-  .console-body .console-sidebar .sidebar-add::after { content: none; }
+  .console-body .console-sidebar .nav-badge { display: revert; }
   .console-body .console-sidebar .workspace-navigation {
     display: flex; flex-direction: row; flex-wrap: wrap; align-content: flex-start;
     gap: 8px; overflow: visible; flex: 0 0 auto; min-height: 0;
@@ -1426,26 +1441,9 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
     flex: 1 1 30%; min-width: 0; min-height: 52px; justify-content: flex-start;
     padding: 10px 12px; font-size: var(--text-md); line-height: 1.25;
   }
-  .console-body .console-sidebar .nav-label { overflow-wrap: anywhere; }
-  .console-body .console-sidebar .sidebar-pairs-head,
-  .console-body .console-sidebar .sidebar-search,
-  .console-body .console-sidebar .sidebar-selected-hidden,
-  .console-body .console-sidebar #sidebar_projects { flex: 0 0 100%; width: 100%; min-width: 0; }
-  .console-body .console-sidebar .sidebar-search { min-height: 52px; align-items: center; }
-  .console-body .console-sidebar .sidebar-search input { font-size: 16px; min-height: 44px; }
-  .console-body .console-sidebar .sidebar-selected-hidden { min-height: 48px; }
-  .console-body .console-sidebar .sidebar-add { flex: 0 0 100%; min-height: 52px; }
-  .console-body .console-sidebar .sidebar-group-head { min-height: 48px; padding: 8px 10px; }
-  .console-body .console-sidebar .sidebar-pair-card { min-height: 56px; padding: 10px 12px; }
-  /* The rail rules above hide pair text and center the dot; the phone
-     popover is a full-width menu, so restore its rows there. */
-  .console-body .console-sidebar .sidebar-pair-status { display: revert; }
-  .console-body .console-sidebar .sidebar-pair-card { justify-items: stretch; }
-  .console-body .console-sidebar .sidebar-pair-top { justify-content: flex-start; }
-  .console-body .console-sidebar .sidebar-group-head { align-items: flex-start; }
-  .console-body .console-sidebar .sidebar-group-pairs { margin-left: 6px; padding-left: 8px; border-left: var(--border-width) solid var(--hairline); }
+  .console-body .console-sidebar .nav-label { position: static; width: auto; height: auto; min-width: 0; margin: 0; overflow: visible; clip: auto; white-space: normal; }
 }
-@media (max-width: 400px) {
+@media (max-width: 560px) {
   .console-body .console-sidebar .sidebar-nav-btn { flex-basis: 46%; }
 }
 

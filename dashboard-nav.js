@@ -1463,8 +1463,11 @@ function updateSnapshotAge() {
   snapshotEl.title = ageMs > 6000 ? 'Status snapshot is stale — last successful poll was over 6s ago' : 'Last successful status poll';
 }
 
-function closeSidebarMobile() {
+function closeSidebarMobile(focusTarget) {
   const sidebar = $('console_sidebar');
+  const wasOpen = !!(sidebar && sidebar.classList
+    && typeof sidebar.classList.contains === 'function'
+    && sidebar.classList.contains('is-mobile-open'));
   if (sidebar && sidebar.classList) sidebar.classList.remove('is-mobile-open');
   const toggle = $('mobile_nav_toggle');
   if (toggle) toggle.setAttribute('aria-expanded', 'false');
@@ -1475,6 +1478,33 @@ function closeSidebarMobile() {
   if (rail && rail.classList) rail.classList.remove('is-overlay-open');
   const scrim = $('sidebar_scrim');
   if (scrim) scrim.hidden = true;
+  // Focus is only moved when the sheet was actually open, so desktop
+  // sidebar clicks (no sheet state) keep their existing focus behavior.
+  // Callers pass 'main' after destination selection and 'toggle' after
+  // Escape/scrim dismissal.
+  if (wasOpen && focusTarget) {
+    const target = focusTarget === 'toggle' ? toggle : $('main_content');
+    if (target && typeof target.focus === 'function') {
+      try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
+    }
+  }
+}
+
+function closeSidebarMobileForBreakpointExit() {
+  const sidebar = $('console_sidebar');
+  if (!sidebar || !sidebar.classList || typeof sidebar.classList.contains !== 'function'
+      || !sidebar.classList.contains('is-mobile-open')) return;
+  const active = (typeof document !== 'undefined') ? document.activeElement : null;
+  const toggle = $('mobile_nav_toggle');
+  const scrim = $('sidebar_scrim');
+  const focusOnHiddenControl = !!active && (active === toggle || active === scrim);
+  closeSidebarMobile();
+  if (focusOnHiddenControl) {
+    const main = $('main_content');
+    if (main && typeof main.focus === 'function') {
+      try { main.focus({ preventScroll: true }); } catch (e) { main.focus(); }
+    }
+  }
 }
 
 async function selectSidebarPair(projectId, pairId, dest = 'overview') {

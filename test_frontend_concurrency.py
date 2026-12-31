@@ -997,10 +997,11 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn('.console-sidebar.is-collapsed .sidebar-pair-status { display: none; }', css)
         self.assertIn('.console-sidebar.is-collapsed .sidebar-pair-card { padding: 7px 0; justify-items: center; }', css)
         self.assertIn('.console-sidebar .sidebar-pair-status { display: none; }', css)
-        # The phone popover is a full-width menu: rail rules must not hide
-        # or center its pair rows.
-        self.assertIn('.console-body .console-sidebar .sidebar-pair-status { display: revert; }', css)
-        self.assertIn('.console-body .console-sidebar .sidebar-pair-card { justify-items: stretch; }', css)
+        # The phone sheet holds workspace navigation only; pair rows live in
+        # the separate pair rail, so console-sidebar-scoped pair CSS is dead
+        # and removed (see the cascade guard test for the full rule set).
+        self.assertNotIn('.console-body .console-sidebar .sidebar-pair-status', css)
+        self.assertNotIn('.console-body .console-sidebar .sidebar-pair-card', css)
 
     def test_phone_relay_notifications_are_clamped(self):
         source = module_source()
@@ -2922,7 +2923,7 @@ console.log("database panel ok");
         self.assertIn("position: fixed; top: auto; left: 0; right: 0; bottom: calc(52px + env(safe-area-inset-bottom, 0px));", css)
         self.assertIn("gap: 8px; overflow: visible; flex: 0 0 auto; min-height: 0;", css)
         self.assertIn("min-height: 52px; justify-content: flex-start", css)
-        self.assertIn("min-height: 56px; padding: 10px 12px", css)
+        self.assertNotIn(".console-body .console-sidebar .sidebar-pair-card { min-height: 56px", css)
         self.assertIn("flex-direction: row; flex-wrap: wrap; align-content: flex-start", css)
         # Phone cockpit must not size its grid track by nowrap min-content.
         self.assertIn(".cockpit-panel { grid-template-columns: minmax(0, 1fr); }", css)
@@ -2930,6 +2931,276 @@ console.log("database panel ok");
         self.assertIn("#stop_all_projects { flex: 0 0 auto; width: auto; min-height: 44px; }", css)
         self.assertIn(".console-titlebar .theme-seg { flex: 1 1 auto; width: auto; min-width: 0; }", css)
         self.assertIn(".tb-node-stage, .tb-step, .tb-edge-caption { display: none; }", css)
+
+    def test_mobile_nav_label_cascade_guards(self):
+        # Cascade guards (not browser-computed style): a targeted cascade
+        # simulation over dashboard.css computing the winning declaration
+        # by (specificity, source order) for hypothetical element chains.
+        # This catches the display-only-reset bug class: at phone width the
+        # <=1020px rail clip must be fully overridden, not just display.
+        import re
+
+        css_raw = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        css = re.sub(r"/\*.*?\*/", "", css_raw, flags=re.S)
+        rules = []
+        counter = [0]
+
+        def split_commas(text):
+            parts, depth, start = [], 0, 0
+            for idx, ch in enumerate(text):
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    parts.append(text[start:idx].strip())
+                    start = idx + 1
+            parts.append(text[start:].strip())
+            return [p for p in parts if p]
+
+        def parse(chunk, media):
+            idx = 0
+            while idx < len(chunk):
+                brace = chunk.find("{", idx)
+                if brace < 0:
+                    return
+                semi = chunk.find(";", idx)
+                if 0 <= semi < brace:
+                    idx = semi + 1
+                    continue
+                prelude = chunk[idx:brace].strip()
+                depth, end = 1, brace + 1
+                while end < len(chunk) and depth:
+                    if chunk[end] == "{":
+                        depth += 1
+                    elif chunk[end] == "}":
+                        depth -= 1
+                    end += 1
+                body = chunk[brace + 1:end - 1]
+                if prelude.lower().startswith("@media"):
+                    parse(body, media + (prelude[6:].strip(),))
+                elif prelude.startswith("@"):
+                    pass
+                elif prelude:
+                    decls = {}
+                    for piece in body.split(";"):
+                        if ":" in piece:
+                            prop, val = piece.split(":", 1)
+                            decls[prop.strip()] = val.strip()
+                    for sel in split_commas(prelude):
+                        rules.append((counter[0], media, sel, decls))
+                        counter[0] += 1
+                idx = end
+
+        parse(css, ())
+
+        def media_ok(conds, state):
+            for cond in conds:
+                for part in re.split(r"\s+and\s+", cond):
+                    m = re.match(r"\(\s*([a-z-]+)\s*:\s*([^)]+)\)", part.strip())
+                    if not m:
+                        return False
+                    feature, value = m.groups()
+                    value = value.strip()
+                    if feature == "min-width":
+                        if state["width"] < int(value.rstrip("px")):
+                            return False
+                    elif feature == "max-width":
+                        if state["width"] > int(value.rstrip("px")):
+                            return False
+                    elif feature == "pointer":
+                        if (value == "coarse") != bool(state["coarse"]):
+                            return False
+                    elif feature == "hover":
+                        if (value == "none") == bool(state["hover"]):
+                            return False
+                    else:
+                        return False
+            return True
+
+        def specificity(sel):
+            ids = len(re.findall(r"#[\w-]+", sel))
+            classes = len(re.findall(r"\.[\w-]+", sel)) + len(re.findall(r"\[[^\]]+\]", sel))
+            pseudos = len(re.findall(r"(?<!:):(?!:)[a-z-]+", sel))
+            elems = len(re.findall(r"::[a-z-]+", sel))
+            for comp in re.split(r"[\s>+~]+", sel):
+                if re.match(r"^[a-zA-Z][\w-]*", comp):
+                    elems += 1
+            return (ids, classes + pseudos, elems)
+
+        def compound_ok(comp, elem, state):
+            tag, classes, elem_id = elem
+            if "::" in comp:
+                return False
+            required_ids = re.findall(r"#([\w-]+)", comp)
+            if required_ids and elem_id not in required_ids:
+                return False
+            if not set(re.findall(r"\.([\w-]+)", comp)).issubset(classes):
+                return False
+            m = re.match(r"^([a-zA-Z][\w-]*)", comp)
+            if m and m.group(1) != tag:
+                return False
+            if ":hover" in comp and not state.get("hover"):
+                return False
+            if ":focus-within" in comp and not state.get("focus_within"):
+                return False
+            if ":focus" in comp and ":focus-within" not in comp and not state.get("focus"):
+                return False
+            for neg in re.findall(r":not\(\.([\w-]+)\)", comp):
+                if neg in classes:
+                    return False
+            return True
+
+        def selector_ok(sel, chain, state):
+            comps = [c for c in re.split(r"\s*(?:>|\+|~)\s*|\s+", sel.strip()) if c]
+            if not comps or not compound_ok(comps[-1], chain[-1], state):
+                return False
+            pos = len(chain) - 1
+            for comp in reversed(comps[:-1]):
+                pos -= 1
+                while pos >= 0 and not compound_ok(comp, chain[pos], state):
+                    pos -= 1
+                if pos < 0:
+                    return False
+            return True
+
+        def winners(chain, state, props):
+            best = {}
+            for order, media, sel, decls in rules:
+                if not media_ok(media, state) or not selector_ok(sel, chain, state):
+                    continue
+                spec = specificity(sel)
+                for prop in props:
+                    if prop in decls:
+                        key = (spec, order)
+                        if prop not in best or key > best[prop][0]:
+                            best[prop] = (key, decls[prop])
+            return {p: (best[p][1] if p in best else None) for p in props}
+
+        def chain(target, collapsed=False, open_sheet=False):
+            sidebar_classes = {"console-sidebar"}
+            if collapsed:
+                sidebar_classes.add("is-collapsed")
+            if open_sheet:
+                sidebar_classes.add("is-mobile-open")
+            base = [("div", {"app-shell"}, None), ("div", {"console-body"}, None), ("aside", sidebar_classes, None)]
+            if target == "sidebar":
+                return base
+            if target == "navbtn":
+                return base + [("nav", {"workspace-navigation"}, None), ("button", {"sidebar-nav-btn"}, None)]
+            if target == "fold":
+                return base + [("button", {"sidebar-fold-toggle"}, None)]
+            return base + [("nav", {"workspace-navigation"}, None), ("button", {"sidebar-nav-btn"}, None), ("span", {"nav-label"}, None)]
+
+        def state(width, coarse=False, hover=False, focus_within=False):
+            return {"width": width, "coarse": coarse, "hover": hover,
+                    "focus_within": focus_within, "focus": focus_within}
+
+        label_props = ["position", "clip", "width", "height", "margin", "overflow", "white-space"]
+        visible = {"position": "static", "clip": "auto", "width": "auto",
+                   "height": "auto", "margin": "0", "overflow": "visible", "white-space": "normal"}
+        clipped = {"position": "absolute", "clip": "rect(0 0 0 0)"}
+        # Phone sheet: rail clip fully overridden, open or (invisible) closed.
+        for open_sheet in (True, False):
+            got = winners(chain("label", open_sheet=open_sheet), state(390), label_props)
+            self.assertEqual(got, visible, f"phone390 open={open_sheet}")
+        # Two-column sheet layout until 560px: at 401-560px the 30% basis
+        # made the Relay Monitoring cell too narrow and split the word.
+        got = winners(chain("navbtn"), state(500), ["flex-basis"])
+        self.assertEqual(got["flex-basis"], "46%")
+        got = winners(chain("navbtn"), state(600), ["flex"])
+        self.assertEqual(got["flex"], "1 1 30%")
+        # Coarse tablet: labels visible and rail forced open in both fold states.
+        for collapsed in (False, True):
+            got = winners(chain("label", collapsed=collapsed), state(850, coarse=True), label_props)
+            self.assertEqual(got, visible, f"coarse850 collapsed={collapsed}")
+            width = winners(chain("sidebar", collapsed=collapsed), state(850, coarse=True), ["width"])
+            self.assertEqual(width["width"], "224px", f"coarse850 collapsed={collapsed}")
+            fold = winners(chain("fold", collapsed=collapsed), state(850, coarse=True), ["display"])
+            self.assertEqual(fold["display"], "none", f"coarse850 collapsed={collapsed}")
+        # Desktop collapsed preference preserved after crossing 1020px.
+        got = winners(chain("sidebar", collapsed=True), state(1440), ["width"])
+        self.assertEqual(got["width"], "68px")
+        got = winners(chain("label", collapsed=True), state(1440), ["position", "clip"])
+        self.assertEqual(got, clipped)
+        got = winners(chain("sidebar"), state(1440), ["width"])
+        self.assertEqual(got["width"], "224px")
+        # Non-coarse tablet: hover-only reveal preserved (no hover -> clipped).
+        got = winners(chain("label", collapsed=True), state(850), ["position", "clip"])
+        self.assertEqual(got, clipped)
+        got = winners(chain("label", collapsed=True), state(850, hover=True), ["position", "clip"])
+        self.assertEqual(got["position"], "static")
+        self.assertEqual(got["clip"], "auto")
+        # Dead phone-panel pair CSS stays removed.
+        for dead in (".console-body .console-sidebar .sidebar-pair-card",
+                     ".console-body .console-sidebar .sidebar-pair-status",
+                     ".console-body .console-sidebar .sidebar-search",
+                     ".console-body .console-sidebar #sidebar_projects"):
+            self.assertNotIn(dead, css_raw)
+
+    def test_mobile_sheet_close_focus_and_breakpoint_exit(self):
+        source = module_source()
+        funcs = extract_functions(source, ["closeSidebarMobile", "closeSidebarMobileForBreakpointExit"])
+        script = r'''
+class StubEl {
+  constructor(id) { this.id = id; this.attrs = {}; this.hidden = false; this.textContent = ""; this.focusCalls = 0; this._classes = new Set();
+    this.classList = { add: (c) => this._classes.add(c), remove: (c) => this._classes.delete(c), contains: (c) => this._classes.has(c) }; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  focus() { this.focusCalls++; document.activeElement = this; }
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new StubEl(id); return __els[id]; }
+const document = { activeElement: null };
+let pairDrawerOverlayOpen = false;
+''' + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+function reset(open) {
+  const sb = $('console_sidebar'); sb._classes.clear();
+  if (open) sb._classes.add('is-mobile-open');
+  $('mobile_nav_toggle').attrs = {}; $('mobile_nav_toggle').focusCalls = 0;
+  $('main_content').focusCalls = 0; $('mobile_nav_hint').textContent = '';
+  $('sidebar_scrim').hidden = false; $('pair_rail')._classes.add('is-overlay-open');
+  document.activeElement = null; pairDrawerOverlayOpen = true;
+}
+// Destination selection -> main, sheet state cleared.
+reset(true); closeSidebarMobile('main');
+assert.equal(document.activeElement, $('main_content'));
+assert.equal($('console_sidebar').classList.contains('is-mobile-open'), false);
+assert.equal($('mobile_nav_toggle').attrs['aria-expanded'], 'false');
+assert.equal($('mobile_nav_hint').textContent, 'Menu');
+assert.equal($('sidebar_scrim').hidden, true);
+assert.equal($('pair_rail').classList.contains('is-overlay-open'), false);
+// Escape / scrim dismissal -> toggle.
+reset(true); closeSidebarMobile('toggle');
+assert.equal(document.activeElement, $('mobile_nav_toggle'));
+// Closed sheet (desktop): no focus move at all.
+reset(false); closeSidebarMobile('main');
+assert.equal(document.activeElement, null);
+assert.equal($('main_content').focusCalls, 0);
+// Breakpoint exit with focus on toggle (becomes hidden) -> main.
+reset(true); document.activeElement = $('mobile_nav_toggle');
+closeSidebarMobileForBreakpointExit();
+assert.equal(document.activeElement, $('main_content'));
+assert.equal($('console_sidebar').classList.contains('is-mobile-open'), false);
+// Breakpoint exit with focus on scrim (becomes hidden) -> main.
+reset(true); document.activeElement = $('sidebar_scrim');
+closeSidebarMobileForBreakpointExit();
+assert.equal(document.activeElement, $('main_content'));
+// Breakpoint exit with focus on a nav button (stays visible) -> preserved.
+reset(true); const navBtn = {}; document.activeElement = navBtn;
+closeSidebarMobileForBreakpointExit();
+assert.equal(document.activeElement, navBtn);
+assert.equal($('console_sidebar').classList.contains('is-mobile-open'), false);
+// Breakpoint exit while closed -> no-op.
+reset(false); document.activeElement = $('mobile_nav_toggle');
+closeSidebarMobileForBreakpointExit();
+assert.equal(document.activeElement, $('mobile_nav_toggle'));
+console.log("mobile sheet focus paths verified");
+'''
+        self.assertIn("mobile sheet focus paths verified", run_node(script))
+        self.assertIn("closeSidebarMobile('main')", source)
+        self.assertIn("closeSidebarMobile('toggle')", source)
+        self.assertIn("closeSidebarMobileForBreakpointExit()", source)
 
 
 class MultiSlotFrontendTests(unittest.TestCase):

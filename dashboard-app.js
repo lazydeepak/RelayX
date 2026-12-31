@@ -778,7 +778,7 @@ if (typeof document.querySelectorAll === 'function') {
       navView = btn.dataset.navView;
       persistUi03('tb-ui03-nav', navView);
       if (!btn.dataset.pageView) { pageView = 'projects'; persistUi03('tb-ui03-page', pageView); }
-      closeSidebarMobile();
+      closeSidebarMobile('main');
       renderProjectNav();
       renderActiveOverview();
     };
@@ -822,13 +822,11 @@ if (mobileNavToggle) mobileNavToggle.onclick = (event) => {
   }
 };
 
-if (sidebarScrim) sidebarScrim.onclick = () => closeSidebarMobile();
+if (sidebarScrim) sidebarScrim.onclick = () => closeSidebarMobile('toggle');
 
 if (consoleSidebarEl) consoleSidebarEl.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
-  closeSidebarMobile();
-  const toggle = $('mobile_nav_toggle');
-  if (toggle && typeof toggle.focus === 'function') toggle.focus();
+  closeSidebarMobile('toggle');
 });
 
 if (typeof document.querySelectorAll === 'function') {
@@ -837,7 +835,7 @@ if (typeof document.querySelectorAll === 'function') {
       pageView = btn.dataset.pageView;
       persistUi03('tb-ui03-page', pageView);
       if (btn.dataset.navView) { navView = btn.dataset.navView; persistUi03('tb-ui03-nav', navView); }
-      closeSidebarMobile();
+      closeSidebarMobile('main');
       renderProjectNav();
       renderActiveOverview();
       if (pageView === 'configuration' && typeof refreshDatabasePanel === 'function') void refreshDatabasePanel();
@@ -1272,6 +1270,7 @@ if (typeof document.addEventListener === 'function') {
 if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
   const narrowMq = window.matchMedia('(max-width: 760px)');
   const syncNarrowChrome = () => {
+    if (!narrowMq.matches && typeof closeSidebarMobileForBreakpointExit === 'function') closeSidebarMobileForBreakpointExit();
     if (typeof renderProjectNav === 'function') renderProjectNav();
     const search = $('topbar_search');
     if (search) search.placeholder = narrowMq.matches ? 'Search…' : 'Search projects, slots, views';

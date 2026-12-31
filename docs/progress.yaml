@@ -5747,6 +5747,65 @@ jobs:
     - '3bcac37 Job A correction 4+5: preserve stall-park decisions across restart'
   extensions:
     migration: pre-v1-2026-12-25
+- id: RELAYX-WATCH-MOBILE-NAV-CORRECTIVE-01
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Responsive navigation corrective fixes (visible labels, touch-tablet rail, resize state, focus)
+  objective: Restore visible workspace navigation labels and coherent breakpoint/focus state across phone and touch-tablet widths, without redesigning the project drawer or changing desktop behavior
+  status: verified
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: 'Owner selected "Navigation implementation" in-session on 2027-01-01, authorizing this session to implement this bounded corrective job. No other implementation scope is granted by that selection.'
+    scope_in:
+    - 'dashboard.css: phone-sheet label unclip, coarse-pointer 761-1020px expanded labelled rail in both persisted fold states (fold hidden only there), dead phone-panel pair CSS removal'
+    - 'dashboard-nav.js/dashboard-app.js: breakpoint-exit sheet close and focus-by-cause wiring'
+    - 'test_frontend_concurrency.py cascade guards and node focus/resize tests; register/watchlist evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Implementation landed under the authorization above; Planner technical review and Owner acceptance remain pending separately. This record does not authorize follow-up scope changes.'
+    - 'Excluded: project-drawer redesign or moving pair search/groups into the phone sheet (page-switching detour recorded as a separate workflow finding); backend/endpoint/runtime changes; live relay actions; dashboard restarts'
+    - 'Coordination: the phone-caption work overlaps the titlebar-overlap follow-up from the same responsive review. That follow-up proposed job record was lost in the 2027-01-01 tree reset and is not in this register; coordinate rather than editing the same rules twice. Its titlebar-overlap scope is not absorbed here.'
+  acceptance:
+    criteria:
+    - 'CI cascade guards (labelled as cascade guards, not browser-computed style) fail on the old clipping cascade and pass on the correction: a targeted cascade test in the existing pytest chain computes winning declarations for the workspace label at phone width and at coarse-pointer 761-1020px in both persisted fold states, including is-collapsed specificity variants (position static, clip auto, size auto), and the fold-control display in the coarse-tablet forced-open state'
+    - 'Node/frontend tests cover resize state and focus per close path: crossing above 760px closes the phone sheet and clears scrim/aria-expanded/hint state; destination selection moves focus to main; Escape and scrim dismissal return focus to the menu toggle; breakpoint exit never leaves focus on the toggle or scrim once hidden (focus on a still-visible nav button may remain there)'
+    - 'Isolated rendered evidence (separate from CI, labelled as such) at 390/400/401/760/761/850-coarse/1020/1021/1280/1281 widths in both persisted fold preferences: every workspace destination identifiable before activation, selected state and badges (>0) clear, label wrapping acceptable, short-height panel scrolling usable with no content obstruction, and non-coarse tablet hover/focus expansion unchanged'
+    - 'Coarse-pointer tablet: visible labels without hover or an extra tap in both persisted fold states; fold control hidden only while that width forces the expanded rail; desktop preference preserved after crossing 1020px (collapsed stays 68px at desktop, expanded stays 224px)'
+    - 'Dead phone-panel pair CSS (selectors scoped to the workspace sidebar that match no DOM nodes there) is removed or corrected with DOM-match proof, and the watchlist component description no longer claims pair search/groups appear in the phone sheet; project/slot switching below 1021px remains the main selector model'
+    - 'Desktop (>1020px) and non-coarse tablet behavior preserved; no horizontal overflow or content obstruction at affected widths including short heights; real-phone verification recorded as a separate pending Owner check, never claimed as done'
+    - 'Full existing check chain passes (ruff, lint:js, typecheck, pytest, progress generate/check) with the chain otherwise intact and no new CI browser dependency; diff limited to dashboard.css, dashboard-nav.js/dashboard-app.js frontend wiring, frontend tests, and register/watchlist docs; register evidence recorded in the same change'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: docs/relay-beacon-watch.md
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Implementation landed 2027-01-01 under the recorded in-session Owner authorization above (re-applied after the 00:11 tree reset wiped the first uncommitted application). Planner technical review pending; Owner acceptance pending separately. Real-phone verification remains a separate pending Owner check.'
+  evidence:
+  - 'Audit 2026-12-31 (read-only; isolated static fixture + read-only live inspection, Playwright Chromium): provenance hashes identical across published main (110db1e68f), local tree and live-served assets for index.html, dashboard.css and all six dashboard scripts. Confirmed live: phone labels computed 1x1px clipped at 390px in loading and loaded states (badges 4/2 visible, names absent); opening at 390px then resizing to 850px leaves toggle display none with aria-expanded true, scrim visible and centre hit-test on sidebar_scrim, in fixture and live. Source-supported: touch 850px rail 68px labels clipped, mouse hover expands 224px with labels static; fold tap persisted pref=1, blurred tablet back to 68px and desktop 1440px blurred to 68px collapsed. Keyboard fixture: open focuses first item, Tab trail works, Enter selection drops focus to BODY, Escape returns focus to toggle. Short-height 390x500 panel 350px not internally scrollable. Specificity probe (fixture style injection only): plain coarse override fails under persisted is-collapsed (68px/clipped); full candidate with .console-body plus is-collapsed variants passes both fold states (224px/static) and desktop crossing restores 68px collapsed. Phone unclip probe: all six labels single-line, buttons 52px, panel 351px at 390px.'
+  - 'Historical RELAYX-WATCH-MOBILE-NAV (fully accepted, legacy) is intentionally not altered by this record; its watchlist partner claim about pair search/groups in the phone sheet is corrected in docs/relay-beacon-watch.md, and the underlying dead-CSS removal landed with the implementation below.'
+  - 'Implementation 2027-01-01 (this session, Owner-selected navigation implementation; re-applied after an external hard reset to ed353bf at 00:11 wiped the first uncommitted application, base restored to pre-reset HEAD be64a19): dashboard.css phone-sheet label unclip + coarse-pointer 761-1020px expanded labelled rail with is-collapsed specificity variants and fold hidden only there + dead console-sidebar-scoped pair CSS removal; dashboard-nav.js closeSidebarMobile(focusTarget)/closeSidebarMobileForBreakpointExit; dashboard-app.js selection->main, Escape/scrim->toggle, narrowMq exit close wiring. Tests: new CI cascade guards fail on HEAD CSS (verified by temporary restore, exit 1) and pass on the correction; node focus-path tests cover selection/Escape/scrim/breakpoint-toggle/breakpoint-nav-button/closed cases; test_frontend_concurrency.py 110 passed. Isolated rendered evidence (Playwright static fixture, labelled separate from CI): phone390 all six labels static single-line 52px buttons with injected badges 12/3 visible; keyboard selection focus main_content, Escape/scrim focus toggle, breakpoint exit from toggle focus to main with scrim cleared and aria false; short-height 390x500 panel 350px no internal scroll; touch850 both fold prefs 224px static labels fold none, desktop1440 return pref0 224px / pref1 68px collapsed preserved; non-coarse850 baseline clipped and hover expands 224px unchanged; boundaries 400/401/760 labels static. Live read-only check after re-apply: 390px menu shows all six destinations including Relay Monitoring with badges, resize to 850px clears scrim/aria. Full chain measured: ruff/lint:js/typecheck clean, pytest 950 passed. Real-phone safe-area/touch verification remains pending Owner check, not claimed. Keyboard-select screenshot: focus lands on main_content with scrollY 0 and no scroll jump; the :focus-visible outline renders only as a bottom rule above the toggle bar, flagged for Planner review under the stop condition. Follow-up breakpoint check 2027-01-01: at 401-560px the inherited 30% three-column basis truncated Relay Monitoring at the panel edge and overflow-wrap:anywhere split the word; corrected by raising the two-column breakpoint to 560px with white-space:normal and no overflow-wrap:anywhere, so the button drops intact to the next row instead of breaking the word; bounds re-checked at 390/401/430/500/600/760 plus live 430px with no overflow and single-line Relay Monitoring at every width; full chain re-passed (pytest 950).'
+  provenance:
+    derived_from:
+    - RELAYX-WATCH-MOBILE-NAV
+  extensions:
+    origin: responsive-navigation-audit-2026-12-31
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
