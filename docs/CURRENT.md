@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 74 · fully_accepted: 45 · claimed: 11 · verified: 0 · technically_accepted: 5 · active: 0 · ready: 2 · proposed: 9 · blocked: 0
+- Jobs: 75 · fully_accepted: 45 · claimed: 11 · verified: 0 · technically_accepted: 5 · active: 0 · ready: 2 · proposed: 10 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -47,7 +47,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 ## Milestones
 
 - **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 24/35
-- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/27
+- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/28
 - **RELAYX-RELAY-RELIABILITY** (active) — Relay delivery and recovery correctness · fully accepted 0/6
 
 Updated from register updated_at: 2026-12-31. Full record: docs/progress.yaml.

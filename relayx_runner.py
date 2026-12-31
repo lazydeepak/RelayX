@@ -5781,10 +5781,39 @@ class RelayRunner:
         Paused intent becomes a genuinely resumable paused slot (Resume is
         offered). Stopped intent stays stopped. Running intent is applied
         only during admission, under auto-resume policy.
+
+        A worker_busy_stall_episode latch that records a non-RESOLVED decision
+        takes absolute precedence on restart: the operation must NOT auto-resume
+        or submit — it remains parked for explicit operator intervention. This
+        survives crashes because the latch is journaled before delegation and
+        persists across restart, and the decision may be "pending", "UNRESOLVED",
+        "STOP_AUTOMATION", or any final non-RESOLVED outcome.
         """
         record = getattr(self, "_restored_resume", None)
         if not record:
             return
+        # --- NEW: non-RESOLVED stall-latch override ---
+        # If a worker_busy_stall_episode was escalated with a decision that
+        # is not RESOLVED (i.e. "pending", "UNRESOLVED", "STOP_AUTOMATION", or
+        # any other final non-RESOLVED outcome), the operation was parked for
+        # operator intervention. On restart we must NOT auto-resume or submit;
+        # the operator must explicitly decide. The latch decision is read from
+        # the journal and checked before the resume record's intent.
+        try:
+            journal = self._read_pair_journal()
+        except Exception:
+            journal = {}
+        latch = journal.get("worker_busy_stall_episode") or {}
+        latch_decision = latch.get("decision")
+        if latch_decision is not None and latch_decision != "RESOLVED":
+            self.state["phase"] = "paused"
+            self.state["pending"] = dict(latch.get("pending") or {})
+            self._clear_worker_busy_stall_latch()
+            self._event("master", f"Restart: non-RESOLVED worker busy-stall "
+                            f"latch (decision={latch_decision}) takes precedence; "
+                            f"phase set to paused for operator intervention")
+            return
+        # --- end new block ---
         intent = record.get("intent")
         cycle = record.get("cycle") or {}
         # Preserve last-known turn identity for display and any later
@@ -8456,6 +8485,10 @@ class RelayRunner:
             self.state["phase"] = "paused"
             self.state["paused_at"] = time.time()
             self.pause_requested = True
+            # Persist operator intent as "paused" BEFORE _save() so that
+            # a crash between the write and the state-save still leaves the
+            # journal's operator_intent as "paused", blocking auto-resume.
+            self._record_operator_intent("paused")
             self._save()
         self._persist_resume()
         self._event("master", reason)
