@@ -1769,7 +1769,14 @@ function updateCockpitNow(eng, pair) {
         armMenuItem(feedItem, feedArmKey, 'Confirm feed Worker report', () => {
           if (typeof feedAwaitingReportAction === 'function') void feedAwaitingReportAction(selectedProjectId, menuPairId);
         });
-        feedItem.disabled = !!requestBusy || workerBusyNow;
+        feedItem.disabled = !!requestBusy || workerBusyNow || !model.feedCandidate;
+        if (!model.feedCandidate) {
+          feedItem.title = model.pendingQuestion
+            ? 'Worker blocked on a pending question — answer it first (Worker flow menu)'
+            : workerBusyNow
+              ? 'Worker still executing — report not feedable yet'
+              : 'No completed Worker report available to feed yet';
+        }
         const discardItem = menuItem('Discard awaiting report', 'btn small-btn danger',
           'Operator break-in: archive the awaiting-Worker fence as evidence and pause at the Planner boundary.',
           () => {});
@@ -2293,7 +2300,14 @@ function cockpitNowModel(eng, pair) {
   if (recovery) healthParts.push(`${recovery} Recovery action${recovery === 1 ? '' : 's'} open`);
   const health = healthParts.join(' · ');
   let action = '';
-  if (unresolved) action = (e.status === 'running' || e.status === 'starting')
+  const awaitingReportAction = unresolved && !unresolvedOperationId && awaitingFence;
+  if (unresolved) action = awaitingReportAction
+    ? (feedCandidate
+      ? 'Feed the finished Worker report to the Planner via the resumed relay. Discard awaiting report or Start fresh archives the awaiting record instead — its report will not be re-delivered by a new run.'
+      : obs.state === 'busy'
+        ? 'Worker is still executing — wait for its report to finish, then Feed. Start fresh archives the awaiting record and the report will not be re-delivered.'
+        : 'No completed Worker report is extractable yet — Feed becomes available when one finishes. Start fresh archives the awaiting record and the report will not be re-delivered.')
+    : (e.status === 'running' || e.status === 'starting')
     ? 'Revive without losing this turn: Pause at the fence (loop exits to a paused boundary; turn, watermarks, and baselines preserved), then Deliver pending payload (receipt-checked first, sent once), then Resume. Start fresh abandons the turn instead; the payload stays as journal evidence and is never resent.'
     : 'Deliver pending payload (receipt-checked first; sent once only if not already landed), then Resume to continue this turn. Start fresh begins a new session instead; the payload stays in the journal as evidence and is never resent.';
   else if (authError && e.status === 'stopped') action = 'Open Planner first to address sign-in or rendering. Refresh only if a reload is needed — Refresh also rechecks identity. Then Verify connection. Start fresh cannot pass authentication verification until this is fixed, and its preparation can archive prior evidence and reset detector state before that failure.';
@@ -2310,7 +2324,7 @@ function cockpitNowModel(eng, pair) {
     summary = `${summary.replace(/\.$/, '')} · ${fnText}.`;
   }
   return { title, summary, receipt, health, action, next, stuck, unresolved, operationId: unresolvedOperationId,
-           paused, completedText, pendingText, feedCandidate, authError,
+           paused, completedText, pendingText, feedCandidate, authError, pendingQuestion: !!obs.pending_question,
            retryable: paused || !!error || e.phase === 'planner_timeout' || e.phase === 'planner_recovery_wait',
            startable: e.status === 'stopped' && !unresolved && !paused && configured,
            unconfigured: !configured,

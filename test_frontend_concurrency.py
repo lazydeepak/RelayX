@@ -1623,6 +1623,55 @@ console.log("template slug ok");
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("template slug ok", result.stdout + result.stderr)
 
+    def test_batch2_awaiting_guidance_and_feed_gating(self):
+        shipped = module_source()
+        # Cockpit menu Feed is gated on feedCandidate (not busy-only).
+        self.assertIn("feedItem.disabled = !!requestBusy || workerBusyNow || !model.feedCandidate;", shipped)
+        # Attention (dashboard-nav.js) offers Feed for awaiting items via the
+        # existing guarded handler, disabled with a reason when not feedable.
+        nav_src = (ROOT / "dashboard-nav.js").read_text(encoding="utf8")
+        self.assertIn("Feed Worker report to Planner", nav_src)
+        self.assertIn("feedAwaitingReportAction(item.projectId, item.pairId || null)", nav_src)
+        self.assertIn("feedBtn.disabled = !item.feedCandidate;", nav_src)
+        funcs = extract_functions(module_source(), [
+            "cockpitNowModel", "plannerObservationView", "phaseLabel", "stageLabel",
+            "formatDurationHMS", "plannerCooldownText", "isPairPaused", "pairConfigured"])
+        script = r"""
+let transportSnapshot = null;
+""" + "\n" + "\n".join(funcs.values()) + r"""
+import assert from "node:assert/strict";
+const pair = { id: 'slot1', slot: 'development', name: 'Development',
+  planner_url: 'https://x/c/1', worker_session: 'ses_1' };
+const awaiting = (obs) => ({ status: 'stopped', phase: 'stopped', expected_speaker: 'worker',
+  unresolved: { reason: 'awaiting_worker: awaits report' },
+  unresolved_detail: { reason: 'awaiting_worker: awaits report' },
+  error: null, recovery_open: 0, last_worker_id: 'w-old', worker_response_baseline_id: 'w-old',
+  last_confirmed_delivery: { direction: 'planner_to_worker' },
+  counters: { cycle_count: 1, total_cycle_count: 9, turn_elapsed_seconds: 65, run_elapsed_seconds: 125, paused: false },
+  worker_observation: obs, recent_activity: [] });
+// Feedable: action line names Feed (never Deliver pending payload).
+let model = cockpitNowModel(awaiting({ state: 'idle', busy: false, latest_completed_id: 'w-new' }), pair);
+assert.equal(model.feedCandidate, true);
+assert.match(model.action, /Feed the finished Worker report to the Planner via the resumed relay/);
+assert.doesNotMatch(model.action, /Deliver pending payload/);
+assert.match(model.next, /Feed Worker report to Planner/);
+// Still executing: guidance says wait, Feed not offered as ready.
+model = cockpitNowModel(awaiting({ state: 'busy', busy: true, latest_completed_id: 'w-new' }), pair);
+assert.equal(model.feedCandidate, false);
+assert.match(model.action, /still executing — wait for its report to finish, then Feed/);
+assert.match(model.next, /Wait for the Worker to finish/);
+// Nothing extractable (baseline only): guidance says so, no Deliver copy.
+model = cockpitNowModel(awaiting({ state: 'idle', busy: false, latest_completed_id: 'w-old' }), pair);
+assert.equal(model.feedCandidate, false);
+assert.match(model.action, /No completed Worker report is extractable yet/);
+assert.doesNotMatch(model.action, /Deliver pending payload/);
+console.log("batch2 awaiting ok");
+"""
+        result = subprocess.run(["node", "--input-type=module", "-e", script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("batch2 awaiting ok", result.stdout + result.stderr)
+
     def test_ticker_text_is_short_streamed_state_only(self):
         funcs = extract_functions(module_source(), ["tickerText", "currentFunctionText"])
         script = r'''

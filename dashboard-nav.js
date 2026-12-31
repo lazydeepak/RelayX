@@ -972,7 +972,18 @@ function updateAttentionPage() {
         detailParts.push(ud.operation_id
           ? 'Payload preserved — Start fresh begins a new session; it is never resent.'
           : 'Start fresh begins a new session.');
+        const obsAttn = eng.worker_observation || {};
+        const feedOkAttn = !ud.operation_id && obsAttn.state === 'idle' && !!obsAttn.latest_completed_id
+          && !obsAttn.pending_question
+          && obsAttn.latest_completed_id !== eng.last_worker_id
+          && obsAttn.latest_completed_id !== eng.worker_response_baseline_id;
         items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', unresolved: true,
+          feedCandidate: feedOkAttn,
+          feedReason: feedOkAttn ? '' : (obsAttn.pending_question
+            ? 'Worker blocked on a pending question — answer it first'
+            : obsAttn.state === 'busy'
+              ? 'Worker still executing — report not feedable yet'
+              : 'No completed Worker report available to feed yet'),
           operationId: ud.operation_id || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.operation_id : undefined),
           payloadText: typeof ud.text === 'string' && ud.text ? ud.text : null,
           payloadBytes: typeof ud.payload_bytes === 'number' ? ud.payload_bytes : null,
@@ -1135,8 +1146,39 @@ function updateAttentionPage() {
       actions.append(verifyBtn);
       }
       if (!deliverBtn) {
-        // Awaiting-worker fence (no payload operation): the break-in is
-        // discarding the awaiting record, evidence retained.
+        // Awaiting-worker fence (no payload operation): feed the finished
+        // report when one is extractable, or discard the awaiting record.
+        const feedArmKeyAttn = `feed:${item.projectId || ''}:${item.pairId || ''}`;
+        let feedArmedAttn = typeof confirmArmActive === 'function' && confirmArmActive(feedArmKeyAttn);
+        const feedBtn = document.createElement('button');
+        feedBtn.type = 'button';
+        feedBtn.className = 'btn small-btn primary';
+        feedBtn.textContent = feedArmedAttn ? 'Confirm feed Worker report' : 'Feed Worker report to Planner';
+        feedBtn.disabled = !item.feedCandidate;
+        feedBtn.title = item.feedCandidate
+          ? 'Preserve the finished Worker report and deliver it to the Planner via the resumed relay.'
+          : (item.feedReason || 'No completed Worker report available to feed yet');
+        feedBtn.onclick = async (event) => {
+          event.stopPropagation();
+          if (!feedArmedAttn) {
+            feedArmedAttn = true;
+            feedBtn.textContent = 'Confirm feed Worker report';
+            if (typeof confirmArmStart === 'function') {
+              confirmArmStart(feedArmKeyAttn, 5000, () => {
+                feedArmedAttn = false;
+                feedBtn.textContent = 'Feed Worker report to Planner';
+              });
+            }
+            return;
+          }
+          if (typeof confirmArmClear === 'function') confirmArmClear(feedArmKeyAttn);
+          feedArmedAttn = false;
+          if (typeof feedAwaitingReportAction === 'function') {
+            await feedAwaitingReportAction(item.projectId, item.pairId || null);
+          }
+          if (typeof updateAttentionPage === 'function') updateAttentionPage();
+        };
+        actions.append(feedBtn);
         const discardArmKey = `discard:${item.projectId || ''}:${item.pairId || ''}`;
         let discardArmed = typeof confirmArmActive === 'function' && confirmArmActive(discardArmKey);
         const discardBtn = document.createElement('button');
