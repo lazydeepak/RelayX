@@ -2096,6 +2096,98 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["status"], "reconciliation_required")
 
+    def test_previous_report_without_initial_baseline_is_preserved(self):
+        adapters = FakeAdapters()
+        w_prev = {"id": "w-prev", "role": "assistant", "completed": True, "text": "previous report"}
+        sequence = [
+            {"busy": True, "progress_marker": 1, "latest_completed": None},
+            {"busy": False, "progress_marker": 2, "latest_completed": w_prev},
+        ]
+        calls = {"n": 0}
+        def scripted(session, cache_seconds=0.0):
+            idx = min(calls["n"], len(sequence) - 1)
+            calls["n"] += 1
+            return sequence[idx]
+        adapters.worker_state = scripted
+        runner = self.make(adapters)
+        runner.receipt_poll_interval = 0.01
+        runner.worker_wait_timeout = 30.0
+        self.assertIsNone(runner.state.get("last_worker_id"))
+        operation = runner._new_operation("planner_to_worker", "planner-new", "new prompt HELLO-23")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_worker(operation)
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertEqual(operation["worker_response_baseline_id"], "w-prev")
+        preserved = runner._read_pair_journal().get("preserved_worker_reports") or []
+        self.assertEqual([row["message_id"] for row in preserved], ["w-prev"])
+        self.assertIsNone(preserved[0]["previous_baseline_id"])
+        runner._worker_turn()
+        self.assertEqual(adapters.sent_planner, [])
+
+    def test_already_forwarded_report_is_not_preserved_again(self):
+        adapters = FakeAdapters()
+        w_old = {"id": "w-old", "role": "assistant", "completed": True, "text": "old report"}
+        w_prev = {"id": "w-prev", "role": "assistant", "completed": True, "text": "previous report"}
+        sequence = [
+            {"busy": True, "progress_marker": 1, "latest_completed": w_old},
+            {"busy": False, "progress_marker": 2, "latest_completed": w_prev},
+        ]
+        calls = {"n": 0}
+        def scripted(session, cache_seconds=0.0):
+            idx = min(calls["n"], len(sequence) - 1)
+            calls["n"] += 1
+            return sequence[idx]
+        adapters.worker_state = scripted
+        runner = self.make(adapters)
+        runner.receipt_poll_interval = 0.01
+        runner.worker_wait_timeout = 30.0
+        # w-prev was already forwarded as a completed worker_to_planner turn.
+        runner.state["last_worker_id"] = "w-prev"
+        runner.state["last_confirmed_turn"] = {"worker_id": "w-prev"}
+        operation = runner._new_operation("planner_to_worker", "planner-new", "new prompt HELLO-24")
+        operation["worker_response_baseline_id"] = "w-old"
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_worker(operation)
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertEqual(operation["worker_response_baseline_id"], "w-prev")
+        self.assertFalse(runner._read_pair_journal().get("preserved_worker_reports"))
+
+    def test_restore_refuses_missing_or_contradictory_submission_evidence(self):
+        planner = {"id": "planner-ack", "role": "assistant", "completed": True,
+                   "text": "restore HELLO-20"}
+        worker_state = {"busy": False, "latest_completed": {"id": "w-old"}}
+        for mutate in (
+                lambda op: op.pop("submission_attempted", None),
+                lambda op: op.update({"submission_attempted": True}),
+                lambda op: op.update({"prompt_message_id": "msg_contradiction"}),
+                lambda op: op.update({"accepted_message_id": "msg_contradiction"})):
+            adapters = FakeAdapters()
+            adapters.planner = {"id": "planner-ack", "text": "restore HELLO-20",
+                                "role": "assistant", "completed": True,
+                                "all_turns": [{"id": "planner-prev"}, {"id": "planner-ack"}]}
+            first = self.make(adapters)
+            first.state["last_planner_id"] = "planner-prev"
+            first._record_operator_intent("running")
+            self._prepared_planner_op(first)
+            journal = first._read_pair_journal()
+            live = dict(journal["uncertain"])
+            mutate(live)
+            journal["uncertain"] = live
+            first._write_pair_journal(journal)
+            self.assertFalse(first._provably_unsubmitted(live))
+            second = self.make(adapters)
+            self.assertTrue(second._restore_continuity(planner, worker_state))
+            self.assertIsNone(second.state.get("pending"))
+            self.assertIn("attempted", second.resume_unavailable_reason)
+            # Each scenario rewrites the same journal; reset it for the next.
+            journal = second._read_pair_journal()
+            journal["uncertain"] = None
+            journal.pop("worker_busy_stall_episode", None)
+            second._write_pair_journal(journal)
+            second.state["pending"] = None
+
     def _early_worker_operation(self, runner, text="early HELLO-10"):
         operation = runner._new_operation("planner_to_worker", "planner-early", text)
         operation["destination_baseline_ids"] = []

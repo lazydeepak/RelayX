@@ -3527,10 +3527,12 @@ class RelayRunner:
         The minting of ``prompt_message_id`` and ``submission_attempted``
         happens together, in memory just before the single journal write
         in ``_set_operation("submitting")``; both absent means the submit
-        boundary was never crossed.
+        boundary was never crossed. The flag must be *explicitly* False:
+        a missing/None flag (legacy or partial evidence) is treated as
+        unknown and refuses every automatic-continuation path.
         """
         return bool(operation
-                    and not operation.get("submission_attempted")
+                    and operation.get("submission_attempted") is False
                     and not operation.get("prompt_message_id")
                     and not operation.get("accepted_message_id"))
 
@@ -8626,25 +8628,40 @@ class RelayRunner:
         new_id = latest.get("id") if isinstance(latest, dict) else None
         previous = (operation.get("worker_response_baseline_id")
                     or self.state.get("last_worker_id"))
-        if (new_id and previous and new_id != previous
-                and new_id != self.state.get("last_worker_id")):
+        if new_id and new_id != previous:
+            # Preserve even with no initial baseline: any completed report
+            # visible now predates this prompt's submission, so it cannot
+            # be its response. The only exception is a report already
+            # confirmed as forwarded (last_worker_id / last confirmed
+            # turn / a worker_to_planner confirmation entry).
             text = latest.get("text") or ""
+            preserved_now = False
             with self.lock:
                 journal = self._read_pair_journal()
-                preserved = list(journal.get("preserved_worker_reports") or [])
-                if not any(isinstance(row, dict) and row.get("message_id") == new_id
-                           for row in preserved):
-                    preserved.append({
-                        "message_id": new_id,
-                        "text_sha256": hashlib.sha256(text.encode()).hexdigest() if text else None,
-                        "previous_baseline_id": previous,
-                        "operation_id": operation.get("operation_id"),
-                        "preserved_at": time.time(),
-                        "reason": "worker report completed during busy wait; preserved for reconciliation, not delivered as response to the pending prompt",
-                    })
-                    journal["preserved_worker_reports"] = preserved[-50:]
-                    self._write_pair_journal(journal)
-            self._event("wait", "Worker completed a previous-turn report during the busy wait; preserved in journal for reconciliation (not forwarded as the new prompt's response)", "warning")
+                already_forwarded = (
+                    new_id == self.state.get("last_worker_id")
+                    or (self.state.get("last_confirmed_turn") or {}).get("worker_id") == new_id
+                    or any(isinstance(row, dict)
+                           and (row.get("operation") or {}).get("direction") == "worker_to_planner"
+                           and (row.get("operation") or {}).get("source_id") == new_id
+                           for row in (journal.get("confirmed_deliveries") or [])))
+                if not already_forwarded:
+                    preserved = list(journal.get("preserved_worker_reports") or [])
+                    if not any(isinstance(row, dict) and row.get("message_id") == new_id
+                               for row in preserved):
+                        preserved.append({
+                            "message_id": new_id,
+                            "text_sha256": hashlib.sha256(text.encode()).hexdigest() if text else None,
+                            "previous_baseline_id": previous,
+                            "operation_id": operation.get("operation_id"),
+                            "preserved_at": time.time(),
+                            "reason": "worker report completed during busy wait; preserved for reconciliation, not delivered as response to the pending prompt",
+                        })
+                        journal["preserved_worker_reports"] = preserved[-50:]
+                        self._write_pair_journal(journal)
+                        preserved_now = True
+            if preserved_now:
+                self._event("wait", "Worker completed a previous-turn report during the busy wait; preserved in journal for reconciliation (not forwarded as the new prompt's response)", "warning")
         operation["worker_response_baseline_id"] = new_id or previous
         operation["destination_baseline_ids"] = self._worker_destination_ids()
 
