@@ -1375,6 +1375,15 @@ function bindingVerifyKeyFor(plannerUrl, workerSession, projectName) {
   return `${String(plannerUrl || '').trim()}\n${String(workerSession || '').trim()}\n${String(projectName || '').trim()}`;
 }
 
+// Mirror of the backend prompt_create slug rules (basename, strip .txt,
+// non [A-Za-z0-9._-] runs to '-', strip leading/trailing -._, lowercase),
+// used only to preview the target path and detect a rename in the editor.
+function templateSlug(name) {
+  const base = String(name || '').replace(/\\/g, '/').split('/').pop() || '';
+  const stem = base.endsWith('.txt') ? base.slice(0, -4) : base;
+  return stem.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^[-._]+|[-._]+$/g, '').toLowerCase();
+}
+
 function pairConfigured(pair) {
   if (!pair) return false;
   const planner = pair.planner_kind === 'opencode' ? pair.planner_session : pair.planner_url;
@@ -3369,8 +3378,16 @@ function openTemplateEditor(file, listEl, worker, mode) {
   }
   const titleEl = $('template-editor-title');
   if (titleEl) titleEl.textContent = templateMode === 'create' ? 'New template' : 'View / Edit template';
-  const pathEl = $('template_editor_path');
-  if (pathEl) pathEl.textContent = templateMode === 'create' ? `prompts/${worker ? 'worker/' : ''}${templateFile.name || 'new-template'}.txt` : `prompts/${relPath}`;
+  const prefixEl = $('template_editor_prefix');
+  if (prefixEl) prefixEl.textContent = `prompts/${worker ? 'worker/' : ''}`;
+  const nameInput = $('template_editor_name');
+  if (nameInput) {
+    const stem = relPath.split('/').pop().replace(/\.txt$/, '');
+    nameInput.value = templateMode === 'create' ? (templateFile.name || stem) : stem;
+    nameInput.oninput = () => {
+      templateDirty = true;
+    };
+  }
   const textarea = $('template_editor_text');
   if (textarea) { textarea.value = file.text || ''; }
   templateDirty = false;

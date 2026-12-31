@@ -2157,6 +2157,8 @@ dialog.template-overlay::backdrop { background: rgba(0,0,0,.62); }
 .template-overlay-card { width: min(1100px, calc(100vw - 40px)); height: min(92vh, 960px); background: var(--panel); border: var(--border-width) solid var(--hairline-strong); border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); }
 .template-overlay-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .template-overlay-textarea { flex: 1; min-height: 240px; width: 100%; resize: none; font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; padding: 12px; }
+#template_editor_name { field-sizing: content; min-width: 10ch; max-width: 32ch; border: 0; background: transparent; padding: 0; font: inherit; color: inherit; }
+#template_editor_name:focus { outline: 1px dashed var(--accent); outline-offset: 2px; }
 
 /* AI Models: keep the unified catalog compact on desktop and usable on phones. */
 #cfg-agents { min-width: 0; }

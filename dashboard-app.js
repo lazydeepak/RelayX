@@ -556,17 +556,55 @@ $('template_save').onclick = async () => {
     return;
   }
   const isCreate = templateMode === 'create';
-  const payload = isCreate
-    ? { seat: templateFile.seat || 'planner', name: templateFile.name || templateFile.path, text: textarea.value }
-    : { path: templateFile.path, text: textarea.value };
+  const nameInput = $('template_editor_name');
+  const desiredSlug = nameInput ? templateSlug(nameInput.value) : '';
+  const earlyStatus = $('template_editor_status');
+  if (!isCreate && nameInput && !desiredSlug) {
+    templateArmed = false;
+    if (earlyStatus) earlyStatus.textContent = 'Template name is required — enter a valid name before saving.';
+    return;
+  }
   const slot = {};
-  const result = isCreate
-    ? await post('/api/prompts/create', payload, null, true, slot)
-    : await post('/api/prompts/save', payload, null, true, slot);
+  let result = null;
+  let renameNote = '';
+  const currentSlug = templateSlug(templateFile.path || '');
+  if (!isCreate && desiredSlug && desiredSlug !== currentSlug) {
+    // Rename via the existing endpoints only: create the new file with the
+    // edited text, then delete the old one. The old template stays intact
+    // if creation fails; if the delete fails both files remain and the
+    // status below says so.
+    const seat = templateFile.seat || (String(templateFile.path).startsWith('worker/') ? 'worker' : 'planner');
+    const newPath = `${seat === 'worker' ? 'worker/' : ''}${desiredSlug}.txt`;
+    const oldPath = templateFile.path;
+    const created = await post('/api/prompts/create', { seat, name: desiredSlug, text: textarea.value }, null, true, slot);
+    if (!created || !created.ok) {
+      templateArmed = false;
+      if (earlyStatus) earlyStatus.textContent = `Rename failed — old template unchanged: ${slot.error || lastPostError || 'unknown error'}`;
+      return;
+    }
+    const deleted = await post('/api/prompts/delete', { path: oldPath }, null, true, slot);
+    templateFile = { ...templateFile, path: newPath, name: desiredSlug };
+    if (deleted && deleted.ok) {
+      result = deleted;
+      renameNote = `Renamed from prompts/${oldPath}. `;
+    } else {
+      result = created;
+      renameNote = `Copy saved at prompts/${newPath}, but deleting prompts/${oldPath} failed (${slot.error || lastPostError || 'unknown error'}) — both templates now exist. `;
+    }
+  } else {
+    const payload = isCreate
+      ? { seat: templateFile.seat || 'planner', name: desiredSlug || templateFile.name || templateFile.path, text: textarea.value }
+      : { path: templateFile.path, text: textarea.value };
+    result = isCreate
+      ? await post('/api/prompts/create', payload, null, true, slot)
+      : await post('/api/prompts/save', payload, null, true, slot);
+  }
   const status = $('template_editor_status');
   templateArmed = false;
   if (result && result.ok) {
-    if (status) status.textContent = `Saved prompts/${templateFile.path}.`;
+    if (status) status.textContent = `${renameNote}Saved prompts/${templateFile.path}.`;
+    const prefixElAfter = $('template_editor_prefix');
+    if (prefixElAfter) prefixElAfter.textContent = `prompts/${templateFile.seat === 'worker' || String(templateFile.path).startsWith('worker/') ? 'worker/' : ''}`;
     templateMode = 'edit';
     templateDirty = false;
     templatePromptsLoaded = false;
