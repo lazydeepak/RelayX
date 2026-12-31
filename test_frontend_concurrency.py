@@ -1862,6 +1862,34 @@ assert.ok(texts.some((t) => /Awaiting Worker report is fenced — Feed it when r
 const labels2 = btnLabels($("attention_list"));
 assert.ok(labels2.includes("Feed Worker report to Planner"), labels2.join(","));
 assert.ok(!labels2.includes("Retry now"), labels2.join(","));
+// Legacy fence (no operation ID, not an awaiting record) + error: rendering
+// succeeds, NO Deliver/Verify/Feed/Discard/Retry buttons are offered, and
+// both items show the actual reason with reconciliation guidance.
+pairEngineState = { s1: { status: "stopped", phase: "stopped", error: "boom-legacy",
+  unresolved: { reason: "Legacy unresolved delivery requires operator reconciliation" },
+  unresolved_detail: { reason: "Legacy unresolved delivery requires operator reconciliation" },
+  worker_observation: { state: "idle", busy: false, latest_completed_id: "w-new" },
+  last_worker_id: "w-old", last_confirmed_delivery: { direction: "planner_to_worker" }, counters: {} } };
+updateAttentionPage();
+texts = rows().map(allText);
+assert.ok(texts.some((t) => /Unclassified fence \(Legacy unresolved delivery requires operator reconciliation\)/.test(t)), texts.join(" | "));
+const legacyLabels = btnLabels($("attention_list"));
+for (const bad of ["Deliver pending payload", "Verify receipt", "Feed Worker report to Planner", "Discard awaiting report", "Retry now"]) {
+  assert.ok(!legacyLabels.includes(bad), `unsupported ${bad} offered: ${legacyLabels.join(",")}`);
+}
+// Unreadable-journal fence + error: same unclassified treatment.
+pairEngineState = { s1: { status: "stopped", phase: "stopped", error: "boom-unreadable",
+  unresolved: { reason: "Pair journal unreadable; operator reconciliation required: disk error" },
+  unresolved_detail: { reason: "Pair journal unreadable; operator reconciliation required: disk error" },
+  worker_observation: { state: "idle", busy: false, latest_completed_id: "w-new" },
+  last_worker_id: "w-old", last_confirmed_delivery: { direction: "planner_to_worker" }, counters: {} } };
+updateAttentionPage();
+texts = rows().map(allText);
+assert.ok(texts.some((t) => /Unclassified fence \(Pair journal unreadable; operator reconciliation required: disk error\)/.test(t)), texts.join(" | "));
+const unreadableLabels = btnLabels($("attention_list"));
+for (const bad of ["Deliver pending payload", "Verify receipt", "Feed Worker report to Planner", "Discard awaiting report", "Retry now"]) {
+  assert.ok(!unreadableLabels.includes(bad), `unsupported ${bad} offered: ${unreadableLabels.join(",")}`);
+}
 console.log("attention fence render ok");
 '''
         result = subprocess.run(["node", "--input-type=module", "-e", script],

@@ -975,6 +975,9 @@ function updateAttentionPage() {
       const ud = eng.unresolved_detail || {};
       const fenceOperationId = ud.operation_id
         || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.operation_id : undefined);
+      const fenceReasonAttn = (ud && ud.reason) || (eng.unresolved && typeof eng.unresolved === 'object' ? eng.unresolved.reason : '') || '';
+      const fenceKindAttn = fenceOperationId ? 'payload'
+        : (typeof fenceReasonAttn === 'string' && fenceReasonAttn.includes('awaits report')) ? 'awaiting' : 'other';
       if (eng.unresolved) {
         const dirText = ud.direction === 'worker_to_planner' ? 'Worker report to Planner'
           : ud.direction === 'planner_to_worker' ? 'Planner prompt to Worker' : '';
@@ -982,16 +985,18 @@ function updateAttentionPage() {
         const detailParts = [baseDetail];
         if (dirText) detailParts.push(dirText);
         if (ud.stage) detailParts.push(`stage ${ud.stage}`);
-        detailParts.push(ud.operation_id
+        detailParts.push(fenceKindAttn === 'payload'
           ? 'Payload preserved — Start fresh begins a new session; it is never resent.'
-          : 'Start fresh begins a new session.');
+          : fenceKindAttn === 'awaiting'
+            ? 'Start fresh begins a new session.'
+            : `Unclassified fence (${fenceReasonAttn || 'reason not reported'}) — reconciliation required; no Deliver/Feed/Discard action is offered for this fence type.`);
         const obsAttn = eng.worker_observation || {};
         const feedOkAttn = !fenceOperationId && eng.status !== 'running' && eng.status !== 'starting'
           && obsAttn.state === 'idle' && !!obsAttn.latest_completed_id
           && !obsAttn.pending_question
           && obsAttn.latest_completed_id !== eng.last_worker_id
           && obsAttn.latest_completed_id !== eng.worker_response_baseline_id;
-        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', unresolved: true,
+        items.push({ projectId: project.id, pairId: pairId || undefined, tone: 'error', unresolved: true, fenceKind: fenceKindAttn,
           feedCandidate: feedOkAttn,
           feedReason: feedOkAttn ? '' : ((eng.status === 'running' || eng.status === 'starting')
             ? 'Relay is running — the loop will extract the report itself'
@@ -1024,9 +1029,11 @@ function updateAttentionPage() {
           detail: maxLenAttn
             ? 'Planner conversation reached its maximum length. Rotate the binding (Configure slot), then Start fresh in the new conversation — Retry now cannot resolve this.'
             : eng.unresolved
-              ? (fenceOperationId
+              ? (fenceKindAttn === 'payload'
                 ? 'Runtime error on this slot. Delivery is fenced — use Deliver pending payload or Verify receipt (see the unresolved item above).'
-                : 'Runtime error on this slot. Awaiting Worker report is fenced — Feed it when ready, or Discard awaiting report (see the unresolved item above).')
+                : fenceKindAttn === 'awaiting'
+                  ? 'Runtime error on this slot. Awaiting Worker report is fenced — Feed it when ready, or Discard awaiting report (see the unresolved item above).'
+                  : `Runtime error on this slot. Unresolved fence: ${fenceReasonAttn || 'reason not reported'} — reconciliation required (see the unresolved item above).`)
               : authAttn
               ? 'Runtime error on this slot. Open Planner to fix sign-in/rendering, Refresh only if a reload is needed, then Verify connection before Start.'
               : retryUsableAttn
@@ -1175,9 +1182,10 @@ function updateAttentionPage() {
       };
       actions.append(verifyBtn);
       }
-      if (!deliverBtn) {
+      if (!deliverBtn && item.fenceKind === 'awaiting') {
         // Awaiting-worker fence (no payload operation): feed the finished
         // report when one is extractable, or discard the awaiting record.
+        // Other unclassified fences get neither action (see item detail).
         const feedArmKeyAttn = `feed:${item.projectId || ''}:${item.pairId || ''}`;
         let feedArmedAttn = typeof confirmArmActive === 'function' && confirmArmActive(feedArmKeyAttn);
         const feedBtn = document.createElement('button');
