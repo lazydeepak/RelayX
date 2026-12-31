@@ -5906,6 +5906,26 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertIn("aborted at Planner tab", steps["kickoff"]["detail"])
         self.assertEqual(steps["loop"]["state"], "pending")
 
+    def test_start_with_load_limited_fresh_tab_aborts_before_baselines(self):
+        adapters = FakeAdapters()
+        adapters.planner_reset_ready = False
+        adapters.last_refresh_http = [{"source": "response", "status": 429}]
+        runner = self.make(adapters)
+        with self.assertRaisesRegex(RuntimeError, "load-limited \\(HTTP 429\\)"):
+            runner.start(kickoff=True)
+        self.assertFalse(runner.running)
+        self.assertFalse(runner._kickoff_pending)
+        self.assertEqual(adapters.sent_planner, [])
+        steps = {s["id"]: s for s in runner.status()["start_steps"]}
+        self.assertEqual(steps["planner_tab"]["state"], "failed")
+        self.assertIn("Planner is load-limited (HTTP 429), wait for it to clear, then Start again",
+                      steps["planner_tab"]["detail"])
+        self.assertEqual(steps["verify"]["state"], "pending")
+        self.assertEqual(steps["baselines"]["state"], "pending")
+        self.assertEqual(steps["kickoff"]["state"], "skipped")
+        self.assertIn("aborted at Planner tab", steps["kickoff"]["detail"])
+        self.assertEqual(steps["loop"]["state"], "pending")
+
     def test_start_with_shared_planner_conversation_skips_tab_cleanup(self):
         adapters = FakeAdapters()
         runner = self.make(adapters)
