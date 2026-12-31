@@ -1969,6 +1969,133 @@ class RelayRunnerTests(unittest.TestCase):
         finally:
             runner.stop()
 
+    def _prepared_planner_op(self, runner, source="planner-ack", text="restore HELLO-20"):
+        operation = runner._new_operation("planner_to_worker", source, text)
+        operation["raw_payload_sha256"] = runner._payload_fingerprint(text)[0]
+        runner._begin_operation(operation)
+        operation["stage"] = "prepared"
+        runner._set_operation(operation, "delivering_to_worker")
+        return operation
+
+    def test_restore_continuity_reconstructs_unsubmitted_planner_pending(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-ack", "text": "restore HELLO-20",
+                            "role": "assistant", "completed": True,
+                            "all_turns": [{"id": "planner-prev"}, {"id": "planner-ack"}]}
+        first = self.make(adapters)
+        first.state["last_planner_id"] = "planner-prev"
+        first._record_operator_intent("running")
+        operation = self._prepared_planner_op(first)
+        # Fresh runner from the actual journal: running intent reconstructs.
+        second = self.make(adapters)
+        planner = {"id": "planner-ack", "role": "assistant", "completed": True,
+                   "text": "restore HELLO-20"}
+        worker_state = {"busy": False, "latest_completed": dict(adapters.worker)}
+        self.assertTrue(second._restore_continuity(planner, worker_state))
+        self.assertEqual(second.state["pending"]["operation_id"], operation["operation_id"])
+        self.assertEqual(second.state["phase"], "delivering_to_worker")
+        second._planner_turn()
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertEqual(second.state["last_confirmed_operation_id"], operation["operation_id"])
+
+    def test_restore_paused_intent_reconstructs_pending_then_resume_delivers(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-ack", "text": "restore HELLO-20",
+                            "role": "assistant", "completed": True,
+                            "all_turns": [{"id": "planner-prev"}, {"id": "planner-ack"}]}
+        first = self.make(adapters)
+        first.state["last_planner_id"] = "planner-prev"
+        first._record_operator_intent("paused")
+        operation = self._prepared_planner_op(first)
+        second = self.make(adapters)
+        self.assertEqual(second.state["phase"], "paused")
+        self.assertEqual(second.state["pending"]["operation_id"], operation["operation_id"])
+        try:
+            result = second.resume(reverify=False)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+            self.assertEqual(second.state["last_confirmed_operation_id"], operation["operation_id"])
+        finally:
+            second.stop()
+
+    def test_restore_stopped_intent_does_not_reconstruct_pending(self):
+        adapters = FakeAdapters()
+        first = self.make(adapters)
+        first._record_operator_intent("stopped")
+        self._prepared_planner_op(first)
+        second = self.make(adapters)
+        self.assertEqual(second.state["phase"], "stopped")
+        self.assertIsNone(second.state.get("pending"))
+
+    def test_restore_continuity_parks_attempted_operation(self):
+        adapters = FakeAdapters()
+        first = self.make(adapters)
+        first._record_operator_intent("running")
+        operation = self._prepared_planner_op(first)
+        operation["submission_attempted"] = True
+        operation["prompt_message_id"] = "msg_attempted_restore"
+        first._set_operation(operation, "submitting")
+        second = self.make(adapters)
+        planner = {"id": "planner-ack", "role": "assistant", "completed": True,
+                   "text": "restore HELLO-20"}
+        worker_state = {"busy": False, "latest_completed": dict(adapters.worker)}
+        self.assertTrue(second._restore_continuity(planner, worker_state))
+        self.assertIn("attempted", second.resume_unavailable_reason)
+        self.assertIsNone(second.state.get("pending"))
+
+    def test_previous_report_completing_during_busy_wait_is_not_misattributed(self):
+        adapters = FakeAdapters()
+        w_old = {"id": "w-old", "role": "assistant", "completed": True, "text": "old report"}
+        w_prev = {"id": "w-prev", "role": "assistant", "completed": True, "text": "previous report"}
+        w_new = {"id": "w-new", "role": "assistant", "completed": True, "text": "new report"}
+        sequence = [
+            {"busy": True, "progress_marker": 1, "latest_completed": w_old},
+            {"busy": True, "progress_marker": 2, "latest_completed": w_old},
+            {"busy": False, "progress_marker": 3, "latest_completed": w_prev},
+        ]
+        calls = {"n": 0}
+        def scripted(session, cache_seconds=0.0):
+            idx = min(calls["n"], len(sequence) - 1)
+            calls["n"] += 1
+            return sequence[idx]
+        adapters.worker_state = scripted
+        runner = self.make(adapters)
+        runner.receipt_poll_interval = 0.01
+        runner.worker_wait_timeout = 30.0
+        operation = runner._new_operation("planner_to_worker", "planner-new", "new prompt HELLO-21")
+        operation["worker_response_baseline_id"] = "w-old"
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_worker(operation)
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertEqual(operation["worker_response_baseline_id"], "w-prev")
+        preserved = runner._read_pair_journal().get("preserved_worker_reports") or []
+        self.assertEqual([row["message_id"] for row in preserved], ["w-prev"])
+        # The previous report is baseline now: _worker_turn must not forward it.
+        runner._worker_turn()
+        self.assertEqual(adapters.sent_planner, [])
+        # The genuine response to the new prompt is forwarded exactly once.
+        adapters.worker_state = lambda session: {"busy": False, "latest": dict(w_new),
+                                                 "latest_completed": dict(w_new)}
+        runner._worker_turn()
+        self.assertTrue(any("new report" in text for _url, text in adapters.sent_planner))
+
+    def test_resume_queued_safe_path_is_planner_to_worker_only(self):
+        adapters = FakeAdapters()
+        # Crafted so the OLD direction-blind check would admit: the Planner
+        # latest id equals the worker_to_planner source id.
+        adapters.planner = {"id": "worker-report-1", "text": "anything",
+                            "role": "assistant", "completed": True}
+        runner = self.make(adapters)
+        operation = runner._new_operation("worker_to_planner", "worker-report-1", "report HELLO-22")
+        runner._begin_operation(operation)
+        operation["stage"] = "waiting_for_planner_ready"
+        runner._set_operation(operation, "waiting_for_planner_ready")
+        runner.state["phase"] = "paused"
+        result = runner.resume(reverify=False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], "reconciliation_required")
+
     def _early_worker_operation(self, runner, text="early HELLO-10"):
         operation = runner._new_operation("planner_to_worker", "planner-early", text)
         operation["destination_baseline_ids"] = []

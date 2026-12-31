@@ -4926,7 +4926,8 @@ class RelayRunner:
             if self.state.get("phase") != "paused":
                 return {"ok": False, "status": "not_paused"}
             pending = self.state.get("pending")
-            queued_safe_pending = bool(pending and self._queued_safe_pending(pending)
+            queued_safe_pending = bool(pending and pending.get("direction") == "planner_to_worker"
+                                       and self._queued_safe_pending(pending)
                                        and not self.state.get("unresolved"))
             if ((pending and not queued_safe_pending) or self.state.get("unresolved")
                     or (self._unsafe_operation() and not queued_safe_pending)):
@@ -5814,6 +5815,16 @@ class RelayRunner:
                 "awaiting_planner_response": bool(record.get("awaiting_planner_response")),
                 "receipt_ambiguous": record.get("receipt_ambiguous"),
             })
+            pending_ref = record.get("pending_ref") or {}
+            if (live_uncertain.get("direction") == "planner_to_worker"
+                    and self._provably_unsubmitted(live_uncertain)
+                    and live_uncertain.get("operation_id")
+                    and live_uncertain.get("operation_id") == uncertain_ref.get("operation_id")
+                    and live_uncertain.get("operation_id") == pending_ref.get("operation_id")):
+                # Reconstruct the preserved prepared operation so the
+                # queued-safe Resume path can continue it exactly once.
+                # Stopped intent (below) deliberately does not reconstruct.
+                self.state["pending"] = dict(live_uncertain)
         elif intent == "stopped":
             self.state["phase"] = "stopped"
 
@@ -5878,8 +5889,31 @@ class RelayRunner:
                 live = journal.get("uncertain") or {}
                 if live.get("operation_id") != uncertain_ref.get("operation_id"):
                     self._park_resume("resume evidence conflicts with the delivery journal")
-                else:
-                    self._park_resume("an attempted delivery is unconfirmed; reconcile it before continuing")
+                    return True
+                if (live.get("direction") == "planner_to_worker"
+                        and self._provably_unsubmitted(live)
+                        and planner and planner.get("role") == "assistant"
+                        and planner.get("completed")
+                        and planner.get("id") == live.get("source_id")):
+                    # Prepared-but-unsubmitted Planner prompt: reconstruct
+                    # the pending operation so the loop reuses its identity
+                    # and delivers it exactly once (Job A). Attempted or
+                    # ambiguous operations never reach this branch.
+                    cycle = record.get("cycle") or {}
+                    self.state["pending"] = dict(live)
+                    self.state["expected_speaker"] = "planner"
+                    self.state["phase"] = "delivering_to_worker"
+                    self.state["last_planner_id"] = record.get("last_planner_id")
+                    self.state["last_worker_id"] = record.get("last_worker_id")
+                    self.state["cycle_count"] = cycle.get("cycle_count") or 0
+                    self.state["turn_count"] = cycle.get("turn_count") or 0
+                    self.state["cycle_leg"] = cycle.get("cycle_leg")
+                    self.state["awaiting_planner_response"] = bool(record.get("awaiting_planner_response"))
+                    self.state["receipt_ambiguous"] = record.get("receipt_ambiguous")
+                    self.state["planner_wait_deadline"] = None
+                    self._boundary_guard = True
+                    return True
+                self._park_resume("an attempted delivery is unconfirmed; reconcile it before continuing")
                 return True
             pending_ref = record.get("pending_ref") or {}
             if pending_ref.get("operation_id"):
@@ -8573,6 +8607,47 @@ class RelayRunner:
                 f"\0{operation.get('payload_sha256') or ''}")
         return "msg_" + hashlib.sha256(seed.encode("utf8")).hexdigest()[:24]
 
+    def _refresh_worker_baselines_after_wait(self, operation, session):
+        """Re-snapshot Worker baselines immediately before submission.
+
+        Baselines captured when the Planner prompt was extracted go stale
+        while the busy wait runs: the previous Worker turn may complete
+        in between. Refreshing here keeps that report from being mistaken
+        for this prompt's response, and records it in the journal as a
+        preserved unforwarded report for later reconciliation instead of
+        silently baselining it away. Routing it to the Planner (report-
+        first turn precedence) is Catch/future scope, not Job A.
+        """
+        try:
+            ws = self.adapters.worker_state(session, cache_seconds=0.0) or {}
+        except TypeError:
+            ws = self.adapters.worker_state(session) or {}
+        latest = ws.get("latest_completed") if isinstance(ws, dict) else None
+        new_id = latest.get("id") if isinstance(latest, dict) else None
+        previous = (operation.get("worker_response_baseline_id")
+                    or self.state.get("last_worker_id"))
+        if (new_id and previous and new_id != previous
+                and new_id != self.state.get("last_worker_id")):
+            text = latest.get("text") or ""
+            with self.lock:
+                journal = self._read_pair_journal()
+                preserved = list(journal.get("preserved_worker_reports") or [])
+                if not any(isinstance(row, dict) and row.get("message_id") == new_id
+                           for row in preserved):
+                    preserved.append({
+                        "message_id": new_id,
+                        "text_sha256": hashlib.sha256(text.encode()).hexdigest() if text else None,
+                        "previous_baseline_id": previous,
+                        "operation_id": operation.get("operation_id"),
+                        "preserved_at": time.time(),
+                        "reason": "worker report completed during busy wait; preserved for reconciliation, not delivered as response to the pending prompt",
+                    })
+                    journal["preserved_worker_reports"] = preserved[-50:]
+                    self._write_pair_journal(journal)
+            self._event("wait", "Worker completed a previous-turn report during the busy wait; preserved in journal for reconciliation (not forwarded as the new prompt's response)", "warning")
+        operation["worker_response_baseline_id"] = new_id or previous
+        operation["destination_baseline_ids"] = self._worker_destination_ids()
+
     def _submit_and_confirm_worker(self, operation, session=None, seat="worker"):
         if seat == "worker" and self._opencode_dispatch_gated():
             self._park_opencode_dispatch()
@@ -8590,6 +8665,8 @@ class RelayRunner:
             return
         if not self._wait_for_worker_idle_before_submit(operation, session=session):
             return
+        if seat == "worker":
+            self._refresh_worker_baselines_after_wait(operation, session)
         # Persist the client message identity before any submission: a crash or
         # timeout must leave the exact idempotency key in the journal.
         operation["prompt_message_id"] = self._worker_prompt_message_id(operation, session=session)
