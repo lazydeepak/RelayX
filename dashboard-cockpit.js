@@ -794,7 +794,7 @@ function openFlowNodeMenu(seat, index, trigger) {
         const slot = {};
         const result = await post('/api/answer_worker_question', payload, null, true, slot);
         const relayNote = (eng.status === 'running' || eng.status === 'starting')
-          ? ' The running loop will observe it clear.'
+          ? ' The running loop will observe it clear unless a pause was requested, in which case it pauses at the turn boundary after the Worker finishes.'
           : (typeof isPairPaused === 'function' && isPairPaused(eng))
             ? ' RelayX is paused — Resume turn flow to continue the relay.'
             : ' RelayX stays stopped — Feed the finished report once ready, or Start fresh.';
@@ -2149,7 +2149,7 @@ function cockpitNowModel(eng, pair) {
           : 'finished Worker report is ready for the loop to extract and deliver';
       summary = `Completed: ${completedText}. Pending: ${pendingText}.` + turnBitText;
       next = pendingQNow
-        ? 'Automatic Planner handling first; if the question does not clear, answer it manually (Worker flow menu) → loop extracts the report'
+        ? 'Automatic handling first (unless a pause was requested); if the question does not clear, answer it manually (Worker flow menu) → loop extracts the report'
         : 'Running loop extracts the Worker report and delivers it to the Planner — no Feed needed while running';
     } else if (awaitingReport) {
       pendingText = pendingQNow
@@ -2303,8 +2303,8 @@ function cockpitNowModel(eng, pair) {
     title = 'Worker executing';
     if (pendingQNow) {
       title = 'Waiting for Worker';
-      summary = 'Worker is blocked on a pending question. Automatic Planner handling is primary while running; if it does not clear, answer manually from the Worker flow menu.';
-      next = 'Automatic handling first; if the question does not clear, answer it manually (Worker flow menu) → Worker finishes → report to Planner';
+      summary = 'Worker is blocked on a pending question. Automatic Planner handling is primary while running unless a pause was requested (a pending pause skips it); if it does not clear, answer manually from the Worker flow menu.';
+      next = 'Automatic handling first (unless a pause was requested); if the question does not clear, answer it manually (Worker flow menu) → Worker finishes → report to Planner';
     } else {
       summary = 'RelayX is waiting for the Worker to finish this turn. No delivery is in flight.';
       next = 'Worker finishes → RelayX sends the report to Planner';
@@ -2322,8 +2322,8 @@ function cockpitNowModel(eng, pair) {
   } else if (expected === 'worker') {
     title = 'Waiting for Worker';
     if (pendingQNow) {
-      summary = 'Worker is blocked on a pending question. Automatic Planner handling is primary while running; if it does not clear, answer manually from the Worker flow menu.';
-      next = 'Automatic handling first; if the question does not clear, answer it manually (Worker flow menu) → Worker finishes → report to Planner';
+      summary = 'Worker is blocked on a pending question. Automatic Planner handling is primary while running unless a pause was requested (a pending pause skips it); if it does not clear, answer manually from the Worker flow menu.';
+      next = 'Automatic handling first (unless a pause was requested); if the question does not clear, answer it manually (Worker flow menu) → Worker finishes → report to Planner';
     } else {
       summary = 'RelayX is waiting for the Worker to complete its turn.';
       next = 'Worker finishes → RelayX sends the report to Planner';

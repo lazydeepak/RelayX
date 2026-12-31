@@ -1700,6 +1700,8 @@ console.log("batch2 awaiting ok");
         shipped = module_source()
         # Answer handler result note explains the separate relay continuation.
         self.assertIn("RelayX stays stopped — Feed the finished report once ready, or Start fresh.", shipped)
+        self.assertIn("unless a pause was requested (a pending pause skips it)", shipped)
+        self.assertIn("in which case it pauses at the turn boundary after the Worker finishes", shipped)
         self.assertIn("RelayX is paused — Resume turn flow to continue the relay.", shipped)
         funcs = extract_functions(module_source(), [
             "cockpitNowModel", "plannerObservationView", "phaseLabel", "stageLabel",
@@ -1735,12 +1737,12 @@ assert.match(model.next, /Answer the Worker question \(Worker flow menu\) → Re
 // Running, Worker-expected, no fence: automatic handling primary, manual fallback named.
 model = cockpitNowModel({ ...base(), status: 'running', phase: 'waiting_for_worker' }, pair);
 assert.match(model.summary, /Automatic Planner handling is primary while running/);
-assert.match(model.next, /Automatic handling first; if the question does not clear, answer it manually/);
+assert.match(model.next, /Automatic handling first \(unless a pause was requested\); if the question does not clear, answer it manually/);
 // Running awaiting (starting): automatic primary wording, no Feed promise.
 model = cockpitNowModel({ ...base(), status: 'starting', phase: 'starting',
   unresolved: { reason: 'Confirmed Worker delivery still awaits report/reconciliation' },
   unresolved_detail: { reason: 'Confirmed Worker delivery still awaits report/reconciliation' } }, pair);
-assert.match(model.next, /Automatic Planner handling first/);
+assert.match(model.next, /Automatic handling first \(unless a pause was requested\)/);
 console.log("batch3 pending question ok");
 """
         result = subprocess.run(["node", "--input-type=module", "-e", script],
