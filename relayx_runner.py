@@ -42,6 +42,21 @@ class PlannerReadinessTimeout(RuntimeError):
     pass
 
 
+class WorkerBusyNoProgress(RuntimeError):
+    """Busy-before-submit stall bound expired with no observable progress.
+
+    Raised only from the pre-submission Worker busy wait: the pending
+    operation was provably never submitted, so handlers must preserve it
+    queued rather than fence it. Carries the last observed progress tuple
+    for the durable escalation latch.
+    """
+
+    def __init__(self, message, progress_marker=None, latest_completed_id=None):
+        super().__init__(message)
+        self.progress_marker = progress_marker
+        self.latest_completed_id = latest_completed_id
+
+
 class BrowserOperationCancelled(RuntimeError):
     """A queued browser operation was invalidated before it could execute.
 
@@ -3505,6 +3520,36 @@ class RelayRunner:
                     "inflight": True, **journal["awaiting_worker"]}
         return None
 
+    @staticmethod
+    def _provably_unsubmitted(operation):
+        """True only when no submission attempt can have happened.
+
+        The minting of ``prompt_message_id`` and ``submission_attempted``
+        happens together, in memory just before the single journal write
+        in ``_set_operation("submitting")``; both absent means the submit
+        boundary was never crossed.
+        """
+        return bool(operation
+                    and not operation.get("submission_attempted")
+                    and not operation.get("prompt_message_id")
+                    and not operation.get("accepted_message_id"))
+
+    def _queued_safe_pending(self, queued=None):
+        """Pending op the loop may proceed with despite journal ``uncertain``.
+
+        Only when the journal record and the in-memory pending operation
+        are the *same* provably-unsubmitted operation in a queued-safe
+        direction. Attempted or ambiguous deliveries never qualify.
+        """
+        if queued is None:
+            queued = self.state.get("pending")
+        if not queued or queued.get("direction") not in ("worker_to_planner", "planner_to_worker"):
+            return False
+        if not self._provably_unsubmitted(queued):
+            return False
+        unsafe = self._unsafe_operation()
+        return bool(unsafe and unsafe.get("operation_id") == queued.get("operation_id"))
+
     def _archive_legacy_evidence(self, legacy_path):
         archive_dir = self.runtime / "evidence-archive"
         archive_dir.mkdir(exist_ok=True, mode=0o700)
@@ -4880,7 +4925,11 @@ class RelayRunner:
                 return {"ok": False, "status": "already_running"}
             if self.state.get("phase") != "paused":
                 return {"ok": False, "status": "not_paused"}
-            if self.state.get("pending") or self.state.get("unresolved") or self._unsafe_operation():
+            pending = self.state.get("pending")
+            queued_safe_pending = bool(pending and self._queued_safe_pending(pending)
+                                       and not self.state.get("unresolved"))
+            if ((pending and not queued_safe_pending) or self.state.get("unresolved")
+                    or (self._unsafe_operation() and not queued_safe_pending)):
                 return {"ok": False, "status": "reconciliation_required"}
             lock_path = self._lock_path
             lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -4931,7 +4980,18 @@ class RelayRunner:
                     self._release_runtime_lock()
                     return {"ok": False, "status": "awaiting_starting_side_selection",
                             "error": "Both sessions are active. This engine cannot safely buffer both sides; pair remains paused."}
-                if planner_busy:
+                if queued_safe_pending:
+                    # Resume continues the preserved prepared operation:
+                    # refuse if the Planner's latest message is no longer
+                    # the operation's source (manual catch-up territory).
+                    if not planner or planner.get("id") != pending.get("source_id"):
+                        self._mark_flow_step("baseline", "failed", "Prepared operation source changed")
+                        self._release_runtime_lock()
+                        return {"ok": False, "status": "reconciliation_required",
+                                "error": "The prepared operation's Planner source is no longer the latest Planner message; reconcile manually before resuming."}
+                    self.state["phase"] = "delivering_to_worker"
+                    self.state["planner_wait_deadline"] = None
+                elif planner_busy:
                     turns = planner.get("all_turns") or []
                     latest_id = planner.get("id")
                     previous = next((turn.get("id") for turn in reversed(turns)
@@ -4966,6 +5026,9 @@ class RelayRunner:
                 self.state["run_ended_at"] = None
                 self.state["resumable_phase"] = None
                 self._record_operator_intent("running")
+                # Operator Resume is an explicit new episode: clear the
+                # busy-stall latch so one fresh escalation is possible.
+                self._clear_worker_busy_stall_latch()
                 if getattr(self, "_restored_resume", None):
                     # Manual Resume after a restart applies the same transcript
                     # ordering safeguard as automatic restoration.
@@ -5258,9 +5321,10 @@ class RelayRunner:
                     self._monitor_tick()
                 except Exception:
                     pass
-                if self.pause_requested and not self.state.get("pending") and (
+                if self.pause_requested and ((not self.state.get("pending") and (
                         self.state.get("expected_speaker") == "planner"
-                        or self.state.get("unresolved")):
+                        or self.state.get("unresolved")))
+                        or self._queued_safe_pending()):
                     # At a fence the loop is only parked in the unresolved
                     # wait (no adapter operation in flight, pending None):
                     # pausing there is a safe boundary — the fence stays
@@ -5270,9 +5334,9 @@ class RelayRunner:
                 try:
                     unsafe = self._unsafe_operation()
                     queued = self.state.get("pending")
-                    queued_safe = (unsafe and queued and not queued.get("submission_attempted")
+                    queued_safe = (unsafe and queued and self._provably_unsubmitted(queued)
                                    and unsafe.get("operation_id") == queued.get("operation_id")
-                                   and queued.get("direction") == "worker_to_planner")
+                                   and queued.get("direction") in ("worker_to_planner", "planner_to_worker"))
                     if self.state.get("unresolved") or (unsafe and not queued_safe):
                         if self.state.get("phase") != "unresolved":
                             self.state["phase"] = "unresolved"
@@ -5322,11 +5386,16 @@ class RelayRunner:
                 except Exception as exc:
                     resolved = False
                     operation = self.state.get("pending")
+                    busy_stall_handled = False
+                    if (isinstance(exc, WorkerBusyNoProgress) and operation
+                            and self._provably_unsubmitted(operation)):
+                        busy_stall_handled = self._handle_worker_busy_stall(operation, exc)
+                        resolved = busy_stall_handled
                     queued_planner_delivery = (operation
                                                and operation.get("direction") == "worker_to_planner"
                                                and not operation.get("submission_attempted"))
                     manual_stop_during_operation = self.stop_event.is_set() and self.manual_stop_requested
-                    if self.master_worker_session and not queued_planner_delivery and not manual_stop_during_operation:
+                    if not busy_stall_handled and self.master_worker_session and not queued_planner_delivery and not manual_stop_during_operation:
                         with self.lock:
                             self._event("master", f"Escalating issue to Recovery Agent: {exc}")
                             self.state["phase"] = "master_worker_resolving"
@@ -5374,7 +5443,7 @@ class RelayRunner:
                             self.state["planner_wait_deadline"] = time.time() + self.planner_wait_timeout
                             self._event("recovery", "Queued Worker report preserved; retrying Planner recovery locally", "warning")
                             self._save()
-                    elif manual_stop_during_operation:
+                    elif manual_stop_during_operation and not busy_stall_handled:
                         with self.lock:
                             operation = self.state.get("pending")
                             if operation:
@@ -5412,6 +5481,17 @@ class RelayRunner:
                     self.state["paused_at"] = time.time()
                     self.state["pause_completed_at"] = self.state["paused_at"]
                     self._save()
+                if self.pause_requested and self._queued_safe_pending():
+                    # Paused with a provably-unsubmitted queued operation:
+                    # land paused with the pending op preserved (its resume
+                    # record already references it via _record_attempt).
+                    if self.state.get("phase") not in (None, "paused"):
+                        self.state.setdefault("resumable_phase", self.state.get("phase"))
+                    self.state["phase"] = "paused"
+                    self.state["paused_at"] = time.time()
+                    self.state["pause_completed_at"] = self.state["paused_at"]
+                    self._save()
+                    self._persist_resume()
                 if ((self.stop_event.is_set() or self.pause_requested) and not self.state.get("pending")
                         and not self.state.get("unresolved") and self.state.get("phase") not in
                         ("planner_timeout", "worker_prompt_unavailable")):
@@ -6134,6 +6214,22 @@ class RelayRunner:
         self.state["duplicate_prompt_id"] = None
         prompt_digest = self._payload_fingerprint(prompts[0])[0]
         if prompt_digest in self.dispatched_planner_payloads:
+            queued = self.state.get("pending")
+            if (queued and queued.get("direction") == "planner_to_worker"
+                    and queued.get("source_id") == msg["id"]
+                    and self._provably_unsubmitted(queued)):
+                # The suppressed duplicate must not orphan the prepared
+                # operation in state: archive it as evidence, never send.
+                with self.lock:
+                    journal = self._read_pair_journal()
+                    if (journal.get("uncertain") or {}).get("operation_id") == queued.get("operation_id"):
+                        archived = list(journal.get("superseded_uncertain") or [])
+                        archived.append({**self._journal_operation(queued), "superseded_at": time.time(),
+                                         "reason": "duplicate prompt suppressed; never-submitted prepared operation archived"})
+                        journal["superseded_uncertain"] = archived[-50:]
+                        journal["uncertain"] = None
+                        self._write_pair_journal(journal)
+                    self.state["pending"] = None
             self.state["last_planner_id"] = msg["id"]
             self.state["duplicate_prompt_sha256"] = prompt_digest
             self.state["duplicate_prompt_id"] = msg["id"]
@@ -6151,10 +6247,25 @@ class RelayRunner:
             self._record_prompt_recovery(False, False)
         except Exception:
             pass
-        operation = self._new_operation("planner_to_worker", msg["id"], prompts[0])
-        operation["raw_payload_sha256"] = prompt_digest
-        self._begin_operation(operation)
         worker_before = self.adapters.worker_state(self.worker_session).get("latest_completed")
+        queued = self.state.get("pending")
+        queued_raw = queued.get("raw_payload_sha256") if queued else None
+        if queued and not queued_raw:
+            queued_raw = self._payload_fingerprint(queued.get("original_text") or "")[0]
+        if (queued and queued.get("direction") == "planner_to_worker"
+                and queued.get("source_id") == msg["id"]
+                and queued_raw == prompt_digest
+                and self._provably_unsubmitted(queued)):
+            # Reuse the queued identity (mirrors _worker_turn): the
+            # watermark embeds a timestamp, so re-minting would derive a
+            # new operation_id and _record_attempt would refuse it while
+            # the journal still holds the prepared record. Destination
+            # baselines refresh below to the current Worker session.
+            operation = queued
+        else:
+            operation = self._new_operation("planner_to_worker", msg["id"], prompts[0])
+            operation["raw_payload_sha256"] = prompt_digest
+            self._begin_operation(operation)
         operation["worker_response_baseline_id"] = worker_before.get("id") if worker_before else self.state.get("last_worker_id")
         operation["destination_baseline_ids"] = self._worker_destination_ids()
         operation["stage"] = "prepared"
@@ -8228,31 +8339,156 @@ class RelayRunner:
     def _wait_for_worker_idle_before_submit(self, operation, session=None):
         session = session or self.worker_session
         """BE-01: Do not submit a Worker prompt/retry while the Worker
-        session is actively busy on another turn."""
+        session is actively busy on another turn.
+
+        Polls on a fixed 5s cadence (tests may shrink it via
+        ``receipt_poll_interval``). The bound is the existing
+        no-progress stall bound (``worker_wait_timeout``): the clock
+        resets whenever the observable progress tuple (session progress
+        marker / latest completed id) changes, mirroring ``_worker_turn``.
+        Expiry means "no observable progress for the bound", not Worker
+        failure — a single long tool call can hold the tuple still — so
+        expiry raises :class:`WorkerBusyNoProgress` and the loop handler
+        preserves the provably-unsubmitted operation instead of fencing
+        it. Stop or a pause requested before submission exits ``False``:
+        nothing is ever submitted across a pause boundary.
+        """
         state_fn = getattr(self.adapters, "worker_state", None)
         if not callable(state_fn):
             return True
-        timeout = float(getattr(self, "worker_busy_wait_timeout", 60.0))
-        poll = float(getattr(self, "receipt_poll_interval", 0.5))
-        deadline = time.monotonic() + max(0.0, timeout)
+        try:
+            bound = float(getattr(self, "worker_wait_timeout", 3600.0))
+        except (TypeError, ValueError):
+            bound = 3600.0
+        try:
+            poll = min(5.0, max(0.05, float(getattr(self, "receipt_poll_interval", 5.0))))
+        except (TypeError, ValueError):
+            poll = 5.0
         warned = False
+        progress_key = None
+        last_progress = time.monotonic()
         while True:
-            if self.stop_event.is_set():
+            if self.stop_event.is_set() or self.pause_requested:
                 return False
             try:
                 ws = state_fn(session, cache_seconds=0.0) or {}
             except TypeError:
                 ws = state_fn(session) or {}
+            latest_completed = ws.get("latest_completed")
+            completed_id = latest_completed.get("id") if isinstance(latest_completed, dict) else None
+            key = (ws.get("progress_marker"), completed_id)
+            if key != progress_key:
+                progress_key = key
+                last_progress = time.monotonic()
             if not ws.get("busy"):
                 return True
             if not warned:
                 self._event("wait", "Worker session is busy; deferring delivery until current turn finishes", "info")
                 warned = True
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise RuntimeError("Worker session remained busy; delivery deferred before submission")
-            if self.stop_event.wait(min(max(0.05, poll), remaining)):
+            if time.monotonic() - last_progress >= max(0.0, bound):
+                raise WorkerBusyNoProgress(
+                    "Worker session remained busy with no observable progress; "
+                    "delivery deferred before submission",
+                    progress_marker=key[0], latest_completed_id=key[1])
+            if self.stop_event.wait(poll):
                 return False
+
+    def _park_pending_paused(self, operation, reason):
+        """Park the loop paused with a provably-unsubmitted pending op intact."""
+        with self.lock:
+            self.state["pending"] = operation
+            self.state["unresolved"] = None
+            if self.state.get("phase") not in (None, "paused"):
+                self.state.setdefault("resumable_phase", self.state.get("phase"))
+            self.state["phase"] = "paused"
+            self.state["paused_at"] = time.time()
+            self.pause_requested = True
+            self._save()
+        self._persist_resume()
+        self._event("master", reason)
+
+    def _handle_worker_busy_stall(self, operation, exc):
+        """Escalate a busy-before-submit stall exactly once per episode.
+
+        The episode latch is journaled before delegating, so it survives
+        restart: an unchanged (operation, progress marker, latest
+        completed id) tuple never escalates twice. RESOLVED returns to
+        the wait with the same operation; every other outcome parks the
+        pending operation paused for the operator. Returns True when the
+        stall was handled here (the generic fence path must be skipped).
+        """
+        operation_id = operation.get("operation_id")
+        marker = getattr(exc, "progress_marker", None)
+        completed_id = getattr(exc, "latest_completed_id", None)
+        with self.lock:
+            journal = self._read_pair_journal()
+            latch = journal.get("worker_busy_stall_episode") or {}
+            if (latch.get("operation_id") == operation_id
+                    and latch.get("progress_marker") == marker
+                    and latch.get("latest_completed_id") == completed_id):
+                episode_no = int(latch.get("episode_no") or 1)
+                decision = latch.get("decision")
+                already = True
+            else:
+                already = False
+                episode_no = (int(latch.get("episode_no") or 0) + 1
+                              if latch.get("operation_id") == operation_id else 1)
+                journal["worker_busy_stall_episode"] = {
+                    "operation_id": operation_id,
+                    "progress_marker": marker,
+                    "latest_completed_id": completed_id,
+                    "episode_no": episode_no,
+                    "decision": "pending",
+                    "escalated_at": time.time(),
+                }
+                self._write_pair_journal(journal)
+                self._event("master", f"Worker busy-before-submit stall escalated (episode {episode_no}); prepared operation preserved")
+                self.state["phase"] = "master_worker_resolving"
+                self._save()
+        if already:
+            self._park_pending_paused(
+                operation,
+                "Worker busy stall already escalated for this unchanged episode; "
+                "pair parked paused with the prepared operation preserved")
+            return True
+        issue = ("Worker session remained busy with no observable progress; "
+                 "prepared Planner prompt delivery deferred before submission "
+                 f"(episode {episode_no})")
+        result = self._delegate_to_master(
+            issue, source="worker-busy-stall",
+            dedup_key=f"worker-busy-stall:{operation_id}:{episode_no}")
+        decision = self._master_decision(result)
+        with self.lock:
+            journal = self._read_pair_journal()
+            latch = journal.get("worker_busy_stall_episode") or {}
+            latch["decision"] = decision or "unverified"
+            journal["worker_busy_stall_episode"] = latch
+            self.master_issues.append({
+                "time": time.time(), "issue": issue,
+                "resolution": "resolved" if decision == "RESOLVED" else (decision or "unverified").lower()})
+            self._write_pair_journal(journal)
+            if decision == "RESOLVED":
+                self.state["phase"] = "delivering_to_worker"
+            self._save()
+        if decision == "RESOLVED":
+            self._event("master", "Recovery Agent decided the busy Worker may continue; prepared operation remains queued")
+            return True
+        self._park_pending_paused(
+            operation,
+            "Worker busy stall not resolved by Recovery Agent; pair parked "
+            "paused with the prepared operation preserved")
+        return True
+
+    def _clear_worker_busy_stall_latch(self):
+        """Operator Resume is the only manual latch reset (besides progress)."""
+        try:
+            with self.lock:
+                journal = self._read_pair_journal()
+                if "worker_busy_stall_episode" in journal:
+                    del journal["worker_busy_stall_episode"]
+                    self._write_pair_journal(journal)
+        except Exception:
+            pass
 
     def _next_ranked_model(self, current_model=None):
         """Return the next lower-ranked model when fallback is enabled, else None."""
@@ -9090,6 +9326,11 @@ Based on priorities and queue, prompt please."""
                 "Resolution protocol for a stalled Worker:\n"
                 "- First verify from the Worker session itself whether it is progressing (new completed messages or advancing timestamps) or truly stalled; an interrupted delivery subprocess alone proves nothing.\n"
                 "- RESOLVED requires verified restored progress or a completed Worker report. Otherwise UNRESOLVED with the exact evidence; never discard in-flight Worker work.\n\n"),
+            "worker-busy-stall": (
+                "Resolution protocol for a busy-before-submit stall:\n"
+                "- The prepared Planner prompt was provably never submitted (no attempt recorded); the operation stays queued and must keep its identity. Never submit it yourself and never invent a delivery.\n"
+                "- Inspect the Worker session: a long-running turn (tool calls in flight, advancing timestamps) is progress, not a stall. RESOLVED/CONTINUE_WORKER when the Worker is verifiably progressing; the relay will keep waiting and deliver exactly once when idle.\n"
+                "- UNRESOLVED when progress cannot be verified; STOP_AUTOMATION only when continuing would clearly risk the session. Never discard in-flight Worker work.\n\n"),
             "worker-unavailable": (
                 "Resolution protocol for an unavailable Worker session:\n"
                 "- Verify session identity independently and retry the connection once. Never replace the Worker session and never switch models without explicitly confirmed quota exhaustion and an authorized target.\n"

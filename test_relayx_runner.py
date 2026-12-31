@@ -18,6 +18,7 @@ from relayx_runner import (
     PlannerNotReady,
     PlannerSubmissionError,
     RelayRunner,
+    WorkerBusyNoProgress,
     _bounded_subprocess_run,
     _BrowserTransport,
     _retry_after_seconds,
@@ -1777,7 +1778,7 @@ class RelayRunnerTests(unittest.TestCase):
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
                              adapters, interval=.001, receipt_timeout=.2, watermark=False)
         runner.receipt_poll_interval = 0.01
-        runner.worker_busy_wait_timeout = 1.0
+        runner.worker_wait_timeout = 30.0
         operation = runner._new_operation("planner_to_worker", "planner-busy", "busy HELLO-11")
         operation["destination_baseline_ids"] = []
         runner._begin_operation(operation)
@@ -1792,14 +1793,181 @@ class RelayRunnerTests(unittest.TestCase):
         runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one",
                              adapters, interval=.001, receipt_timeout=.2, watermark=False)
         runner.receipt_poll_interval = 0.01
-        runner.worker_busy_wait_timeout = 0.05
+        runner.worker_wait_timeout = 0.05
         operation = runner._new_operation("planner_to_worker", "planner-stuck", "stuck HELLO-12")
         operation["destination_baseline_ids"] = []
         runner._begin_operation(operation)
-        with self.assertRaisesRegex(RuntimeError, "remained busy"):
+        with self.assertRaisesRegex(WorkerBusyNoProgress, "remained busy"):
             runner._submit_and_confirm_worker(operation)
         self.assertFalse(operation.get("submission_attempted"))
+        self.assertNotIn("prompt_message_id", operation)
         self.assertEqual(adapters.sent_worker, [])
+
+    def test_worker_busy_wait_progress_resets_bound_and_delivers_once(self):
+        adapters = FakeAdapters()
+        calls = {"n": 0}
+        orig_worker_state = adapters.worker_state
+        def progressing_busy(session, cache_seconds=0.0):
+            calls["n"] += 1
+            if calls["n"] <= 25:
+                return {"busy": True, "latest": None, "latest_completed": None,
+                        "progress_marker": calls["n"], "pending_question": None}
+            return orig_worker_state(session)
+        adapters.worker_state = progressing_busy
+        runner = self.make(adapters)
+        runner.receipt_poll_interval = 0.01
+        runner.worker_wait_timeout = 0.25
+        operation = runner._new_operation("planner_to_worker", "planner-progressing", "progressing HELLO-13")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_worker(operation)
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertEqual(runner.state["last_confirmed_operation_id"], operation["operation_id"])
+        self.assertIsNone(runner.state["unresolved"])
+
+    def test_worker_busy_wait_pause_before_submit_never_attempts(self):
+        adapters = FakeAdapters()
+        adapters.worker_busy = True
+        runner = self.make(adapters)
+        runner.receipt_poll_interval = 0.01
+        runner.worker_wait_timeout = 30.0
+        runner.pause_requested = True
+        operation = runner._new_operation("planner_to_worker", "planner-paused", "paused HELLO-14")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        runner._submit_and_confirm_worker(operation)
+        self.assertEqual(adapters.sent_worker, [])
+        self.assertFalse(operation.get("submission_attempted"))
+        self.assertNotIn("prompt_message_id", operation)
+
+    def test_queued_safe_pending_admits_only_unsubmitted(self):
+        runner = self.make(FakeAdapters())
+        operation = runner._new_operation("planner_to_worker", "planner-safe", "safe HELLO-15")
+        operation["destination_baseline_ids"] = []
+        runner._begin_operation(operation)
+        self.assertTrue(runner._queued_safe_pending(operation))
+        operation["submission_attempted"] = True
+        operation["prompt_message_id"] = "msg_attempted"
+        runner._set_operation(operation, "submitting")
+        self.assertFalse(runner._queued_safe_pending(operation))
+
+    def test_planner_turn_reuses_prepared_pending_operation(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-ack", "text": "reuse HELLO-16",
+                            "role": "assistant", "completed": True}
+        runner = self.make(adapters)
+        operation = runner._new_operation("planner_to_worker", "planner-ack", "reuse HELLO-16")
+        runner._begin_operation(operation)
+        operation["stage"] = "prepared"
+        runner._set_operation(operation, "delivering_to_worker")
+        runner._planner_turn()
+        self.assertEqual(len(adapters.sent_worker), 1)
+        self.assertIn("reuse HELLO-16", adapters.sent_worker[0][1])
+        self.assertEqual(runner.state["last_confirmed_operation_id"], operation["operation_id"])
+        self.assertIsNone(runner.state["pending"])
+        self.assertIsNone(runner.state["unresolved"])
+
+    def _busy_stall_runner(self, adapters, decision_text, calls, latch_seen=None):
+        def master(command, **kwargs):
+            calls.append(command)
+            if latch_seen is not None:
+                latch_seen.append(runner._read_pair_journal().get("worker_busy_stall_episode"))
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
+                {"type": "text", "sessionID": "ses_master",
+                 "part": {"type": "text", "text": decision_text}}))
+        runner = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner", "ses_one", adapters,
+                             interval=.01, watermark=False,
+                             master_worker_session="ses_master", master_runner=master)
+        return runner
+
+    def test_busy_stall_latch_durable_no_repeat_across_restart(self):
+        calls = []
+        latch_seen = []
+        runner = self._busy_stall_runner(FakeAdapters(), "ACTION: CONTINUE_WORKER\nRESULT: RESOLVED", calls, latch_seen)
+        operation = runner._new_operation("planner_to_worker", "planner-ack", "ack HELLO-17")
+        runner._begin_operation(operation)
+        operation["stage"] = "prepared"
+        runner._set_operation(operation, "delivering_to_worker")
+        exc = WorkerBusyNoProgress("busy", progress_marker=111, latest_completed_id="w-old")
+        self.assertTrue(runner._handle_worker_busy_stall(operation, exc))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(latch_seen[0]["decision"], "pending")
+        latch = runner._read_pair_journal()["worker_busy_stall_episode"]
+        self.assertEqual(latch["decision"], "RESOLVED")
+        self.assertEqual(latch["episode_no"], 1)
+        self.assertEqual(runner.state.get("pending", {}).get("operation_id"), operation["operation_id"])
+        self.assertIsNone(runner.state.get("unresolved"))
+        # Same unchanged episode again: no second delegation, parks paused.
+        self.assertTrue(runner._handle_worker_busy_stall(operation, exc))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(runner.state["phase"], "paused")
+        self.assertTrue(runner.pause_requested)
+        self.assertEqual(runner.state["pending"]["operation_id"], operation["operation_id"])
+        # Restart: new runner on the same journal still refuses to re-escalate.
+        runner2 = self._busy_stall_runner(FakeAdapters(), "RESULT: RESOLVED", calls)
+        op2 = dict(runner2._read_pair_journal()["uncertain"])
+        runner2.state["pending"] = op2
+        self.assertTrue(runner2._handle_worker_busy_stall(op2, exc))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(runner2.state["phase"], "paused")
+        self.assertEqual(runner2.state["pending"]["operation_id"], operation["operation_id"])
+
+    def test_busy_stall_unresolved_and_stop_park_paused(self):
+        for text, expected_decision in (("RESULT: UNRESOLVED", "UNRESOLVED"),
+                                        ("RESULT: STOP_AUTOMATION", "STOP_AUTOMATION")):
+            with tempfile.TemporaryDirectory() as tmp:
+                calls = []
+                def master(command, **kwargs):
+                    calls.append(command)
+                    return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
+                        {"type": "text", "sessionID": "ses_master",
+                         "part": {"type": "text", "text": text}}))
+                runner = RelayRunner(tmp, "https://chatgpt.com/c/planner", "ses_one", FakeAdapters(),
+                                     interval=.01, watermark=False,
+                                     master_worker_session="ses_master", master_runner=master)
+                operation = runner._new_operation("planner_to_worker", "planner-ack", "ack HELLO-18")
+                runner._begin_operation(operation)
+                operation["stage"] = "prepared"
+                runner._set_operation(operation, "delivering_to_worker")
+                exc = WorkerBusyNoProgress("busy", progress_marker=7, latest_completed_id="w-1")
+                self.assertTrue(runner._handle_worker_busy_stall(operation, exc))
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(runner.state["phase"], "paused")
+                self.assertIsNone(runner.state.get("unresolved"))
+                self.assertEqual(runner.state["pending"]["operation_id"], operation["operation_id"])
+                self.assertFalse(runner.state["pending"].get("submission_attempted"))
+                journal = runner._read_pair_journal()
+                self.assertEqual(journal["worker_busy_stall_episode"]["decision"], expected_decision)
+                self.assertEqual(journal["uncertain"]["operation_id"], operation["operation_id"])
+                if expected_decision == "STOP_AUTOMATION":
+                    self.assertTrue(runner.master_stop_authorized)
+                    self.assertTrue(runner.approve_stop()["ok"])
+
+    def test_resume_clears_busy_stall_latch_and_preserves_pending(self):
+        adapters = FakeAdapters()
+        adapters.planner = {"id": "planner-ack", "text": "resume HELLO-19",
+                            "role": "assistant", "completed": True}
+        runner = self.make(adapters)
+        operation = runner._new_operation("planner_to_worker", "planner-ack", "resume HELLO-19")
+        runner._begin_operation(operation)
+        operation["stage"] = "prepared"
+        runner._set_operation(operation, "delivering_to_worker")
+        journal = runner._read_pair_journal()
+        journal["worker_busy_stall_episode"] = {
+            "operation_id": operation["operation_id"], "progress_marker": 5,
+            "latest_completed_id": "w-old", "episode_no": 1,
+            "decision": "RESOLVED", "escalated_at": time.time()}
+        runner._write_pair_journal(journal)
+        runner.state["phase"] = "paused"
+        runner.state["expected_speaker"] = "planner"
+        try:
+            result = runner.resume(reverify=False)
+            self.assertTrue(result["ok"], result)
+            self.assertNotIn("worker_busy_stall_episode", runner._read_pair_journal())
+            self.assertTrue(self.wait_for(lambda: len(adapters.sent_worker) == 1))
+            self.assertEqual(runner.state["last_confirmed_operation_id"], operation["operation_id"])
+        finally:
+            runner.stop()
 
     def _early_worker_operation(self, runner, text="early HELLO-10"):
         operation = runner._new_operation("planner_to_worker", "planner-early", text)
