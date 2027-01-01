@@ -1514,7 +1514,7 @@ function updateCockpit() {
           || (eng.status === 'running' ? 'running' : null);
         const outcomeEl = $('cockpit_autoresume_outcome');
         if (outcomeEl) {
-          outcomeEl.textContent = eng.emergency_stopped
+          const outcomeText = eng.emergency_stopped
             ? 'Emergency hold — stays stopped on restart'
             : intent === 'stopped' ? 'Stopped — stays stopped on restart'
             : pair.auto_resume === false ? 'Auto-resume off — will not start on restart'
@@ -1522,7 +1522,8 @@ function updateCockpit() {
             : effective ? 'Auto-resume on — starts on restart if boundary clean'
             : intent === 'running' ? 'Was running — resumes on restart if boundary clean'
             : 'Not started on restart';
-          outcomeEl.title = outcomeEl.textContent;
+          outcomeEl.textContent = effective ? 'Enabled' : 'Disabled';
+          outcomeEl.title = outcomeText;
         }
         autoToggle.disabled = !!requestBusy;
         autoToggle.onclick = async () => {

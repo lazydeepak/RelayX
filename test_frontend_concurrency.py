@@ -1228,6 +1228,7 @@ console.log("next session title preview ok");
                         html_merged.index('id="cockpit_start_details"'))
         # Single-row auto-resume line: label, toggle, explanatory outcome,
         # then the Details fold button on the same row (nowrap CSS).
+        self.assertIn('id="cockpit_autoresume_label">Auto-resume</span>', html_merged)
         self.assertLess(html_merged.index('id="cockpit_autoresume_label"'),
                         html_merged.index('id="cockpit_autoresume_toggle"'))
         self.assertLess(html_merged.index('id="cockpit_autoresume_toggle"'),
@@ -2529,7 +2530,8 @@ updateCockpit();
 assert.equal(elements.cockpit_start_panel.hidden, false);
 assert.match(elements.cockpit_start_steps_list.children.map((li) => li.textContent).join(' | '), /Preflight destinations/);
 assert.equal(elements.cockpit_kickoff_text.value, 'Custom prompt');
-assert.match(elements.cockpit_autoresume_outcome.textContent, /will not start on restart/);
+assert.equal(elements.cockpit_autoresume_outcome.textContent, 'Disabled');
+assert.match(elements.cockpit_autoresume_outcome.title, /will not start on restart/);
 engineState.p1 = { ...engineState.p1, expected_speaker: 'worker' };
 // Soft rotation reminder at ~150 exchanges on the current conversation.
 previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
