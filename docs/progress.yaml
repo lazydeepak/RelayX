@@ -6938,7 +6938,7 @@ jobs:
 - id: RELAYX-BROWSER-TRANSPORT-QUEUE-REORDER-01
   milestone: RELAYX-MULTISLOT
   title: 'Browser transport queue reordering in the UI (planning proposal)'
-  objective: 'Agreed 2027-01-01: adjacent-only operator reorder of waiting browser-transport entries by request_id under a frozen per-entry wait cap (original deadline plus min(own_hold, 300s)), protected submit/receipt ordering preserved, owner never movable; implementation under the Owner standing delegation, not yet coded'
+  objective: 'Agreed 2027-01-01: adjacent-only operator reorder of waiting browser-transport entries by request_id under a frozen per-entry wait cap (original deadline plus min(own_hold, 300s)), protected submit/receipt ordering preserved, owner never movable; implemented under the Owner standing delegation (f38ec47 plus grace correction 32a24fc) and technically accepted 2027-01-01; Owner acceptance pending'
   status: technically_accepted
   priority:
     value: null
