@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from relayx_runner import (
+    BROWSER_HOLD_TIMEOUTS,
     TRANSPORT_HOLD_TIMEOUT,
     BrowserOperationCancelled,
     BrowserTerminationUnverified,
@@ -4784,6 +4785,50 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertNotIn("--foreground", calls[-1])
         adapter.open_planner("https://chatgpt.com/c/conv1", foreground=True)
         self.assertIn("--foreground", calls[-1])
+
+    def test_direct_adapter_ops_use_per_operation_hold_timeouts(self):
+        # Direct acquire_transport call sites (open/refresh/reopen/submit)
+        # must pass their per-operation hold ceilings, not the 1800s
+        # default: the wait budget derives from the hold, so the default
+        # made an Open-tab wait expire in ~33min next to a 5min Extract,
+        # inverting queue expiry order against FIFO position order.
+        grants = []
+
+        def fake_process(command, **kwargs):
+            if "submit" in command:
+                payload = {"submitted": True, "submission_attempted": True}
+            else:
+                payload = {"ok": True, "conversation_id": "conv1",
+                           "opened": False,
+                           "url": "https://chatgpt.com/c/conv1"}
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload),
+                                   stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter.cdp_port_reachable = lambda: True
+        adapter._planner_snapshot = lambda url, mode, require_complete=False: {"ok": True}
+        original = adapter.acquire_transport
+
+        def capturing(owner, valid=None, hold_timeout=None):
+            record = original(owner, valid, hold_timeout)
+            if record:
+                grants.append((owner.get("operation"), hold_timeout,
+                               record["deadline_at"] - record["started_at"]))
+            return record
+
+        adapter.acquire_transport = capturing
+        url = "https://chatgpt.com/c/conv1"
+        adapter.open_planner(url)
+        adapter.refresh_planner(url)
+        adapter.reopen_planner(url)
+        adapter.submit_message(url, "hello")
+        expected = [("open", BROWSER_HOLD_TIMEOUTS["open"]),
+                    ("refresh", BROWSER_HOLD_TIMEOUTS["refresh"]),
+                    ("reopen", BROWSER_HOLD_TIMEOUTS["reopen"]),
+                    ("submit", BROWSER_HOLD_TIMEOUTS["submit"])]
+        self.assertEqual([(op, hold) for op, hold, _span in grants], expected)
+        for (_op, _hold, span), (_expected_op, expected_hold) in zip(grants, expected):
+            self.assertAlmostEqual(span, expected_hold, places=3)
 
     def test_background_open_respects_shared_queue_across_slots(self):
         adapters = FakeAdapters()

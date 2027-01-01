@@ -2265,7 +2265,8 @@ class LiveAdapters:
         identity = {"planner_url": url, "operation": "refresh"}
         if owner:
             identity.update(owner)
-        record = self.acquire_transport(identity)
+        record = self.acquire_transport(
+            identity, hold_timeout=BROWSER_HOLD_TIMEOUTS["refresh"])
         if record is False:
             raise RuntimeError("Planner refresh coalesced with an identical live transport")
         # Revalidate inside transport ownership: a concurrent extract may
@@ -2309,7 +2310,8 @@ class LiveAdapters:
         identity = {"planner_url": url, "operation": "open"}
         if owner:
             identity.update(owner)
-        record = self.acquire_transport(identity)
+        record = self.acquire_transport(
+            identity, hold_timeout=BROWSER_HOLD_TIMEOUTS["open"])
         if record is False:
             raise RuntimeError("Planner open coalesced with an identical live transport")
         try:
@@ -2364,7 +2366,8 @@ class LiveAdapters:
         identity = {"planner_url": url, "operation": "reopen"}
         if owner:
             identity.update(owner)
-        record = self.acquire_transport(identity)
+        record = self.acquire_transport(
+            identity, hold_timeout=BROWSER_HOLD_TIMEOUTS["reopen"])
         if record is False:
             raise RuntimeError("Planner reopen coalesced with an identical live transport")
         remaining = self._load_limit_remaining(url)
@@ -2544,7 +2547,8 @@ class LiveAdapters:
         identity = {"planner_url": url, "operation": "submit"}
         if owner:
             identity.update(owner)
-        if self.acquire_transport(identity) is False:
+        if self.acquire_transport(
+                identity, hold_timeout=BROWSER_HOLD_TIMEOUTS["submit"]) is False:
             # An identical live submission already owns/queues this transport:
             # never launch a second copy from this call.
             raise PlannerNotReady("Planner submission coalesced with an identical live transport")
