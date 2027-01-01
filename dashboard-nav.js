@@ -1507,6 +1507,15 @@ function closeSidebarMobileForBreakpointExit() {
   }
 }
 
+function closeSidebarMobileOnEscape(event) {
+  if (!event || event.key !== 'Escape') return;
+  const sidebar = $('console_sidebar');
+  const wasOpen = !!(sidebar && sidebar.classList
+    && typeof sidebar.classList.contains === 'function'
+    && sidebar.classList.contains('is-mobile-open'));
+  closeSidebarMobile(wasOpen ? 'toggle' : undefined);
+}
+
 async function selectSidebarPair(projectId, pairId, dest = 'overview') {
   closeSidebarMobile();
   // Switching slots drops loop/monitoring form-dirty state so the new
