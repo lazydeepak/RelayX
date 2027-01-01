@@ -410,7 +410,7 @@ _SETTINGS_FIELDS = frozenset(("project_id", "pair_id", "master_worker_session",
                               *_GLOBAL_SETTINGS_FIELDS, *_ENDPOINT_SETTINGS_FIELDS))
 _PINNED_ACTIONS = {"start", "start_new_session", "loop_detector_reset", "loop_detector_notify",
                    "loop_detector_config_save", "monitoring_config_save", "stop", "pause", "resume",
-                   "refresh_planner", "open_planner", "reopen_planner", "allow_duplicate",
+                   "refresh_planner", "open_planner", "reopen_planner", "close_planner_tabs", "allow_duplicate",
                    "send_planner_message", "emergency_stop", "release_emergency_stop",
                    "approve_stop", "recovery_dismiss", "deliver_unresolved", "verify_receipt",
                    "retry_now", "change_worker_model", "clear_awaiting_worker",
@@ -4857,6 +4857,31 @@ class App:
                 return {"ok": True, "planner_reopened": True, "project_id": project_id,
                         "pair_id": pair_key,
                         "message": "Planner tab closed and reopened; conversation identity re-verified"}
+            if action == "close_planner_tabs":
+                # Operator close of every tab for this pair's Planner
+                # conversation (SVG node menu): server-derived URL only,
+                # ChatGPT planner endpoints only, under transport
+                # ownership with adapter preflight (identity/draft/
+                # streaming) before any close. No reload, so no
+                # load-limit check; partial results are reported as-is.
+                if getattr(engine, "planner_kind", "chatgpt") != "chatgpt" or not engine.planner_url:
+                    raise ValueError("Close Planner tabs requires a ChatGPT Planner endpoint on this pair")
+                with engine._browser_op("close-tabs"):
+                    result = self.adapters.close_planner_tabs(
+                        engine.planner_url,
+                        owner=self._transport_owner(engine, "close-tabs", project_id))
+                if result.get("ok"):
+                    message = (f"Closed {result.get('closed', 0)} Planner tab(s) "
+                               "for this conversation")
+                elif result.get("refused"):
+                    reasons = ", ".join(sorted(set(result.get("refusals") or []))) or "unsafe tab state"
+                    message = f"Close refused before any tab was closed ({reasons})"
+                else:
+                    message = (f"Closed {result.get('closed', 0)} of {result.get('candidates', 0)} "
+                               f"Planner tab(s); {result.get('remaining', 0)} remain")
+                engine._event("open", message)
+                return {"ok": bool(result.get("ok")), **result, "project_id": project_id,
+                        "pair_id": pair_key, "message": message}
             if action == "allow_duplicate":
                 result = engine.allow_duplicate_prompt()
                 if not result.get("ok"):
@@ -5485,7 +5510,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/database/backup": result = self.app().database_backup()
             elif path == "/api/database/backup_delete": result = self.app().database_backup_delete(data.get("name"))
             elif path == "/api/database/import": result = self.app().database_import(data)
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume",
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/close_planner_tabs", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume",
              "/api/engine_behavior_backup_save", "/api/engine_behavior_backup_restore",
              "/api/engine_behavior_backup_delete",
              "/api/runtime_default_save", "/api/runtime_default_clear",

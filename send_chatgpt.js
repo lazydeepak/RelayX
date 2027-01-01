@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange, beginUserMessageObservation, readUserMessageObservation, PLANNER_DOM, collectPlannerUserFacts, userMessageRows } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange, beginUserMessageObservation, readUserMessageObservation, PLANNER_DOM, collectPlannerUserFacts, userMessageRows, closeMatchingPlannerTabs } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const foreground = process.argv.includes('--foreground');
@@ -15,8 +15,8 @@ let browser;
 let submissionAttempted = false;
 
 try {
-  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title', 'draft', 'clear-draft', 'create', 'rename', 'titles'].includes(operation) || !url) {
-    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title|draft|clear-draft|create|rename|titles and a Planner URL');
+  if (!['verify', 'verify-refresh', 'verify-reopen', 'readiness', 'submit', 'open', 'title', 'draft', 'clear-draft', 'create', 'rename', 'titles', 'close-tabs'].includes(operation) || !url) {
+    throw new Error('Expected verify|verify-refresh|verify-reopen|readiness|submit|open|title|draft|clear-draft|create|rename|titles|close-tabs and a Planner URL');
   }
   if (operation === 'submit' && (!text || !text.length)) throw new Error('Planner payload must be non-empty');
   const expectedId = conversationIdFromUrl(url);
@@ -31,11 +31,34 @@ try {
   const commandLine = await cdp.send('Browser.getBrowserCommandLine');
   if (!browserOwnershipMatches(commandLine.arguments, profile, cdpPort)) throw new Error('CDP browser ownership could not be verified');
   const context = browser.contexts()[0];
+  let page = null;
+  let openedTab = false;
+  let passiveHttp = [];
+  if (operation === 'close-tabs') {
+    // Close every tab for this conversation without tab selection: the
+    // helper enumerates context pages itself, preflights each candidate
+    // (identity, draft, streaming), then closes each matching tab once.
+    const probeTab = async (candidate, conversationId) => {
+      try {
+        const readiness = await plannerReadiness(candidate, conversationId, { allowDraft: false });
+        return {
+          streaming: Boolean(readiness.streaming),
+          hasDraft: Boolean(readiness.composer_has_draft),
+          unknown: readiness.composer_count !== 1,
+          identityMismatch: readiness.reason === 'Planner conversation identity mismatch',
+        };
+      } catch { return { unknown: true }; }
+    };
+    const result = await closeMatchingPlannerTabs({
+      listPages: async () => context.pages(), conversationId: expectedId, probeTab,
+    });
+    out({ ok: result.ok, conversation_id: expectedId, ...result }, result.ok ? 0 : 1);
+  } else {
   const pageCandidates = (operation === 'create' || operation === 'titles') ? []
     : context.pages().filter((item) => conversationIdFromUrl(item.url()) === expectedId);
   const selection = (operation === 'create' || operation === 'titles') ? { page: null, probed: [] }
     : await selectPlannerTab(pageCandidates, url);
-  let page = selection.page;
+  page = selection.page;
   if (!page && pageCandidates.length) {
     // Never fall back to an arbitrary duplicate: a broken exact-URL tab or
     // two equally eligible tabs must be reported, not silently read.
@@ -43,8 +66,6 @@ try {
     selectionError.evidence = { tab_selection: selection.probed, ambiguous: selection.ambiguous };
     throw selectionError;
   }
-  let openedTab = false;
-  let passiveHttp = [];
   if (!page) {
     const created = await createPlannerTab({ browser, context, foreground });
     page = created.page;
@@ -54,8 +75,11 @@ try {
     openedTab = true;
   }
   if (conversationIdFromUrl(page.url()) !== expectedId) throw new Error('Planner conversation identity mismatch');
+  }
 
-  if (operation === 'create') {
+  if (operation === 'close-tabs') {
+    // Reported above; no tab was selected or created for this operation.
+  } else if (operation === 'create') {
     // Session generation: the tab above opened the GPT base page. The
     // optional text is the first message; ChatGPT assigns the conversation
     // id only once it is sent, so without text this reports

@@ -121,6 +121,55 @@ assert.equal(plan.open,saved);
 console.log('planner tab cleanup plan passed');'''
         self.assertIn("planner tab cleanup plan passed", self.run_node(script))
 
+    def test_close_matching_planner_tabs_preflights_then_closes_all_matches(self):
+        script = r'''import assert from 'node:assert/strict';
+import {closeMatchingPlannerTabs} from './chatgpt_composer.mjs';
+const id='6b27b110-4eec-83ec-9863-d943f3891217';
+const saved=`https://chatgpt.com/c/${id}`;
+const other='https://chatgpt.com/c/6b241096-e860-83e8-95e5-d3cf947d58d4';
+let pages=[];
+const make=(url,verdict,opts={})=>{ const p={_url:url,verdict,closeCalls:0,url(){return this._url;},async close(){ this.closeCalls++; if(opts.failClose) throw Error('close failed'); const i=pages.indexOf(p); if(i>=0) pages.splice(i,1); }}; return p; };
+const listPages=async()=>pages.slice();
+const probeTab=async(page)=>{
+  if(page.verdict==='throw') throw Error('probe boom');
+  if(page.verdict==='navigate') page._url=other;
+  return {streaming:page.verdict==='streaming',hasDraft:page.verdict==='draft',unknown:page.verdict==='unknown',identityMismatch:false};
+};
+// Ambiguous duplicates: every matching tab closes, other conversation kept.
+pages=[make(saved,'ok'),make(saved,'ok'),make(other,'ok')];
+let r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
+assert.equal(r.ok,true);assert.equal(r.closed,2);assert.equal(r.remaining,0);
+assert.deepEqual(pages.map(p=>p._url),[other]);
+// Draft on any candidate refuses before the first close.
+pages=[make(saved,'ok'),make(saved,'draft')];
+r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
+assert.equal(r.ok,false);assert.equal(r.refused,true);assert.equal(r.closed,0);assert.equal(r.remaining,2);
+assert.ok(r.refusals.includes('draft_present'));assert.ok(pages.every(p=>p.closeCalls===0));
+// Streaming generation and unknown probe state also refuse everything.
+for (const [verdict,code] of [['streaming','generation_active'],['throw','probe_unknown'],['unknown','state_unknown']]) {
+  pages=[make(saved,'ok'),make(saved,verdict)];
+  r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
+  assert.equal(r.refused,true);assert.ok(r.refusals.includes(code));assert.ok(pages.every(p=>p.closeCalls===0));
+}
+// Later close failure reports truthful partial counts, one attempt each.
+pages=[make(saved,'ok'),make(saved,'ok',{failClose:true})];
+r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
+assert.equal(r.ok,false);assert.equal(r.closed,1);assert.equal(r.failed,1);assert.equal(r.remaining,1);
+assert.equal(pages.length,1);assert.equal(pages[0].closeCalls,1);
+// Identity change before close: skipped, never closed.
+pages=[make(saved,'navigate')];
+r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
+assert.equal(r.closed,0);assert.equal(r.skipped,1);assert.equal(pages[0].closeCalls,0);
+// Zero candidates is a truthful no-op success.
+pages=[make(other,'ok')];
+r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
+assert.equal(r.ok,true);assert.equal(r.closed,0);assert.equal(r.remaining,0);
+console.log('close matching planner tabs passed');'''
+        self.assertIn("close matching planner tabs passed", self.run_node(script))
+        send = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
+        self.assertIn("closeMatchingPlannerTabs", send)
+        self.assertIn("'close-tabs'", send)
+
     def test_passive_http_observation_is_conversation_scoped_and_reads_retry_after(self):
         script = r'''import assert from 'node:assert/strict';
 import {observePassiveHttp} from './chatgpt_composer.mjs';

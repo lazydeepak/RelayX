@@ -1004,6 +1004,18 @@ function openFlowNodeMenu(seat, index, trigger) {
       }
     }, false, 'is-danger'));
   }
+  if (seat === 'planner' && pair.planner_kind !== 'opencode' && pair.planner_url) {
+    items.push(makeItem('Close Planner tab(s)…', null, () => {
+      closeFlowNodeMenu(false);
+      if (typeof window === 'undefined' || typeof window.confirm !== 'function'
+        || !window.confirm('Close all browser tabs for this Planner conversation in RelayX Chrome? Only tabs showing this conversation are closed; other tabs are untouched. No conversation message is sent or deleted; unsaved composer drafts may be lost. RelayX can reopen the conversation when next needed. RelayX checks each tab first and refuses if it finds an unsaved composer draft or a response being generated, but unsaved text typed into a tab may still be lost.')) return;
+      if (selectedProjectId && typeof connectionAction === 'function') {
+        void connectionAction('close_planner_tabs', selectedProjectId,
+          'Planner tab(s) closed', cockpitPairIdForSelected());
+      }
+    }, !flowSlotConfigured, 'is-danger',
+       'Close every RelayX Chrome tab showing this Planner conversation (each tab checked first; refuses on unsaved drafts or active generation)'));
+  }
   if (inError) {
     if (eng.unresolved) {
       items.push(makeItem('Resume turn (revive)', 'cockpit_pause', null, false, '',

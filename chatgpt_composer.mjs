@@ -816,6 +816,60 @@ export function planPlannerTabCleanup(candidates, targetUrl) {
   return { conversationId, close, keep, open: targetUrl };
 }
 
+/**
+ * Close every browser tab showing one conversation (SVG close-tabs op).
+ *
+ * Enumeration is independent of selectPlannerTab, so ambiguous duplicate
+ * tabs are handled. Every candidate is preflighted before the first close:
+ * identity, composer draft, and streaming generation must all be known
+ * safe, otherwise nothing is closed. Identity is rechecked immediately
+ * before each close. Multiple closes are NOT atomic: a later failure is
+ * reported with closed/failed/remaining counts from a final
+ * re-enumeration, with no retry. Pages whose URL cannot be read are never
+ * candidates and never closed.
+ *
+ * @param {{listPages: Function, conversationId: string, probeTab: Function}} args
+ *   listPages: async () => current Playwright pages
+ *   probeTab: async (page, conversationId) =>
+ *     {streaming, hasDraft, unknown, identityMismatch}
+ */
+export async function closeMatchingPlannerTabs({ listPages, conversationId, probeTab }) {
+  const readId = (page) => {
+    try { return plannerConversationId(page.url()); } catch { return null; }
+  };
+  const matching = async () => (await listPages())
+    .filter((page) => conversationId && readId(page) === conversationId);
+  const candidates = await matching();
+  if (!candidates.length) {
+    return { ok: true, refused: false, candidates: 0, closed: 0, failed: 0, skipped: 0, remaining: 0, refusals: [] };
+  }
+  const refusals = [];
+  for (const page of candidates) {
+    if (readId(page) !== conversationId) { refusals.push('identity_changed'); continue; }
+    let verdict;
+    try { verdict = await probeTab(page, conversationId); }
+    catch { refusals.push('probe_unknown'); continue; }
+    if (!verdict || verdict.identityMismatch) refusals.push('identity_mismatch');
+    else if (verdict.unknown) refusals.push('state_unknown');
+    else if (verdict.hasDraft) refusals.push('draft_present');
+    else if (verdict.streaming) refusals.push('generation_active');
+  }
+  if (refusals.length) {
+    return { ok: false, refused: true, candidates: candidates.length, closed: 0, failed: 0, skipped: 0, remaining: candidates.length, refusals };
+  }
+  let closed = 0, failed = 0, skipped = 0;
+  for (const page of candidates) {
+    if (readId(page) !== conversationId) { skipped++; continue; }
+    try { await page.close(); closed++; }
+    catch { failed++; }
+  }
+  const remaining = (await matching()).length;
+  return {
+    ok: failed === 0 && remaining === 0, refused: false,
+    candidates: candidates.length, closed, failed, skipped, remaining, refusals: [],
+  };
+}
+
 // Passive HTTP observation for the bound conversation during a navigation the
 // caller already performs. Generates no request and never replays history: a
 // 429 that happened before attach is invisible. Retry-After is attached when

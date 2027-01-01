@@ -59,6 +59,9 @@ class FakeAdapters:
         self.opened_planner_calls = []
         self.opened_planner_foreground = []
         self.reopened_planner = None
+        self.closed_planner_tabs = None
+        self.close_tabs_result = {"ok": True, "refused": False, "closed": 1, "failed": 0,
+                                  "skipped": 0, "remaining": 0, "candidates": 1, "refusals": []}
         self.submitted_background = []
         self.submitted_methods = []
         self.planner_draft = None
@@ -132,6 +135,21 @@ class FakeAdapters:
         try:
             self.note_transport_outcome("completed", "reopen_verified", record)
             return []
+        finally:
+            self.release_transport()
+
+    def close_planner_tabs(self, url, owner=None):
+        self.closed_planner_tabs = (url,)
+        identity = {"planner_url": url, "operation": "close-tabs"}
+        if owner:
+            identity.update(owner)
+        record = self.acquire_transport(identity)
+        if record is False:
+            raise RuntimeError("Planner close-tabs coalesced with an identical live transport")
+        try:
+            outcome = "completed" if self.close_tabs_result.get("ok") else "refused"
+            self.note_transport_outcome(outcome, "close_tabs_verified", record)
+            return dict(self.close_tabs_result)
         finally:
             self.release_transport()
 
@@ -765,7 +783,8 @@ class DashboardTests(unittest.TestCase):
     def test_mutate_operational_actions_require_explicit_project_id(self):
         app = self.app()
         for action in ("start", "stop", "pause", "resume", "refresh_planner",
-                       "open_planner", "reopen_planner", "emergency_stop", "approve_stop"):
+                       "open_planner", "reopen_planner", "close_planner_tabs",
+                       "emergency_stop", "approve_stop"):
             with self.subTest(action=action), self.assertRaisesRegex(ValueError, "project_id is required"):
                 app.mutate(action)
         with self.assertRaisesRegex(ValueError, "project_id is required"):
@@ -1108,6 +1127,27 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(self.adapters.reopened_planner)
         verified = app.mutate("verify", {"planner_url": "https://chatgpt.com/c/form", "worker_session": "ses_form"})
         self.assertIn("verified", verified["message"])
+
+    def test_close_planner_tabs_reports_counts_and_refusals(self):
+        app = self.app()
+        closed = app.mutate("close_planner_tabs", {"project_id": app.selected_project_id})
+        self.assertTrue(closed["ok"])
+        self.assertEqual(closed["closed"], 1)
+        self.assertIn("Closed 1 Planner tab(s)", closed["message"])
+        self.assertTrue(self.adapters.closed_planner_tabs)
+        self.adapters.close_tabs_result = {"ok": False, "refused": True, "closed": 0,
+                                           "failed": 0, "remaining": 2, "candidates": 2,
+                                           "refusals": ["draft_present"]}
+        refused = app.mutate("close_planner_tabs", {"project_id": app.selected_project_id})
+        self.assertFalse(refused["ok"])
+        self.assertIn("Close refused before any tab was closed", refused["message"])
+        self.assertIn("draft_present", refused["message"])
+        self.adapters.close_tabs_result = {"ok": False, "refused": False, "closed": 1,
+                                           "failed": 1, "remaining": 1, "candidates": 2,
+                                           "refusals": []}
+        partial = app.mutate("close_planner_tabs", {"project_id": app.selected_project_id})
+        self.assertFalse(partial["ok"])
+        self.assertIn("Closed 1 of 2 Planner tab(s); 1 remain", partial["message"])
 
     def test_standalone_verify_button_checks_form_connections_without_starting(self):
         app = self.app()

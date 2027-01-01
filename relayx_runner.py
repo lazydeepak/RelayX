@@ -239,7 +239,7 @@ BROWSER_HOLD_TIMEOUTS = {
     "clear-draft": 60.0, "tab-state": 90.0, "tab-open": 120.0, "open": 120.0,
     "title": 60.0, "verify": 120.0, "start-verify": 120.0, "start-baseline": 120.0,
     "resume-verify": 120.0, "resume-baseline": 120.0, "start-tabs": 240.0,
-    "refresh": 180.0, "reopen": 180.0, "submit": 240.0,
+    "refresh": 180.0, "reopen": 180.0, "submit": 240.0, "close-tabs": 120.0,
 }
 
 #: Hard termination budget for one owned adapter subprocess group.
@@ -2385,6 +2385,45 @@ class LiveAdapters:
         self.invalidate_observations("reopen")
         try:
             return result
+        finally:
+            self.release_transport()
+
+    def close_planner_tabs(self, url, owner=None):
+        """Close every Planner tab for this conversation (no reopen).
+
+        Enumerates tabs independently of single-tab selection under shared
+        transport ownership; the adapter preflights identity/draft/
+        streaming on every candidate before closing any, rechecks identity
+        before each close, and reports closed/failed/remaining counts.
+        Refusals and partial closes are returned as payloads (ok False),
+        never retried automatically. No reload happens here, so no
+        load-limit check applies.
+        """
+        identity = {"planner_url": url, "operation": "close-tabs"}
+        if owner:
+            identity.update(owner)
+        record = self.acquire_transport(
+            identity, hold_timeout=BROWSER_HOLD_TIMEOUTS["close-tabs"])
+        if record is False:
+            raise RuntimeError("Planner close-tabs coalesced with an identical live transport")
+        try:
+            result = self.runner(
+                ["node", str(self.adapter_dir / "send_chatgpt.js"), "close-tabs", url],
+                capture_output=True, text=True, timeout=60, env=os.environ.copy())
+            payload = self._json(result)
+            if not isinstance(payload, dict) or "closed" not in payload:
+                raise RuntimeError(payload.get("reason") or payload.get("error")
+                                   or "Planner tabs could not be closed")
+            if payload.get("ok"):
+                self.note_transport_outcome("completed", "close_tabs_verified", record)
+                self.invalidate_observations("close-tabs")
+            else:
+                detail = "close_tabs_refused" if payload.get("refused") else "close_tabs_partial"
+                self.note_transport_outcome(detail, detail, record)
+            return payload
+        except Exception:
+            self.note_transport_outcome("uncertain", "close_tabs_failed", record)
+            raise
         finally:
             self.release_transport()
 

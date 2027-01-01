@@ -2428,6 +2428,7 @@ assert.ok(flowPlannerItems.some((b) => b.textContent.startsWith('Custom message'
 assert.ok(flowPlannerItems.some((b) => b.textContent === 'View last message' && b.disabled));
 assert.ok(flowPlannerItems.some((b) => b.textContent === 'Configure slot' && !b.disabled));
 assert.ok(flowPlannerItems.some((b) => b.textContent.startsWith('Edit kickstart') && !b.disabled));
+assert.ok(!flowPlannerItems.some((b) => b.textContent.startsWith('Close Planner tab')));
 openFlowNodeMenu('worker', 1, {});
 const flowWorkerItems = elements.cockpit_flow_menu_items.children;
 assert.ok(flowWorkerItems.some((b) => b.textContent.startsWith('Prompts') && b.disabled));
@@ -2848,7 +2849,7 @@ const errItems = $("cockpit_flow_menu_items").children;
 assert.deepEqual(errItems.map((item) => item.textContent),
   ["Refresh Planner", "Open Planner", "Configure slot", "Prompts…", "Custom message…",
    "Copy Planner URL", "View last message", "Edit kickstart prompt…",
-   "Close & reopen Planner tab", "Start fresh",
+   "Close & reopen Planner tab", "Close Planner tab(s)…", "Start fresh",
    "Review on Attention page", "Mark recovery handled"]);
 errItems[7].click();
 assert.equal($("cockpit_kickoff_drawer").hidden, false);
