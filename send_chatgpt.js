@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { browserOwnershipMatches, conversationIdFromUrl, grabSnapshot } from './chatgpt_dom.js';
-import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange, beginUserMessageObservation, readUserMessageObservation, PLANNER_DOM, collectPlannerUserFacts, userMessageRows, closeMatchingPlannerTabs } from './chatgpt_composer.mjs';
+import { expandCollapsedPlannerUserMessages, fillPlannerComposer, focusComposer, findPlannerComposer, findPlannerSendButton, clickPlannerSendButton, clearComposerIfOurs, waitForPlannerSendReady, normalizePlannerText, plannerComposerSelector, plannerTextMatches, verifyComposerBeforeSend, describeSendEvidence, selectPlannerTab, observePassiveHttp, createPlannerTab, submitInBackground, resolveChromeProfile, clearComposerByRange, beginUserMessageObservation, readUserMessageObservation, PLANNER_DOM, collectPlannerUserFacts, userMessageRows, closeMatchingPlannerTabs, plannerTabCloseProbe } from './chatgpt_composer.mjs';
 
 const [operation, url, text] = process.argv.slice(2);
 const foreground = process.argv.includes('--foreground');
@@ -41,12 +41,10 @@ try {
     const probeTab = async (candidate, conversationId) => {
       try {
         const readiness = await plannerReadiness(candidate, conversationId, { allowDraft: false });
-        return {
-          streaming: Boolean(readiness.streaming),
-          hasDraft: Boolean(readiness.composer_has_draft),
-          unknown: readiness.composer_count !== 1,
-          identityMismatch: readiness.reason === 'Planner conversation identity mismatch',
-        };
+        // Unknown unless identity, unique visible composer, draft state,
+        // and streaming state are all explicitly available and valid;
+        // missing snapshot fields never coerce to a safe verdict.
+        return plannerTabCloseProbe(readiness);
       } catch { return { unknown: true }; }
     };
     const result = await closeMatchingPlannerTabs({

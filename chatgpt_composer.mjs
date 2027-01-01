@@ -817,6 +817,26 @@ export function planPlannerTabCleanup(candidates, targetUrl) {
 }
 
 /**
+ * Map a plannerReadiness result to a close-tabs probe verdict. Unknown
+ * unless identity, unique visible composer, draft state, and streaming
+ * state are all explicitly available and valid; missing snapshot fields
+ * never coerce to a safe verdict.
+ */
+export function plannerTabCloseProbe(readiness) {
+  if (!readiness || typeof readiness !== 'object') return { unknown: true };
+  if (readiness.reason === 'Planner conversation identity mismatch') {
+    return { identityMismatch: true, unknown: false, streaming: false, hasDraft: false };
+  }
+  const valid = typeof readiness.streaming === 'boolean'
+    && typeof readiness.latest_message_is_assistant === 'boolean'
+    && typeof readiness.composer_has_draft === 'boolean'
+    && readiness.composer_count === 1
+    && readiness.composer_visible === true;
+  if (!valid) return { unknown: true, streaming: false, hasDraft: false };
+  return { unknown: false, streaming: readiness.streaming, hasDraft: readiness.composer_has_draft };
+}
+
+/**
  * Close every browser tab showing one conversation (SVG close-tabs op).
  *
  * Enumeration is independent of selectPlannerTab, so ambiguous duplicate
@@ -825,8 +845,10 @@ export function planPlannerTabCleanup(candidates, targetUrl) {
  * safe, otherwise nothing is closed. Identity is rechecked immediately
  * before each close. Multiple closes are NOT atomic: a later failure is
  * reported with closed/failed/remaining counts from a final
- * re-enumeration, with no retry. Pages whose URL cannot be read are never
- * candidates and never closed.
+ * re-enumeration, with no retry. A page whose URL identity cannot be
+ * read is unknown: it refuses the whole action before the first close,
+ * and final reporting never claims zero remaining while any page
+ * identity is unverifiable. Non-matching tabs are never closed.
  *
  * @param {{listPages: Function, conversationId: string, probeTab: Function}} args
  *   listPages: async () => current Playwright pages
@@ -834,14 +856,31 @@ export function planPlannerTabCleanup(candidates, targetUrl) {
  *     {streaming, hasDraft, unknown, identityMismatch}
  */
 export async function closeMatchingPlannerTabs({ listPages, conversationId, probeTab }) {
+  // undefined = identity unverifiable (url() threw or returned a
+  // non-string); any string/null result is a known identity.
   const readId = (page) => {
-    try { return plannerConversationId(page.url()); } catch { return null; }
+    try {
+      const url = page.url();
+      return typeof url === 'string' ? plannerConversationId(url) : undefined;
+    } catch { return undefined; }
   };
-  const matching = async () => (await listPages())
-    .filter((page) => conversationId && readId(page) === conversationId);
-  const candidates = await matching();
+  const scan = async () => {
+    const matchingPages = [];
+    let unidentified = 0;
+    for (const page of await listPages()) {
+      const id = readId(page);
+      if (id === undefined) unidentified++;
+      else if (conversationId && id === conversationId) matchingPages.push(page);
+    }
+    return { matchingPages, unidentified };
+  };
+  const first = await scan();
+  if (first.unidentified > 0) {
+    return { ok: false, refused: true, candidates: first.matchingPages.length, closed: 0, failed: 0, skipped: 0, remaining: first.matchingPages.length, unidentified: first.unidentified, refusals: ['identity_unknown'] };
+  }
+  const candidates = first.matchingPages;
   if (!candidates.length) {
-    return { ok: true, refused: false, candidates: 0, closed: 0, failed: 0, skipped: 0, remaining: 0, refusals: [] };
+    return { ok: true, refused: false, candidates: 0, closed: 0, failed: 0, skipped: 0, remaining: 0, unidentified: 0, refusals: [] };
   }
   const refusals = [];
   for (const page of candidates) {
@@ -855,7 +894,7 @@ export async function closeMatchingPlannerTabs({ listPages, conversationId, prob
     else if (verdict.streaming) refusals.push('generation_active');
   }
   if (refusals.length) {
-    return { ok: false, refused: true, candidates: candidates.length, closed: 0, failed: 0, skipped: 0, remaining: candidates.length, refusals };
+    return { ok: false, refused: true, candidates: candidates.length, closed: 0, failed: 0, skipped: 0, remaining: candidates.length, unidentified: 0, refusals };
   }
   let closed = 0, failed = 0, skipped = 0;
   for (const page of candidates) {
@@ -863,10 +902,12 @@ export async function closeMatchingPlannerTabs({ listPages, conversationId, prob
     try { await page.close(); closed++; }
     catch { failed++; }
   }
-  const remaining = (await matching()).length;
+  const finalScan = await scan();
+  const remaining = finalScan.matchingPages.length;
   return {
-    ok: failed === 0 && remaining === 0, refused: false,
-    candidates: candidates.length, closed, failed, skipped, remaining, refusals: [],
+    ok: failed === 0 && remaining === 0 && finalScan.unidentified === 0, refused: false,
+    candidates: candidates.length, closed, failed, skipped, remaining,
+    unidentified: finalScan.unidentified, refusals: [],
   };
 }
 

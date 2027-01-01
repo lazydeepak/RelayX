@@ -164,11 +164,51 @@ assert.equal(r.closed,0);assert.equal(r.skipped,1);assert.equal(pages[0].closeCa
 pages=[make(other,'ok')];
 r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
 assert.equal(r.ok,true);assert.equal(r.closed,0);assert.equal(r.remaining,0);
+// Unreadable page identity refuses before the first close, zero closes.
+const unreadable={closeCalls:0,url(){throw Error('url boom');},async close(){this.closeCalls++;}};
+pages=[make(saved,'ok'),unreadable];
+r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
+assert.equal(r.ok,false);assert.equal(r.refused,true);assert.equal(r.closed,0);
+assert.equal(r.unidentified,1);assert.ok(r.refusals.includes('identity_unknown'));
+assert.equal(pages[0].closeCalls,0);
+// Unreadable-only pages never report a clean zero.
+pages=[unreadable];
+r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab});
+assert.equal(r.ok,false);assert.equal(r.unidentified,1);assert.equal(r.closed,0);
+// Identity lost by the final recount: closes happened, but never claim zero-ok.
+let scanCount=0;
+const flaky={closeCalls:0,url(){ if(scanCount>1) throw Error('late boom'); return other; },async close(){this.closeCalls++;}};
+const listPagesFlip=async()=>{scanCount++;return pages.slice();};
+pages=[make(saved,'ok'),flaky];
+r=await closeMatchingPlannerTabs({listPages:listPagesFlip,conversationId:id,probeTab});
+assert.equal(r.ok,false);assert.equal(r.closed,1);assert.equal(r.remaining,0);assert.equal(r.unidentified,1);
 console.log('close matching planner tabs passed');'''
         self.assertIn("close matching planner tabs passed", self.run_node(script))
         send = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
         self.assertIn("closeMatchingPlannerTabs", send)
         self.assertIn("'close-tabs'", send)
+
+    def test_planner_tab_close_probe_requires_explicit_valid_evidence(self):
+        script = r'''import assert from 'node:assert/strict';
+import {plannerTabCloseProbe} from './chatgpt_composer.mjs';
+const safe={streaming:false,latest_message_is_assistant:true,composer_has_draft:false,composer_count:1,composer_visible:true};
+assert.deepEqual(plannerTabCloseProbe(safe),{unknown:false,streaming:false,hasDraft:false});
+assert.deepEqual(plannerTabCloseProbe({...safe,streaming:true}),{unknown:false,streaming:true,hasDraft:false});
+assert.deepEqual(plannerTabCloseProbe({...safe,composer_has_draft:true}),{unknown:false,streaming:false,hasDraft:true});
+assert.equal(plannerTabCloseProbe(null).unknown,true);
+assert.equal(plannerTabCloseProbe({}).unknown,true);
+for (const missing of ['streaming','latest_message_is_assistant','composer_has_draft','composer_count','composer_visible']) {
+  const partial={...safe}; delete partial[missing];
+  assert.equal(plannerTabCloseProbe(partial).unknown,true,missing);
+}
+assert.equal(plannerTabCloseProbe({...safe,streaming:'false'}).unknown,true);
+assert.equal(plannerTabCloseProbe({...safe,composer_count:2}).unknown,true);
+assert.equal(plannerTabCloseProbe({...safe,composer_count:0}).unknown,true);
+assert.equal(plannerTabCloseProbe({...safe,composer_visible:false}).unknown,true);
+assert.equal(plannerTabCloseProbe({...safe,composer_has_draft:undefined}).unknown,true);
+assert.equal(plannerTabCloseProbe({reason:'Planner conversation identity mismatch'}).identityMismatch,true);
+console.log('planner tab close probe passed');'''
+        self.assertIn("planner tab close probe passed", self.run_node(script))
 
     def test_passive_http_observation_is_conversation_scoped_and_reads_retry_after(self):
         script = r'''import assert from 'node:assert/strict';
