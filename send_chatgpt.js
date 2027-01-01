@@ -480,6 +480,7 @@ async function plannerReadiness(page, conversationId, { allowDraft = false, expe
   else if (!draftMatches) reason = 'Planner composer contains a different unsent draft';
   return { ready, busy, max_length: Boolean(maxLength),
     streaming: Boolean(snapshot.streaming), latest_message_is_assistant: Boolean(snapshot.latest_message_is_assistant),
+    streaming_raw: snapshot?.streaming, latest_message_is_assistant_raw: snapshot?.latest_message_is_assistant,
     composer_count: count, composer_visible: visible, composer_editable: editable,
     composer_has_draft: hasDraft, composer_matches_expected: composerMatchesExpected, reason };
 }

@@ -123,7 +123,7 @@ console.log('planner tab cleanup plan passed');'''
 
     def test_close_matching_planner_tabs_preflights_then_closes_all_matches(self):
         script = r'''import assert from 'node:assert/strict';
-import {closeMatchingPlannerTabs} from './chatgpt_composer.mjs';
+import {closeMatchingPlannerTabs, plannerTabCloseProbe} from './chatgpt_composer.mjs';
 const id='6b27b110-4eec-83ec-9863-d943f3891217';
 const saved=`https://chatgpt.com/c/${id}`;
 const other='https://chatgpt.com/c/6b241096-e860-83e8-95e5-d3cf947d58d4';
@@ -182,6 +182,22 @@ const listPagesFlip=async()=>{scanCount++;return pages.slice();};
 pages=[make(saved,'ok'),flaky];
 r=await closeMatchingPlannerTabs({listPages:listPagesFlip,conversationId:id,probeTab});
 assert.equal(r.ok,false);assert.equal(r.closed,1);assert.equal(r.remaining,0);assert.equal(r.unidentified,1);
+// Missing/non-boolean RAW snapshot fields refuse via the real probe adapter, zero closes.
+const rawSafe={streaming:false,latest_message_is_assistant:true,streaming_raw:false,latest_message_is_assistant_raw:true,composer_has_draft:false,composer_count:1,composer_visible:true};
+for (const bad of [
+  {...rawSafe,streaming_raw:undefined},
+  {...rawSafe,streaming_raw:'false'},
+  {...rawSafe,latest_message_is_assistant_raw:undefined},
+  {...rawSafe,latest_message_is_assistant_raw:1},
+]) {
+  const good=make(saved,'ok'); good._readiness={...rawSafe};
+  const badPage=make(saved,'ok'); badPage._readiness=bad;
+  pages=[good,badPage];
+  r=await closeMatchingPlannerTabs({listPages,conversationId:id,probeTab:async(page)=>plannerTabCloseProbe(page._readiness)});
+  assert.equal(r.ok,false);assert.equal(r.refused,true);assert.equal(r.closed,0);
+  assert.ok(r.refusals.includes('state_unknown'));
+  assert.ok(pages.every(p=>p.closeCalls===0));
+}
 console.log('close matching planner tabs passed');'''
         self.assertIn("close matching planner tabs passed", self.run_node(script))
         send = (ROOT / "send_chatgpt.js").read_text(encoding="utf8")
@@ -191,17 +207,23 @@ console.log('close matching planner tabs passed');'''
     def test_planner_tab_close_probe_requires_explicit_valid_evidence(self):
         script = r'''import assert from 'node:assert/strict';
 import {plannerTabCloseProbe} from './chatgpt_composer.mjs';
-const safe={streaming:false,latest_message_is_assistant:true,composer_has_draft:false,composer_count:1,composer_visible:true};
+const safe={streaming:false,latest_message_is_assistant:true,streaming_raw:false,latest_message_is_assistant_raw:true,composer_has_draft:false,composer_count:1,composer_visible:true};
 assert.deepEqual(plannerTabCloseProbe(safe),{unknown:false,streaming:false,hasDraft:false});
-assert.deepEqual(plannerTabCloseProbe({...safe,streaming:true}),{unknown:false,streaming:true,hasDraft:false});
+assert.deepEqual(plannerTabCloseProbe({...safe,streaming:true,streaming_raw:true}),{unknown:false,streaming:true,hasDraft:false});
+// Raw streaming wins over the coerced readiness field.
+assert.equal(plannerTabCloseProbe({...safe,streaming:false,streaming_raw:true}).streaming,true);
 assert.deepEqual(plannerTabCloseProbe({...safe,composer_has_draft:true}),{unknown:false,streaming:false,hasDraft:true});
 assert.equal(plannerTabCloseProbe(null).unknown,true);
 assert.equal(plannerTabCloseProbe({}).unknown,true);
-for (const missing of ['streaming','latest_message_is_assistant','composer_has_draft','composer_count','composer_visible']) {
+for (const missing of ['streaming_raw','latest_message_is_assistant_raw','composer_has_draft','composer_count','composer_visible']) {
   const partial={...safe}; delete partial[missing];
   assert.equal(plannerTabCloseProbe(partial).unknown,true,missing);
 }
-assert.equal(plannerTabCloseProbe({...safe,streaming:'false'}).unknown,true);
+// Coerced booleans alone are not evidence: raw fields must be booleans.
+assert.equal(plannerTabCloseProbe({...safe,streaming_raw:undefined}).unknown,true);
+assert.equal(plannerTabCloseProbe({...safe,streaming_raw:'false'}).unknown,true);
+assert.equal(plannerTabCloseProbe({...safe,latest_message_is_assistant_raw:undefined}).unknown,true);
+assert.equal(plannerTabCloseProbe({...safe,latest_message_is_assistant_raw:1}).unknown,true);
 assert.equal(plannerTabCloseProbe({...safe,composer_count:2}).unknown,true);
 assert.equal(plannerTabCloseProbe({...safe,composer_count:0}).unknown,true);
 assert.equal(plannerTabCloseProbe({...safe,composer_visible:false}).unknown,true);

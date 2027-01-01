@@ -827,13 +827,16 @@ export function plannerTabCloseProbe(readiness) {
   if (readiness.reason === 'Planner conversation identity mismatch') {
     return { identityMismatch: true, unknown: false, streaming: false, hasDraft: false };
   }
-  const valid = typeof readiness.streaming === 'boolean'
-    && typeof readiness.latest_message_is_assistant === 'boolean'
+  // Raw snapshot fields are required: plannerReadiness coerces
+  // streaming/latest_message_is_assistant with Boolean(...) for normal
+  // readiness, so the close probe must validate the uncoerced values.
+  const valid = typeof readiness.streaming_raw === 'boolean'
+    && typeof readiness.latest_message_is_assistant_raw === 'boolean'
     && typeof readiness.composer_has_draft === 'boolean'
     && readiness.composer_count === 1
     && readiness.composer_visible === true;
   if (!valid) return { unknown: true, streaming: false, hasDraft: false };
-  return { unknown: false, streaming: readiness.streaming, hasDraft: readiness.composer_has_draft };
+  return { unknown: false, streaming: readiness.streaming_raw, hasDraft: readiness.composer_has_draft };
 }
 
 /**
