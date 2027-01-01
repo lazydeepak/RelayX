@@ -6803,7 +6803,7 @@ jobs:
   milestone: RELAYX-MULTISLOT
   title: 'Profiled Chrome quit/relaunch action (planning proposal)'
   objective: 'Plan agreed 2027-01-01: a global, FIFO-enqueued force-restart action for the profiled Chrome (single kickstart -k under exclusive transport ownership with fail-closed execution-time checks); design agreement recorded, implementation under the Owner standing delegation below (code/tests only, no live action)'
-  status: claimed
+  status: technically_accepted
   priority:
     value: null
     set_by: documented_order
@@ -6835,8 +6835,8 @@ jobs:
     - 'Running-but-idle engines remain running and wait behind the restart hold; unresolved or uncertain journal state is warning-only and unchanged by the action; tests use fakes only with no live browser contact and existing suites plus progress generate/check pass'
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: Planner
     verification: measured
     owner:
       state: pending
@@ -6852,7 +6852,7 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: 'Implemented in working tree under the recorded Owner standing delegation and the D1-D5 design agreement; Planner technical review pending, Owner acceptance pending separately. No live force restart performed or authorized by this record (fakes only).'
+  next_action: 'Planner technical acceptance recorded 2027-01-01 for implementation commit 1917512; Owner acceptance pending separately. Rendered-preview evidence is fixture-based with the native-confirm limitation recorded in evidence; CI remains red on the two known Linux Errno 7 frontend failures (recorded in evidence, not passing). No live force restart performed.'
   evidence:
   - 'Owner-requested item 1 recorded 2027-01-01 in the Owner listed order as a planning-only proposal. Duplicate search of the register (profiled Chrome, quit, relaunch, Chrome quit/relaunch terms) found no existing job for a profiled Chrome quit/relaunch action: RELAYX-VERIFY-TAB-OPEN-01 (fully_accepted) covers Verify opening a missing Planner tab, which is a different action.'
   - 'Authority limited to queueing and design discussion. Implementation and all live browser/tab/transport/settings/dashboard actions are excluded until a separate recorded Owner grant covers the agreed scope.'
@@ -6860,6 +6860,7 @@ jobs:
   - 'Implementation measured 2027-01-01 under the recorded Owner standing delegation (authorized before coding; distinct from the D1-D5 agreement): relayx_runner LiveAdapters.force_restart_profiled_chrome enqueues a global chrome_restart operation (fixed coalesce_key, 180s hold ceiling) through the existing FIFO transport, runs fail-closed checks inside the hold (exactly-one LaunchAgent resolution, plist profile equals configured profile, service running, CDP ownership via _verify_cdp_endpoint), issues exactly one launchctl kickstart -k, polls the endpoint within a bounded wait, and reverifies ownership; outcomes are force_restart_endpoint_verified / refused_<reason> (zero commands) / not_acquired (zero commands) / relaunch_unconfirmed, with no preemption, retry, graceful-close, or draft-scan behavior. Read-only chrome_restart_preflight reports label/profile/running/ownership for the confirmation. Dashboard: GET /api/chrome_restart_preflight and POST /api/force_restart_chrome with warning-only running/unresolved counts; UI: Force restart Chrome button in the transport panel whose confirmation names profile, LaunchAgent label, CDP port 9223, shared-browser impact, counts, queue delay, and the unsaved-draft loss warning. Tests (fakes only, no live browser contact): new runner tests for verified single kickstart, profile-mismatch refusal with zero commands, cancellation not_acquired with visible queue position and zero commands, and relaunch_unconfirmed on unreachable endpoint; dashboard delegation/counts test; frontend static asserts for button/endpoints/confirmation wording. Focused runs 6 runner + 2 dashboard/frontend passed; full chain ruff/lint:js/typecheck clean and pytest 978 passed (local PYTHONPATH for yaml subprocesses); progress generate/check ok. No live action performed; Planner review pending.'
   - 'Bounded-poll monotonic correction 2027-01-01 (Planner review): force_restart_profiled_chrome poll deadline now uses time.monotonic instead of time.time so wall-clock changes cannot extend the bounded poll. New test test_force_restart_poll_terminates_at_monotonic_deadline PASS (time.time frozen via mock patch; poll still terminates at its configured 0.2s monotonic deadline with relaunch_unconfirmed and exactly one kickstart). Focused force-restart suite 5 passed. No live action performed.'
   - 'Planner-review coverage completion 2027-01-01 (fake-based tests only, no production changes): added named tests for ambiguous/missing LaunchAgent resolution, unverified plist profile, service-not-running, and CDP ownership-unverified refusals (zero commands each); wait-expiry and coalescing not_acquired paths; command-failure and ownership-reverification-failure relaunch_unconfirmed paths (exactly one kickstart each); and a dashboard delegation test proving a running engine flag and unresolved state object are preserved unchanged with warning-only counts. Focused force-restart suites pass (runner 13, dashboard 2); full chain recorded in the implementation bullet plus these tests. No live action performed.'
+  - 'Planner technical acceptance recorded 2027-01-01: reviewed implementation commit 191751252d5431f296d541de32a7ed927e746499 integrated onto 186769f and the synthetic rendered previews (cockpit-review-evidence/synthetic-confirm-desktop-1440.png and synthetic-confirm-mobile-390.png published in d2d2c3d; identical fixture also served at 127.0.0.1:8767 during review). At desktop 1440 and mobile 390 the transport panel and the complete force-restart confirmation fit within the viewport, required warning text is visible (profile, LaunchAgent, CDP port 9223, shared-browser impact for every slot, running/unresolved counts warning-only, queue-delay warning, and unsaved composer draft loss warning), the mobile button has a 44px touch target, and fixture measurements showed no horizontal overflow. Limitation: the fixture renders the confirmation in-page as a disclosed substitute for production native window.confirm, so native-dialog rendering is NOT verified by this evidence. Local verification recorded at implementation on the merged tree: force-restart runner subset 13 passed, composer+dashboard 218 passed, frontend concurrency 112 passed, ruff/lint:js/typecheck clean. CI run 53118792031 for 1917512 remains RED (982 passed, 2 failed, 6 skipped) and is not recorded as passing: the 2 failures are test_active_overview_and_transport_render_with_fixtures and test_update_cockpit_start_stop_states_without_scope_errors, both OSError Errno 7 Argument list too long from generated node -e scripts (249644 and 146804 bytes, above the 131072-byte Linux single-argument limit); matched Linux evidence from the queue-ordering triage shows identical failures and script sizes on 56522aa, 4512b04 and pre-queue 5556672, outside this implementation changed code. Owner acceptance remains pending; this does not imply fully_accepted.'
   provenance:
     derived_from:
     - RELAYX-VERIFY-TAB-OPEN-01
