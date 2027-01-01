@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 94 · fully_accepted: 64 · claimed: 9 · verified: 0 · technically_accepted: 6 · active: 0 · ready: 0 · proposed: 13 · blocked: 0
+- Jobs: 98 · fully_accepted: 64 · claimed: 8 · verified: 0 · technically_accepted: 6 · active: 0 · ready: 0 · proposed: 17 · blocked: 1
 
 ## Promotable now (effective order; free-text gates still need Planner review)
 
@@ -22,7 +22,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Blocked
 
-- (none)
+- **RELAYX-WATCH-SLOT-TIMERS-RAIL-WRAP-01** — STOPPED 2027-01-01: authority gap corrected - no exact Owner authorization recorded (prior claim relied only on a Planner verdict relay). No further work until
 
 ## Awaiting Owner acceptance (not fully accepted)
 
@@ -36,7 +36,6 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-LOOP-DETECTOR-01** (technically_accepted) — Loop detector module over relayed messages
 - **RELAYX-RELAY-MONITORING-01** (technically_accepted) — Relay Monitoring system (stage 1 — slot health from existing status)
 - **RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01** (technically_accepted) — Sidebar exchange count visibility for running slots
-- **RELAYX-WATCH-SLOT-TIMERS-RAIL-WRAP-01** (claimed) — Sidebar pair subtitle wraps instead of truncating exchange count
 - **RELAYX-STALE-ERROR-CLEAR-01** (claimed) — Successful cycle events clear stale dashboard-action pair errors
 - **RELAYX-TRANSPORT-QUEUE-ORDERING-01** (technically_accepted) — Browser transport queue wait budgets follow per-operation hold ceilings
 - **RELAYX-COCKPIT-START-PANEL-MERGE-01** (claimed) — Merge cockpit start panel under the action-buttons head, compact and folded
@@ -44,8 +43,8 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 39/48
-- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 21/34
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 39/51
+- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 21/35
 - **RELAYX-RELAY-RELIABILITY** (active) — Relay delivery and recovery correctness · fully accepted 1/6
 
 Updated from register updated_at: 2026-12-31. Full record: docs/progress.yaml.

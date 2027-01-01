@@ -6402,7 +6402,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Sidebar pair subtitle wraps instead of truncating exchange count
   objective: In the desktop pair rail, allow the per-pair status subtitle to wrap with balanced lines so a running pair exchange count stays fully visible instead of being ellipsized; collapsed rail and phone layouts unchanged
-  status: claimed
+  status: blocked
   priority:
     value: 25
     set_by: user
@@ -6411,13 +6411,14 @@ jobs:
   depends_on: []
   authorization:
     ref: null
-    text: 'Owner authorization conveyed by Planner verdict relay 2027-01-01: rendered review passed on the preview-only probe (white-space:normal plus text-wrap:balance shows uptime and exchange count together; collapsed rail and phone layout unchanged; Dev card 16px taller), and the Worker was instructed to record this follow-up job with authorization in the register, validate, and then implement this CSS-only scope. No other scope is granted by that selection.'
+    text: 'Authority gap (corrected 2027-01-01): no exact Owner authorization for this job is recorded. The previous text attributed authority to a Planner verdict relay dated 2027-01-01 (Planner connected-Chrome rendered review and Worker instruction to record and implement); a Planner verdict is not Owner direction and does not grant implementation authority. No matching Owner decision entry was found in pending_owner_decisions, resolved_owner_decisions, or decisions. Further work on this job is stopped until an exact Owner authorization covering this scope is recorded.'
     scope_in:
-    - 'dashboard.css only: #pair_rail .sidebar-pair-status changes white-space from nowrap to normal and adds text-wrap: balance, keeping overflow/text-overflow declarations'
-    - 'test_frontend_concurrency.py static assert for the wrapped pair-status rule; register/docs evidence and generated CURRENT.md in the same change'
+    - 'Already implemented in the tree before this correction and retained unaltered for traceability (not authorized further work): dashboard.css only: #pair_rail .sidebar-pair-status changes white-space from nowrap to normal and adds text-wrap: balance, keeping overflow/text-overflow declarations'
+    - 'Already present in the tree before this correction and retained unaltered: test_frontend_concurrency.py static assert for the wrapped pair-status rule; register/docs evidence and generated CURRENT.md in the same change'
     scope_out:
     - 'No markup, JS, segment-order, or segment-shortening changes; no backend/endpoint/runtime changes; no live settings, slot lifecycle, or dashboard restart actions; other projects excluded'
     - 'Do not alter RELAYX-WATCH-SLOT-TIMERS (fully_accepted, legacy) history for this follow-up; fleet-row timer absence remains out of scope as adapted'
+    - 'Stopped under the authority gap above: no further implementation, acceptance, or follow-up work on this job until an exact Owner authorization is recorded. RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01 (technically_accepted) is a separate record and remains unchanged by this correction'
   acceptance:
     criteria:
     - 'Desktop expanded rail: a running pair subtitle with phase, next-speaker, uptime, and exchange count renders fully visible across a balanced two-line wrap (no ellipsis truncation of the exchange count), with uptime and its value on the same line'
@@ -6443,11 +6444,15 @@ jobs:
     history: docs/progress.yaml
     decisions: []
   conversation: null
-  blockers: []
-  next_action: 'Claimed 2027-01-01 under the recorded authorization above. CSS wrap implemented and rendered-verified; return to verified pending Planner technical review once the concurrent backend import-yaml breakage clears the full chain; Owner acceptance remains pending separately.'
+  blockers:
+  - reason: Exact Owner authorization missing - prior authority claim relied only on a Planner verdict relay, not Owner direction
+    owner: owner
+    release_condition: Exact Owner authorization covering this CSS scope recorded in this register
+  next_action: 'STOPPED 2027-01-01: authority gap corrected - no exact Owner authorization recorded (prior claim relied only on a Planner verdict relay). No further work until exact Owner authorization is recorded. CSS already in the tree is retained unaltered by this correction (not reverted); Technical and Owner acceptance remain pending separately.'
   evidence:
   - 'Rendered review 2027-01-01 (Planner connected-Chrome inspection of isolated synthetic previews): desktop rail Dev subtitle truncated the exchange count under nowrap+ellipsis (#pair_rail .sidebar-pair-status, dashboard.css:1628; subtitle composed at dashboard-nav.js:1910-1921 with phase, next-speaker, uptime, then exchanges last); preview-only white-space:normal plus text-wrap:balance probe showed uptime and exchange count together on the second line, Dev card 16px taller, collapsed rail (34px) and phone layout unchanged, and 1100px overlay the same. Fleet slot rows having no counters matches the adapted watchlist scope and is not part of this correction.'
   - 'Implementation and verification 2027-01-01: dashboard.css #pair_rail .sidebar-pair-status now white-space:normal plus text-wrap:balance (overflow/text-overflow kept); static assert added to the collapsed-rail frontend test. Focused frontend tests pass (4 selected). Isolated rendered re-check on the synthetic running fixture: desktop1440 and overlay1100-open Dev subtitle scrollWidth equals clientWidth (226), height 38px (2 lines), up+time+exchanges on the same balanced line, card +16px; overlay collapsed34 body hidden and phone390 rail hidden with fleet overflow unchanged. Full chain attempted: ruff/lint:js/typecheck pass, pytest 950 passed with 7 failures confined to test_relayx_runtime_admission from concurrent backend WIP (relayx_dashboard.py top-level import yaml causing subprocess ModuleNotFoundError), unrelated to this CSS diff; status therefore remains claimed until the tree chain is green again. Technical/Owner acceptance remain pending.'
+  - 'Authority correction 2027-01-01: verified this record against Owner direction sources in the register (authorization ref null; no matching entry in pending_owner_decisions, resolved_owner_decisions, or decisions) and against its own evidence, which attributes the rendered review and instruction to the Planner (connected-Chrome inspection / Planner verdict relay), not to an exact Owner statement. The prior authorization text overstated that Planner verdict as Owner authorization; it is corrected above to an authority gap, the job is blocked, and further work is stopped. Code already in the tree was not altered or reverted by this documentation correction. RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01 was not changed.'
   provenance:
     derived_from:
     - RELAYX-WATCH-SLOT-TIMERS
@@ -6784,6 +6789,216 @@ jobs:
     derived_from: []
   extensions:
     origin: queue-ordering-agreement-2027-01-01
+- id: RELAYX-PROFILED-CHROME-RELAUNCH-01
+  milestone: RELAYX-MULTISLOT
+  title: 'Profiled Chrome quit/relaunch action (planning proposal)'
+  objective: 'Plan a possible operator action to quit and relaunch the profiled Chrome used by the Planner transport; planning only, no action designed or authorized for execution yet'
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in:
+    - 'Owner-requested queueing 2027-01-01 (item 1 of 4 in the Owner listed order): recorded as a planning-only proposed job with no numeric priority; documented order is the appended register order'
+    - 'Design discussion only: examine objective, scope and exclusions, alternatives (including doing nothing and existing verify/open-tab paths), feasibility against the profiled Chrome and transport ownership rules, impact and risks (in-flight cycles, pair bindings, tab state), acceptance evidence, and stop conditions; Planner-Worker agreement is required before any implementation proposal'
+    scope_out:
+    - 'No implementation authorized by this record: quitting or relaunching Chrome, and any code, endpoint, UI, settings, or transport change for it, require a separate recorded Owner grant explicitly covering the agreed scope after design discussion'
+    - 'Excluded live actions: no live browser, tab, transport, settings, dashboard, pair lifecycle, or Planner/Worker dispatch action is authorized or performed by this record'
+    - 'Distinct from RELAYX-VERIFY-TAB-OPEN-01 (fully_accepted: Verify opens a missing Planner tab) and from button-audit relaunch mentions; this record does not reopen either job'
+  acceptance:
+    criteria:
+    - 'Design discussion record covers objective, scope in/out, alternatives compared, feasibility, risks, acceptance evidence, and stop conditions, with Planner-Worker agreement or an explicit unresolved decision recorded'
+    - 'Duplicate check recorded against RELAYX-VERIFY-TAB-OPEN-01 and other Chrome/tab jobs: profiled Chrome quit/relaunch as a distinct operator action is not covered by any existing open job'
+    - 'No implementation or live browser action performed to create this record; any future implementation proposal requires separate recorded Owner authorization'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  - git diff --check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Proposed planning only (2027-01-01, Owner item 1 in listed order). Await separate recorded Owner authorization to start design discussion and, separately, for any implementation. No numeric priority assigned; documented order only.'
+  evidence:
+  - 'Owner-requested item 1 recorded 2027-01-01 in the Owner listed order as a planning-only proposal. Duplicate search of the register (profiled Chrome, quit, relaunch, Chrome quit/relaunch terms) found no existing job for a profiled Chrome quit/relaunch action: RELAYX-VERIFY-TAB-OPEN-01 (fully_accepted) covers Verify opening a missing Planner tab, which is a different action.'
+  - 'Authority limited to queueing and design discussion. Implementation and all live browser/tab/transport/settings/dashboard actions are excluded until a separate recorded Owner grant covers the agreed scope.'
+  provenance:
+    derived_from:
+    - RELAYX-VERIFY-TAB-OPEN-01
+  extensions:
+    origin: owner-requested-planning-2027-01-01-item1
+- id: RELAYX-SVG-CLOSE-BROWSER-TAB-01
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: 'Close browser tab action on the relay-flow SVG (planning proposal)'
+  objective: 'Plan a possible close-browser-tab action attached to the relay-flow SVG; planning only, no tab action designed or authorized for execution yet'
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in:
+    - 'Owner-requested queueing 2027-01-01 (item 2 of 4 in the Owner listed order): recorded as a planning-only proposed job with no numeric priority; documented order is the appended register order'
+    - 'Design discussion only: examine objective, scope and exclusions, alternatives (including no SVG action and existing tab controls), feasibility against SVG/flow rendering and transport ownership rules, impact and risks (wrong-tab closure, in-flight cycles, pair binding to conversations), acceptance evidence, and stop conditions; Planner-Worker agreement is required before any implementation proposal'
+    scope_out:
+    - 'No implementation authorized by this record: any SVG control, endpoint, transport, or tab-close code change requires a separate recorded Owner grant explicitly covering the agreed scope after design discussion'
+    - 'Excluded live actions: no live browser, tab, transport, settings, dashboard, pair lifecycle, or Planner/Worker dispatch action is authorized or performed by this record'
+    - 'Distinct from RELAYX-FLOW-VISIBILITY-01 and other SVG mentions (retry/flow summaries); this record does not reopen any fully_accepted SVG job'
+  acceptance:
+    criteria:
+    - 'Design discussion record covers objective, scope in/out, alternatives compared, feasibility, risks, acceptance evidence, and stop conditions, with Planner-Worker agreement or an explicit unresolved decision recorded'
+    - 'Duplicate check recorded against existing SVG and tab jobs: a close-browser-tab action on the SVG is not covered by any existing open job'
+    - 'No implementation or live tab action performed to create this record; any future implementation proposal requires separate recorded Owner authorization'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  - git diff --check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Proposed planning only (2027-01-01, Owner item 2 in listed order). Await separate recorded Owner authorization to start design discussion and, separately, for any implementation. No numeric priority assigned; documented order only.'
+  evidence:
+  - 'Owner-requested item 2 recorded 2027-01-01 in the Owner listed order as a planning-only proposal. Duplicate search of the register (close browser tab, close tab, SVG terms) found SVG mentions only in accepted retry/flow records and no existing job for a close-browser-tab action on the SVG.'
+  - 'Authority limited to queueing and design discussion. Implementation and all live browser/tab/transport/settings/dashboard actions are excluded until a separate recorded Owner grant covers the agreed scope.'
+  provenance:
+    derived_from:
+    - RELAYX-FLOW-VISIBILITY-01
+  extensions:
+    origin: owner-requested-planning-2027-01-01-item2
+- id: RELAYX-BROWSER-TRANSPORT-QUEUE-REORDER-01
+  milestone: RELAYX-MULTISLOT
+  title: 'Browser transport queue reordering in the UI (planning proposal)'
+  objective: 'Plan possible UI controls to reorder waiting browser transport operations; planning only, no queue-ordering behavior designed or authorized for execution yet'
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in:
+    - 'Owner-requested queueing 2027-01-01 (item 3 of 4 in the Owner listed order): recorded as a planning-only proposed job with no numeric priority; documented order is the appended register order'
+    - 'Design discussion only: examine objective, scope and exclusions, alternatives (including keeping strict FIFO with wait-budget fixes only and display-only explanations), feasibility against the serial FIFO transport grant discipline, starvation and fairness risks, impact on operation deadlines, acceptance evidence, and stop conditions; Planner-Worker agreement is required before any implementation proposal'
+    scope_out:
+    - 'No implementation authorized by this record: any transport grant-order, endpoint, or UI reorder change requires a separate recorded Owner grant explicitly covering the agreed scope after design discussion'
+    - 'Excluded live actions: no live browser, tab, transport, settings, dashboard, pair lifecycle, or Planner/Worker dispatch action is authorized or performed by this record'
+    - 'Distinct from RELAYX-JOB-QUEUE-UI-01 (fully_accepted: dashboard register job-queue panel reorder) and from RELAYX-TRANSPORT-QUEUE-ORDERING-01 (technically_accepted: per-operation wait budgets); neither record is reopened or altered by this proposal'
+  acceptance:
+    criteria:
+    - 'Design discussion record covers objective, scope in/out, alternatives compared (including strict FIFO retention), feasibility, starvation/fairness risks, acceptance evidence, and stop conditions, with Planner-Worker agreement or an explicit unresolved decision recorded'
+    - 'Duplicate check recorded: RELAYX-JOB-QUEUE-UI-01 covers register job ordering in the UI and RELAYX-TRANSPORT-QUEUE-ORDERING-01 covers wait budgets; browser transport queue reordering in the UI is covered by neither'
+    - 'No implementation or live transport action performed to create this record; any future implementation proposal requires separate recorded Owner authorization'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  - git diff --check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Proposed planning only (2027-01-01, Owner item 3 in listed order). Await separate recorded Owner authorization to start design discussion and, separately, for any implementation. No numeric priority assigned; documented order only.'
+  evidence:
+  - 'Owner-requested item 3 recorded 2027-01-01 in the Owner listed order as a planning-only proposal. Duplicate search of the register (transport queue reorder terms) found no existing job for UI reordering of the browser transport queue: RELAYX-JOB-QUEUE-UI-01 is the dashboard job-queue panel and RELAYX-TRANSPORT-QUEUE-ORDERING-01 covers wait budgets, as stated in the assigning instruction.'
+  - 'Authority limited to queueing and design discussion. Implementation and all live browser/tab/transport/settings/dashboard actions are excluded until a separate recorded Owner grant covers the agreed scope.'
+  provenance:
+    derived_from:
+    - RELAYX-TRANSPORT-QUEUE-ORDERING-01
+    - RELAYX-JOB-QUEUE-UI-01
+  extensions:
+    origin: owner-requested-planning-2027-01-01-item3
+- id: RELAYX-RELAY-MONITORING-ROADMAP-01
+  milestone: RELAYX-MULTISLOT
+  title: 'Relay Monitoring roadmap: candidate submodules, scope, architecture, dependencies, risks, recommended order (planning proposal)'
+  objective: 'Plan a Relay Monitoring roadmap covering candidate submodules, scope, architecture, dependencies, risks, and recommended order; planning only, no submodule authorized for execution yet'
+  status: proposed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in:
+    - 'Owner-requested queueing 2027-01-01 (item 4 of 4 in the Owner listed order): recorded as a planning-only proposed job with no numeric priority; documented order is the appended register order'
+    - 'Design discussion only: produce a roadmap record covering candidate submodules to evaluate (for example stall, receipt-timeout, and load-limit watchers behind the existing signal-to-action pattern), each candidate scope and exclusions, proposed architecture, dependencies on existing jobs and status data, risks (false positives including generating-Planner immunity, action safety), and a recommended order with rationale; Planner-Worker agreement is required before any submodule implementation proposal'
+    scope_out:
+    - 'No implementation authorized by this record: any monitoring submodule, watcher, backend, endpoint, UI, or settings change requires a separate recorded Owner grant explicitly covering the agreed scope after design discussion'
+    - 'Excluded live actions: no live browser, tab, transport, settings, dashboard, pair lifecycle, or Planner/Worker dispatch action is authorized or performed by this record'
+    - 'Distinct from RELAYX-RELAY-MONITORING-01 (technically_accepted Stage 1, unchanged by this proposal) and from RELAYX-RELAY-MONITORING-NOT-REPORTED-01 (proposed not-reported control state); neither record is reopened or altered by this roadmap proposal'
+  acceptance:
+    criteria:
+    - 'Roadmap record covers candidate submodules, scope in/out per candidate, proposed architecture, dependencies, risks, acceptance evidence per candidate, stop conditions, and a recommended order with rationale'
+    - 'Duplicate check recorded: no existing Relay Monitoring roadmap job was found; Stage 1 implementation and the not-reported correction are separate records and remain unchanged'
+    - 'No implementation or live monitoring/settings action performed to create this record; any future submodule proposal requires separate recorded Owner authorization'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  - git diff --check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Proposed planning only (2027-01-01, Owner item 4 in listed order). Await separate recorded Owner authorization to start the roadmap design discussion and, separately, for any implementation. No numeric priority assigned; documented order only.'
+  evidence:
+  - 'Owner-requested item 4 recorded 2027-01-01 in the Owner listed order as a planning-only proposal. Duplicate search of the register (monitoring roadmap terms) found no existing roadmap job: RELAYX-RELAY-MONITORING-01 is the accepted Stage 1 system and RELAYX-RELAY-MONITORING-NOT-REPORTED-01 is a separate proposed control-state correction.'
+  - 'Authority limited to queueing and design discussion. Implementation and all live browser/tab/transport/settings/dashboard actions are excluded until a separate recorded Owner grant covers the agreed scope.'
+  provenance:
+    derived_from:
+    - RELAYX-RELAY-MONITORING-01
+  extensions:
+    origin: owner-requested-planning-2027-01-01-item4
+
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
