@@ -6862,7 +6862,7 @@ jobs:
 - id: RELAYX-SVG-CLOSE-BROWSER-TAB-01
   milestone: RELAYX-BEACON-ALIGNMENT
   title: 'Close browser tab action on the relay-flow SVG (planning proposal)'
-  objective: 'Plan a possible close-browser-tab action attached to the relay-flow SVG; planning only, no tab action designed or authorized for execution yet'
+  objective: 'Plan agreed 2027-01-01: close every browser tab matching one server-derived Planner conversation ID from the Planner node menu, with preflight-checked all-or-refuse-before-first-close semantics and truthful partial counts; design agreement recorded, implementation not authorized'
   status: proposed
   priority:
     value: null
@@ -6876,15 +6876,24 @@ jobs:
     scope_in:
     - 'Owner-requested queueing 2027-01-01 (item 2 of 4 in the Owner listed order): recorded as a planning-only proposed job with no numeric priority; documented order is the appended register order'
     - 'Design discussion only: examine objective, scope and exclusions, alternatives (including no SVG action and existing tab controls), feasibility against SVG/flow rendering and transport ownership rules, impact and risks (wrong-tab closure, in-flight cycles, pair binding to conversations), acceptance evidence, and stop conditions; Planner-Worker agreement is required before any implementation proposal'
+    - 'Planner-Worker design agreement recorded 2027-01-01 (rounds 1-2): enumerate exact conversation-ID matches independently of selectPlannerTab; preflight every candidate before the first close; refuse with zero closes if identity, draft, or generation state is unsafe or unknown; recheck identity before each close; report closed, failed, and remaining counts with no automatic retry. Multiple closes are not atomic and no all-or-nothing result is claimed'
     scope_out:
     - 'No implementation authorized by this record: any SVG control, endpoint, transport, or tab-close code change requires a separate recorded Owner grant explicitly covering the agreed scope after design discussion'
     - 'Excluded live actions: no live browser, tab, transport, settings, dashboard, pair lifecycle, or Planner/Worker dispatch action is authorized or performed by this record'
     - 'Distinct from RELAYX-FLOW-VISIBILITY-01 and other SVG mentions (retry/flow summaries); this record does not reopen any fully_accepted SVG job'
+    - 'Implementation NOT authorized: Owner requested queueing of this feature only and the current record grants planning only. Any SVG control, endpoint, transport, or tab-close implementation requires a separate recorded Owner grant explicitly covering the agreed scope'
+    - 'V1 exposure limits: configured ChatGPT Planner seat only; no action for OpenCode seats and no Worker-seat action (including unpiloted ChatGPT-Worker seats). No load-limit check is added because this action closes tabs without reloading'
   acceptance:
     criteria:
-    - 'Design discussion record covers objective, scope in/out, alternatives compared, feasibility, risks, acceptance evidence, and stop conditions, with Planner-Worker agreement or an explicit unresolved decision recorded'
-    - 'Duplicate check recorded against existing SVG and tab jobs: a close-browser-tab action on the SVG is not covered by any existing open job'
-    - 'No implementation or live tab action performed to create this record; any future implementation proposal requires separate recorded Owner authorization'
+    - 'Enumeration is independent of selectPlannerTab: candidates are context pages filtered by the exact server-derived Planner conversation ID, so the ambiguous-duplicates case is handled; fixture proof closes exactly the matching tabs and keeps a tab for another conversation untouched, with final re-enumeration remaining count reported'
+    - 'Preflight runs on every candidate before the first close inside one transport hold; any candidate with unsafe or unknown state (identity unverifiable, non-empty composer draft, streaming generation, or probe errors including composer not uniquely present) refuses the whole action with zero closes issued and reason codes only (no draft text echoed)'
+    - 'Identity is rechecked immediately before each individual close; a tab that navigated away from the conversation is skipped and never closed; no non-matching tab is ever closed'
+    - 'Multiple closes are not atomic: if a later close fails after earlier tabs closed, the result truthfully reports closed, failed, and remaining counts from final re-enumeration, is not presented as complete success, and performs no automatic retry (operator may re-run, which re-preflights)'
+    - 'Zero matching candidates reports closed 0 and remaining 0 without error; the operation never preempts an executing transport holder and executes only after FIFO grant'
+    - 'Exposure is Planner-seat-only for a configured ChatGPT Planner endpoint: the menu item is absent for OpenCode Planner seats and for all Worker seats, and the server derives the conversation URL from the pinned pair rather than trusting client-supplied identifiers'
+    - 'No load-limit check gates this action because it closes tabs without reloading or navigating'
+    - 'Confirmation wording promises no matching-tab count and states exactly: Close all browser tabs for this Planner conversation in RelayX Chrome? Only tabs showing this conversation are closed; other tabs are untouched. No conversation message is sent or deleted; unsaved composer drafts may be lost. RelayX can reopen the conversation when next needed. RelayX checks each tab first and refuses if it finds an unsaved composer draft or a response being generated, but unsaved text typed into a tab may still be lost'
+    - 'Tests use fake pages and adapters only with no live browser contact; existing suites plus progress generate/check pass; stop conditions: any candidate identity or probed state unverifiable, enumeration requiring weakening of selectPlannerTab for other operations, or truthful partial reporting not producible from re-enumeration'
     technical:
       mode: planner_required
       state: pending
@@ -6902,10 +6911,11 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: 'Proposed planning only (2027-01-01, Owner item 2 in listed order). Await separate recorded Owner authorization to start design discussion and, separately, for any implementation. No numeric priority assigned; documented order only.'
+  next_action: 'Final design agreement recorded 2027-01-01 (Planner-Worker rounds 1-2); implementation NOT authorized and no authority is inferred from the agreement or the Owner queueing request. Await a separate recorded Owner grant explicitly covering the agreed scope before any implementation. Stop conditions in criteria apply.'
   evidence:
   - 'Owner-requested item 2 recorded 2027-01-01 in the Owner listed order as a planning-only proposal. Duplicate search of the register (close browser tab, close tab, SVG terms) found SVG mentions only in accepted retry/flow records and no existing job for a close-browser-tab action on the SVG.'
   - 'Authority limited to queueing and design discussion. Implementation and all live browser/tab/transport/settings/dashboard actions are excluded until a separate recorded Owner grant covers the agreed scope.'
+  - 'Final design agreement 2027-01-01 (Planner-Worker rounds 1-2): Worker Round 1 traced the two-seat SVG (Planner/Worker endpoint seats, not tabs; a tab exists only for a ChatGPT-kind seat, and the canonical OpenCode Worker has none) and found Close & reopen unable to remedy ambiguous duplicates because selection refuses first. Round 2 confirmed enumeration via context.pages() filtered by conversation ID (existing reset/cleanup path), exact draft signal (unique visible composer, normalized text non-empty; count not 1 or unreadable is unknown) and generation signal (streaming true only; awaiting-response with streaming false is not generation), refuse-before-first-close on any unsafe or unknown candidate, identity recheck before each close, and closed/failed/remaining counts from final re-enumeration with no retry and no atomicity claim. Planner corrections recorded: confirm copy distinguishes conversation history from drafts (no conversation message is sent or deleted; unsaved composer drafts may be lost) and promises no immediate reopen (RelayX can reopen the conversation when next needed); no matching-tab count is promised without a verified race-safe preview. V1 limits: configured ChatGPT Planner seat only, no OpenCode or Worker-seat action, no load-limit check because nothing reloads. Implementation authority remains absent; Owner requested queueing only. No code, browser, tab, or live action was performed for this design record.'
   provenance:
     derived_from:
     - RELAYX-FLOW-VISIBILITY-01
