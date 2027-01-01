@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 98 · fully_accepted: 64 · claimed: 8 · verified: 0 · technically_accepted: 8 · active: 0 · ready: 0 · proposed: 14 · blocked: 2
+- Jobs: 98 · fully_accepted: 64 · claimed: 7 · verified: 0 · technically_accepted: 9 · active: 0 · ready: 0 · proposed: 14 · blocked: 2
 
 ## Promotable now (effective order; free-text gates still need Planner review)
 
@@ -42,7 +42,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-QUEUE-ORDERING-01** (technically_accepted) — Deterministic queue ordering for promotable register jobs
 - **RELAYX-PROFILED-CHROME-RELAUNCH-01** (technically_accepted) — Profiled Chrome quit/relaunch action (planning proposal)
 - **RELAYX-SVG-CLOSE-BROWSER-TAB-01** (technically_accepted) — Close browser tab action on the relay-flow SVG (planning proposal)
-- **RELAYX-BROWSER-TRANSPORT-QUEUE-REORDER-01** (claimed) — Browser transport queue reordering in the UI (planning proposal)
+- **RELAYX-BROWSER-TRANSPORT-QUEUE-REORDER-01** (technically_accepted) — Browser transport queue reordering in the UI (planning proposal)
 
 ## Milestones
 
