@@ -1551,6 +1551,11 @@ function updateCockpit() {
           delete startPanel.dataset.detailsOverride;
         }
         const hasFailed = steps.some((s) => s && s.state === 'failed');
+        // No recorded steps means nothing to unfold: hide the fold button
+        // instead of opening an empty box.
+        detailsBtn.hidden = !steps.length;
+        const stepsEmptyEl = $('cockpit_start_steps_empty');
+        if (stepsEmptyEl) stepsEmptyEl.hidden = steps.length > 0;
         const override = startPanel.dataset.detailsOverride;
         const showDetails = override ? override === 'open' : (startingNow || hasFailed);
         detailsEl.hidden = !showDetails;

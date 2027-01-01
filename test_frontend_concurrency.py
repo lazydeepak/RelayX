@@ -2532,6 +2532,13 @@ assert.match(elements.cockpit_start_steps_list.children.map((li) => li.textConte
 assert.equal(elements.cockpit_kickoff_text.value, 'Custom prompt');
 assert.equal(elements.cockpit_autoresume_outcome.textContent, 'Disabled');
 assert.match(elements.cockpit_autoresume_outcome.title, /will not start on restart/);
+assert.equal(elements.cockpit_start_details_btn.hidden, false);
+{ const savedSteps = engineState.p1.start_steps;
+  engineState.p1 = { ...engineState.p1, start_steps: [] };
+  updateCockpit();
+  assert.equal(elements.cockpit_start_details_btn.hidden, true);
+  assert.equal(elements.cockpit_start_steps_empty.hidden, false);
+  engineState.p1 = { ...engineState.p1, start_steps: savedSteps }; }
 engineState.p1 = { ...engineState.p1, expected_speaker: 'worker' };
 // Soft rotation reminder at ~150 exchanges on the current conversation.
 previewProjects[0].pairs_raw[0].activity = { exchanges: 151 };
