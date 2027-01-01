@@ -152,6 +152,22 @@ class FakeAdapters:
             return dict(self.close_tabs_result)
         finally:
             self.release_transport()
+    def chrome_restart_preflight(self):
+        return {"label": "com.relayx.chrome", "profile": "/fixture/profile",
+                "plist_profile": "/fixture/profile", "cdp_port": 9223,
+                "endpoint_reachable": True, "service_running": True,
+                "ownership_verified": True, "refusal_reason": None}
+
+    def force_restart_profiled_chrome(self, owner=None, **kwargs):
+        calls = getattr(self, "force_restart_calls", None)
+        if calls is None:
+            calls = self.force_restart_calls = []
+        calls.append(owner)
+        return {"ok": True, "operation": "chrome_restart",
+                "outcome": "force_restart_endpoint_verified",
+                "label": "com.relayx.chrome", "profile": "/fixture/profile",
+                "plist_profile": "/fixture/profile", "cdp_port": 9223,
+                "command_issued": True, "detail": "fixture result"}
 
     def planner_tab_state(self, url):
         self.planner_tab_calls.append(("state", url))
@@ -923,6 +939,34 @@ class DashboardTests(unittest.TestCase):
         engine._event("delivery", "Worker → Planner delivery confirmed; turn advanced")
         self.assertNotIn(pair["id"], app._pair_errors)
         self.assertIsNone(app._engine_summary(project["id"], pair["id"])["error"])
+
+    def test_force_restart_chrome_delegates_with_counts(self):
+        app = self.app()
+        preflight = app.chrome_restart_preflight()
+        self.assertEqual(preflight["label"], "com.relayx.chrome")
+        self.assertEqual(preflight["running_count"], 0)
+        self.assertEqual(preflight["unresolved_count"], 0)
+        result = app.force_restart_chrome()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["outcome"], "force_restart_endpoint_verified")
+        self.assertEqual(result["running_count"], 0)
+        self.assertEqual(result["unresolved_count"], 0)
+        self.assertEqual(app.adapters.force_restart_calls, [None])
+
+    def test_force_restart_delegation_preserves_running_engine_and_unresolved(self):
+        # Criterion 7 (behavioral half): delegating the force-restart
+        # action must not stop a running engine or mutate its unresolved
+        # journal state; counts are warning-only.
+        from types import SimpleNamespace
+        app = self.app()
+        unresolved = {"direction": "worker_to_planner", "stage": "submitting"}
+        engine = SimpleNamespace(running=True, state={"unresolved": unresolved})
+        app.engines["fixture-engine"] = engine
+        result = app.force_restart_chrome()
+        self.assertEqual(result["running_count"], 1)
+        self.assertEqual(result["unresolved_count"], 1)
+        self.assertTrue(engine.running)
+        self.assertIs(engine.state["unresolved"], unresolved)
 
     def test_job_queue_order_and_reorder_persists_priorities(self):
         app = self.app()

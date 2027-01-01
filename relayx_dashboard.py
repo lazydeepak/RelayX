@@ -2624,6 +2624,45 @@ class App:
                 "owner": None, "pending": [], "last_outcome": None,
                 "error": error or "transport introspection unavailable"}
 
+    def _chrome_restart_counts(self):
+        running = unresolved = 0
+        for engine in list(getattr(self, "engines", {}).values()):
+            if getattr(engine, "running", False):
+                running += 1
+            state = getattr(engine, "state", None)
+            if isinstance(state, dict) and state.get("unresolved"):
+                unresolved += 1
+        return running, unresolved
+
+    def chrome_restart_preflight(self):
+        """Read-only confirmation data for the profiled-Chrome force restart."""
+        fn = getattr(self.adapters, "chrome_restart_preflight", None)
+        if callable(fn):
+            result = fn()
+        else:
+            result = {"label": None, "profile": None, "plist_profile": None,
+                      "cdp_port": 9223, "endpoint_reachable": False,
+                      "service_running": False, "ownership_verified": False,
+                      "refusal_reason": "refused_unavailable"}
+        running, unresolved = self._chrome_restart_counts()
+        return {**result, "running_count": running,
+                "unresolved_count": unresolved}
+
+    def force_restart_chrome(self):
+        """Execute the global FIFO chrome_restart operation (operator-confirmed)."""
+        running, unresolved = self._chrome_restart_counts()
+        fn = getattr(self.adapters, "force_restart_profiled_chrome", None)
+        if callable(fn):
+            result = fn()
+        else:
+            result = {"ok": False, "operation": "chrome_restart",
+                      "outcome": "refused_unavailable", "label": None,
+                      "profile": None, "plist_profile": None, "cdp_port": 9223,
+                      "command_issued": False,
+                      "detail": "profiled-Chrome force restart is unavailable"}
+        return {**result, "running_count": running,
+                "unresolved_count": unresolved}
+
     def timeline(self):
         return self.relay.status()["activity"]
 
@@ -5382,6 +5421,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/events": return self._stream_live_events()
             if path == "/api/status": return self.json(200, self.app().status())
+            if path == "/api/chrome_restart_preflight":
+                return self.json(200, self.app().chrome_restart_preflight())
             if path == "/api/worker_sessions":
                 query = dict(parse_qsl(urlparse(self.path).query))
                 return self.json(200, self.app().worker_sessions(
@@ -5502,6 +5543,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/projects/slot/add": result = self.app().add_slot(data.get("project_id"), data.get("name"))
             elif path == "/api/project_name": result = self.app().set_project_name(data.get("id"), data.get("name"))
             elif path == "/api/slot_modules_bulk_save": result = self.app().slot_modules_bulk_save(data)
+            elif path == "/api/force_restart_chrome": result = self.app().force_restart_chrome()
             elif path == "/api/stop_all": result = self.app().stop_all()
             elif path == "/api/database/init": result = self.app().database_init()
             elif path == "/api/database/verify": result = self.app().database_verify()

@@ -65,6 +65,18 @@ class BrowserOperationCancelled(RuntimeError):
     """
 
 
+class _ChromeRestartRefused(Exception):
+    """Fail-closed pre-command refusal for the profiled-Chrome force restart.
+
+    Carries the taxonomy reason suffix (``refused_<reason>``); raised only
+    before any terminate command is issued.
+    """
+
+    def __init__(self, reason, detail=None):
+        super().__init__(detail or reason)
+        self.reason = reason
+
+
 def _markdown_content_stream(value):
     """Canonical content stream for comparing raw Markdown with rendered text.
 
@@ -240,6 +252,7 @@ BROWSER_HOLD_TIMEOUTS = {
     "title": 60.0, "verify": 120.0, "start-verify": 120.0, "start-baseline": 120.0,
     "resume-verify": 120.0, "resume-baseline": 120.0, "start-tabs": 240.0,
     "refresh": 180.0, "reopen": 180.0, "submit": 240.0, "close-tabs": 120.0,
+    "chrome_restart": 180.0,
 }
 
 #: Hard termination budget for one owned adapter subprocess group.
@@ -2214,6 +2227,172 @@ class LiveAdapters:
         raise RuntimeError(
             "Dedicated browser launched via launchd but 127.0.0.1:9223 never came up"
             + (f": {detail[-800:]}" if detail else ""))
+
+    def _chrome_restart_resolve(self):
+        """Resolve exactly one LaunchAgent + configured profile, or refuse.
+
+        Fail-closed: any ambiguity, unreadable/mismatched plist profile, or
+        inspection failure raises _ChromeRestartRefused before commands.
+        """
+        try:
+            snapshot = self._launch_agent_snapshot()
+        except Exception as exc:
+            raise _ChromeRestartRefused(
+                "launchagent_inspection_failed", f"LaunchAgent inspection failed: {exc}") from None
+        try:
+            label, _availability = resolve_launch_agent(snapshot["loaded"], snapshot["plists"])
+        except RuntimeError as exc:
+            message = str(exc)
+            if "both" in message:
+                reason = "ambiguous_launchagent"
+            elif "no RelayX" in message:
+                reason = "no_launchagent"
+            else:
+                reason = "launchagent_unresolved"
+            raise _ChromeRestartRefused(reason, message) from None
+        plist_profile = planner_profile_from_plist(launch_agent_plist_path(label))
+        expected = configured_chrome_profile()
+        if plist_profile is None:
+            raise _ChromeRestartRefused(
+                "profile_unverified",
+                f"LaunchAgent {label} plist profile could not be read")
+        if Path(plist_profile).expanduser() != expected:
+            raise _ChromeRestartRefused(
+                "profile_mismatch",
+                f"LaunchAgent {label} is configured for Chrome profile "
+                f"{plist_profile!r}, not {str(expected)!r}")
+        return label, str(expected), snapshot, str(Path(plist_profile).expanduser())
+
+    def _chrome_restart_cdp_owned(self, label):
+        """True only when the CDP endpoint is reachable and owned by label."""
+        try:
+            if not self.cdp_port_reachable():
+                return False
+            return self._verify_cdp_endpoint() == label
+        except Exception:
+            return False
+
+    def chrome_restart_preflight(self):
+        """Read-only force-restart confirmation data; issues no commands.
+
+        Reports the resolved label/profile and the first failing fail-closed
+        check (as ``refused_<reason>``) so the operator confirmation can name
+        them. Execution re-runs every check inside transport ownership.
+        """
+        expected = str(configured_chrome_profile())
+        result = {
+            "label": None, "profile": expected, "plist_profile": None,
+            "cdp_port": CDP_PORT, "endpoint_reachable": False,
+            "service_running": False, "ownership_verified": False,
+            "refusal_reason": None,
+        }
+        result["endpoint_reachable"] = bool(self.cdp_port_reachable())
+        try:
+            label, _expected, snapshot, plist_profile = self._chrome_restart_resolve()
+        except _ChromeRestartRefused as exc:
+            result["refusal_reason"] = f"refused_{exc.reason}"
+            return result
+        result["label"] = label
+        result["plist_profile"] = plist_profile
+        result["service_running"] = bool(snapshot.get("running", {}).get(label))
+        if not result["service_running"]:
+            result["refusal_reason"] = "refused_service_not_running"
+            return result
+        result["ownership_verified"] = self._chrome_restart_cdp_owned(label)
+        if not result["ownership_verified"]:
+            result["refusal_reason"] = "refused_cdp_ownership_unverified"
+        return result
+
+    def force_restart_profiled_chrome(self, owner=None, wait_timeout=30.0,
+                                      poll_interval=0.25):
+        """Global FIFO force restart of the profiled Chrome (D1-D5 design).
+
+        Enqueues as ``chrome_restart`` through the shared FIFO transport
+        (bounded wait; coalesce/cancel/expiry report ``not_acquired`` with
+        zero commands). Inside the hold, fail-closed checks run before the
+        single ``launchctl kickstart -k`` command; active delivery is never
+        preempted and no automatic retry is made. Success is only
+        ``force_restart_endpoint_verified`` (command exit 0 + endpoint
+        reachable in the bounded poll + profile ownership reverified),
+        which does not prove a changed PID or new browser instance.
+        """
+        identity = {"operation": "chrome_restart", "coalesce_key": "chrome_restart"}
+        if owner:
+            identity.update(owner)
+        base = {
+            "ok": False, "operation": "chrome_restart", "outcome": None,
+            "label": None, "profile": str(configured_chrome_profile()),
+            "plist_profile": None, "cdp_port": CDP_PORT,
+            "command_issued": False, "detail": None,
+        }
+        record = self.acquire_transport(
+            identity, hold_timeout=BROWSER_HOLD_TIMEOUTS["chrome_restart"])
+        if record is False:
+            return {**base, "outcome": "not_acquired",
+                    "detail": "transport wait expired, was cancelled, or "
+                              "coalesced before grant; no command issued"}
+
+        def finish(outcome, ok=False, detail=None):
+            mapped = "uncertain" if outcome == "relaunch_unconfirmed" else "completed"
+            try:
+                self.note_transport_outcome(mapped, outcome, record)
+            except Exception:
+                pass
+            return {**base, "ok": ok, "outcome": outcome, "detail": detail}
+
+        try:
+            try:
+                label, expected, snapshot, plist_profile = self._chrome_restart_resolve()
+            except _ChromeRestartRefused as exc:
+                return finish(f"refused_{exc.reason}", detail=str(exc))
+            base["label"] = label
+            base["profile"] = expected
+            base["plist_profile"] = plist_profile
+            if not snapshot.get("running", {}).get(label):
+                return finish(
+                    "refused_service_not_running",
+                    detail="resolved LaunchAgent service is not verifiably running")
+            if not self._chrome_restart_cdp_owned(label):
+                return finish(
+                    "refused_cdp_ownership_unverified",
+                    detail="CDP endpoint ownership could not be verified inside the hold")
+            base["command_issued"] = True
+            service = f"gui/{os.getuid()}/{label}"
+            try:
+                result = self.runner(
+                    ["launchctl", "kickstart", "-k", service],
+                    capture_output=True, text=True, timeout=30)
+            except Exception as exc:
+                return finish(
+                    "relaunch_unconfirmed",
+                    detail=f"force-restart command was issued but did not complete: {exc}")
+            if getattr(result, "returncode", 1) != 0:
+                detail = ((getattr(result, "stderr", "") or "")
+                          + (getattr(result, "stdout", "") or "")).strip()[-300:]
+                return finish(
+                    "relaunch_unconfirmed",
+                    detail=f"force-restart command failed: {detail}")
+            deadline = time.monotonic() + wait_timeout
+            reachable = False
+            while time.monotonic() < deadline:
+                if self.cdp_port_reachable():
+                    reachable = True
+                    break
+                time.sleep(poll_interval)
+            if not reachable:
+                return finish(
+                    "relaunch_unconfirmed",
+                    detail="CDP endpoint did not become reachable within the bounded poll")
+            if not self._chrome_restart_cdp_owned(label):
+                return finish(
+                    "relaunch_unconfirmed",
+                    detail="endpoint reachable but profile ownership reverification failed")
+            return finish(
+                "force_restart_endpoint_verified", ok=True,
+                detail="kickstart -k exited successfully; endpoint reachable and "
+                       "profile ownership reverified (does not prove a changed PID)")
+        finally:
+            self.release_transport()
 
     def preflight(self, planner_url, worker_session, owner=None):
         """Heal what is safely openable before Start; check-only for what is

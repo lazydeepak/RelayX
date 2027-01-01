@@ -207,6 +207,8 @@ const activityTabOrder = ['configuration'];
 
 const startupQueueBtn = $('startup_open_queue');
 
+const forceRestartChromeBtn = $('force_restart_chrome_btn');
+
 const opsRefreshBtn = $('ops_refresh');
 
 

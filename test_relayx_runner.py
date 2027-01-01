@@ -3527,6 +3527,312 @@ class RelayRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "never came up"):
             adapter.launch_dedicated_browser(wait_timeout=0.05)
 
+    def _force_restart_adapter(self, commands, reachable=True, snapshot=None):
+        def fake_process(command, **kwargs):
+            commands.append(list(command))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        if snapshot is None:
+            snapshot = {
+                "loaded": ["com.terminalbot.chrome"],
+                "running": {"com.terminalbot.chrome": True},
+                "plists": ["com.terminalbot.chrome"],
+            }
+        adapter._launch_agent_snapshot = lambda: snapshot
+        if callable(reachable):
+            adapter.cdp_port_reachable = reachable
+        else:
+            adapter.cdp_port_reachable = lambda: reachable
+        return adapter
+
+    def test_force_restart_profiled_chrome_verified_single_kickstart(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands, reachable=True)
+        expected_profile = str(Path.home() / ".terminalbot" / "chrome-profile")
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value=expected_profile):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=1.0, poll_interval=0.01)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["outcome"], "force_restart_endpoint_verified")
+        self.assertTrue(result["command_issued"])
+        self.assertEqual(result["label"], "com.terminalbot.chrome")
+        kickstarts = [c for c in commands if "kickstart" in c]
+        self.assertEqual(len(kickstarts), 1)
+        self.assertEqual(kickstarts[0][:3], ["launchctl", "kickstart", "-k"])
+        self.assertTrue(kickstarts[0][3].endswith("/com.terminalbot.chrome"))
+        self.assertIsNone(adapter.transport_status()["owner"])
+
+    def test_force_restart_profiled_chrome_refuses_profile_mismatch_no_commands(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands, reachable=True)
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value="/wrong/profile"):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=1.0, poll_interval=0.01)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["outcome"], "refused_profile_mismatch")
+        self.assertFalse(result["command_issued"])
+        self.assertEqual(commands, [])
+        self.assertIsNone(adapter.transport_status()["owner"])
+
+    def test_force_restart_profiled_chrome_not_acquired_when_cancelled(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands, reachable=True)
+        adapter.acquire_transport(
+            {"project_id": "blocker", "operation": "extract",
+             "coalesce_key": "blocker"}, hold_timeout=120.0)
+        results = []
+
+        def run_force_restart():
+            results.append(adapter.force_restart_profiled_chrome(
+                wait_timeout=1.0, poll_interval=0.01))
+
+        thread = threading.Thread(target=run_force_restart, daemon=True)
+        try:
+            thread.start()
+            deadline = time.time() + 5
+            request_id = None
+            while time.time() < deadline:
+                pending = adapter.transport_status()["pending"]
+                queued = [row for row in pending
+                          if row.get("operation") == "chrome_restart"]
+                if queued:
+                    request_id = queued[0].get("request_id")
+                    self.assertEqual(queued[0].get("position"), 1)
+                    break
+                time.sleep(0.01)
+            self.assertIsNotNone(request_id)
+            self.assertTrue(adapter.cancel_transport_waiter(request_id))
+            thread.join(5)
+        finally:
+            adapter.release_transport()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["outcome"], "not_acquired")
+        self.assertFalse(results[0]["command_issued"])
+        self.assertEqual(commands, [])
+
+    def test_force_restart_profiled_chrome_unconfirmed_when_endpoint_stays_down(self):
+        commands = []
+        calls = {"n": 0}
+
+        def reachable_once():
+            calls["n"] += 1
+            return calls["n"] == 1
+
+        adapter = self._force_restart_adapter(commands, reachable=reachable_once)
+        expected_profile = str(Path.home() / ".terminalbot" / "chrome-profile")
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value=expected_profile):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=0.05, poll_interval=0.01)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["outcome"], "relaunch_unconfirmed")
+        self.assertTrue(result["command_issued"])
+        self.assertEqual(len([c for c in commands if "kickstart" in c]), 1)
+        self.assertIsNone(adapter.transport_status()["owner"])
+
+    def test_force_restart_poll_terminates_at_monotonic_deadline(self):
+        # The bounded poll must terminate at its configured deadline even
+        # if the wall clock (time.time) is frozen or jumps: the deadline
+        # is computed from time.monotonic, never time.time.
+        commands = []
+        calls = {"n": 0}
+
+        def reachable_once():
+            calls["n"] += 1
+            return calls["n"] == 1
+
+        adapter = self._force_restart_adapter(commands, reachable=reachable_once)
+        expected_profile = str(Path.home() / ".terminalbot" / "chrome-profile")
+        started = time.monotonic()
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value=expected_profile), \
+                mock.patch("relayx_runner.time.time", return_value=1000.0):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=0.2, poll_interval=0.01)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result["outcome"], "relaunch_unconfirmed")
+        self.assertTrue(result["command_issued"])
+        self.assertEqual(len([c for c in commands if "kickstart" in c]), 1)
+        self.assertGreaterEqual(elapsed, 0.2)
+        self.assertLess(elapsed, 5.0)
+        self.assertIsNone(adapter.transport_status()["owner"])
+
+    def test_force_restart_refuses_ambiguous_and_missing_launchagent(self):
+        both = {
+            "loaded": ["com.terminalbot.chrome", "com.relayx.chrome"],
+            "running": {"com.terminalbot.chrome": True,
+                        "com.relayx.chrome": True},
+            "plists": ["com.terminalbot.chrome", "com.relayx.chrome"],
+        }
+        commands = []
+        adapter = self._force_restart_adapter(commands, snapshot=both)
+        result = adapter.force_restart_profiled_chrome(
+            wait_timeout=0.1, poll_interval=0.01)
+        self.assertEqual(result["outcome"], "refused_ambiguous_launchagent")
+        self.assertFalse(result["command_issued"])
+        self.assertEqual(commands, [])
+
+        commands = []
+        adapter = self._force_restart_adapter(
+            commands, snapshot={"loaded": [], "running": {}, "plists": []})
+        result = adapter.force_restart_profiled_chrome(
+            wait_timeout=0.1, poll_interval=0.01)
+        self.assertEqual(result["outcome"], "refused_no_launchagent")
+        self.assertFalse(result["command_issued"])
+        self.assertEqual(commands, [])
+
+    def test_force_restart_refuses_launchagent_inspection_failure(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands)
+
+        def failing_snapshot():
+            raise RuntimeError("launchctl inspection failed for com.terminalbot.chrome: boom")
+
+        adapter._launch_agent_snapshot = failing_snapshot
+        result = adapter.force_restart_profiled_chrome(
+            wait_timeout=0.1, poll_interval=0.01)
+        self.assertEqual(result["outcome"], "refused_launchagent_inspection_failed")
+        self.assertFalse(result["command_issued"])
+        self.assertEqual(commands, [])
+
+    def test_force_restart_refuses_unverified_profile_and_not_running(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands)
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value=None):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=0.1, poll_interval=0.01)
+        self.assertEqual(result["outcome"], "refused_profile_unverified")
+        self.assertEqual(commands, [])
+
+        commands = []
+        adapter = self._force_restart_adapter(commands, snapshot={
+            "loaded": ["com.terminalbot.chrome"],
+            "running": {"com.terminalbot.chrome": False},
+            "plists": ["com.terminalbot.chrome"],
+        })
+        expected_profile = str(Path.home() / ".terminalbot" / "chrome-profile")
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value=expected_profile):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=0.1, poll_interval=0.01)
+        self.assertEqual(result["outcome"], "refused_service_not_running")
+        self.assertFalse(result["command_issued"])
+        self.assertEqual(commands, [])
+
+    def test_force_restart_refuses_cdp_ownership_unverified_no_commands(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands, reachable=True)
+        adapter._verify_cdp_endpoint = lambda: "com.other.chrome"
+        expected_profile = str(Path.home() / ".terminalbot" / "chrome-profile")
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value=expected_profile):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=0.1, poll_interval=0.01)
+        self.assertEqual(result["outcome"], "refused_cdp_ownership_unverified")
+        self.assertFalse(result["command_issued"])
+        self.assertEqual(commands, [])
+        self.assertIsNone(adapter.transport_status()["owner"])
+
+    def test_force_restart_not_acquired_on_wait_expiry(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands, reachable=True)
+        adapter.acquire_transport(
+            {"project_id": "blocker", "operation": "extract",
+             "coalesce_key": "blocker"}, hold_timeout=120.0)
+        results = []
+        thread = threading.Thread(
+            target=lambda: results.append(adapter.force_restart_profiled_chrome(
+                wait_timeout=0.1, poll_interval=0.01)), daemon=True)
+        try:
+            thread.start()
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                pending = adapter.transport_status()["pending"]
+                if any(row.get("operation") == "chrome_restart" for row in pending):
+                    break
+                time.sleep(0.01)
+            with adapter._transport._cond:
+                adapter._transport._waiters[0]["wait_deadline_at"] = time.time() - 1
+                adapter._transport._cond.notify_all()
+            thread.join(5)
+        finally:
+            adapter.release_transport()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["outcome"], "not_acquired")
+        self.assertFalse(results[0]["command_issued"])
+        self.assertEqual(commands, [])
+
+    def test_force_restart_not_acquired_when_coalesced(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands, reachable=True)
+        adapter.acquire_transport(
+            {"operation": "chrome_restart", "coalesce_key": "chrome_restart"},
+            hold_timeout=180.0)
+        results = []
+        thread = threading.Thread(
+            target=lambda: results.append(adapter.force_restart_profiled_chrome(
+                wait_timeout=0.1, poll_interval=0.01)), daemon=True)
+        try:
+            thread.start()
+            thread.join(5)
+        finally:
+            adapter.release_transport()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["outcome"], "not_acquired")
+        self.assertFalse(results[0]["command_issued"])
+        self.assertEqual(commands, [])
+
+    def test_force_restart_unconfirmed_when_command_fails(self):
+        commands = []
+
+        def failing_process(command, **kwargs):
+            commands.append(list(command))
+            return SimpleNamespace(returncode=1, stdout="", stderr="boom")
+
+        adapter = self._force_restart_adapter(commands, reachable=True)
+        adapter.runner = failing_process
+        expected_profile = str(Path.home() / ".terminalbot" / "chrome-profile")
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value=expected_profile):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=0.1, poll_interval=0.01)
+        self.assertEqual(result["outcome"], "relaunch_unconfirmed")
+        self.assertTrue(result["command_issued"])
+        self.assertEqual(len([c for c in commands if "kickstart" in c]), 1)
+        self.assertIsNone(adapter.transport_status()["owner"])
+
+    def test_force_restart_unconfirmed_when_ownership_reverification_fails(self):
+        commands = []
+        adapter = self._force_restart_adapter(commands, reachable=True)
+        calls = {"n": 0}
+
+        def verify_flaky():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return "com.terminalbot.chrome"
+            raise RuntimeError("ownership gone")
+
+        adapter._verify_cdp_endpoint = verify_flaky
+        expected_profile = str(Path.home() / ".terminalbot" / "chrome-profile")
+        with mock.patch("relayx_runner.planner_profile_from_plist",
+                        return_value=expected_profile):
+            result = adapter.force_restart_profiled_chrome(
+                wait_timeout=1.0, poll_interval=0.01)
+        self.assertEqual(result["outcome"], "relaunch_unconfirmed")
+        self.assertTrue(result["command_issued"])
+        self.assertEqual(len([c for c in commands if "kickstart" in c]), 1)
+        self.assertIsNone(adapter.transport_status()["owner"])
+
     def test_preflight_launches_opencode_app_when_worker_unreachable(self):
         session_calls = {"count": 0}
         commands = []

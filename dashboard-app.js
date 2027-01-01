@@ -60,6 +60,44 @@ $('save_master').onclick = async () => {
 
 if (startupQueueBtn) startupQueueBtn.onclick = () => openTransportQueueOverlay();
 
+if (forceRestartChromeBtn) forceRestartChromeBtn.onclick = async () => {
+  let preflight = null;
+  try {
+    const response = await fetch('/api/chrome_restart_preflight');
+    preflight = response && typeof response.json === 'function' ? await response.json() : null;
+  } catch { preflight = null; }
+  const profile = (preflight && preflight.profile) || 'configured profile';
+  const label = (preflight && preflight.label) || 'unresolved LaunchAgent';
+  const running = preflight && preflight.running_count != null ? preflight.running_count : '?';
+  const unresolved = preflight && preflight.unresolved_count != null ? preflight.unresolved_count : '?';
+  const refusal = preflight && preflight.refusal_reason
+    ? `\nPreflight check: ${preflight.refusal_reason} (execution re-checks inside transport ownership and will refuse without issuing commands if it still fails).`
+    : '';
+  const confirmed = window.confirm(
+    `Force restart the profiled Chrome?\n\n`
+    + `Profile: ${profile}\nLaunchAgent: ${label}\nCDP port: 9223\n`
+    + `This force-restarts the shared automation browser for every slot.\n`
+    + `Running slots: ${running} · Unresolved deliveries: ${unresolved} (warning-only; state is unchanged by the restart).\n`
+    + `The restart queues behind current transport work and may delay queued operations.\n`
+    + `Warning: unsaved composer drafts in any tab may be lost when the running service is terminated.${refusal}`);
+  if (!confirmed) return;
+  try {
+    const response = await fetch('/api/force_restart_chrome', { method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Origin': location.origin,
+    }, body: JSON.stringify({}) });
+    const result = response && typeof response.json === 'function' ? await response.json() : {};
+    const outcomeEl = $('transport_outcome_line');
+    if (outcomeEl) {
+      outcomeEl.textContent = `Force restart Chrome: ${result.outcome || 'unknown outcome'}`
+        + `${result.detail ? ` — ${result.detail}` : ''}`;
+    }
+  } catch (error) {
+    const outcomeEl = $('transport_outcome_line');
+    if (outcomeEl) outcomeEl.textContent = `Force restart Chrome failed: ${error && error.message ? error.message : error}`;
+  }
+  if (typeof refresh === 'function') void refresh();
+};
+
 if (opsRefreshBtn) opsRefreshBtn.onclick = () => { if (typeof refresh === 'function') void refresh(); };
 
 if (opsEmergencyBtn) opsEmergencyBtn.onclick = async () => {
