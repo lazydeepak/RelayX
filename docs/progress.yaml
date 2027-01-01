@@ -6615,7 +6615,7 @@ jobs:
   milestone: RELAYX-MULTISLOT
   title: Browser transport queue wait budgets follow per-operation hold ceilings
   objective: The transport queue grants strictly FIFO by enqueue order, but direct adapter operations (open, refresh, reopen, submit_message) acquired the transport without their per-operation hold timeout, inheriting the 1800s default; their wait budgets (derived from the hold) therefore expired in ~33min beside a ~5min Extract wait, making queue expiry order invert position order in the dashboard dialog. Direct acquires now pass BROWSER_HOLD_TIMEOUTS for their operation so wait budgets and hold ceilings share the same per-operation scale as engine _browser_op calls
-  status: claimed
+  status: technically_accepted
   priority:
     value: null
     set_by: documented_order
@@ -6640,8 +6640,8 @@ jobs:
     - Existing transport, admission and dashboard suites unchanged and passing
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: planner-verdict-2027-01-01
     verification: measured
     owner:
       state: pending
@@ -6656,12 +6656,13 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Planner-Worker agreement recorded and deterministic follow-up test added and measured in working tree; Planner technical review pending. Owner acceptance pending separately. Live load needs an authorized dashboard restart (separate action).
+  next_action: Planner technical acceptance recorded (planner-verdict-2027-01-01); Owner acceptance pending separately. Live load needs an authorized dashboard restart (separate action, no-live-restart limitation preserved).
   evidence:
   - 'Diagnosis 2027-01-01 (read-only): _BrowserTransport grants only waiters[0] and appends under the condition lock (relayx_runner.py acquire lines 527, 549-552), status() enumerates that order as position, and a live 6-sample poll of /api/status showed enqueued_at monotonic with position in every sample — grant ordering was already FIFO. The visible disorder was expiry: wait_budget includes own_hold, and the four direct acquire sites (refresh_planner, open_planner, reopen_planner, submit_message) passed no hold_timeout, inheriting the 1800s TRANSPORT_HOLD_TIMEOUT default (budget ~1975s ≈ 32:53 in the screenshot) while engine Extract passes 120s (budget capped 300s ≈ 04:59), inverting expiry order against position order. BROWSER_HOLD_TIMEOUTS already defines open 120, refresh 180, reopen 180, submit 240, but only _browser_op consulted it.'
   - 'Fix measured 2027-01-01: the four direct acquires now pass BROWSER_HOLD_TIMEOUTS[operation]. Tests: new test_direct_adapter_ops_use_per_operation_hold_timeouts PASS (asserts grant operation, passed hold and deadline span per op); focused transport/open tests 3 passed; test_relayx_runner.py + test_dashboard.py 492 passed; ruff clean. Live dashboard still runs the pre-fix process until an authorized restart loads the change.'
   - 'Planner-Worker agreement was reached after initial implementation commit 5556672 and before follow-up commit 91d1b81. The initial implementation preceded the required agreement and remains recorded as a process deviation; the later agreement governed only the follow-up test and register changes. Planner proposed keeping the four per-operation mappings, narrowing criterion 2 to the observed Open-tab-before-Extract expiry inversion (no universal monotonic-expiry claim across the differing 120/180/240s ceilings), and adding a deterministic queued Open-tab-then-Extract test asserting FIFO positions and deadline order while keeping the grant-deadline test; Option B (universal FIFO-monotonic deadline policy) rejected for broader scheduler/starvation risk and Option C (UI explanation only) rejected because it would leave the incorrect 1800s default in place. Worker explicitly agreed after comparing the options: objective matches the observed mismatch, authority is the Owner report plus existing per-operation ceilings within delegated scope (no separate Owner approval needed for ordinary in-scope work), scope is the four mappings plus focused tests and register, exclusions are global FIFO/timeout policy, frontend rendering, other jobs (RELAYX-QUEUE-ORDERING-01 technically accepted, not reopened) and live actions, and the stop condition is to halt if closing the job required changing global FIFO or timeout policy beyond the observed mismatch. Commit 5556672 remains intact in main ancestry and is not retroactively authorized by this agreement; this agreement governs only the follow-up test/register edits in commit 91d1b81.'
   - 'Follow-up measured 2027-01-01 under that agreement: criterion 2 narrowed to the observed Open-tab-before-Extract case with no universal monotonic-expiry claim. New deterministic test test_queued_open_then_extract_fifo_and_extract_deadline_not_earlier PASS on first focused run and 5/5 repeats (blocker owner held, Open waiter queued and observed at Position 1 before Extract starts, pending positions [(1, open), (2, extract)] asserted, later Extract wait_deadline_at >= earlier Open-tab wait_deadline_at asserted, grant append order FIFO asserted; the existing direct-op grant-deadline test kept unchanged and passing). Focused selection 3 passed; python3 -m pytest test_relayx_runner.py test_dashboard.py -q = 494 passed; ruff check relayx_runner.py test_relayx_runner.py clean. No global FIFO or timeout policy was changed (stop condition not triggered); commit 5556672 untouched. Live load still needs an authorized dashboard restart; post-fix live expiry behaviour remains unverified until then.'
+  - 'Planner technical acceptance recorded 2027-01-01 (planner-verdict-2027-01-01): reviewed commit 5556672 four direct-acquire mappings, the follow-up queued Open-then-Extract test in 91d1b81, and the corrected register record in 99a0c61; focused test covers the observed FIFO case and deadline ordering, existing mapping test remains, reported local checks passed (494 runner/dashboard tests, ruff, progress validation). Baseline CI limitation recorded: GitHub CI is red on both 91d1b81 and its base 9e6fec3 in the Python test step on the same two environment-specific Argument list too long: node frontend-concurrency failures (964 passed on 91d1b81, 963 on 9e6fec3), while the registered job checks passed. The initial implementation preceded Planner-Worker agreement and remains an explicit process deviation; the later agreement does not retroactively authorize it. No-live-restart limitation preserved: post-fix live behaviour remains unverified until an authorized dashboard restart. Owner acceptance remains pending separately; status technically_accepted does not imply fully_accepted.'
   provenance:
     derived_from: []
   extensions:
