@@ -520,6 +520,40 @@ assert.match($("transport_owner_line").textContent, /Current owner: Bot/);
 assert.match($("transport_owner_line").textContent, /Verifying receipt/);
 assert.equal($("transport_queue_list").children.length, 2);
 assert.match($("transport_queue_list").children[0].textContent, /Position 1 — OdareHub/);
+// Reorder controls: adjacent moves only, addressed by request_id, armed
+// two-click like other queue overrides; boundary moves disabled.
+// Align the OdareHub fixture pair with the F03 pending entries so the
+// entry-to-pair resolution enables the override buttons.
+const odPairFixture = previewProjects[1].pairs_raw[0];
+const odPairSaved = [odPairFixture.planner_url, odPairFixture.worker_session];
+odPairFixture.planner_url = "https://chatgpt.com/c/bbb222";
+odPairFixture.worker_session = "ses_bbb222";
+renderTransportPanel();
+{
+  const rowsNow = $("transport_queue_list").children;
+  const up1 = findBtn(rowsNow[0], "Move up");
+  const down1 = findBtn(rowsNow[0], "Move down");
+  const down2 = findBtn(rowsNow[1], "Move down");
+  assert.ok(up1 && down1 && down2, "reorder buttons present on pending rows");
+  assert.equal(up1.disabled, true, "first row cannot move up");
+  assert.equal(down2.disabled, true, "last row cannot move down");
+  assert.equal(down1.disabled, false);
+  let reorderPosts = [];
+  post = async (...args) => { reorderPosts.push(args); return { ok: true, message: "moved" }; };
+  downBtnClick: {
+    down1.onclick();
+    assert.equal(down1.textContent, "Confirm move down");
+    assert.equal(reorderPosts.length, 0, "first click only arms");
+    await down1.onclick();
+    assert.equal(reorderPosts.length, 1);
+    assert.equal(reorderPosts[0][0], "/api/reorder_transport_waiter");
+    assert.equal(reorderPosts[0][1].direction, 1);
+    assert.equal(reorderPosts[0][1].request_id, transportSnapshot.pending[0].request_id);
+    assert.ok(reorderPosts[0][1].project_id, "payload is slot-pinned");
+  }
+}
+odPairFixture.planner_url = odPairSaved[0];
+odPairFixture.worker_session = odPairSaved[1];
 // Historical outcome labeling (F13 stale generation).
 transportSnapshot = F.F13.status.transport;
 engineState["proj-od"] = { ...engineState["proj-od"], generation: 3,
@@ -4386,6 +4420,8 @@ console.log("dialog helpers ok");
         source = module_source()
         # Native dialogs at root (template editor moved out of the panel).
         self.assertIn('<dialog class="modal-overlay" id="transport_queue_modal"', html)
+        self.assertIn('id="transport_reorder_warning"', html)
+        self.assertIn("Shared queue: moving a row affects every slot and can delay other slots.", html)
         self.assertIn('<dialog class="modal-overlay" id="add_project_modal"', html)
         self.assertIn('<dialog class="template-overlay" id="cfg-template-editor"', html)
         self.assertIn("dialog.template-overlay::backdrop", css)

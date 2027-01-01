@@ -5503,6 +5503,212 @@ class RelayRunnerTests(unittest.TestCase):
         thread.join(5)
         self.assertEqual(transport.status()["metrics"]["coalesced"], 1)
 
+    def _reorder_fixture(self, specs, owner_hold=10.0):
+        """Owner thread plus queued waiter threads; returns fixture dict."""
+        transport = _BrowserTransport()
+        granted = []
+        release_owner = threading.Event()
+        holder_ready = threading.Event()
+
+        def hold():
+            transport.acquire({"project_id": "owner-proj",
+                               "planner_url": "https://chatgpt.com/c/owner",
+                               "operation": "extract", "coalesce_key": "owner"},
+                              hold_timeout=owner_hold)
+            holder_ready.set()
+            release_owner.wait(10)
+            transport.release()
+
+        owner_thread = threading.Thread(target=hold)
+        owner_thread.start()
+        self.assertTrue(holder_ready.wait(5))
+
+        def waiter(spec):
+            owner = {"project_id": spec.get("project_id", "p1"),
+                     "operation": spec["operation"],
+                     "coalesce_key": f"wait-{spec['name']}"}
+            if not spec.get("no_binding"):
+                owner["planner_url"] = f"https://chatgpt.com/c/{spec['name']}"
+            record = transport.acquire(owner, hold_timeout=spec.get("hold", 120.0))
+            if record:
+                granted.append(spec["name"])
+                transport.release()
+
+        threads = []
+        for spec in specs:
+            t = threading.Thread(target=waiter, args=(spec,))
+            t.start()
+            threads.append(t)
+        self.assertTrue(self.wait_for(
+            lambda: len(transport.status()["pending"]) == len(specs), timeout=5))
+        return {"transport": transport, "granted": granted,
+                "release_owner": release_owner, "owner_thread": owner_thread,
+                "threads": threads}
+
+    def _reorder_snapshot(self, transport):
+        return [(e["request_id"], e["wait_deadline_at"], e.get("wait_cap_at"))
+                for e in transport.status()["pending"]]
+
+    def _reorder_finish(self, fx):
+        fx["release_owner"].set()
+        fx["owner_thread"].join(5)
+        for t in fx["threads"]:
+            t.join(5)
+        self.assertFalse(fx["owner_thread"].is_alive())
+        for t in fx["threads"]:
+            self.assertFalse(t.is_alive())
+
+    def _reorder_names(self, transport):
+        return [((e.get("planner_url") or e.get("operation") or "").rsplit("/", 1)[-1])
+                for e in transport.status()["pending"]]
+
+    def _reorder_request_id(self, transport, name):
+        return next(e["request_id"] for e in transport.status()["pending"]
+                    if (e.get("planner_url") or "").rsplit("/", 1)[-1] == name)
+
+    def test_transport_reorder_adjacent_moves_change_grant_order(self):
+        fx = self._reorder_fixture([
+            {"name": "alpha", "operation": "extract", "hold": 120.0},
+            {"name": "beta", "operation": "title", "hold": 60.0},
+            {"name": "gamma", "operation": "draft", "hold": 60.0},
+        ])
+        try:
+            transport = fx["transport"]
+            gamma = self._reorder_request_id(transport, "gamma")
+            moved, reason = transport.reorder_waiter(gamma, -1)
+            self.assertEqual((moved, reason), (True, "moved"))
+            self.assertEqual(self._reorder_names(transport), ["alpha", "gamma", "beta"])
+            moved, reason = transport.reorder_waiter(gamma, -1)
+            self.assertEqual((moved, reason), (True, "moved"))
+            self.assertEqual(self._reorder_names(transport), ["gamma", "alpha", "beta"])
+            self.assertEqual(transport.status()["metrics"]["reordered"], 2)
+        finally:
+            self._reorder_finish(fx)
+        self.assertEqual(fx["granted"], ["gamma", "alpha", "beta"])
+
+    def test_transport_reorder_adjacent_swap_matrix_and_atomic_refusals(self):
+        cases = [
+            # (label, specs, mover, direction, expected_moved)
+            ("promote submit over poll",
+             [{"name": "poll", "operation": "extract"}, {"name": "deliver", "operation": "submit"}],
+             "deliver", -1, True),
+            ("promote receipt over poll",
+             [{"name": "poll", "operation": "extract"}, {"name": "confirm", "operation": "receipt"}],
+             "confirm", -1, True),
+            ("demote submit refused",
+             [{"name": "deliver", "operation": "submit"}, {"name": "poll", "operation": "extract"}],
+             "deliver", 1, False),
+            ("poll cannot cross submit upward",
+             [{"name": "deliver", "operation": "submit"}, {"name": "poll", "operation": "extract"}],
+             "poll", -1, False),
+            ("poll cannot cross submit downward",
+             [{"name": "poll", "operation": "extract"}, {"name": "deliver", "operation": "submit"}],
+             "poll", 1, False),
+            ("protected FIFO preserved",
+             [{"name": "first", "operation": "submit"}, {"name": "second", "operation": "submit"}],
+             "second", -1, False),
+            ("unknown operation is a barrier",
+             [{"name": "mystery", "operation": "mystery-op"}, {"name": "poll", "operation": "extract"}],
+             "poll", -1, False),
+            ("unknown operation cannot move",
+             [{"name": "poll", "operation": "extract"}, {"name": "mystery", "operation": "mystery-op"}],
+             "mystery", -1, False),
+            ("unprotected swap allowed",
+             [{"name": "one", "operation": "extract"}, {"name": "two", "operation": "title"}],
+             "two", -1, True),
+            ("binding-less global entry is a barrier",
+             [{"name": "global", "operation": "chrome_restart", "no_binding": True},
+              {"name": "poll", "operation": "extract"}],
+             "poll", -1, False),
+        ]
+        for label, specs, mover, direction, expected in cases:
+            with self.subTest(label=label):
+                fx = self._reorder_fixture(specs)
+                try:
+                    transport = fx["transport"]
+                    before = self._reorder_snapshot(transport)
+                    moved, _reason = transport.reorder_waiter(
+                        self._reorder_request_id(transport, mover), direction)
+                    self.assertEqual(moved, expected)
+                    if not expected:
+                        self.assertEqual(self._reorder_snapshot(transport), before,
+                                         "refusal must leave order and deadlines unchanged")
+                finally:
+                    self._reorder_finish(fx)
+
+    def test_transport_reorder_boundaries_stale_and_owner_refused(self):
+        fx = self._reorder_fixture([
+            {"name": "alpha", "operation": "extract"},
+            {"name": "beta", "operation": "title"},
+        ])
+        try:
+            transport = fx["transport"]
+            before = self._reorder_snapshot(transport)
+            alpha = self._reorder_request_id(transport, "alpha")
+            beta = self._reorder_request_id(transport, "beta")
+            owner_request = transport.status()["owner"]["request_id"]
+            for request_id, direction in [(alpha, -1), (beta, 1), ("missing-id", -1), (owner_request, 1)]:
+                moved, _reason = transport.reorder_waiter(request_id, direction)
+                self.assertFalse(moved)
+                self.assertEqual(self._reorder_snapshot(transport), before)
+            self.assertIsNotNone(transport.status()["owner"])
+        finally:
+            self._reorder_finish(fx)
+
+    def test_transport_reorder_repeated_demotions_respect_frozen_cap(self):
+        specs = [{"name": "mover", "operation": "extract", "hold": 60.0}] + [
+            {"name": f"cross{i}", "operation": "tab-state", "hold": 120.0} for i in range(3)]
+        fx = self._reorder_fixture(specs)
+        try:
+            transport = fx["transport"]
+            mover = self._reorder_request_id(transport, "mover")
+            previous = {rid: deadline for rid, deadline, _cap in self._reorder_snapshot(transport)}
+            caps = {rid: cap for rid, _d, cap in self._reorder_snapshot(transport)}
+            moves = 0
+            for _ in range(6):
+                before_names = self._reorder_names(transport)
+                before_state = self._reorder_snapshot(transport)
+                moved, reason = transport.reorder_waiter(mover, 1)
+                if not moved:
+                    self.assertEqual(reason, "cap_exceeded")
+                    self.assertEqual(self._reorder_snapshot(transport), before_state,
+                                     "cap refusal must be atomic")
+                    break
+                moves += 1
+                self.assertEqual(self._reorder_names(transport).index("mover"),
+                                 before_names.index("mover") + 1)
+                for rid, deadline, cap in self._reorder_snapshot(transport):
+                    self.assertGreaterEqual(deadline, previous[rid], "deadlines never decrease")
+                    self.assertLessEqual(deadline, cap, "deadline never exceeds frozen cap")
+                    self.assertEqual(cap, caps[rid], "cap is frozen at enqueue")
+                    previous[rid] = deadline
+            else:
+                self.fail("repeated demotions never hit the frozen cap")
+            self.assertGreaterEqual(moves, 1)
+            self.assertLess(moves, 5)
+        finally:
+            self._reorder_finish(fx)
+
+    def test_transport_reorder_refused_while_fence_active(self):
+        fx = self._reorder_fixture([
+            {"name": "alpha", "operation": "extract"},
+            {"name": "beta", "operation": "title"},
+        ])
+        try:
+            transport = fx["transport"]
+            transport.note_termination_unverified("test fence")
+            before = self._reorder_snapshot(transport)
+            moved, reason = transport.reorder_waiter(
+                self._reorder_request_id(transport, "beta"), -1)
+            self.assertEqual((moved, reason), (False, "fence_active"))
+            self.assertEqual(self._reorder_snapshot(transport), before)
+            transport.clear_termination_fence()
+            moved, reason = transport.reorder_waiter(
+                self._reorder_request_id(transport, "beta"), -1)
+            self.assertEqual((moved, reason), (True, "moved"))
+        finally:
+            self._reorder_finish(fx)
+
     def test_hold_timeout_never_releases_while_owner_thread_is_alive(self):
         transport = _BrowserTransport()
         holder_ready = threading.Event()

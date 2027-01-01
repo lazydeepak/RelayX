@@ -255,6 +255,14 @@ BROWSER_HOLD_TIMEOUTS = {
     "chrome_restart": 180.0,
 }
 
+#: Operation classes whose entries are barriers for operator reorder:
+#: submit/receipt are the protected transactional delivery classes;
+#: every other known class is unprotected, and any operation outside
+#: QUEUE_KNOWN_OPS (or an entry without binding identity) is a barrier.
+QUEUE_PROTECTED_OPS = frozenset({"submit", "receipt"})
+QUEUE_KNOWN_OPS = frozenset(BROWSER_HOLD_TIMEOUTS) | {
+    "session-create", "session-probe", "session-titles"}
+
 #: Hard termination budget for one owned adapter subprocess group.
 BROWSER_TERMINATION_GRACE = 5.0
 BROWSER_REAP_TIMEOUT = 10.0
@@ -395,7 +403,8 @@ class _BrowserTransport:
         self._metrics = {"executed": {}, "coalesced": 0, "cancelled": 0,
                          "waited": 0, "wait_seconds_total": 0.0,
                          "expired": 0, "excessive_wait": 0, "termination_unverified": 0,
-                         "termination_recovered": 0, "fairness_rejected": 0}
+                         "termination_recovered": 0, "fairness_rejected": 0,
+                         "reordered": 0}
         self._termination_unverified = None
         self._termination_fence = None
         self._retired_idents = set()
@@ -519,7 +528,11 @@ class _BrowserTransport:
             entry = {"owner": stored, "enqueued_at": enqueued_at,
                      "valid": valid, "hold_timeout": hold_timeout,
                      "granted": False,
-                     "wait_deadline_at": enqueued_at + wait_budget}
+                     "wait_deadline_at": enqueued_at + wait_budget,
+                     # Frozen reorder cap: original deadline plus a tied
+                     # allowance, fixed here at enqueue and never
+                     # recalculated from current time afterwards.
+                     "wait_cap_at": enqueued_at + wait_budget + min(own_hold, 300.0)}
             live = []
             if self._owner is not None:
                 live.append(self._owner)
@@ -617,6 +630,91 @@ class _BrowserTransport:
                     self._cond.notify_all()
                     return True
             return False
+
+    @staticmethod
+    def _queue_class(entry):
+        """Classify a waiter for reorder: protected, unprotected, barrier."""
+        owner = entry.get("owner") or {}
+        operation = str(owner.get("operation") or "")
+        if not owner.get("binding_id") or operation not in QUEUE_KNOWN_OPS:
+            return "barrier"
+        return "protected" if operation in QUEUE_PROTECTED_OPS else "unprotected"
+
+    def reorder_waiter(self, request_id, direction):
+        """Adjacently move one queued waiter up (-1) or down (+1).
+
+        Returns (moved, reason). The active owner is never movable (it is
+        not in the waiters list). Submit/receipt entries are protected:
+        they may move forward across known unprotected entries, never
+        backward, and preserve FIFO among themselves; unprotected
+        entries reorder only within protected-entry gaps; unknown
+        operation classes and binding-less global entries are barriers.
+        All projections are computed before any mutation: expiry
+        enforcement runs first under the lock, then fence, identity,
+        barrier, and frozen-cap checks refuse atomically (order and
+        every deadline unchanged). Deadlines only extend toward each
+        entry's frozen cap (original deadline + min(own_hold, 300s)).
+        """
+        if direction not in (-1, 1) or not request_id:
+            return False, "invalid_request"
+        with self._cond:
+            now = time.time()
+            self._enforce_expired(now)
+            if self._fence_blocks():
+                return False, "fence_active"
+            index = next((i for i, e in enumerate(self._waiters)
+                          if (e.get("owner") or {}).get("request_id") == request_id), None)
+            if index is None:
+                return False, "stale_entry"
+            other = index + direction
+            if other < 0 or other >= len(self._waiters):
+                return False, "at_boundary"
+            mover = self._waiters[index]
+            crossed = self._waiters[other]
+            mover_class = self._queue_class(mover)
+            crossed_class = self._queue_class(crossed)
+            if mover_class == "barrier" or crossed_class == "barrier":
+                return False, "barrier"
+            if crossed_class == "protected":
+                return False, "protected_crossing"
+            if direction == 1 and mover_class == "protected":
+                return False, "protected_demotion"
+            if direction == -1 and mover_class == "protected" and crossed_class != "unprotected":
+                return False, "protected_crossing"
+            grace = getattr(self, "_terminating_grace", BROWSER_TERMINATING_GRACE)
+            default_hold = getattr(self, "_hold_timeout", TRANSPORT_HOLD_TIMEOUT)
+            if self._owner is not None:
+                owner_deadline = self._owner.get("deadline_at")
+                if owner_deadline:
+                    owner_remaining = max(0.0, owner_deadline - now)
+                    # Grace only applies on the terminating/retirement path;
+                    # a live executing owner normally finishes by deadline.
+                    if self._owner.get("stage") == "terminating" or owner_deadline <= now:
+                        owner_remaining += grace
+                else:
+                    owner_remaining = 300.0 + grace
+            else:
+                owner_remaining = 0.0
+            new_order = list(self._waiters)
+            new_order[index], new_order[other] = new_order[other], new_order[index]
+            ahead = owner_remaining
+            projections = []
+            for entry in new_order:
+                cap = entry.get("wait_cap_at")
+                if cap is None:
+                    return False, "cap_missing"
+                projected = now + ahead
+                if projected > cap:
+                    return False, "cap_exceeded"
+                projections.append(projected)
+                ahead += min(entry.get("hold_timeout") or default_hold, 300.0)
+            self._waiters[index], self._waiters[other] = self._waiters[other], self._waiters[index]
+            for entry, projected in zip(new_order, projections):
+                entry["wait_deadline_at"] = max(entry.get("wait_deadline_at", projected),
+                                                min(projected, entry["wait_cap_at"]))
+            self._metrics["reordered"] = self._metrics.get("reordered", 0) + 1
+            self._cond.notify_all()
+            return True, "moved"
 
     def retire_owner(self, attempt_id=None, request_id=None):
         """Operator override: retire the current owner immediately.
@@ -896,6 +994,7 @@ class _BrowserTransport:
                     "coalesce_key": record.get("coalesce_key"),
                     "enqueued_at": entry["enqueued_at"],
                     "wait_deadline_at": entry.get("wait_deadline_at"),
+                    "wait_cap_at": entry.get("wait_cap_at"),
                     "wait_seconds": round(max(0.0, now - entry["enqueued_at"]), 3),
                 })
             return {
@@ -923,6 +1022,7 @@ class _BrowserTransport:
                     "termination_unverified": self._metrics["termination_unverified"],
                     "termination_recovered": self._metrics["termination_recovered"],
                     "fairness_rejected": self._metrics.get("fairness_rejected", 0),
+                    "reordered": self._metrics.get("reordered", 0),
                     "max_waiters_per_project": getattr(self, "_max_waiters_per_project", BROWSER_MAX_WAITERS_PER_PROJECT),
                     "excessive_wait_seconds": getattr(self, "_excessive_wait_seconds", BROWSER_EXCESSIVE_WAIT),
                     "hold_timeout_seconds": getattr(self, "_hold_timeout", TRANSPORT_HOLD_TIMEOUT),
@@ -1271,6 +1371,11 @@ class LiveAdapters:
     def cancel_transport_waiter(self, request_id):
         """Operator override: cancel one queued transport attempt."""
         return self._transport.cancel_waiter(request_id)
+
+    def reorder_transport_waiter(self, request_id, direction):
+        """Operator override: adjacently reorder one queued transport wait."""
+        moved, reason = self._transport.reorder_waiter(request_id, direction)
+        return {"ok": moved, "moved": moved, "reason": reason}
 
     def retire_transport_owner(self, attempt_id=None, request_id=None):
         """Operator override: retire the wedged current transport owner."""

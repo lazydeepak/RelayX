@@ -415,7 +415,8 @@ _PINNED_ACTIONS = {"start", "start_new_session", "loop_detector_reset", "loop_de
                    "approve_stop", "recovery_dismiss", "deliver_unresolved", "verify_receipt",
                    "retry_now", "change_worker_model", "clear_awaiting_worker",
                    "feed_awaiting_report", "send_worker_message", "answer_worker_question",
-                   "cancel_transport_waiter", "retire_transport_owner", "clear_termination_fence"}
+                   "cancel_transport_waiter", "retire_transport_owner", "clear_termination_fence",
+                   "reorder_transport_waiter"}
 _MASTER_TOKEN_ACTIONS = frozenset(_PINNED_ACTIONS | {"verify"})
 
 
@@ -5035,13 +5036,47 @@ class App:
                 result = engine.clear_awaiting_worker()
                 return {**result, "project_id": project_id, "pair_id": pair_key}
             if action in ("cancel_transport_waiter", "retire_transport_owner",
-                          "clear_termination_fence"):
+                          "clear_termination_fence", "reorder_transport_waiter"):
                 fn = getattr(self.adapters, action, None)
                 if not callable(fn):
                     raise RuntimeError("Transport queue override is unavailable for this endpoint")
                 snapshot = self._transport_snapshot()
                 binding = _binding_id(getattr(engine, "planner_url", "") or "",
                                        getattr(engine, "worker_session", "") or "")
+                if action == "reorder_transport_waiter":
+                    request_id = str(data.get("request_id") or "")
+                    raw_direction = data.get("direction")
+                    direction = {"up": -1, "down": 1}.get(raw_direction, raw_direction)
+                    if direction not in (-1, 1):
+                        raise ValueError("Reorder direction must be up or down")
+                    entry = next((e for e in (snapshot.get("pending") or [])
+                                  if e.get("request_id") == request_id), None)
+                    if entry is None:
+                        raise ValueError("Queue entry changed; refresh and retry")
+                    if entry.get("binding_id") != binding or entry.get("project_id") != project_id:
+                        raise ValueError("Queue entry does not belong to this slot")
+                    result = fn(request_id, direction) or {}
+                    if result.get("ok"):
+                        after = self._transport_snapshot()
+                        position = next((e.get("position") for e in (after.get("pending") or [])
+                                         if e.get("request_id") == request_id), None)
+                        message = (f"Queued transport operation moved to position {position}"
+                                   if position else "Queued transport operation moved")
+                    else:
+                        reasons = {
+                            "fence_active": "termination fence is active",
+                            "protected_crossing": "protected submit/receipt ordering would change",
+                            "protected_demotion": "protected submit/receipt entries cannot move backward",
+                            "barrier": "entry is a protected barrier for reordering",
+                            "cap_exceeded": "projected wait exceeds the frozen cap",
+                            "at_boundary": "entry is already at that end of the queue",
+                            "stale_entry": "queue entry changed; refresh and retry",
+                        }
+                        detail = reasons.get(result.get("reason"), "reorder refused")
+                        message = f"Reorder refused ({detail}); queue unchanged"
+                    return {"ok": bool(result.get("ok")), "moved": bool(result.get("moved")),
+                            "reason": result.get("reason"), "project_id": project_id,
+                            "pair_id": pair_key, "message": message}
                 if action == "cancel_transport_waiter":
                     request_id = str(data.get("request_id") or "")
                     entry = next((e for e in (snapshot.get("pending") or [])
@@ -5552,7 +5587,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/database/backup": result = self.app().database_backup()
             elif path == "/api/database/backup_delete": result = self.app().database_backup_delete(data.get("name"))
             elif path == "/api/database/import": result = self.app().database_import(data)
-            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/close_planner_tabs", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume",
+            elif path in ("/api/start", "/api/stop", "/api/pause", "/api/verify", "/api/refresh_planner", "/api/open_planner", "/api/reopen_planner", "/api/close_planner_tabs", "/api/allow_duplicate", "/api/send_planner_message", "/api/approve_stop", "/api/recovery_dismiss", "/api/deliver_unresolved", "/api/verify_receipt", "/api/retry_now", "/api/change_worker_model", "/api/clear_awaiting_worker", "/api/feed_awaiting_report", "/api/send_worker_message", "/api/answer_worker_question", "/api/cancel_transport_waiter", "/api/retire_transport_owner", "/api/clear_termination_fence", "/api/reorder_transport_waiter", "/api/emergency_stop", "/api/release_emergency_stop", "/api/resume",
              "/api/engine_behavior_backup_save", "/api/engine_behavior_backup_restore",
              "/api/engine_behavior_backup_delete",
              "/api/runtime_default_save", "/api/runtime_default_clear",

@@ -213,7 +213,7 @@ function renderTransportPanel() {
     }
     return null;
   };
-  const overrideBtn = (label, armedLabel, titleText, entry, action, extra) => {
+  const overrideBtn = (label, armedLabel, titleText, entry, action, extra, forceDisabled) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn small-btn danger';
@@ -223,8 +223,9 @@ function renderTransportPanel() {
       : (typeof selectedProjectId !== 'undefined' && selectedProjectId
         ? { projectId: selectedProjectId, pairId: typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null }
         : null);
-    btn.disabled = !pair || typeof post !== 'function';
+    btn.disabled = !pair || !!forceDisabled || typeof post !== 'function';
     if (!pair) btn.title = 'Pair for this queue entry not found';
+    else if (forceDisabled) btn.title = 'Already at that end of the queue';
     const key = `${action}:${(extra && (extra.request_id || extra.attempt_id)) || (entry && entry.request_id) || 'global'}`;
     btn.onclick = async () => {
       const arm = globalThis.__transportOverrideArm || null;
@@ -286,9 +287,19 @@ function renderTransportPanel() {
         suffix += remaining >= 0 ? ` \u00b7 expires in ${formatDurationHMS(remaining)}` : ' \u00b7 expired';
       }
       line.textContent = `Position ${entry.position} \u2014 ${entry.name} \u00b7 ${entry.operationLabel} \u00b7 waiting ${formatDurationHMS(entry.waitSeconds)}${suffix}`;
-      line.append(overrideBtn('Cancel wait', 'Confirm cancel',
-        'Operator override: cancel this queued transport wait',
-        entry, '/api/cancel_transport_waiter', { request_id: entry.request_id || '' }));
+      line.append(
+        overrideBtn('Move up', 'Confirm move up',
+          'Move this queued operation one position earlier (shared queue: other slots behind it may be delayed)',
+          entry, '/api/reorder_transport_waiter',
+          { request_id: entry.request_id || '', direction: -1 }, entry.position <= 1),
+        overrideBtn('Move down', 'Confirm move down',
+          'Move this queued operation one position later (shared queue: other slots behind it may start sooner)',
+          entry, '/api/reorder_transport_waiter',
+          { request_id: entry.request_id || '', direction: 1 },
+          entry.position >= rows.pending.length),
+        overrideBtn('Cancel wait', 'Confirm cancel',
+          'Operator override: cancel this queued transport wait',
+          entry, '/api/cancel_transport_waiter', { request_id: entry.request_id || '' }));
       return line;
     }));
   } else {

@@ -152,6 +152,10 @@ class FakeAdapters:
             return dict(self.close_tabs_result)
         finally:
             self.release_transport()
+    def reorder_transport_waiter(self, request_id, direction):
+        moved, reason = self._transport.reorder_waiter(request_id, direction)
+        return {"ok": moved, "moved": moved, "reason": reason}
+
     def chrome_restart_preflight(self):
         return {"label": "com.relayx.chrome", "profile": "/fixture/profile",
                 "plist_profile": "/fixture/profile", "cdp_port": 9223,
@@ -1192,6 +1196,66 @@ class DashboardTests(unittest.TestCase):
         partial = app.mutate("close_planner_tabs", {"project_id": app.selected_project_id})
         self.assertFalse(partial["ok"])
         self.assertIn("Closed 1 of 2 Planner tab(s); 1 remain", partial["message"])
+
+    def test_reorder_transport_waiter_moves_pinned_entry_and_refuses_stale(self):
+        app = self.app()
+        engine = app._engine_for_pair(app.selected_project_id)
+        release_owner = threading.Event()
+        holder_ready = threading.Event()
+
+        def acquire(owner, key):
+            return self.adapters.acquire_transport(
+                {**owner, "coalesce_key": key}, hold_timeout=120.0)
+
+        def hold():
+            acquire({"project_id": app.selected_project_id,
+                     "planner_url": engine.planner_url,
+                     "worker_session": engine.worker_session,
+                     "operation": "extract"}, "reorder-holder")
+            holder_ready.set()
+            release_owner.wait(10)
+            self.adapters.release_transport()
+
+        def wait_for(key, url):
+            acquire({"project_id": app.selected_project_id,
+                     "planner_url": url,
+                     "worker_session": engine.worker_session,
+                     "operation": "title"}, key)
+            self.adapters.release_transport()
+
+        threads = [threading.Thread(target=hold)]
+        threads[0].start()
+        self.assertTrue(holder_ready.wait(5))
+        try:
+            for key in ("reorder-alpha", "reorder-beta"):
+                t = threading.Thread(target=wait_for, args=(key, engine.planner_url))
+                t.start()
+                threads.append(t)
+            self.assertTrue(any(
+                len(self.adapters.transport_status()["pending"]) == 2
+                for _ in range(100)
+                if not time.sleep(0.02)))
+            pending = self.adapters.transport_status()["pending"]
+            beta_id = pending[1]["request_id"]
+            moved = app.mutate("reorder_transport_waiter", {
+                "project_id": app.selected_project_id, "pair_id": engine.pair_id,
+                "request_id": beta_id, "direction": -1})
+            self.assertTrue(moved["ok"])
+            self.assertIn("moved to position 1", moved["message"])
+            after = self.adapters.transport_status()["pending"]
+            self.assertEqual(after[0]["request_id"], beta_id)
+            with self.assertRaisesRegex(ValueError, "Queue entry changed"):
+                app.mutate("reorder_transport_waiter", {
+                    "project_id": app.selected_project_id, "pair_id": engine.pair_id,
+                    "request_id": "missing-request", "direction": -1})
+            with self.assertRaisesRegex(ValueError, "direction"):
+                app.mutate("reorder_transport_waiter", {
+                    "project_id": app.selected_project_id, "pair_id": engine.pair_id,
+                    "request_id": beta_id, "direction": 0})
+        finally:
+            release_owner.set()
+            for t in threads:
+                t.join(5)
 
     def test_standalone_verify_button_checks_form_connections_without_starting(self):
         app = self.app()
