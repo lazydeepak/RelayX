@@ -246,19 +246,29 @@ that escalation, do not immediately stop; follow this order:
 
 ## Planner–Worker agreement and authority
 
-Planner and Worker must discuss the goal, implementation, risks and
-acceptance criteria until they reach sufficient technical agreement.
-Within the Owner's delegated scope, that agreement authorizes
-implementation, testing, corrections and documentation without repeated
-Owner permission. The delegated scope is the Owner-stated goal and
-permission scope for the assignment (see Master Worker rule 1); outside
-it, permission is required per task.
+The Owner sets goals and priorities and may delegate bounded project,
+milestone or assignment scope. Use the canonical register and recorded
+Owner decisions to establish that scope, its exclusions and any special
+permissions.
 
-Escalate to the Owner only decisions that exceed delegated authority,
-materially change project direction, introduce significant risk, or
-require authorization for external actions. Ordinary technical issues
-inside the agreed scope are resolved by Planner and Worker within the
-same assignment, not bounced to the Owner.
+Before implementation, Planner and Worker must discuss the objective,
+scope, exclusions, alternatives, simplicity, feasibility, impact, risks,
+acceptance evidence and stop conditions. Challenge assumptions and compare
+the viable approaches. Once both roles agree that these points are
+sufficiently resolved, that agreement authorizes routine implementation,
+testing, corrections and documentation within the existing delegated
+scope. Do not wait for or request a separate Owner approval for each
+in-scope implementation decision.
+
+Agreement does not create or expand authority. It does not authorize
+work outside the Owner-stated goal or recorded scope, material changes
+in project direction, significant new risks, external data transmission,
+or live lifecycle actions such as starting, stopping, rebinding or
+restarting a pair/dashboard. Those remain subject to their applicable
+recorded authorization and runtime rules. If the scope, risk or authority
+boundary is unclear, Planner and Worker first resolve what they can from
+the register and source evidence; escalate only the specific unresolved
+decision that exceeds their delegation.
 
 Before requesting Owner acceptance, verify the complete user goal
 through real backend wiring, usable UI/UX, end-to-end behavior and
