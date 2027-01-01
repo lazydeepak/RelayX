@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 77 · fully_accepted: 46 · claimed: 11 · verified: 1 · technically_accepted: 6 · active: 0 · ready: 1 · proposed: 10 · blocked: 0
+- Jobs: 78 · fully_accepted: 46 · claimed: 12 · verified: 1 · technically_accepted: 6 · active: 0 · ready: 1 · proposed: 10 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -44,11 +44,12 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-BUSY-WAIT-RECOVERY-01** (technically_accepted) — Automatic busy-wait recovery (no fence for never-submitted deliveries)
 - **RELAYX-WATCH-MOBILE-NAV-CORRECTIVE-01** (verified) — Responsive navigation corrective fixes (visible labels, touch-tablet rail, resize state, focus)
 - **RELAYX-UNCONFIGURED-START-GATE-01** (claimed) — Disable Start fresh for slots without Planner/Worker binding
+- **RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01** (claimed) — Sidebar exchange count visibility for running slots
 
 ## Milestones
 
 - **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 25/36
-- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/29
+- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/30
 - **RELAYX-RELAY-RELIABILITY** (active) — Relay delivery and recovery correctness · fully accepted 0/6
 
 Updated from register updated_at: 2026-12-31. Full record: docs/progress.yaml.

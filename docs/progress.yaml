@@ -5853,6 +5853,63 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-directed-unconfigured-start-gate-2027-01-01
+- id: RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Sidebar exchange count visibility for running slots
+  objective: Make the running sidebar subtitle exchange count fully visible at expanded-rail and overlay-open widths by wrapping the existing label, preserving its exact text and order, within at most 3 rendered lines and no more than 2 measured line-heights of growth.
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-CLARIFICATION-PLANNER-WORKER-AGREEMENT-2027-01-01
+    text: 'Owner clarified 2027-01-01 that bounded changes may proceed under the completed Planner-Worker agreement without separate Owner approval (direct wording in session: you do not need approval for such changes if Worker and Planner agree). Planner-Worker design agreement completed 2027-01-01: Option A CSS wrapping only; Option B reordering is not an automatic fallback and any approach switch requires renewed design agreement.'
+    scope_in:
+    - 'dashboard.css only: #pair_rail .sidebar-pair-status wrapping behavior (white-space normal); a min-width 0 adjustment on the status-text child only if rendered evidence proves it necessary'
+    - 'Focused frontend regression coverage for the wrapping rule and unchanged label composition'
+    - 'Isolated synthetic rendered fixture evidence at expanded-rail and overlay-open widths (longest running phase with 100+ exchanges, starting 0 and 100 exchanges, paused/stopped, Attention badge), with screenshots and measurements recorded for Planner review'
+    - 'Register evidence and generated docs/CURRENT.md in the same implementation change'
+    scope_out:
+    - 'RELAYX-WATCH-SLOT-TIMERS record (fully accepted; unchanged, not reopened)'
+    - 'Any JS label-composition change, backend/data change, fleet-row change, rail redesign or grouped-navigation/search/collapse behavior change'
+    - 'Live pair actions, dashboard restart, or live ChatGPT probe; any switch to Option B reordering without renewed design agreement'
+  acceptance:
+    criteria:
+    - 'Running subtitle exchange segment fully visible with no clipping at expanded-rail desktop width and at 1021-1280px overlay-open width, for the longest phase label with 100+ exchanges'
+    - 'At most 3 rendered lines and no more than 2 measured line-heights of growth versus the one-line baseline for the longest fixture; exceeding either limit, clipping content, Attention-badge interference, or loss of pair-rail scroll reachability stops implementation for renewed design agreement (no automatic Option B switch)'
+    - 'Starting state with 0 and 100 exchanges, and paused/stopped states, render correctly; Attention badge coexists readably with wrapped status text'
+    - 'Exact current label text and order preserved (phase, Next, uptime, exchanges); timer job record unchanged; grouped-navigation behavior unchanged'
+    - 'Focused frontend tests and the repository full check chain pass; rendered screenshots and measurements recorded for independent Planner review before any technical acceptance'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: null
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  - git diff --check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Recorded under Planner-Worker agreement per Owner clarification 2027-01-01; implementing bounded CSS wrapping only, with isolated rendered verification. Technical acceptance pending Planner review; Owner acceptance pending separately.
+  evidence:
+  - 'Finding: running sidebar subtitle appends exchanges last (dashboard-nav.js liveLabel branch) while #pair_rail .sidebar-pair-status clips with nowrap/ellipsis (dashboard.css), hiding the exchange count first at rail width. Adopted watchlist scope (docs/relay-beacon-watch.md Feature mapping, per-slot timers row) explicitly includes per-slot exchanges in sidebar/pair subtitles. Prior preview-only probe reported (not re-verified by this record): white-space normal made the long Dev running label fully visible at expanded and overlay-open widths with one extra line (82px to 98px), other labels and phone layout unchanged.'
+  provenance:
+    derived_from:
+    - RELAYX-WATCH-SLOT-TIMERS
+  extensions:
+    origin: sidebar-exchange-clipping-finding-2027-01-01
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
