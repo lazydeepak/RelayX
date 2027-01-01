@@ -169,25 +169,38 @@ def promotable(reg):
             key = (1, 0, ms_index.get(job.get("milestone"), len(ms_index)), index)
         indexed.append((key, index, job))
     indexed.sort(key=lambda item: item[0])
-    eligible_ids = {job.get("id") for _, _, job in indexed}
+    # Dependency topology only breaks ties within an otherwise equal
+    # (tier, priority value, milestone) bucket: an edge never moves a
+    # prerequisite ahead of a higher-priority or earlier-milestone
+    # dependent. Bucket order itself comes from the base sort key above.
+    buckets = {}
+    bucket_order = []
+    for item in indexed:
+        bucket = item[0][:3]
+        if bucket not in buckets:
+            buckets[bucket] = []
+            bucket_order.append(bucket)
+        buckets[bucket].append(item)
     out = []
-    emitted = set()
-    remaining = list(indexed)
-    while remaining:
-        progressed = False
-        for item in list(remaining):
-            job = item[2]
-            prereqs = {d.get("id") for d in (job.get("depends_on") or [])
-                       if isinstance(d, dict) and d.get("id") in eligible_ids}
-            if prereqs <= emitted:
-                out.append(job)
-                emitted.add(job.get("id"))
-                remaining.remove(item)
-                progressed = True
+    for bucket in bucket_order:
+        remaining = list(buckets[bucket])
+        bucket_ids = {job.get("id") for _, _, job in remaining}
+        emitted = set()
+        while remaining:
+            progressed = False
+            for item in list(remaining):
+                job = item[2]
+                prereqs = {d.get("id") for d in (job.get("depends_on") or [])
+                           if isinstance(d, dict) and d.get("id") in bucket_ids}
+                if prereqs <= emitted:
+                    out.append(job)
+                    emitted.add(job.get("id"))
+                    remaining.remove(item)
+                    progressed = True
+                    break
+            if not progressed:  # dependency cycle: validate() reports it separately
+                out.extend(job for _, _, job in remaining)
                 break
-        if not progressed:  # dependency cycle: validate() reports it separately
-            out.extend(job for _, _, job in remaining)
-            break
     return out
 
 

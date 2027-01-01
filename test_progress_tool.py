@@ -74,6 +74,33 @@ class PromotableOrderingTests(unittest.TestCase):
         got = [j["id"] for j in progress_tool.promotable(_reg(jobs))]
         self.assertEqual(got, ["PREREQ", "DEPENDENT"])
 
+    def test_dependency_does_not_override_owner_priority(self):
+        jobs = [
+            _job("DEPENDENT", value=1, set_by="user",
+                 deps=[{"id": "PREREQ", "min_level": "claimed"}]),
+            _job("PREREQ", value=5, set_by="user"),
+        ]
+        got = [j["id"] for j in progress_tool.promotable(_reg(jobs))]
+        self.assertEqual(got, ["DEPENDENT", "PREREQ"])
+
+    def test_dependency_orders_prerequisite_first_at_equal_priority(self):
+        jobs = [
+            _job("DEPENDENT", value=2, set_by="owner_direct",
+                 deps=[{"id": "PREREQ", "min_level": "claimed"}]),
+            _job("PREREQ", value=2, set_by="owner_direct"),
+        ]
+        got = [j["id"] for j in progress_tool.promotable(_reg(jobs))]
+        self.assertEqual(got, ["PREREQ", "DEPENDENT"])
+
+    def test_dependency_does_not_override_milestone_order(self):
+        jobs = [
+            _job("PREREQ-M2", milestone="M2"),
+            _job("DEPENDENT-M1", milestone="M1",
+                 deps=[{"id": "PREREQ-M2", "min_level": "claimed"}]),
+        ]
+        got = [j["id"] for j in progress_tool.promotable(_reg(jobs))]
+        self.assertEqual(got, ["DEPENDENT-M1", "PREREQ-M2"])
+
     def test_generate_current_shows_status_and_free_text_heading(self):
         reg = _reg([
             _job("PLAN-A", status="proposed"),
