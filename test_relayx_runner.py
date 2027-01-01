@@ -5568,10 +5568,10 @@ class RelayRunnerTests(unittest.TestCase):
 
     def test_transport_reorder_adjacent_moves_change_grant_order(self):
         fx = self._reorder_fixture([
-            {"name": "alpha", "operation": "extract", "hold": 120.0},
-            {"name": "beta", "operation": "title", "hold": 60.0},
-            {"name": "gamma", "operation": "draft", "hold": 60.0},
-        ])
+            {"name": "alpha", "operation": "extract", "hold": 30.0},
+            {"name": "beta", "operation": "title", "hold": 30.0},
+            {"name": "gamma", "operation": "draft", "hold": 30.0},
+        ], owner_hold=120.0)
         try:
             transport = fx["transport"]
             gamma = self._reorder_request_id(transport, "gamma")
@@ -5657,7 +5657,7 @@ class RelayRunnerTests(unittest.TestCase):
 
     def test_transport_reorder_repeated_demotions_respect_frozen_cap(self):
         specs = [{"name": "mover", "operation": "extract", "hold": 60.0}] + [
-            {"name": f"cross{i}", "operation": "tab-state", "hold": 120.0} for i in range(3)]
+            {"name": f"cross{i}", "operation": "tab-state", "hold": 45.0} for i in range(3)]
         fx = self._reorder_fixture(specs)
         try:
             transport = fx["transport"]
@@ -5686,6 +5686,31 @@ class RelayRunnerTests(unittest.TestCase):
                 self.fail("repeated demotions never hit the frozen cap")
             self.assertGreaterEqual(moves, 1)
             self.assertLess(moves, 5)
+        finally:
+            self._reorder_finish(fx)
+
+    def test_transport_reorder_projection_includes_grace_for_live_owner(self):
+        # Owner (10s hold) is still before its deadline, yet the watchdog
+        # may retain it through deadline+grace (60s). Projected grant for
+        # the mover after one demotion across a 130s crosser is
+        # owner_deadline + grace + 130s, beyond the mover cap
+        # (original deadline ~130s + 60s allowance); without grace it
+        # would appear to fit. The move must refuse atomically.
+        fx = self._reorder_fixture([
+            {"name": "mover", "operation": "extract", "hold": 60.0},
+            {"name": "crosser", "operation": "tab-state", "hold": 130.0},
+        ])
+        try:
+            transport = fx["transport"]
+            owner = transport.status()["owner"]
+            self.assertIsNotNone(owner)
+            self.assertGreater(owner["deadline_at"], time.time(),
+                               "owner must still be before its deadline for this boundary case")
+            before = self._reorder_snapshot(transport)
+            moved, reason = transport.reorder_waiter(
+                self._reorder_request_id(transport, "mover"), 1)
+            self.assertEqual((moved, reason), (False, "cap_exceeded"))
+            self.assertEqual(self._reorder_snapshot(transport), before)
         finally:
             self._reorder_finish(fx)
 

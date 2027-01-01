@@ -686,11 +686,11 @@ class _BrowserTransport:
             if self._owner is not None:
                 owner_deadline = self._owner.get("deadline_at")
                 if owner_deadline:
-                    owner_remaining = max(0.0, owner_deadline - now)
-                    # Grace only applies on the terminating/retirement path;
-                    # a live executing owner normally finishes by deadline.
-                    if self._owner.get("stage") == "terminating" or owner_deadline <= now:
-                        owner_remaining += grace
+                    # The watchdog can retain a live owner through
+                    # deadline_at + terminating_grace (even before its
+                    # deadline), so every deadline-bearing owner projects
+                    # with grace included.
+                    owner_remaining = max(0.0, owner_deadline - now) + grace
                 else:
                     owner_remaining = 300.0 + grace
             else:
