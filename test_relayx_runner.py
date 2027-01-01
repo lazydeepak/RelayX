@@ -4830,6 +4830,62 @@ class RelayRunnerTests(unittest.TestCase):
         for (_op, _hold, span), (_expected_op, expected_hold) in zip(grants, expected):
             self.assertAlmostEqual(span, expected_hold, places=3)
 
+    def test_queued_open_then_extract_fifo_and_extract_deadline_not_earlier(self):
+        # Observed mismatch (screenshot 2027-01-01): queued Open tab at
+        # Position 1 expired in ~33min while the later Extract at
+        # Position 2 expired in ~5min, because the direct open acquire
+        # inherited the 1800s default hold. With per-operation holds
+        # (open 120s, extract 120s) the later Extract waiter's deadline
+        # must not be earlier than the earlier Open-tab waiter's.
+        transport = _BrowserTransport()
+        transport.acquire({"project_id": "blocker", "operation": "extract"},
+                          hold_timeout=BROWSER_HOLD_TIMEOUTS["extract"])
+        granted = []
+
+        def waiter(project_id, operation):
+            hold = BROWSER_HOLD_TIMEOUTS[operation]
+            record = transport.acquire(
+                {"project_id": project_id, "operation": operation},
+                hold_timeout=hold)
+            if record:
+                granted.append((project_id, operation))
+                transport.release()
+
+        def wait_for_pending(count):
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                pending = transport.status()["pending"]
+                if len(pending) >= count:
+                    return pending
+                time.sleep(0.01)
+            self.fail(f"timed out waiting for {count} queued waiter(s)")
+
+        open_thread = threading.Thread(
+            target=waiter, args=("open-project", "open"), daemon=True)
+        extract_thread = threading.Thread(
+            target=waiter, args=("extract-project", "extract"), daemon=True)
+        try:
+            open_thread.start()
+            # Deterministic enqueue order: only start Extract once the
+            # Open-tab waiter is visibly queued at Position 1.
+            wait_for_pending(1)
+            extract_thread.start()
+            pending = wait_for_pending(2)
+            self.assertEqual(
+                [(row["position"], row["project_id"], row["operation"])
+                 for row in pending],
+                [(1, "open-project", "open"), (2, "extract-project", "extract")])
+            self.assertGreaterEqual(pending[1]["wait_deadline_at"],
+                                    pending[0]["wait_deadline_at"])
+        finally:
+            transport.release()
+            open_thread.join(5)
+            extract_thread.join(5)
+        self.assertFalse(open_thread.is_alive())
+        self.assertFalse(extract_thread.is_alive())
+        self.assertEqual(granted, [("open-project", "open"),
+                                   ("extract-project", "extract")])
+
     def test_background_open_respects_shared_queue_across_slots(self):
         adapters = FakeAdapters()
         first = RelayRunner(self.tmp.name, "https://chatgpt.com/c/planner-a", "ses_a",
