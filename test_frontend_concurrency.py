@@ -1207,6 +1207,25 @@ console.log("next session title preview ok");
         self.assertIn('id="cockpit_live_events_more"', html_now)
         self.assertIn(".cockpit-panel > .cockpit-flow-section { order: -1; }",
                       (ROOT / "dashboard.css").read_text(encoding="utf8"))
+        # Start panel merged under the head: DOM after .cockpit-head and
+        # before the activity section / flow section; visual order comes
+        # from explicit grid order (activity < head < start panel < details).
+        html_merged = INDEX.read_text(encoding="utf8")
+        self.assertLess(html_merged.index('class="cockpit-head"'),
+                        html_merged.index('id="cockpit_start_panel"'))
+        self.assertLess(html_merged.index('id="cockpit_start_panel"'),
+                        html_merged.index('id="cockpit_now"'))
+        self.assertLess(html_merged.index('id="cockpit_start_panel"'),
+                        html_merged.index('class="cockpit-flow-section"'))
+        css_merged = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        self.assertIn(".cockpit-panel > #cockpit_now { order: 0; }", css_merged)
+        self.assertIn(".cockpit-panel > .cockpit-head { order: 1; }", css_merged)
+        self.assertIn(".cockpit-panel > #cockpit_start_panel { order: 2; }", css_merged)
+        self.assertIn(".cockpit-panel > .cockpit-details-disclosure { order: 3; }", css_merged)
+        self.assertIn("#cockpit_start_panel[hidden] { display: none !important; }", css_merged)
+        # Auto-resume row lifted out of the Details fold, visible with the panel.
+        self.assertLess(html_merged.index('id="cockpit_autoresume_row"'),
+                        html_merged.index('id="cockpit_start_details"'))
         self.assertIn("Hide details ▴", module_source())
         self.assertIn('id="cockpit_kickoff_drawer" class="cockpit-kickoff-drawer" hidden', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_kickoff_summary"', INDEX.read_text(encoding="utf8"))

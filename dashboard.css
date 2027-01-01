@@ -1081,9 +1081,18 @@ dialog.modal-overlay::backdrop { background: rgba(0,0,0,.55); }
 }
 /* Cockpit (selected-pair coordination surface, adapted from Relay Beacon overview) */
 .cockpit-panel { display: grid; gap: var(--space-3); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md); background: var(--panel); padding: var(--space-3) var(--space-4); box-shadow: var(--shadow-soft); }
-/* Flow first at every width: SVG + live line + folded start details +
-   promoted payload stay above identity/activity/transport panels. */
+/* Cockpit order at every width: flow section first, then the activity
+   message and transport, then the head (identity + action buttons), then
+   the folded start-flow section, then Relay Details. */
 .cockpit-panel > .cockpit-flow-section { order: -1; }
+.cockpit-panel > #cockpit_now { order: 0; }
+.cockpit-panel > .cockpit-head { order: 1; }
+.cockpit-panel > #cockpit_start_panel { order: 2; }
+.cockpit-panel > .cockpit-details-disclosure { order: 3; }
+#cockpit_start_panel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+#cockpit_start_panel[hidden] { display: none !important; }
+#cockpit_start_narration { flex: 1 1 220px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cockpit_start_summary_bar, #cockpit_start_details, .cockpit-start-autoresume-row, #cockpit_start_panel .cockpit-kickoff-drawer { flex: 1 1 100%; }
 .cockpit-panel[hidden] { display: none !important; }
 .cockpit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
 .cockpit-identity { min-width: 0; }

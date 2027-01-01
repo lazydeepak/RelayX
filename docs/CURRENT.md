@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 91 · fully_accepted: 64 · claimed: 8 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 0 · proposed: 13 · blocked: 0
+- Jobs: 93 · fully_accepted: 64 · claimed: 10 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 0 · proposed: 13 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -38,10 +38,12 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01** (technically_accepted) — Sidebar exchange count visibility for running slots
 - **RELAYX-WATCH-SLOT-TIMERS-RAIL-WRAP-01** (claimed) — Sidebar pair subtitle wraps instead of truncating exchange count
 - **RELAYX-STALE-ERROR-CLEAR-01** (claimed) — Successful cycle events clear stale dashboard-action pair errors
+- **RELAYX-TRANSPORT-QUEUE-ORDERING-01** (claimed) — Browser transport queue wait budgets follow per-operation hold ceilings
+- **RELAYX-COCKPIT-START-PANEL-MERGE-01** (claimed) — Merge cockpit start panel under the action-buttons head, compact and folded
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 39/46
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 39/48
 - **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 21/33
 - **RELAYX-RELAY-RELIABILITY** (active) — Relay delivery and recovery correctness · fully accepted 1/6
 

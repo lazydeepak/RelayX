@@ -6611,6 +6611,112 @@ jobs:
     derived_from: []
   extensions:
     origin: owner-directed-stale-error-clear-2027-01-01
+- id: RELAYX-TRANSPORT-QUEUE-ORDERING-01
+  milestone: RELAYX-MULTISLOT
+  title: Browser transport queue wait budgets follow per-operation hold ceilings
+  objective: The transport queue grants strictly FIFO by enqueue order, but direct adapter operations (open, refresh, reopen, submit_message) acquired the transport without their per-operation hold timeout, inheriting the 1800s default; their wait budgets (derived from the hold) therefore expired in ~33min beside a ~5min Extract wait, making queue expiry order invert position order in the dashboard dialog. Direct acquires now pass BROWSER_HOLD_TIMEOUTS for their operation so wait budgets and hold ceilings share the same per-operation scale as engine _browser_op calls
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-REPORT-TRANSPORT-QUEUE-ORDERING-2027-01-01
+    text: 'Owner reported in-session on 2027-01-01 with a dashboard screenshot (queue ma ordering xaina): Position 1 RelayX Open tab expires in 00:32:53 ahead of Position 2 OdareHub Extract expires in 00:04:59, so the displayed queue order looked unordered.'
+    scope_in:
+    - 'relayx_runner.py: open_planner, refresh_planner, reopen_planner and submit_message pass BROWSER_HOLD_TIMEOUTS[operation] to acquire_transport (open 120s, refresh 180s, reopen 180s, submit 240s), matching the existing _browser_op mapping'
+    - 'test_relayx_runner.py: direct-op hold-timeout grant coverage asserting each operation deadline span equals its per-operation ceiling'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Grant discipline itself (already strict FIFO: append-ordered waiters, only waiters[0] granted; verified live by monotonic enqueued_at against position) and frontend queue-row rendering'
+    - 'Engine _browser_op hold mapping, transport tuning bounds, and any live pair action or dashboard restart (fix loads on next authorized restart)'
+  acceptance:
+    criteria:
+    - open/refresh/reopen/submit direct acquires grant with deadline spans equal to BROWSER_HOLD_TIMEOUTS ceilings, not the 1800s default (runner test)
+    - Mixed-op queue waits share one budget scale, so expiry order no longer inverts FIFO position order for short operations behind a long-budget waiter (timestamped live sample showed monotonic position/enqueued_at before the fix; budget scale unified by the test)
+    - Existing transport, admission and dashboard suites unchanged and passing
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py test_dashboard.py -q
+  - ruff check relayx_runner.py test_relayx_runner.py
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Fix implemented and measured in working tree; live load needs an authorized dashboard restart (separate action). Planner technical review pending, Owner acceptance pending separately.
+  evidence:
+  - 'Diagnosis 2027-01-01 (read-only): _BrowserTransport grants only waiters[0] and appends under the condition lock (relayx_runner.py acquire lines 527, 549-552), status() enumerates that order as position, and a live 6-sample poll of /api/status showed enqueued_at monotonic with position in every sample — grant ordering was already FIFO. The visible disorder was expiry: wait_budget includes own_hold, and the four direct acquire sites (refresh_planner, open_planner, reopen_planner, submit_message) passed no hold_timeout, inheriting the 1800s TRANSPORT_HOLD_TIMEOUT default (budget ~1975s ≈ 32:53 in the screenshot) while engine Extract passes 120s (budget capped 300s ≈ 04:59), inverting expiry order against position order. BROWSER_HOLD_TIMEOUTS already defines open 120, refresh 180, reopen 180, submit 240, but only _browser_op consulted it.'
+  - 'Fix measured 2027-01-01: the four direct acquires now pass BROWSER_HOLD_TIMEOUTS[operation]. Tests: new test_direct_adapter_ops_use_per_operation_hold_timeouts PASS (asserts grant operation, passed hold and deadline span per op); focused transport/open tests 3 passed; test_relayx_runner.py + test_dashboard.py 492 passed; ruff clean. Live dashboard still runs the pre-fix process until an authorized restart loads the change.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-report-transport-queue-ordering-2027-01-01
+- id: RELAYX-COCKPIT-START-PANEL-MERGE-01
+  milestone: RELAYX-MULTISLOT
+  title: Merge cockpit start panel under the action-buttons head, compact and folded
+  objective: The cockpit start panel (start narration, kickoff summary, steps, auto-resume) sits at the end of the flow section, far below the Start/Stop/Queue/Verify buttons in the head, so users cannot tell it belongs to starting. Visual order becomes flow section first (unchanged), then the Current activity message, then the transport panel, then the head with identity and action buttons, then the start-flow section as a compact folded row (one-line narration, kickoff summary row, visible Auto-resume row) with the steps list still folded under Details and the kickoff drawer on demand
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTION-COCKPIT-ORDER-2027-01-01
+    text: 'Owner directed in-session on 2027-01-01: merge possibility for start panel and head sections with the start panel content compact and hidden under a fold; order clarified as flow above unchanged, then the activity message row, then the action buttons section, then the section containing the Auto-resume this slot after restart row'
+    scope_in:
+    - 'index.html: move #cockpit_start_panel out of .cockpit-flow-section to a direct #cockpit_panel child after .cockpit-head in DOM; move the Auto-resume row out of #cockpit_start_details to panel level so it stays visible with the panel'
+    - 'dashboard.css: explicit cockpit grid order (flow -1, activity/transport 0, head 1, start panel 2, Relay Details 3) and compact flex row for the start panel with one-line ellipsis narration'
+    - 'test_frontend_concurrency.py: DOM/CSS order and auto-resume-outside-details assertions'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Backend behavior, start semantics, flow-first diagram order (flow section keeps order -1), and any live pair action or dashboard restart (frontend is served from disk; live check is read-only)'
+    - 'New JS logic or helpers; the existing Details fold and kickoff drawer behavior are reused unchanged'
+  acceptance:
+    criteria:
+    - Start panel is a direct cockpit_panel child after the head in DOM, with CSS grid order flow < activity/transport < head < start panel < Relay Details (DOM/CSS asserts)
+    - Action buttons (Start split-button, Stop, Queue, Verify) remain only in .cockpit-head; the start panel gains no duplicate start buttons (existing cockpit harness unchanged)
+    - Panel is compact and folded (narration truncates to one line, steps list stays in the Details fold shown only while starting, on failure, or when toggled open, and the Auto-resume row sits outside the fold visible whenever the panel is visible; DOM assert)
+    - Registered focused commands pass (frontend concurrency tests, lint:js, progress generate/check)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - npm run lint:js
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: index.html
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented in working tree under the recorded Owner direction; Planner technical review pending, Owner acceptance pending separately.
+  evidence:
+  - 'Implementation 2027-01-01: #cockpit_start_panel moved out of .cockpit-flow-section to a direct #cockpit_panel child after .cockpit-head in DOM (ids unique, verified by grep count 1 each for panel/toggle/drawer); Auto-resume row lifted out of #cockpit_start_details to panel level (#cockpit_autoresume_row); dashboard.css adds explicit grid order (flow -1 unchanged, #cockpit_now 0, .cockpit-head 1, #cockpit_start_panel 2, .cockpit-details-disclosure 3), compact flex panel with [hidden] guard, and one-line ellipsis narration. No JS logic changes.'
+  - 'Measured 2027-01-01: python3 -m pytest test_frontend_concurrency.py -q = 112 passed (new DOM/CSS order and auto-resume-outside-fold assertions included); npm run lint:js clean; progress_tool generate + check ok. Rendered read-only check in a fresh tab at 537px viewport (no pair actions) confirmed visual order flow top 261, Current activity 938, head 1288, start panel 1391 (height 173, steps details hidden/folded, Auto-resume row at 1506), Relay Details 1576; screenshot showed Current activity, then Running/Stop/Queue/Verify buttons, then Last start flow one-liner, kickstart row, and the Auto-resume row. Live dashboard process not restarted; frontend is served from disk so the checked tab loaded the new markup directly.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-cockpit-order-2027-01-01
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner
