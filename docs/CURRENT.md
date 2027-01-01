@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 94 · fully_accepted: 64 · claimed: 11 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 0 · proposed: 13 · blocked: 0
+- Jobs: 94 · fully_accepted: 64 · claimed: 10 · verified: 0 · technically_accepted: 5 · active: 0 · ready: 0 · proposed: 13 · blocked: 0
 
 ## Promotable now (effective order; free-text gates still need Planner review)
 
@@ -40,7 +40,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-STALE-ERROR-CLEAR-01** (claimed) — Successful cycle events clear stale dashboard-action pair errors
 - **RELAYX-TRANSPORT-QUEUE-ORDERING-01** (claimed) — Browser transport queue wait budgets follow per-operation hold ceilings
 - **RELAYX-COCKPIT-START-PANEL-MERGE-01** (claimed) — Merge cockpit start panel under the action-buttons head, compact and folded
-- **RELAYX-QUEUE-ORDERING-01** (claimed) — Deterministic queue ordering for promotable register jobs
+- **RELAYX-QUEUE-ORDERING-01** (technically_accepted) — Deterministic queue ordering for promotable register jobs
 
 ## Milestones
 
