@@ -4099,7 +4099,12 @@ class App:
                 continue
             prio = job.get("priority") or {}
             val = prio.get("value") if isinstance(prio, dict) else None
-            ranked = isinstance(val, (int, float)) and not isinstance(val, bool)
+            # Only Owner-recorded numeric priorities rank ahead of documented
+            # order; planner-set values are proposals and null owner_direct
+            # provenance carries no rank (queue-ordering agreement 2027-01-01).
+            ranked = (isinstance(val, int) and not isinstance(val, bool) and val >= 1
+                      and isinstance(prio, dict)
+                      and prio.get("set_by") in ("user", "owner_direct"))
             indexed.append(((0, val, index) if ranked else (1, 0, index), job))
         indexed.sort(key=lambda item: item[0])
         entries = []

@@ -920,6 +920,49 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(by_id["JOB-C"]["priority"], {"value": 3, "set_by": "user"})
         self.assertEqual(by_id["JOB-A"]["priority"], {"value": None, "set_by": "documented_order"})
 
+    def test_job_queue_ranking_only_owner_recorded_values_rank(self):
+        app = self.app()
+        progress_path = Path(self.tmp.name) / "progress.yaml"
+        progress_path.write_text(
+            "jobs:\n"
+            "- id: JOB-P\n"
+            "  title: Planner-set job\n"
+            "  status: proposed\n"
+            "  priority:\n"
+            "    value: 1\n"
+            "    set_by: planner\n"
+            "- id: JOB-U\n"
+            "  title: User-set job\n"
+            "  status: proposed\n"
+            "  priority:\n"
+            "    value: 9\n"
+            "    set_by: user\n"
+            "- id: JOB-O\n"
+            "  title: Owner-directed job\n"
+            "  status: proposed\n"
+            "  priority:\n"
+            "    value: 2\n"
+            "    set_by: owner_direct\n"
+            "- id: JOB-N\n"
+            "  title: Null owner-directed job\n"
+            "  status: proposed\n"
+            "  priority:\n"
+            "    value: null\n"
+            "    set_by: owner_direct\n"
+            "- id: JOB-D\n"
+            "  title: Documented job\n"
+            "  status: proposed\n"
+            "  priority:\n"
+            "    value: null\n"
+            "    set_by: documented_order\n"
+            "blockers: []\n", encoding="utf8")
+        app.progress_path = progress_path
+        # Only user/owner_direct numeric values rank (ascending); the
+        # planner-set value and null values keep documented order.
+        queued = app.job_queue()["jobs"]
+        self.assertEqual([j["id"] for j in queued],
+                         ["JOB-O", "JOB-U", "JOB-P", "JOB-N", "JOB-D"])
+
     def test_settings_db_row_wins_over_stale_mirror(self):
         app = self.app()
         app.save({"model_test_session": "ses_db"})

@@ -16,7 +16,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 - Jobs: 94 · fully_accepted: 64 · claimed: 11 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 0 · proposed: 13 · blocked: 0
 
-## Promotable now (dependency-satisfied, documented order)
+## Promotable now (effective order; free-text gates still need Planner review)
 
 - (none)
 

@@ -54,6 +54,18 @@ def validate(reg):
                 failures.append(f"{label}: invalid status {e.get('status')}")
             if not e.get("title"):
                 failures.append(f"{label}.title required")
+            prio = e.get("priority")
+            if prio is not None:
+                if not isinstance(prio, dict):
+                    failures.append(f"{label}: priority must be a mapping")
+                else:
+                    pval = prio.get("value")
+                    if pval is not None and (isinstance(pval, bool) or not isinstance(pval, int) or pval < 1):
+                        failures.append(f"{label}: priority.value must be a positive integer or null")
+                    pset = prio.get("set_by")
+                    if pset is not None and pset not in ("user", "owner_direct", "planner",
+                                                         "documented_order", "beacon_proposal"):
+                        failures.append(f"{label}: priority.set_by is not a known value")
             for dep in e.get("depends_on") or []:
                 if not isinstance(dep, dict) or dep.get("min_level") not in LEVELS:
                     failures.append(f"{label}: dependency must be object with valid min_level")
@@ -104,22 +116,78 @@ def validate(reg):
     return failures
 
 
+def _owner_ranked_value(job):
+    """Positive-integer priority value recorded by user/owner_direct, else None."""
+    prio = job.get("priority") or {}
+    if not isinstance(prio, dict):
+        return None
+    val = prio.get("value")
+    if prio.get("set_by") in ("user", "owner_direct") and isinstance(val, int) \
+            and not isinstance(val, bool) and val >= 1:
+        return val
+    return None
+
+
 def promotable(reg):
+    """Eligible queue candidates in effective selection order.
+
+    Eligibility (structured gates only): status proposed/ready, recorded
+    authorization, satisfied dependencies, no blockers, and measurable
+    criteria for ready jobs (non-legacy). Free-text conditions in
+    next_action/scope_out are not parsed here; they still need Planner
+    review at selection time. Ordering: owner-recorded numeric priority
+    first, then milestone sequence and documented job order, with
+    dependency topology as a tie-break among eligible jobs.
+    """
     by_id = {e["id"]: e for e in (reg.get("milestones") or []) + (reg.get("jobs") or [])}
-    out = []
-    for job in reg.get("jobs") or []:
+    ms_index = {m.get("id"): i for i, m in enumerate(reg.get("milestones") or [])}
+    indexed = []
+    for index, job in enumerate(reg.get("jobs") or []):
         if job.get("status") not in ("proposed", "ready"):
             continue
         auth = job.get("authorization") or {}
         if not (auth.get("ref") or auth.get("text")):
+            continue
+        if job.get("blockers"):
+            continue
+        acc = job.get("acceptance") or {}
+        legacy = acc.get("verification") == "legacy_unmeasured" or \
+            (job.get("extensions") or {}).get("migration") == "pre-v1-2026-12-25"
+        if job.get("status") == "ready" and not legacy and not acc.get("criteria"):
             continue
         ok = True
         for dep in job.get("depends_on") or []:
             target = by_id.get(dep.get("id"))
             if target is None or RANKS.get(target.get("status"), 0) < RANKS.get(dep.get("min_level"), 0):
                 ok = False
-        if ok:
-            out.append(job)
+        if not ok:
+            continue
+        ranked = _owner_ranked_value(job)
+        if ranked is not None:
+            key = (0, ranked, ms_index.get(job.get("milestone"), len(ms_index)), index)
+        else:
+            key = (1, 0, ms_index.get(job.get("milestone"), len(ms_index)), index)
+        indexed.append((key, index, job))
+    indexed.sort(key=lambda item: item[0])
+    eligible_ids = {job.get("id") for _, _, job in indexed}
+    out = []
+    emitted = set()
+    remaining = list(indexed)
+    while remaining:
+        progressed = False
+        for item in list(remaining):
+            job = item[2]
+            prereqs = {d.get("id") for d in (job.get("depends_on") or [])
+                       if isinstance(d, dict) and d.get("id") in eligible_ids}
+            if prereqs <= emitted:
+                out.append(job)
+                emitted.add(job.get("id"))
+                remaining.remove(item)
+                progressed = True
+                break
+        if not progressed:  # dependency cycle: validate() reports it separately
+            out.extend(job for _, _, job in remaining)
+            break
     return out
 
 
@@ -143,10 +211,10 @@ def generate_current(reg):
         f"- {line_for((reg.get('next_priority') or {}).get('id'))} ({(reg.get('next_priority') or {}).get('state', '')})",
         "", "## Counts (fully accepted = Owner accepted)", "",
         f"- Jobs: {len(jobs)} · fully_accepted: {counts.get('fully_accepted', 0)} · claimed: {counts.get('claimed', 0)} · verified: {counts.get('verified', 0)} · technically_accepted: {counts.get('technically_accepted', 0)} · active: {counts.get('active', 0)} · ready: {counts.get('ready', 0)} · proposed: {counts.get('proposed', 0)} · blocked: {counts.get('blocked', 0)}",
-        "", "## Promotable now (dependency-satisfied, documented order)", "",
+        "", "## Promotable now (effective order; free-text gates still need Planner review)", "",
     ]
     promo = promotable(reg)[:10]
-    lines += [f"- **{j['id']}** — {str(j.get('title') or '')[:140]}" for j in promo] or ["- (none)"]
+    lines += [f"- **{j['id']}** ({j.get('status')}) — {str(j.get('title') or '')[:140]}" for j in promo] or ["- (none)"]
     lines += ["", "## Blocked", ""]
     blocked = [j for j in jobs if j.get("status") == "blocked"]
     lines += [f"- **{j['id']}** — {str(j.get('next_action') or '')[:160]}" for j in blocked] or ["- (none)"]

@@ -97,7 +97,7 @@ Top level:
   title: Stable single-pair relay
   outcome: One pair runs a full qualification cycle unattended
   status: active            # proposed|ready|active|blocked|fully_accepted|deferred
-  priority: { value: P1, set_by: user }
+  priority: { value: 1, set_by: user }
   depends_on: [{ id: M0, min_level: fully_accepted, kind: hard }]
   authorization: { ref: null, text: "...", scope_in: [], scope_out: [] }
   next_action: "..."
@@ -117,7 +117,7 @@ state; progress counts are always computed from jobs.
   title: Short imperative title
   objective: What done looks like, in one or two sentences
   status: active              # see lifecycle §4
-  priority: { value: P1, set_by: user }   # set_by: user|planner|documented_order|beacon_proposal
+  priority: { value: 1, set_by: user }   # set_by: user|owner_direct|planner|documented_order|beacon_proposal; value is a positive integer or null
   role_owner: worker          # planner|worker|reviewer|verifier|master|host|owner|null
   slot: DEV                   # optional project slot tag
   depends_on:
@@ -195,12 +195,30 @@ are bounded (five-exchange rule), then escalate to the Owner/Planner.
 - Effective order: **user-set priority first**, then documented order
   (milestone sequence → job priority → dependencies). When the user has not
   set priorities, Beacon proceeds step by step exactly as documented.
+  Concretely (agreed 2027-01-01): eligibility gates come before ordering —
+  status `proposed`/`ready`, recorded authorization, dependencies at
+  `min_level`, empty `blockers[]`, and for `ready` at least one measurable
+  criterion (non-legacy, enforced by the validator). Ordering among eligible
+  jobs is: non-null positive-integer `priority.value` recorded
+  `set_by: user|owner_direct` ascending first; then documented order by
+  milestone sequence (milestones-array order) and job order, with dependency
+  topology only as a tie-break among eligible jobs. `set_by: owner_direct`
+  with a null value is provenance only and ranks in documented order;
+  Planner-set values are proposals and do not rank until the Owner records
+  them as user/owner_direct. Priority values must be positive integers or
+  null (booleans/strings rejected); uniqueness is not required.
 - A job is *promotable* when authorized and every dependency has reached
-  its `min_level` (§5). If the next documented job waits on Owner
-  acceptance, Beacon promotes the highest-priority promotable independent
-  job and records the promotion in the transition audit. Dependent jobs
-  wait; nothing is skipped or cancelled, and documented order in the
-  register is never rewritten by promotion.
+  its `min_level` (§5). `proposed` promotable jobs are planning candidates
+  (criteria/conditions are added at promotion to `ready`); `ready`
+  promotable jobs are startable. Free-text gates in `next_action`/
+  `scope_out` are not parsed by tooling — Planner/Worker must verify and
+  cite them at selection time, and the generated view says so. If the next
+  documented job waits on Owner acceptance, Beacon promotes the
+  highest-priority promotable independent job and records the promotion in
+  the transition audit. Dependent jobs wait; nothing is skipped or
+  cancelled, and documented order in the register is never rewritten by
+  promotion. `next_priority` records the selection result only; it never
+  creates authorization or rank.
 - If nothing is promotable, Beacon generates a blocker/planning prompt —
   it never invents unauthorized work.
 
