@@ -14,11 +14,11 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 78 · fully_accepted: 46 · claimed: 12 · verified: 1 · technically_accepted: 6 · active: 0 · ready: 1 · proposed: 10 · blocked: 0
+- Jobs: 78 · fully_accepted: 46 · claimed: 12 · verified: 1 · technically_accepted: 7 · active: 0 · ready: 0 · proposed: 10 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
-- **RELAYX-WATCH-CHECKPOINT-CHIPS** — Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
+- (none)
 
 ## Blocked
 
@@ -27,6 +27,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 ## Awaiting Owner acceptance (not fully accepted)
 
 - **RELAYX-WATCH-PROJECT-GROUPED-NAV** (claimed) — Project-grouped nav pane with search + group collapse
+- **RELAYX-WATCH-CHECKPOINT-CHIPS** (technically_accepted) — Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
 - **RELAYX-WATCH-VERIFIED-RUNNING** (claimed) — Verified-running predicate + snapshot freshness states
 - **TB-MP-TRANSPORT-SAFEGUARDS** (claimed) — Concern 1 delivery safeguards (foreground before reload, full payload check, actionability diagnostics)
 - **TB-LIVE-20261213-SEND-01** (claimed) — Planner Send click timeout incident investigation (15s actionability)

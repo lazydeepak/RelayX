@@ -345,7 +345,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
   objective: Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
-  status: ready
+  status: technically_accepted
   priority:
     value: null
     set_by: documented_order
@@ -394,9 +394,9 @@ jobs:
       live-state coverage recorded separately
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: legacy_unmeasured
+      state: accepted
+      by: Planner
+    verification: measured
     owner:
       state: pending
       by: null
@@ -410,9 +410,9 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implementation landed 2026-12-31 under recorded Owner authorization;
-    Planner technical review pending. Technical acceptance pending that review; Owner
-    acceptance pending separately. F1 untouched.
+  next_action: Planner technical acceptance recorded 2027-01-01 for commit eb2e5e2;
+    Owner acceptance pending separately. Live recovery-state rendering remains
+    unverified (synthetic fixture evidence only); F1 untouched.
   evidence:
   - 'Alignment review 2026-12-31 (read-only, Bot a8abbaab..435baa1e165c, 257 watch-path
     commits): Bot checkpoint chips were removed 2026-12-14 before the baseline and
@@ -445,6 +445,7 @@ jobs:
     rows on a real running pair remain rendered-unverified; evidence is fixture-rendered
     plus extraction tests. Job ready pending Planner technical review; Owner acceptance
     pending separately, not fully_accepted.'
+  - 'Planner technical acceptance recorded 2027-01-01: reviewed implementation commit eb2e5e27c16a561c92a78b7e59d6a275a2a801c0 (dashboard-cockpit.js checkpoint helpers and rows, tests and register docs only; backend files and the active-only panel gate unchanged in the diff). Focused tests rerun in the review round: test_checkpoint_row_texts and test_active_overview_and_transport_render_with_fixtures passed (2 passed), test_live_state_presentation_wiring passed (1 passed). Full check chain 927 passed as reported at implementation commit time (not rerun full in the review round). Rendered synthetic-fixture evidence served for Planner inspection at http://127.0.0.1:8765/fixture.html with served-1360.png and served-480.png: exact CDP-emulated viewports 1360x900 (panel 640px, all three checkpoint rows 1 line, within panel, no horizontal overflow) and 480x900 (panel 448px, Worker and Loop detector 1 line, Master (Recovery) 2 lines, within panel, no horizontal overflow); the earlier 500px dump-dom measurement mismatch was corrected by emulation. Limitation preserved: live recovery states were not rendered or tested and rows on a real running pair remain live-unverified; synthetic fixture evidence only. Owner acceptance remains pending; this does not imply fully_accepted.'
   provenance:
     derived_from: []
   extensions:
