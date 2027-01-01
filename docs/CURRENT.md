@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 98 · fully_accepted: 64 · claimed: 8 · verified: 0 · technically_accepted: 6 · active: 0 · ready: 0 · proposed: 17 · blocked: 1
+- Jobs: 98 · fully_accepted: 64 · claimed: 7 · verified: 0 · technically_accepted: 6 · active: 0 · ready: 0 · proposed: 17 · blocked: 2
 
 ## Promotable now (effective order; free-text gates still need Planner review)
 
@@ -23,6 +23,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 ## Blocked
 
 - **RELAYX-WATCH-SLOT-TIMERS-RAIL-WRAP-01** — STOPPED 2027-01-01: authority gap corrected - no exact Owner authorization recorded (prior claim relied only on a Planner verdict relay). No further work until
+- **RELAYX-COCKPIT-START-PANEL-MERGE-01** — Blocked pending rendered evidence accessible to the Planner. Implementation and existing test evidence preserved unchanged. Release condition: providing viewabl
 
 ## Awaiting Owner acceptance (not fully accepted)
 
@@ -38,7 +39,6 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01** (technically_accepted) — Sidebar exchange count visibility for running slots
 - **RELAYX-STALE-ERROR-CLEAR-01** (claimed) — Successful cycle events clear stale dashboard-action pair errors
 - **RELAYX-TRANSPORT-QUEUE-ORDERING-01** (technically_accepted) — Browser transport queue wait budgets follow per-operation hold ceilings
-- **RELAYX-COCKPIT-START-PANEL-MERGE-01** (claimed) — Merge cockpit start panel under the action-buttons head, compact and folded
 - **RELAYX-QUEUE-ORDERING-01** (technically_accepted) — Deterministic queue ordering for promotable register jobs
 
 ## Milestones

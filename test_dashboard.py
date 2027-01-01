@@ -872,6 +872,39 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn(pair["id"], app._pair_errors)
         self.assertEqual(app.last_error, "boom")
 
+    def test_failed_pinned_action_on_stopped_pair_records_sticky_error(self):
+        # Criterion 3 (RELAYX-STALE-ERROR-CLEAR-01): a failed pinned
+        # dashboard action on a stopped pair records its message in the
+        # pair/project/global error fields, and the status summary keeps
+        # showing it until a later action or a successful cycle event.
+        app = self.app()
+        project = app.projects[0]
+        pair = app._active_pair(project)
+
+        def failing_refresh(url, owner=None):
+            raise RuntimeError("boom refresh failed")
+
+        app.adapters.refresh_planner = failing_refresh
+        with self.assertRaisesRegex(RuntimeError, "boom refresh failed"):
+            app.mutate("refresh_planner",
+                       {"project_id": project["id"], "pair_id": pair["id"]})
+        self.assertEqual(app._pair_errors.get(pair["id"]), "boom refresh failed")
+        self.assertEqual(app._project_errors.get(project["id"]),
+                         "boom refresh failed")
+        self.assertEqual(app.last_error, "boom refresh failed")
+        summary = app._engine_summary(project["id"], pair["id"])
+        self.assertEqual(summary["status"], "stopped")
+        self.assertEqual(summary["error"], "boom refresh failed")
+        # Still sticky on a later status read with no intervening action
+        # or successful cycle event.
+        self.assertEqual(
+            app._engine_summary(project["id"], pair["id"])["error"],
+            "boom refresh failed")
+        engine = app._engine_for_pair(project["id"], pair_id=pair["id"])
+        engine._event("delivery", "Worker → Planner delivery confirmed; turn advanced")
+        self.assertNotIn(pair["id"], app._pair_errors)
+        self.assertIsNone(app._engine_summary(project["id"], pair["id"])["error"])
+
     def test_job_queue_order_and_reorder_persists_priorities(self):
         app = self.app()
         progress_path = Path(self.tmp.name) / "progress.yaml"
