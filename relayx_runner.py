@@ -1328,9 +1328,12 @@ class LiveAdapters:
             except ValueError: continue
         return {}
 
-    def _extract(self, url):
+    def _extract(self, url, open_if_missing=False):
         started = time.monotonic()
-        result = self.runner(["node", str(self.adapter_dir / "extract_chatgpt.js"), url, "--no-open"],
+        command = ["node", str(self.adapter_dir / "extract_chatgpt.js"), url]
+        if not open_if_missing:
+            command.append("--no-open")
+        result = self.runner(command,
                              capture_output=True, text=True, timeout=75,
                              env={**os.environ, "RELAYX_CHATGPT_URL": url, "BOT_CHATGPT_URL": url})
         extraction_seconds = round(time.monotonic() - started, 3)
@@ -1400,9 +1403,11 @@ class LiveAdapters:
         }
 
     def verify(self, url, session):
-        planner = self._extract(url)
+        planner = self._extract(url, open_if_missing=True)
         diagnostics = planner.get("diagnostics", {})
-        if not diagnostics.get("rendered") or diagnostics.get("tab_state", {}).get("authBlocked") is not False:
+        tab_state = diagnostics.get("tab_state") or {}
+        composer = tab_state.get("composer") or {}
+        if not (diagnostics.get("rendered") or composer.get("found")) or tab_state.get("authBlocked") is not False:
             raise RuntimeError("Planner conversation is not authenticated and rendered")
         planner_id = planner["conversation_id"]
         result = self.runner([self.opencode_bin, "api", "session.get", "--param", "sessionID=" + session],
@@ -1432,10 +1437,12 @@ class LiveAdapters:
             url = str(endpoint.get("url") or "").strip()
             if not url:
                 raise RuntimeError("ChatGPT conversation URL is required")
-            planner = self._extract(url)
+            planner = self._extract(url, open_if_missing=True)
             diagnostics = planner.get("diagnostics", {})
-            if (not diagnostics.get("rendered")
-                    or diagnostics.get("tab_state", {}).get("authBlocked") is not False):
+            tab_state = diagnostics.get("tab_state") or {}
+            composer = tab_state.get("composer") or {}
+            if (not (diagnostics.get("rendered") or composer.get("found"))
+                    or tab_state.get("authBlocked") is not False):
                 raise RuntimeError("ChatGPT conversation is not authenticated and rendered")
             return {"ok": True, "kind": "chatgpt",
                     "conversation_id": planner["conversation_id"], "title": None}

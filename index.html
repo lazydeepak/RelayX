@@ -40,7 +40,7 @@
   <div class="actions">
     <button type="button" class="btn small-btn ghost" id="titlebar_attention" aria-label="Open Attention view">Attention <span class="nav-badge" id="attention_badge" hidden>0</span></button>
     <button type="button" class="btn small-btn ghost" id="titlebar_help" aria-label="How to use RelayX" title="How to use RelayX">?</button>
-      <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled>Stop all running pairs</button>
+      <button class="btn small-btn danger" id="stop_all_projects" type="button" disabled aria-label="Stop all running pairs" title="No running pairs to stop"><span class="stop-all-sign" aria-hidden="true">🛑</span><span class="stop-all-label">Stop all running pairs</span></button>
   </div>
 </header>
 <div class="console-body">
@@ -243,6 +243,15 @@
       <button type="button" class="btn small-btn primary" id="first_run_add">+ Add project</button>
     </div>
     <div class="active-overview-list" id="active_overview_list"><div class="sub">No active projects.</div></div>
+    <div class="job-queue-panel" id="job_queue_panel">
+      <div class="job-queue-head">
+        <h3 class="subpanel-title" id="job_queue_title">Job queue</h3>
+        <span class="sub" id="job_queue_status" role="status" aria-live="polite">Loading queue…</span>
+        <button class="btn small-btn primary" id="job_queue_save" type="button" disabled>Save order</button>
+        <button class="btn small-btn ghost" id="job_queue_reset" type="button" disabled>Reset</button>
+      </div>
+      <div class="job-queue-list" id="job_queue_list"><div class="sub">Loading…</div></div>
+    </div>
           <div class="sub form-status" id="message" role="status" aria-live="polite">Verify checks both destinations without starting the relay. Saving a changed binding archives the old one as history.</div>
   </section>
 

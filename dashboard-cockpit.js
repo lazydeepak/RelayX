@@ -638,6 +638,7 @@ function openFlowNodeMenu(seat, index, trigger) {
   }
   const project = (previewProjects || []).find((entry) => entry.id === selectedProjectId) || null;
   const pair = project ? flowPairFor(project) : {};
+  const flowSlotConfigured = typeof pairConfigured === 'function' ? pairConfigured(pair) : true;
   const titleEl = $('cockpit_flow_menu_title');
   if (titleEl) titleEl.textContent = flowEndpointLabel(pair, seat);
   const actions = seat === 'planner'
@@ -757,17 +758,17 @@ function openFlowNodeMenu(seat, index, trigger) {
         }
       } catch (e) { /* fallback list already rendered */ }
     };
-    items.push(makeItem('Prompts…', null, showPromptChoices, false, '',
+    items.push(makeItem('Prompts…', null, showPromptChoices, !flowSlotConfigured, '',
       'Operator prompt files (prompts/) — selected prompt is sent to the Planner'));
     items.push(makeItem('Custom message…', null, async () => {
       const text = typeof window !== 'undefined' && typeof window.prompt === 'function'
         ? window.prompt('Custom message to Planner', '') : null;
       if (text && text.trim()) await sendPlannerText('custom', text.trim());
       else closeFlowNodeMenu(false);
-    }));
-    items.push(makeItem('Copy Planner URL', 'cockpit_copy_url', null, false, '',
+    }, !flowSlotConfigured));
+    items.push(makeItem('Copy Planner URL', 'cockpit_copy_url', null, !flowSlotConfigured, '',
       'Copy the Planner conversation URL for this slot'));
-    items.push(makeItem('View last message', 'cockpit_view_lastmsg', null, false, '',
+    items.push(makeItem('View last message', 'cockpit_view_lastmsg', null, !flowSlotConfigured, '',
       'View the last Planner/Worker message for this slot'));
     items.push(makeItem('Edit kickstart prompt…', null, () => {
       closeFlowNodeMenu(false);
@@ -884,7 +885,7 @@ function openFlowNodeMenu(seat, index, trigger) {
       items.push(makeItem('Answer Worker question…', null, showQuestionChoices, false, '',
         pendingQ.question || 'Worker is waiting for an answer'));
     }
-    items.push(makeItem('Prompts…', null, showWorkerPromptChoices, false, '',
+    items.push(makeItem('Prompts…', null, showWorkerPromptChoices, !flowSlotConfigured, '',
       'Operator prompt files (prompts/worker/) — selected prompt is sent directly to the Worker'));
   }
   if (seat !== 'planner') {
@@ -981,7 +982,7 @@ function openFlowNodeMenu(seat, index, trigger) {
         }
       } catch (e) { /* fallback list already rendered */ }
     };
-    items.push(makeItem('Change model…', null, showModelChoices, false, '',
+    items.push(makeItem('Change model…', null, showModelChoices, !flowSlotConfigured, '',
       `Current Worker model: ${eng.worker_model || 'session default'} — applies to subsequent deliveries`));
   }
   const inError = !!(eng.error || eng.unresolved || (eng.recovery_open || 0) > 0 || eng.pending_detail);
@@ -1371,18 +1372,25 @@ function updateCockpit() {
         if (startMenuBtn.dataset.armKey !== armKey) {
           startMenuBtn.dataset.armKey = armKey;
           if (statusEl) {
-            statusEl.textContent = `New session ${expectedTitle || ''}: write the message below, then Start ▾ → Start with new session again to confirm and switch.`;
+            statusEl.textContent = `New session ${expectedTitle || ''}: write the message below, then Done to confirm and switch.`;
           }
+          const armDoneBtn = $('cockpit_kickoff_done');
+          if (armDoneBtn) armDoneBtn.textContent = 'Start new session';
           if (typeof openKickstartDrawer === 'function') openKickstartDrawer(true);
           else if (newSessionTextEl && typeof newSessionTextEl.focus === 'function') newSessionTextEl.focus();
-          setTimeout(() => {
+          const armTimer = setTimeout(() => {
             if (startMenuBtn.dataset && startMenuBtn.dataset.armKey === armKey) {
               delete startMenuBtn.dataset.armKey;
+              const doneBtn = $('cockpit_kickoff_done');
+              if (doneBtn && doneBtn.textContent === 'Start new session') doneBtn.textContent = 'Done';
             }
           }, 30000);
+          if (armTimer && typeof armTimer.unref === 'function') armTimer.unref();
           return;
         }
         delete startMenuBtn.dataset.armKey;
+        const execDoneBtn = $('cockpit_kickoff_done');
+        if (execDoneBtn && execDoneBtn.textContent === 'Start new session') execDoneBtn.textContent = 'Done';
         const payload = typeof pairPayload === 'function'
           ? pairPayload(selectedProjectId, typeof cockpitPairIdForSelected === 'function' ? cockpitPairIdForSelected() : null)
           : { project_id: selectedProjectId };
@@ -1395,6 +1403,15 @@ function updateCockpit() {
           statusEl.textContent = result && result.ok
             ? `Switched to new session ${result.session_title || expectedTitle || ''}...`
             : `New session failed: ${slot.error || lastPostError || 'unknown error'}`;
+        }
+        if (result && result.ok) {
+          if (typeof closeKickstartDrawer === 'function') closeKickstartDrawer();
+        } else if (startMenuBtn.dataset) {
+          // Keep the switch armed so Done in the still-open drawer retries
+          // instead of forcing the operator back to the Start menu.
+          startMenuBtn.dataset.armKey = armKey;
+          const retryDoneBtn = $('cockpit_kickoff_done');
+          if (retryDoneBtn) retryDoneBtn.textContent = 'Start new session';
         }
         if (typeof refresh === 'function') await refresh();
       };
@@ -1465,6 +1482,14 @@ function updateCockpit() {
       const kickoffDoneBtn = $('cockpit_kickoff_done');
       if (kickoffDoneBtn) {
         kickoffDoneBtn.onclick = () => {
+          // Armed new-session flow completes from here: the operator should
+          // not have to re-click the Start menu item to confirm the switch
+          // they just composed in this drawer.
+          const armedKey = startMenuBtn && startMenuBtn.dataset ? startMenuBtn.dataset.armKey : '';
+          if (armedKey && armedKey === `${project.id}:${pair.id || ''}`) {
+            void startNewSession();
+            return;
+          }
           if (typeof closeKickstartDrawer === 'function') closeKickstartDrawer();
         };
       }
@@ -1569,10 +1594,13 @@ function updateCockpit() {
       : eng.status === 'running' ? 'Pause after current turn — drains to a safe boundary, then Resume continues this exact turn'
       : 'LinkGuard becomes active when this relay is running';
   }
+  const actionsConfigured = typeof pairConfigured === 'function' ? pairConfigured(pair) : true;
   for (const [buttonId, action] of [['cockpit_refresh', 'refresh_planner'], ['cockpit_open', 'open_planner'], ['cockpit_verify', 'verify']]) {
     const btn = $(buttonId);
-    if (btn) btn.disabled = !!cardBusy[project.id] || !!requestBusy || (action === 'verify' && eng.status === 'running');
+    if (btn) btn.disabled = !!cardBusy[project.id] || !!requestBusy || !actionsConfigured || (action === 'verify' && eng.status === 'running');
   }
+  const copyUrlBtn = $('cockpit_copy_url');
+  if (copyUrlBtn) copyUrlBtn.disabled = !!cardBusy[project.id] || !!requestBusy || !actionsConfigured;
   const flowEl = $('cockpit_flow');
   if (flowEl && typeof flowEl.replaceChildren === 'function') {
     // Rebuild only when the flow's inputs change. The status poll re-renders
@@ -1802,8 +1830,10 @@ function updateCockpitNow(eng, pair) {
     if (model.unconfigured) {
       menuItem('Configure slot', 'btn small-btn primary', 'Bind a Planner conversation and Worker session for this slot.',
         closeThen(clickSource('cockpit_configure')));
-      menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation to inspect the connection.',
+      const unconfiguredOpenItem = menuItem('Open Planner', 'btn small-btn ghost', 'Open the Planner conversation to inspect the connection.',
         closeThen(clickSource('cockpit_open')));
+      unconfiguredOpenItem.disabled = true;
+      unconfiguredOpenItem.title = 'Configure this slot first — no Planner conversation is bound.';
     } else if (model.unresolved) {
       if (model.operationId) {
         const reviveItem = menuItem('Revive turn (pause → deliver → resume)', 'btn small-btn primary',
@@ -1932,7 +1962,7 @@ function updateCockpitNow(eng, pair) {
     }
     menuItem('Copy slot diagnostics (JSON)', 'btn small-btn ghost', 'Copy this slot status as JSON for support/debugging.',
       closeThen(() => { if (typeof copySlotDiagnostics === 'function') void copySlotDiagnostics(); }));
-    menuItem('Copy Planner URL', 'btn small-btn ghost', 'Copy the Planner conversation URL for this slot.',
+    const copyUrlItem = menuItem('Copy Planner URL', 'btn small-btn ghost', 'Copy the Planner conversation URL for this slot.',
       closeThen(() => {
         const url = typeof selectedPlannerUrl === 'function' ? selectedPlannerUrl() : '';
         if (url && typeof copyBindingText === 'function') void copyBindingText(url, null);
@@ -1941,9 +1971,10 @@ function updateCockpitNow(eng, pair) {
           projectNotes[selectedProjectId] = url ? 'Planner URL copied.' : 'No Planner URL configured for this slot.';
         }
       }));
+    copyUrlItem.disabled = !!model.unconfigured || !!requestBusy;
     const viewLastItem = menuItem('View last message', 'btn small-btn ghost', 'Show the last confirmed message text in the card.',
       closeThen(() => { if (typeof openLastMessageViewer === 'function') openLastMessageViewer(); }));
-    viewLastItem.disabled = !model.lastMessage;
+    viewLastItem.disabled = !model.lastMessage || !!model.unconfigured;
     menuItem('Edit kickstart prompt…', 'btn small-btn ghost', 'Edit the kickstart prompt and new-session message for this slot.',
       closeThen(() => { if (typeof openKickstartDrawer === 'function') openKickstartDrawer(false); }));
     return items;
@@ -1982,6 +2013,8 @@ function updateCockpitNow(eng, pair) {
       openCockpitMenu(menu, receipt);
     };
   }
+  const viewLastBtn = $('cockpit_view_lastmsg');
+  if (viewLastBtn) viewLastBtn.disabled = !model.lastMessage || !!model.unconfigured;
   const cardMenuBtn = $('cockpit_now_menu_btn');
   if (cardMenuBtn) {
     if (typeof cardMenuBtn.setAttribute === 'function') cardMenuBtn.setAttribute('aria-haspopup', 'menu');

@@ -822,11 +822,18 @@ if (mobileNavToggle) mobileNavToggle.onclick = (event) => {
   }
 };
 
+if (mobileNavToggle) mobileNavToggle.addEventListener('keydown', (event) => {
+  closeSidebarMobileOnEscape(event);
+});
+
 if (sidebarScrim) sidebarScrim.onclick = () => closeSidebarMobile('toggle');
 
+if (sidebarScrim) sidebarScrim.addEventListener('keydown', (event) => {
+  closeSidebarMobileOnEscape(event);
+});
+
 if (consoleSidebarEl) consoleSidebarEl.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape') return;
-  closeSidebarMobile('toggle');
+  closeSidebarMobileOnEscape(event);
 });
 
 if (typeof document.querySelectorAll === 'function') {
@@ -1282,12 +1289,19 @@ if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
 
 if ($('stop_all_projects')) {
   const stopAllBtn = $('stop_all_projects');
+  const stopAllLabelEl = stopAllBtn.querySelector ? stopAllBtn.querySelector('.stop-all-label') : null;
+  const stopAllSignEl = stopAllBtn.querySelector ? stopAllBtn.querySelector('.stop-all-sign') : null;
+  const setStopAllLabel = (text, sign) => {
+    if (stopAllLabelEl) stopAllLabelEl.textContent = text;
+    else stopAllBtn.textContent = text;
+    if (stopAllSignEl && sign) stopAllSignEl.textContent = sign;
+  };
   let stopAllArmed = false;
   let stopAllTimer = null;
   const disarmStopAll = () => {
     stopAllArmed = false;
     if (stopAllTimer) { clearTimeout(stopAllTimer); stopAllTimer = null; }
-    stopAllBtn.textContent = 'Stop all running pairs';
+    setStopAllLabel('Stop all running pairs', '🛑');
     if (stopAllBtn.dataset) delete stopAllBtn.dataset.armed;
     updateStopAllButton();
   };
@@ -1306,7 +1320,7 @@ if ($('stop_all_projects')) {
       // deliberate second click (auto-disarms after 3 s or on blur).
       stopAllArmed = true;
       if (stopAllBtn.dataset) stopAllBtn.dataset.armed = 'true';
-      stopAllBtn.textContent = `Confirm stop ${activePairCount}`;
+      setStopAllLabel(`Confirm stop ${activePairCount}`, '⚠️');
       stopAllBtn.title = `Click again to stop ${activePairCount} active pair(s)`;
       stopAllTimer = setTimeout(disarmStopAll, 3000);
       return;
@@ -1543,3 +1557,104 @@ if ($('fold_all_projects')) $('fold_all_projects').onclick = () => bulkFoldProje
     if (strip) strip.dataset.clear = (!data || !data.error || data.error === 'None reported') ? 'true' : 'false';
   };
 })();
+
+// Job queue panel (Overview): incomplete register jobs in effective
+// priority/documented order, movable with up/down controls. Saving
+// persists explicit priority values (1..n, user-set) via the backend
+// targeted YAML edit; Planner selection follows the same order.
+let jobQueueItems = [];
+let jobQueueDirty = false;
+function renderJobQueue() {
+  const list = $('job_queue_list');
+  const saveBtn = $('job_queue_save');
+  const resetBtn = $('job_queue_reset');
+  const statusEl = $('job_queue_status');
+  if (!list) return;
+  const rows = jobQueueItems.map((job, index) => {
+    const row = document.createElement('div');
+    row.className = 'job-queue-row';
+    const rank = document.createElement('span');
+    rank.className = 'job-queue-rank';
+    rank.textContent = String(index + 1);
+    const title = document.createElement('span');
+    title.className = 'job-queue-title';
+    title.textContent = job.title || job.id;
+    title.title = job.id || '';
+    const status = document.createElement('span');
+    status.className = 'job-queue-status';
+    status.textContent = job.status || '';
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'btn small-btn ghost job-queue-move';
+    upBtn.textContent = '↑';
+    upBtn.setAttribute('aria-label', `Move ${job.title || job.id} up`);
+    upBtn.disabled = index === 0;
+    upBtn.onclick = () => moveJobQueueItem(index, -1);
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'btn small-btn ghost job-queue-move';
+    downBtn.textContent = '↓';
+    downBtn.setAttribute('aria-label', `Move ${job.title || job.id} down`);
+    downBtn.disabled = index === jobQueueItems.length - 1;
+    downBtn.onclick = () => moveJobQueueItem(index, 1);
+    row.append(rank, title, status, upBtn, downBtn);
+    return row;
+  });
+  if (typeof list.replaceChildren === 'function') list.replaceChildren(...rows);
+  else { list.innerHTML = ''; rows.forEach((r) => list.append(r)); }
+  if (saveBtn) saveBtn.disabled = !jobQueueDirty;
+  if (resetBtn) resetBtn.disabled = !jobQueueDirty;
+  if (statusEl && !jobQueueDirty) {
+    statusEl.textContent = `${jobQueueItems.length} incomplete job(s) in queue order.`;
+  }
+}
+function moveJobQueueItem(index, dir) {
+  const target = index + dir;
+  if (target < 0 || target >= jobQueueItems.length) return;
+  const [moved] = jobQueueItems.splice(index, 1);
+  jobQueueItems.splice(target, 0, moved);
+  jobQueueDirty = true;
+  const statusEl = $('job_queue_status');
+  if (statusEl) statusEl.textContent = 'Unsaved order — Save to persist, Reset to reload.';
+  renderJobQueue();
+}
+async function loadJobQueue() {
+  const statusEl = $('job_queue_status');
+  try {
+    const res = await fetch('/api/job_queue', { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !Array.isArray(data.jobs)) throw new Error((data && data.error) || ('HTTP ' + res.status));
+    jobQueueItems = data.jobs;
+    jobQueueDirty = false;
+    renderJobQueue();
+  } catch (e) {
+    if (statusEl) statusEl.textContent = `Queue load failed: ${e.message || e}`;
+  }
+}
+async function saveJobQueue() {
+  const statusEl = $('job_queue_status');
+  const saveBtn = $('job_queue_save');
+  if (saveBtn) saveBtn.disabled = true;
+  const slot = {};
+  let result = null;
+  try {
+    result = await post('/api/job_queue/reorder',
+      { order: jobQueueItems.map((j) => j.id) }, null, true, slot);
+  } catch (e) {
+    result = null;
+    if (statusEl) statusEl.textContent = `Save failed: ${e.message || e}`;
+    return;
+  }
+  if (result && result.ok && Array.isArray(result.jobs)) {
+    jobQueueItems = result.jobs;
+    jobQueueDirty = false;
+    renderJobQueue();
+    if (statusEl) statusEl.textContent = 'Saved — order applies to Planner job selection.';
+  } else {
+    if (saveBtn) saveBtn.disabled = false;
+    if (statusEl) statusEl.textContent = `Save failed: ${slot.error || lastPostError || 'unknown error'}`;
+  }
+}
+if ($('job_queue_save')) $('job_queue_save').onclick = () => { void saveJobQueue(); };
+if ($('job_queue_reset')) $('job_queue_reset').onclick = () => { void loadJobQueue(); };
+if ($('job_queue_list')) void loadJobQueue();

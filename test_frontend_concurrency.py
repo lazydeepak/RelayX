@@ -868,8 +868,15 @@ console.log("parallel pair names distinct and searchable");
         # Observed timestamp never splits; pill text truncates.
         self.assertIn("#relay_notifications_freshness { white-space: nowrap; }", css)
         self.assertIn("#status-pill-text { max-width: 32ch;", css)
+        # Small screens: Stop all collapses to its sign only (44px target),
+        # label hidden visually but kept for assistive tech via aria-label.
+        self.assertIn(".console-titlebar .actions #stop_all_projects .stop-all-sign { display: none; }", css)
+        self.assertIn(".console-titlebar #stop_all_projects .stop-all-label { display: none; }", css)
+        self.assertIn(".console-titlebar .actions #stop_all_projects .stop-all-sign { display: inline;", css)
+        self.assertIn(".console-titlebar #stop_all_projects { width: 44px; min-width: 44px;", css)
         # Two-click Stop all with timer/blur disarm.
         self.assertIn("Confirm stop ${activePairCount}", source)
+        self.assertIn("setStopAllLabel(`Confirm stop ${activePairCount}`", source)
         self.assertIn("stopAllBtn.onblur = disarmStopAll;", source)
         self.assertIn("setTimeout(disarmStopAll, 3000)", source)
         # Fleet summary drives the pill text.
@@ -1015,6 +1022,9 @@ console.log("parallel pair names distinct and searchable");
         # and removed (see the cascade guard test for the full rule set).
         self.assertNotIn('.console-body .console-sidebar .sidebar-pair-status', css)
         self.assertNotIn('.console-body .console-sidebar .sidebar-pair-card', css)
+        # Expanded pair rail: subtitles wrap balanced instead of ellipsizing
+        # the exchange count (RELAYX-WATCH-SLOT-TIMERS-RAIL-WRAP-01).
+        self.assertIn('#pair_rail .sidebar-pair-status { white-space: normal; text-wrap: balance; overflow: hidden; text-overflow: ellipsis; }', css)
 
     def test_phone_relay_notifications_are_clamped(self):
         source = module_source()
@@ -2269,7 +2279,7 @@ console.log("relay notifications deduped and labelled");
 
     def test_update_cockpit_start_stop_states_without_scope_errors(self):
         source = module_source()
-        funcs = extract_functions(source, ["updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "backendOperationLabel", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor", "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction", "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction", "showAttentionResult", "showCockpitActionResult", "feedArmKeyFor", "feedAwaitingWithArm", "confirmArmActive", "confirmArmStart", "confirmArmClear"])
+        funcs = extract_functions(source, ["updateCockpit", "cockpitNowModel", "updateCockpitNow", "plannerObservationView", "backendOperationLabel", "flowSignature", "updateCockpitDetails", "projectActiveSpeaker", "phaseLabel", "stageLabel", "projectAttention", "pairConfigured", "pairEngine", "isPairPaused", "pairEngFor", "pairPayload", "deliverUnresolvedAction", "verifyReceiptAction", "feedAwaitingReportAction", "discardAwaitingAction", "retryNowAction", "showAttentionResult", "showCockpitActionResult", "feedArmKeyFor", "feedAwaitingWithArm", "confirmArmActive", "confirmArmStart", "confirmArmClear", "openFlowNodeMenu"])
         script = r"""
 const elements = {};
 function fakeEl(id) {
@@ -2298,6 +2308,7 @@ let __confirmArms = {};
 let lastStatusAt = Date.now();
 function projectFlowStates() { return [{ label: 'Planner', state: 'Delivered' }]; }
 function projectConfidence() { return 'Confirmed'; }
+function closeFlowNodeMenu() { const m = elements.cockpit_flow_menu; if (m) m.hidden = true; }
 function formatDurationHMS(s) { return '00:00:65'.replace('65', String(s)); }
 """ + "\n" + "\n".join(funcs.values()) + r"""
 import assert from "node:assert/strict";
@@ -2370,10 +2381,62 @@ assert.ok(elements.cockpit_start_menu.children.some((b) => b.textContent === 'St
 assert.ok(elements.cockpit_start_menu.children.some((b) => b.textContent.startsWith('Start with new session') && b.disabled));
 assert.ok(elements.cockpit_start_menu.children.some((b) => b.textContent.startsWith('Edit kickstart') && !b.disabled));
 elements.cockpit_start_menu.hidden = true;
+// Planner actions that need a bound conversation/worker follow the same
+// gate on the floor row, in the flow-node menus, and in the card menu.
+assert.equal(elements.cockpit_open.disabled, true);
+assert.equal(elements.cockpit_refresh.disabled, true);
+assert.equal(elements.cockpit_copy_url.disabled, true);
+assert.equal(elements.cockpit_verify.disabled, true);
+assert.equal(elements.cockpit_view_lastmsg.disabled, true);
+openFlowNodeMenu('planner', 0, {});
+const flowPlannerItems = elements.cockpit_flow_menu_items.children;
+assert.ok(flowPlannerItems.some((b) => b.textContent === 'Refresh Planner' && b.disabled));
+assert.ok(flowPlannerItems.some((b) => b.textContent === 'Open Planner' && b.disabled));
+assert.ok(flowPlannerItems.some((b) => b.textContent === 'Copy Planner URL' && b.disabled));
+assert.ok(flowPlannerItems.some((b) => b.textContent.startsWith('Prompts') && b.disabled));
+assert.ok(flowPlannerItems.some((b) => b.textContent.startsWith('Custom message') && b.disabled));
+assert.ok(flowPlannerItems.some((b) => b.textContent === 'View last message' && b.disabled));
+assert.ok(flowPlannerItems.some((b) => b.textContent === 'Configure slot' && !b.disabled));
+assert.ok(flowPlannerItems.some((b) => b.textContent.startsWith('Edit kickstart') && !b.disabled));
+openFlowNodeMenu('worker', 1, {});
+const flowWorkerItems = elements.cockpit_flow_menu_items.children;
+assert.ok(flowWorkerItems.some((b) => b.textContent.startsWith('Prompts') && b.disabled));
+assert.ok(flowWorkerItems.some((b) => b.textContent.startsWith('Change model') && b.disabled));
+assert.ok(flowWorkerItems.some((b) => b.textContent === 'Configure slot' && !b.disabled));
+elements.cockpit_now_receipt_menu.hidden = true;
+elements.cockpit_now_receipt.onclick();
+const cardMenuItems = elements.cockpit_now_receipt_menu.children;
+assert.ok(cardMenuItems.some((b) => b.textContent === 'Configure slot' && !b.disabled));
+assert.ok(cardMenuItems.some((b) => b.textContent === 'Open Planner' && b.disabled));
+assert.ok(cardMenuItems.some((b) => b.textContent === 'Copy Planner URL' && b.disabled));
+assert.ok(cardMenuItems.some((b) => b.textContent === 'View last message' && b.disabled));
+elements.cockpit_flow_menu.hidden = true;
 previewProjects[0].pairs_raw[0].planner_url = 'https://x/c/1';
 previewProjects[0].pairs_raw[0].worker_session = 'ses_1';
 updateCockpit();
 assert.equal(elements.cockpit_start.disabled, false);
+assert.equal(elements.cockpit_open.disabled, false);
+assert.equal(elements.cockpit_refresh.disabled, false);
+assert.equal(elements.cockpit_copy_url.disabled, false);
+assert.equal(elements.cockpit_verify.disabled, false);
+// No confirmed last message yet at this point, so View last stays disabled.
+assert.equal(elements.cockpit_view_lastmsg.disabled, true);
+// One-step new-session flow: arming from the Start menu turns the drawer
+// Done button into the confirm action; Done posts the typed message
+// without re-clicking the Start menu item.
+elements.cockpit_start_menu_btn.onclick();
+const nsMenuItem = elements.cockpit_start_menu.children.find((b) => b.textContent.startsWith('Start with new session'));
+assert.ok(nsMenuItem && !nsMenuItem.disabled);
+const nsPosts = [];
+globalThis.post = async (...args) => { nsPosts.push(args); return { ok: true, session_title: 'Bot-Dev-2' }; };
+nsMenuItem.click();
+assert.equal(elements.cockpit_kickoff_done.textContent, 'Start new session');
+assert.match(elements.cockpit_kickoff_status.textContent, /then Done to confirm and switch/);
+elements.cockpit_new_session_text.value = 'Continue the login fix.';
+elements.cockpit_kickoff_done.onclick();
+assert.ok(nsPosts.some((c) => c[0] === '/api/start_new_session' && c[1].message === 'Continue the login fix.'));
+assert.equal(elements.cockpit_kickoff_done.textContent, 'Done');
+delete globalThis.post;
 // Stopped while the Worker was busy, now finished beyond the consumed
 // baseline: the card and menu offer feeding that report vs Start fresh.
 engineState.p1 = { ...engineState.p1, status: 'stopped', phase: 'stopped',
@@ -2410,6 +2473,7 @@ engineState.p1 = { ...engineState.p1,
   last_message_detail: { direction: 'worker_to_planner', text: 'old report', confirmed_at: 1760000000, payload_bytes: 10, payload_sha256: 'abc' } };
 updateCockpit();
 assert.match(elements.cockpit_now_summary.textContent, /Completed: Worker report delivered to Planner\./);
+assert.equal(elements.cockpit_view_lastmsg.disabled, false);
 assert.ok((elements.cockpit_start.dataset || {}).primaryMode !== 'feed');
 // Planner response window expired: card names the recovery and offers Retry now.
 engineState.p1 = { ...engineState.p1, status: 'running', phase: 'planner_timeout',
@@ -3149,6 +3213,18 @@ console.log("database panel ok");
             self.assertEqual(width["width"], "224px", f"coarse850 collapsed={collapsed}")
             fold = winners(chain("fold", collapsed=collapsed), state(850, coarse=True), ["display"])
             self.assertEqual(fold["display"], "none", f"coarse850 collapsed={collapsed}")
+        # Focus-retained coarse tablet (F6): the :focus-within peek margin
+        # must not overlay content under the forced-open rail.
+        for collapsed in (False, True):
+            st = state(850, coarse=True, focus_within=True)
+            got = winners(chain("sidebar", collapsed=collapsed), st, ["width", "margin-right"])
+            self.assertEqual(got["width"], "224px", f"coarse850 focused collapsed={collapsed}")
+            self.assertEqual(got["margin-right"], "0", f"coarse850 focused collapsed={collapsed}")
+        # Non-coarse focus peek keeps its negative margin by design.
+        got = winners(chain("sidebar", collapsed=True), state(850, focus_within=True), ["margin-right"])
+        self.assertEqual(got["margin-right"], "calc(68px - 224px)")
+        got = winners(chain("sidebar"), state(1440, focus_within=True), ["margin-right"])
+        self.assertIsNone(got["margin-right"])
         # Desktop collapsed preference preserved after crossing 1020px.
         got = winners(chain("sidebar", collapsed=True), state(1440), ["width"])
         self.assertEqual(got["width"], "68px")
@@ -3232,6 +3308,64 @@ console.log("mobile sheet focus paths verified");
         self.assertIn("closeSidebarMobile('main')", source)
         self.assertIn("closeSidebarMobile('toggle')", source)
         self.assertIn("closeSidebarMobileForBreakpointExit()", source)
+
+    def test_mobile_sheet_escape_handler_from_toggle_focus(self):
+        # Regression: Escape while the toggle itself is focused never
+        # reached the sidebar keydown handler (the toggle is a sibling of
+        # the aside, not a descendant), leaving the sheet open with
+        # aria-expanded=true. The shared handler is wired to both the
+        # toggle and the sidebar click targets.
+        source = module_source()
+        funcs = extract_functions(source, ["closeSidebarMobile", "closeSidebarMobileOnEscape"])
+        script = r'''
+class StubEl {
+  constructor(id) { this.id = id; this.attrs = {}; this.hidden = false; this.textContent = ""; this.focusCalls = 0; this._classes = new Set();
+    this.classList = { add: (c) => this._classes.add(c), remove: (c) => this._classes.delete(c), contains: (c) => this._classes.has(c) }; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  focus() { this.focusCalls++; document.activeElement = this; }
+}
+const __els = {};
+function $(id) { if (!__els[id]) __els[id] = new StubEl(id); return __els[id]; }
+const document = { activeElement: null };
+let pairDrawerOverlayOpen = false;
+''' + "\n" + "\n".join(funcs.values()) + r'''
+import assert from "node:assert/strict";
+function reset(open) {
+  const sb = $('console_sidebar'); sb._classes.clear();
+  if (open) sb._classes.add('is-mobile-open');
+  $('mobile_nav_toggle').attrs = {}; $('mobile_nav_toggle').focusCalls = 0;
+  $('main_content').focusCalls = 0; $('mobile_nav_hint').textContent = '';
+  $('sidebar_scrim').hidden = false;
+  document.activeElement = null; pairDrawerOverlayOpen = true;
+}
+// Reported path: sheet open, focus on the toggle, Escape closes it.
+reset(true); document.activeElement = $('mobile_nav_toggle');
+closeSidebarMobileOnEscape({ key: 'Escape' });
+assert.equal(document.activeElement, $('mobile_nav_toggle'));
+assert.equal($('console_sidebar').classList.contains('is-mobile-open'), false);
+assert.equal($('mobile_nav_toggle').attrs['aria-expanded'], 'false');
+assert.equal($('mobile_nav_hint').textContent, 'Menu');
+assert.equal($('sidebar_scrim').hidden, true);
+// Scrim-focused Escape (Shift+Tab from the first nav item) closes too.
+reset(true); document.activeElement = $('sidebar_scrim');
+closeSidebarMobileOnEscape({ key: 'Escape' });
+assert.equal(document.activeElement, $('mobile_nav_toggle'));
+assert.equal($('console_sidebar').classList.contains('is-mobile-open'), false);
+assert.equal($('sidebar_scrim').hidden, true);
+// Non-Escape keys leave an open sheet untouched.
+reset(true); closeSidebarMobileOnEscape({ key: 'Enter' });
+assert.equal($('console_sidebar').classList.contains('is-mobile-open'), true);
+// Closed sheet: legacy state clearing runs, but focus never moves.
+reset(false); closeSidebarMobileOnEscape({ key: 'Escape' });
+assert.equal(document.activeElement, null);
+assert.equal($('main_content').focusCalls, 0);
+assert.equal($('mobile_nav_toggle').attrs['aria-expanded'], 'false');
+console.log("mobile sheet escape handler verified");
+'''
+        self.assertIn("mobile sheet escape handler verified", run_node(script))
+        self.assertIn("mobileNavToggle.addEventListener('keydown'", source)
+        self.assertIn("sidebarScrim.addEventListener('keydown'", source)
+        self.assertGreaterEqual(source.count("closeSidebarMobileOnEscape(event)"), 3)
 
 
 class MultiSlotFrontendTests(unittest.TestCase):
@@ -3701,6 +3835,17 @@ console.log("topbar search helper verified");
         self.assertLess(header.index('id="topbar_search_wrap"'), header.index('class="statuscluster"'))
         self.assertIn(".topbar-search-results[hidden] { display: none; }", css)
         self.assertIn("@media (max-width: 760px) {\n  .topbar-search { flex: 1 1 0;", css)
+        # Job queue panel: markup, endpoints, and move/save wiring.
+        self.assertIn('id="job_queue_panel"', html)
+        self.assertIn('id="job_queue_list"', html)
+        self.assertIn('id="job_queue_save"', html)
+        self.assertIn("/api/job_queue/reorder", source)
+        self.assertIn("function moveJobQueueItem(index, dir)", source)
+        self.assertIn(".job-queue-row {", css)
+        # Very narrow screens: search shrinks to a compact stub and only
+        # expands while focused.
+        self.assertIn(".topbar-search { flex: 0 1 84px; min-width: 56px; max-width: 96px; margin: 0 2px; }", css)
+        self.assertIn(".topbar-search:focus-within { flex-basis: 132px; max-width: 150px; }", css)
 
 
 class ConfigurationRedesignTests(unittest.TestCase):
@@ -4272,8 +4417,11 @@ console.log("dialog helpers ok");
         self.assertIn("Copy slot diagnostics (JSON)", source)
         self.assertIn("async function copySlotDiagnostics()", source)
         self.assertIn("Mark all handled", source)
-        # Labels unified.
-        self.assertIn(">Stop all running pairs</button>", html)
+        # Labels unified. Stop all carries a sign span (small-screen face)
+        # plus the full label span; accessible name comes from aria-label.
+        self.assertIn('class="stop-all-label">Stop all running pairs</span>', html)
+        self.assertIn('class="stop-all-sign" aria-hidden="true"', html)
+        self.assertIn('aria-label="Stop all running pairs"', html)
         self.assertIn("Emergency stop ${emergencySlotLabel}", source)
         self.assertIn('<span class="lg-label">Watcher only</span>', html)
         self.assertGreaterEqual(html.count("toggle-hint"), 3)

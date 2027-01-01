@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse, urlunparse
 
+import yaml
+
 from relayx_runner import (
     LiveAdapters,
     RelayRunner,
@@ -1579,6 +1581,8 @@ class App:
         self.lock = threading.RLock()
         self._model_test_lock = threading.Lock()
         self._database_import_lock = threading.Lock()
+        self._job_queue_lock = threading.Lock()
+        self.progress_path = ROOT / "docs" / "progress.yaml"
         self._worker_models_lock = threading.Lock()
         self.operation_busy = False
         self._shutting_down = False
@@ -1645,16 +1649,34 @@ class App:
         try:
             saved = None
             if getattr(self, "store", None) is not None:
-                # Store row wins normally (dual-written after each save);
-                # a settings.json edited afterwards (newer mtime) wins so
-                # external edits are never shadowed by a stale row.
-                try:
-                    file_mtime = self.settings_path.stat().st_mtime
-                except OSError:
-                    file_mtime = None
-                row_at = self.store.settings_updated_at()
-                if row_at is None or file_mtime is None or file_mtime <= row_at:
-                    saved = self.store.get_settings()
+                # The SQLite row is authoritative. The settings.json mirror
+                # is a derived export written after each DB commit; it is
+                # consulted only when there is no DB row, or when it is
+                # newer AND diverges (a mirror-ahead capture from a failed
+                # DB write, or an external edit) — in that case it wins
+                # once and is healed back into the DB immediately.
+                saved = self.store.get_settings()
+                if saved is not None:
+                    try:
+                        file_mtime = self.settings_path.stat().st_mtime
+                    except OSError:
+                        file_mtime = None
+                    row_at = self.store.settings_updated_at()
+                    if file_mtime is not None and row_at is not None and file_mtime > row_at:
+                        try:
+                            file_saved = json.loads(
+                                self.settings_path.read_text(encoding="utf8"))
+                        except (OSError, ValueError):
+                            file_saved = None
+                        if isinstance(file_saved, dict) and file_saved != saved:
+                            saved = file_saved
+                            try:
+                                self.store.put_settings(saved)
+                                self.settings_store_degraded = False
+                                self.settings_store_error = None
+                            except Exception as exc:
+                                self.settings_store_degraded = True
+                                self.settings_store_error = str(exc)
             if saved is None:
                 saved = json.loads(self.settings_path.read_text(encoding="utf8"))
             if isinstance(saved, dict):
@@ -2019,23 +2041,35 @@ class App:
                                                 if isinstance(transport_queue_default, dict) else None),
                    "engine_behavior_default": (dict(engine_behavior_default)
                                                 if isinstance(engine_behavior_default, dict) else None)}
-        fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
-        try:
-            with os.fdopen(fd, "w", encoding="utf8") as stream:
-                json.dump(payload, stream, indent=2); stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
-            os.chmod(temporary, 0o600); os.replace(temporary, self.settings_path)
-        finally:
-            try: os.unlink(temporary)
-            except FileNotFoundError: pass
         store = getattr(self, "store", None)
+        db_ok = False
         if store is not None:
             try:
                 store.put_settings(payload)
+                db_ok = True
                 self.settings_store_degraded = False
                 self.settings_store_error = None
             except Exception as exc:
                 self.settings_store_degraded = True
                 self.settings_store_error = str(exc)
+        # settings.json is a derived mirror written after the DB commit.
+        # When the DB is unavailable/failed it instead acts as fallback
+        # capture; the next load heals the DB from a newer diverging
+        # mirror (see the App load path).
+        try:
+            fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=self.runtime)
+            try:
+                with os.fdopen(fd, "w", encoding="utf8") as stream:
+                    json.dump(payload, stream, indent=2); stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
+                os.chmod(temporary, 0o600); os.replace(temporary, self.settings_path)
+            finally:
+                try: os.unlink(temporary)
+                except FileNotFoundError: pass
+        except Exception as exc:
+            if db_ok:
+                self.settings_store_error = f"settings mirror write failed: {exc}"
+            else:
+                raise
 
     def _make_relay(self):
         # All engines are built through the pair registry so every relay
@@ -2241,6 +2275,30 @@ class App:
         self._record_event(row)
         self._publish_live_event(getattr(engine, "project_id", None),
                                  getattr(engine, "pair_id", None), row)
+        # A successful cycle event supersedes a stale dashboard-action
+        # error recorded for this pair by mutate(): without this, an old
+        # failure (e.g. ambiguous tabs during a verify) sticks in the
+        # status summary forever while the loop keeps cycling fine,
+        # because _pair_errors is otherwise cleared only when the next
+        # dashboard action for the pair runs.
+        kind = row.get("kind") if isinstance(row, dict) else None
+        message = str(row.get("message") or "") if isinstance(row, dict) else ""
+        successful_cycle = (
+            isinstance(row, dict) and row.get("level") == "info" and (
+                (kind == "delivery" and "delivery confirmed" in message)
+                or (kind == "extract" and "extracted" in message
+                    and "failed" not in message.lower())))
+        if successful_cycle:
+            pair_id = getattr(engine, "pair_id", None)
+            project_id = getattr(engine, "project_id", None)
+            pair_errors = getattr(self, "_pair_errors", None)
+            popped = pair_errors.pop(pair_id, None) if isinstance(pair_errors, dict) and pair_id else None
+            if popped is not None:
+                project_errors = getattr(self, "_project_errors", None)
+                if isinstance(project_errors, dict) and project_errors.get(project_id) == popped:
+                    project_errors.pop(project_id, None)
+                if getattr(self, "last_error", None) == popped:
+                    self.last_error = None
 
     def _attach_live_events(self, engine):
         def _publish(row, _engine=engine):
@@ -4032,6 +4090,83 @@ class App:
 
         return {"prompts": load(""), "worker_prompts": load("worker")}
 
+    def _job_queue_entries(self):
+        text = self.progress_path.read_text(encoding="utf8")
+        data = yaml.safe_load(text) or {}
+        indexed = []
+        for index, job in enumerate(data.get("jobs") or []):
+            if not isinstance(job, dict) or job.get("status") == "fully_accepted":
+                continue
+            prio = job.get("priority") or {}
+            val = prio.get("value") if isinstance(prio, dict) else None
+            ranked = isinstance(val, (int, float)) and not isinstance(val, bool)
+            indexed.append(((0, val, index) if ranked else (1, 0, index), job))
+        indexed.sort(key=lambda item: item[0])
+        entries = []
+        for _key, job in indexed:
+            prio = job.get("priority") or {}
+            entries.append({
+                "id": job.get("id"),
+                "title": job.get("title") or job.get("id") or "",
+                "status": job.get("status") or "",
+                "priority_value": prio.get("value") if isinstance(prio, dict) else None,
+                "priority_set_by": prio.get("set_by") if isinstance(prio, dict) else None,
+            })
+        return text, entries
+
+    def job_queue(self):
+        with self._job_queue_lock:
+            _text, entries = self._job_queue_entries()
+        return {"ok": True, "jobs": entries}
+
+    def reorder_job_queue(self, order):
+        """Persist queue order as explicit priority values (1..n, user-set).
+
+        Targeted line edits only: each job's priority value/set_by lines
+        are rewritten in place and the result is YAML-validated before an
+        atomic replace, so register formatting/comments elsewhere are
+        untouched. Fully accepted jobs are not listed and never edited.
+        """
+        if (not isinstance(order, list) or not order
+                or not all(isinstance(x, str) and x.strip() for x in order)):
+            raise ValueError("order must be a non-empty list of job ids")
+        if len(set(order)) != len(order):
+            raise ValueError("order contains duplicates")
+        with self._job_queue_lock:
+            text, entries = self._job_queue_entries()
+            current = [entry["id"] for entry in entries]
+            if set(order) != set(current):
+                raise ValueError("order must list every incomplete job exactly once")
+            lines = text.splitlines()
+            for position, job_id in enumerate(order, start=1):
+                seg = next(i for i, l in enumerate(lines) if l.strip() == f"- id: {job_id}")
+                seg_end = next(
+                    i for i in range(seg + 1, len(lines))
+                    if lines[i].startswith("- id: ") or lines[i].startswith("blockers:"))
+                pi = next(i for i in range(seg, seg_end) if lines[i].strip() == "priority:")
+                vi, si = pi + 1, pi + 2
+                if not lines[vi].strip().startswith("value:"):
+                    raise ValueError(f"job {job_id} has no priority value field")
+                lines[vi] = f"    value: {position}"
+                if lines[si].strip().startswith("set_by:"):
+                    lines[si] = "    set_by: user"
+            new_text = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+            yaml.safe_load(new_text)
+            fd, temporary = tempfile.mkstemp(
+                prefix=".progress-", dir=str(self.progress_path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf8") as stream:
+                    stream.write(new_text)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(temporary, 0o600)
+                os.replace(temporary, self.progress_path)
+            finally:
+                try: os.unlink(temporary)
+                except FileNotFoundError: pass
+            _text2, refreshed = self._job_queue_entries()
+        return {"ok": True, "jobs": refreshed}
+
     def prompt_save(self, data):
         """Save one prompt template; path containment enforced inside prompts/."""
         data = data or {}
@@ -4670,7 +4805,13 @@ class App:
         if is_active_pair:
             self._project_errors.pop(project_id, None)
         try:
-            engine = self._engine_for_pair(project_id, pair_id=pair_key)
+            # Candidate verify for an unconfigured pair must not need an
+            # engine: _engine_for_pair refuses unconfigured pairs, which
+            # would fail the verify before app.verify can take its
+            # candidate path (and block the drawer Save gate forever).
+            engine = None
+            if action != "verify" or _pair_is_configured(pair):
+                engine = self._engine_for_pair(project_id, pair_id=pair_key)
             if action == "verify":
                 result = self.verify(data, project_id=project_id)
                 if not result.get("ok"):
@@ -5225,6 +5366,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, self.app().dev_projects())
             if path == "/api/csrf": return self.json(200, {"csrf": self.app().csrf})
             if path == "/api/database/status": return self.json(200, self.app().database_status())
+            if path == "/api/job_queue": return self.json(200, self.app().job_queue())
             if path == "/api/database/download":
                 if self.headers.get("X-CSRF-Token") != self.app().csrf:
                     return self.json(403, {"error": "CSRF token required"})
@@ -5322,6 +5464,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/prompts/save": result = {"ok": True, "prompts": self.app().prompt_save(data)}
             elif path == "/api/prompts/create": result = {"ok": True, "prompts": self.app().prompt_create(data)}
             elif path == "/api/prompts/delete": result = {"ok": True, "prompts": self.app().prompt_delete(data)}
+            elif path == "/api/job_queue/reorder": result = self.app().reorder_job_queue(data.get("order"))
             elif path == "/api/test_worker_model": result = self.app().test_worker_model(data.get("model"), session_id=data.get("session_id"))
             elif path == "/api/projects/save": result = self.app().save_project(data)
             elif path == "/api/projects/select": result = self.app().select_project(data.get("id"))

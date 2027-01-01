@@ -700,6 +700,18 @@ footer {
 .active-overview { display: grid; gap: var(--space-3); }
 .active-overview-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .active-overview-list { display: grid; gap: var(--space-2); }
+.job-queue-panel { margin-top: var(--space-3); border-top: var(--border-width) solid var(--hairline); padding-top: var(--space-3); }
+.job-queue-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-2); }
+.job-queue-head .subpanel-title { margin: 0; }
+.job-queue-list { display: grid; gap: 4px; max-height: 340px; overflow-y: auto; }
+.job-queue-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; padding: 4px 6px; border: var(--border-width) solid var(--hairline); border-radius: var(--radius-sm); background: var(--panel-soft); }
+.job-queue-rank { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--muted); width: 2.2em; text-align: right; flex: none; }
+.job-queue-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
+.job-queue-status { flex: none; font-size: var(--text-xs); color: var(--muted); }
+.job-queue-move { flex: none; min-width: 34px; min-height: 34px; padding: 2px 8px; }
+@media (max-width: 480px) {
+  .job-queue-move { min-width: 44px; min-height: 44px; }
+}
 .active-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: var(--border-width) solid var(--hairline); border-radius: var(--radius-md); background: var(--panel-soft); cursor: pointer; }
 .active-row.selected { border-color: var(--accent); }
 .active-row-main { display: grid; gap: 2px; min-width: 0; }
@@ -910,6 +922,8 @@ dialog.modal-overlay::backdrop { background: rgba(0,0,0,.55); }
 .mobile-section-toggle { display: none; }
 /* Stop all is destructive: keep it visually apart from the theme toggle. */
 .console-titlebar .actions #stop_all_projects { margin-right: var(--space-2); }
+/* The stop sign is the small-screen face of Stop all; desktop shows the label. */
+.console-titlebar .actions #stop_all_projects .stop-all-sign { display: none; }
 .console-titlebar .actions .theme-seg {
   position: relative; padding-left: var(--space-2);
   border-left: var(--border-width) solid var(--hairline);
@@ -1341,7 +1355,7 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
    tablet hover behavior are unchanged. */
 @media (min-width: 761px) and (max-width: 1020px) and (pointer: coarse) {
   .console-body .console-sidebar,
-  .console-body .console-sidebar.is-collapsed { width: 224px; flex-basis: 224px; padding-inline: var(--space-3); }
+  .console-body .console-sidebar.is-collapsed { width: 224px; flex-basis: 224px; padding-inline: var(--space-3); margin-right: 0; }
   .console-body .console-sidebar .brand-copy,
   .console-body .console-sidebar.is-collapsed .brand-copy,
   .console-body .console-sidebar .section-label,
@@ -1626,6 +1640,8 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
    visible at rail widths (RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01). */
 #pair_rail .sidebar-pair-status { white-space: normal; flex-wrap: wrap; }
 #pair_rail .sidebar-pair-status > span:first-child { min-width: 0; }
+/* Drawer pair rows: one line with ellipsis instead of mid-token wraps. */
+#pair_rail .sidebar-pair-status { white-space: normal; text-wrap: balance; overflow: hidden; text-overflow: ellipsis; }
 /* Endpoint strip items wrap as whole items, never inside an item. */
 .ovx-endpoint-item { white-space: nowrap; }
 
@@ -1799,6 +1815,10 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 @media (max-width: 480px) {
   .console-titlebar .actions { display: flex; grid-template-columns: none; width: auto; margin-left: auto; }
   .console-titlebar .actions .btn { width: auto; min-width: 0; }
+  /* Very narrow screens: the search field shrinks to a compact stub and
+     only expands while focused, so brand/crumb/pill/actions keep the row. */
+  .topbar-search { flex: 0 1 84px; min-width: 56px; max-width: 96px; margin: 0 2px; }
+  .topbar-search:focus-within { flex-basis: 132px; max-width: 150px; }
 }
 /* A destructive control that cannot act is neutral, not a red alarm. */
 .btn.danger:disabled { border-color: var(--hairline); color: var(--muted); background: transparent; opacity: .7; }
@@ -1942,6 +1962,11 @@ a.btn.is-disabled { pointer-events: none; opacity: .5; cursor: not-allowed; }
   .console-body .console-sidebar .section-label { visibility: visible; opacity: 1; }
   /* Nothing to stop: keep the titlebar to one compact row on phones. */
   .console-titlebar #stop_all_projects:disabled { display: none; }
+  /* Small screens: Stop all collapses to its sign only (44px target);
+     the full label stays available to assistive tech via aria-label. */
+  .console-titlebar #stop_all_projects { width: 44px; min-width: 44px; padding-inline: 0; justify-content: center; }
+  .console-titlebar #stop_all_projects .stop-all-label { display: none; }
+  .console-titlebar .actions #stop_all_projects .stop-all-sign { display: inline; font-size: var(--text-lg); line-height: 1; }
   /* viewport-fit=cover puts the titlebar under the phone status bar/notch;
      keep a little breathing room plus the top safe-area inset. */
   .console-titlebar { padding-top: calc(12px + env(safe-area-inset-top, 0px)); flex-wrap: nowrap; }

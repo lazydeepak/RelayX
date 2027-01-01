@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+import yaml
+
 from relayx import DEFAULT_PORT, App, make_server, validate_settings
 from relayx_dashboard import ARCHIVE, ROOT, Handler, PairValidationError, _patch_extractor_source
 from relayx_runner import LiveAdapters, PlannerNotReady, RelayRunner, _BrowserTransport
@@ -846,6 +848,103 @@ class DashboardTests(unittest.TestCase):
                             app.master_worker_session, app.model_allowlist,
                             app.history_retention_days)
         self.assertFalse(app.settings_store_degraded)
+
+    def test_successful_cycle_event_clears_stale_pair_error(self):
+        app = self.app()
+        pair = app.projects[0]["pairs"][0]
+        engine = app._engine_for_pair(app.projects[0]["id"], pair_id=pair["id"])
+        stale = ("Ambiguous Planner tabs for this conversation "
+                 "(2 equally eligible); close duplicates before extracting")
+        app._pair_errors[pair["id"]] = stale
+        app._project_errors[app.projects[0]["id"]] = stale
+        app.last_error = stale
+        engine._event("delivery", "Worker → Planner delivery confirmed; turn advanced")
+        self.assertNotIn(pair["id"], app._pair_errors)
+        self.assertNotIn(app.projects[0]["id"], app._project_errors)
+        self.assertIsNone(app.last_error)
+        # A different, newer dashboard error is not cleared by the next
+        # success event for the pair error slot alone: recording via
+        # _record_event only sets the global last_error.
+        app._pair_errors[pair["id"]] = stale
+        app._record_event({"level": "error", "message": "boom"})
+        self.assertEqual(app.last_error, "boom")
+        engine._event("extract", "New completed Planner assistant message extracted (1.0s)")
+        self.assertNotIn(pair["id"], app._pair_errors)
+        self.assertEqual(app.last_error, "boom")
+
+    def test_job_queue_order_and_reorder_persists_priorities(self):
+        app = self.app()
+        progress_path = Path(self.tmp.name) / "progress.yaml"
+        progress_path.write_text(
+            "jobs:\n"
+            "- id: JOB-A\n"
+            "  title: Alpha job\n"
+            "  status: fully_accepted\n"
+            "  priority:\n"
+            "    value: null\n"
+            "    set_by: documented_order\n"
+            "- id: JOB-B\n"
+            "  title: Beta job\n"
+            "  status: claimed\n"
+            "  priority:\n"
+            "    value: 5\n"
+            "    set_by: documented_order\n"
+            "- id: JOB-C\n"
+            "  title: Gamma job\n"
+            "  status: proposed\n"
+            "  priority:\n"
+            "    value: null\n"
+            "    set_by: documented_order\n"
+            "- id: JOB-D\n"
+            "  title: Delta job\n"
+            "  status: claimed\n"
+            "  priority:\n"
+            "    value: null\n"
+            "    set_by: documented_order\n"
+            "blockers: []\n", encoding="utf8")
+        app.progress_path = progress_path
+        # Explicit priority first (JOB-B value 5), then documented order;
+        # the fully accepted job is excluded from the queue entirely.
+        queued = app.job_queue()["jobs"]
+        self.assertEqual([j["id"] for j in queued], ["JOB-B", "JOB-C", "JOB-D"])
+        original = progress_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "exactly once"):
+            app.reorder_job_queue(["JOB-D", "JOB-B"])
+        self.assertEqual(progress_path.read_bytes(), original)
+        result = app.reorder_job_queue(["JOB-D", "JOB-B", "JOB-C"])
+        self.assertEqual([j["id"] for j in result["jobs"]], ["JOB-D", "JOB-B", "JOB-C"])
+        saved = yaml.safe_load(progress_path.read_text(encoding="utf8"))
+        by_id = {j["id"]: j for j in saved["jobs"]}
+        self.assertEqual(by_id["JOB-D"]["priority"], {"value": 1, "set_by": "user"})
+        self.assertEqual(by_id["JOB-B"]["priority"], {"value": 2, "set_by": "user"})
+        self.assertEqual(by_id["JOB-C"]["priority"], {"value": 3, "set_by": "user"})
+        self.assertEqual(by_id["JOB-A"]["priority"], {"value": None, "set_by": "documented_order"})
+
+    def test_settings_db_row_wins_over_stale_mirror(self):
+        app = self.app()
+        app.save({"model_test_session": "ses_db"})
+        path = Path(self.tmp.name) / "settings.json"
+        payload = json.loads(path.read_text(encoding="utf8"))
+        payload["model_test_session"] = "ses_stale_file"
+        path.write_text(json.dumps(payload), encoding="utf8")
+        row_at = app.store.settings_updated_at()
+        os.utime(path, (row_at - 10, row_at - 10))
+        reloaded = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        self.assertEqual(reloaded.model_test_session, "ses_db")
+
+    def test_settings_newer_diverging_mirror_heals_into_db(self):
+        app = self.app()
+        app.save({"model_test_session": "ses_db"})
+        path = Path(self.tmp.name) / "settings.json"
+        payload = json.loads(path.read_text(encoding="utf8"))
+        payload["model_test_session"] = "ses_from_file"
+        path.write_text(json.dumps(payload), encoding="utf8")
+        row_at = app.store.settings_updated_at()
+        os.utime(path, (row_at + 10, row_at + 10))
+        reloaded = App(self.tmp.name, adapters=FakeAdapters(), dev_root=self.devroot)
+        self.assertEqual(reloaded.model_test_session, "ses_from_file")
+        self.assertEqual(
+            reloaded.store.get_settings()["model_test_session"], "ses_from_file")
 
     def test_http_bad_json_master_scope_and_download_csrf(self):
         app = self.app()
@@ -2210,6 +2309,26 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(app.projects[0]["pairs"][0].get("title"))
         self.assertEqual(self.adapters.verified,
                          [(pair["planner_url"], pair["worker_session"])])
+
+    def test_mutate_verify_unconfigured_pair_uses_candidate_path(self):
+        # An unconfigured slot (no Planner/Worker binding yet) must be
+        # verifiable with candidate endpoints: mutate must not refuse it
+        # via engine creation before the candidate verify can run.
+        app = self.app()
+        pair = app.projects[0]["pairs"][0]
+        pair["planner_url"] = ""
+        pair["worker_session"] = ""
+        result = app.mutate("verify", {
+            "project_id": app.projects[0]["id"], "pair_id": pair["id"],
+            "planner_url": "https://chatgpt.com/c/cand-2",
+            "worker_session": "ses_cand2",
+            "planner": {"kind": "chatgpt", "url": "https://chatgpt.com/c/cand-2"},
+            "worker": {"kind": "opencode", "session": "ses_cand2"}})
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.adapters.verified,
+                         [("https://chatgpt.com/c/cand-2", "ses_cand2")])
+        self.assertEqual(pair.get("planner_url") or "", "")
+        self.assertEqual(pair.get("worker_session") or "", "")
 
     def test_mutate_title_only_verify_without_project(self):
         app = self.app()

@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 78 · fully_accepted: 46 · claimed: 11 · verified: 1 · technically_accepted: 8 · active: 0 · ready: 0 · proposed: 10 · blocked: 0
+- Jobs: 91 · fully_accepted: 64 · claimed: 8 · verified: 0 · technically_accepted: 4 · active: 0 · ready: 0 · proposed: 13 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -33,25 +33,17 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **TB-LIVE-20261213-SEND-01** (claimed) — Planner Send click timeout incident investigation (15s actionability)
 - **TB-LIVE-20261213-COMPOSER** (claimed) — Planner composer-click timeout failures (Worker 2 report, mitigated)
 - **TB-MP-UI-OWN-01** (claimed) — Multi-project control ownership presentation concerns (screenshots 2026-12-13)
-- **RELAYX-START-FLOW-HONESTY-01** (claimed) — Abort unverified-tab starts before baselines with honest reporting
-- **RELAYX-LIVE-REPORTING-01** (claimed) — Live now/next narration on every flow surface
-- **RELAYX-LIVE-EVENTS-01** (claimed) — Instant live-events area in the cockpit via SSE push
-- **RELAYX-SESSION-GEN-01** (claimed) — Project-aware session generation and slot-aware rename (step 1)
 - **RELAYX-LOOP-DETECTOR-01** (technically_accepted) — Loop detector module over relayed messages
 - **RELAYX-RELAY-MONITORING-01** (technically_accepted) — Relay Monitoring system (stage 1 — slot health from existing status)
-- **RELAYX-BUTTON-AUDIT-REDESIGN-01** (technically_accepted) — Button audit redesign (add/remove/edit/consolidate, wiring and backend hardening)
-- **RELAYX-UIUX-FINDINGS-01** (technically_accepted) — RelayX UI/UX findings implementation (Notify disclosure, frozen episodes, context, guidance, binding sequence)
-- **RELAYX-UIUX-RECOVERY-GUIDANCE-01** (technically_accepted) — RelayX recovery guidance implementation (auth, awaiting Worker, pending question, Retry labels, feedback surfaces)
-- **RELAYX-BUSY-WAIT-RECOVERY-01** (technically_accepted) — Automatic busy-wait recovery (no fence for never-submitted deliveries)
-- **RELAYX-WATCH-MOBILE-NAV-CORRECTIVE-01** (verified) — Responsive navigation corrective fixes (visible labels, touch-tablet rail, resize state, focus)
-- **RELAYX-UNCONFIGURED-START-GATE-01** (claimed) — Disable Start fresh for slots without Planner/Worker binding
 - **RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01** (technically_accepted) — Sidebar exchange count visibility for running slots
+- **RELAYX-WATCH-SLOT-TIMERS-RAIL-WRAP-01** (claimed) — Sidebar pair subtitle wraps instead of truncating exchange count
+- **RELAYX-STALE-ERROR-CLEAR-01** (claimed) — Successful cycle events clear stale dashboard-action pair errors
 
 ## Milestones
 
-- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 25/36
-- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 20/30
-- **RELAYX-RELAY-RELIABILITY** (active) — Relay delivery and recovery correctness · fully accepted 0/6
+- **RELAYX-MULTISLOT** (technically_accepted) — Multi-project multi-slot parallel relay over shared serial FIFO browser transport · fully accepted 39/46
+- **RELAYX-BEACON-ALIGNMENT** (active) — Relay Beacon console alignment (watchlist process) · fully accepted 21/33
+- **RELAYX-RELAY-RELIABILITY** (active) — Relay delivery and recovery correctness · fully accepted 1/6
 
 Updated from register updated_at: 2026-12-31. Full record: docs/progress.yaml.
 Worker duty: update the register + job history with verification measures before reporting complete.

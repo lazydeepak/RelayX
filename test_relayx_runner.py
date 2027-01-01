@@ -5652,6 +5652,52 @@ class RelayRunnerTests(unittest.TestCase):
         self.assertEqual(seen.get("RELAYX_CHATGPT_URL"), "https://chatgpt.com/c/conv1")
         self.assertEqual(seen.get("BOT_CHATGPT_URL"), "https://chatgpt.com/c/conv1")
 
+    def test_extract_open_if_missing_omits_no_open_flag(self):
+        commands = []
+
+        def fake_process(command, **kwargs):
+            commands.append(list(command))
+            return SimpleNamespace(returncode=0, stdout=json.dumps({
+                "conversation_url": "https://chatgpt.com/c/conv1", "message_identifier": "m1",
+                "extracted_text": "hi", "writing_blocks": ["hi"],
+                "latest_message_is_assistant": True, "completion_status": "completed",
+                "conversation_id": "conv1", "diagnostics": {}, "all_turns": []}), stderr="")
+
+        adapter = LiveAdapters(self.tmp.name, runner=fake_process)
+        adapter._extract("https://chatgpt.com/c/conv1")
+        adapter._extract("https://chatgpt.com/c/conv1", open_if_missing=True)
+        self.assertIn("--no-open", commands[0])
+        self.assertNotIn("--no-open", commands[1])
+
+    def test_verify_endpoint_opens_missing_tab_and_accepts_composer_render(self):
+        # Verify is operator-triggered: it must open the Planner tab when
+        # closed and accept a prepared conversation that rendered its
+        # composer but has no assistant turn yet. Relay polling
+        # (planner_latest) keeps the no-open default.
+        seen = {}
+
+        def fake_extract(url, open_if_missing=False):
+            seen["open_if_missing"] = open_if_missing
+            return {"conversation_id": "conv1", "diagnostics": {
+                "rendered": False,
+                "tab_state": {"authBlocked": False, "composer": {"found": True}}}}
+
+        adapter = LiveAdapters(self.tmp.name, runner=lambda *a, **k: None)
+        adapter._extract = fake_extract
+        result = adapter.verify_endpoint(
+            {"kind": "chatgpt", "url": "https://chatgpt.com/c/conv1"})
+        self.assertTrue(result["ok"])
+        self.assertTrue(seen["open_if_missing"])
+        adapter.planner_latest("https://chatgpt.com/c/conv1")
+        self.assertFalse(seen["open_if_missing"])
+        adapter._extract = lambda url, open_if_missing=False: {
+            "conversation_id": "conv1", "diagnostics": {
+                "rendered": False,
+                "tab_state": {"authBlocked": False, "composer": {"found": False}}}}
+        with self.assertRaisesRegex(RuntimeError, "not authenticated and rendered"):
+            adapter.verify_endpoint(
+                {"kind": "chatgpt", "url": "https://chatgpt.com/c/conv1"})
+
     def test_pre_send_revalidation_failure_keeps_operation_unattempted(self):
         adapters = FakeAdapters()
         calls, seen = [], {}

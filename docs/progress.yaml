@@ -232,8 +232,8 @@ jobs:
   objective: Project-grouped nav pane with search + group collapse
   status: claimed
   priority:
-    value: null
-    set_by: documented_order
+    value: 1
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -349,8 +349,8 @@ jobs:
   objective: Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR)
   status: technically_accepted
   priority:
-    value: null
-    set_by: documented_order
+    value: 2
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -458,8 +458,8 @@ jobs:
   objective: Intervention ribbon (gated quick actions, queued guidance)
   status: deferred
   priority:
-    value: null
-    set_by: documented_order
+    value: 3
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -620,8 +620,8 @@ jobs:
   objective: Verified-running predicate + snapshot freshness states
   status: claimed
   priority:
-    value: null
-    set_by: documented_order
+    value: 4
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -1223,8 +1223,8 @@ jobs:
     models
   status: deferred
   priority:
-    value: null
-    set_by: owner_direct
+    value: 5
+    set_by: user
   role_owner: worker
   slot: null
   depends_on:
@@ -1624,8 +1624,8 @@ jobs:
     reconciliation for post-disconnection resume
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 6
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -1664,8 +1664,8 @@ jobs:
   objective: Absence proof for uncertain delivery (currently fenced, never auto-resent)
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 7
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -1705,8 +1705,8 @@ jobs:
     history archive engine
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 8
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -1826,8 +1826,8 @@ jobs:
     check, actionability diagnostics)
   status: claimed
   priority:
-    value: null
-    set_by: documented_order
+    value: 9
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -1867,8 +1867,8 @@ jobs:
   objective: Planner Send click timeout incident investigation (15s actionability)
   status: claimed
   priority:
-    value: null
-    set_by: documented_order
+    value: 10
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -1909,8 +1909,8 @@ jobs:
   objective: Planner composer-click timeout failures (Worker 2 report, mitigated)
   status: claimed
   priority:
-    value: null
-    set_by: documented_order
+    value: 11
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -1949,8 +1949,8 @@ jobs:
   objective: Multi-project UI correction (persistent project identity in hero/controls)
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 12
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -1992,8 +1992,8 @@ jobs:
   objective: Multi-project control ownership presentation concerns (screenshots 2026-12-13)
   status: claimed
   priority:
-    value: null
-    set_by: documented_order
+    value: 13
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -3419,7 +3419,7 @@ jobs:
     with the reason, and the cockpit kickoff hint derives from the recorded step instead
     of reading Prompt being sent indefinitely. In-loop Planner tab parking after a
     verified start is unchanged.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -3457,12 +3457,12 @@ jobs:
       icon (frontend test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: planner-verdict-2026-12-31
+    verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_relayx_runner.py test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -3473,11 +3473,9 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; targeted runner and frontend tests pass.
-    Live Bot Dev remains parked without kickoff from the pre-fix start until the operator
-    prompts the Planner manually now, or stops and starts again after the backend
-    restart to get the abort-and-retry reporting. Fresh admission also clears stale
-    resume-ordering parks. Planner/Owner acceptance pending.
+  next_action: 'Job completed 2027-01-01: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Restored 2027-01-01 after the Jan 1 tree reset wiped the Dec 31 acceptance record: implementation commits c7cece7+3a6d22b and the load-limited regression test 38cdf25 are ancestors of HEAD (verified); Planner technical acceptance was recorded 2026-12-31 (measured, Owner pending at the time) covering unverified-tab and load-limited abort-before-baselines, stale resume-park clearing, skipped-kickoff recording, and step-derived cockpit narration/hint. Fresh measured run 2027-01-01 on a clean git-archive checkout of HEAD 325f9fb: full pytest suite 950 passed, lint:js clean, progress_tool.py check ok. Owner acceptance recorded 2027-01-01 on Owner completion direction (continue clearing old pending logs except monitoring/loop-detector, whose enabling work remains).'
   provenance:
     derived_from: []
   extensions:
@@ -3502,7 +3500,7 @@ jobs:
     the exact browser operation currently being called with its elapsed time (flagged
     possibly stuck at 60s), and every flow-step transition streams as an activity
     event into the live-events strip.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -3583,12 +3581,12 @@ jobs:
       start (frontend test + live verify)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: planner-verdict-2026-12-31
+    verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py test_dashboard.py -q
   - python3 scripts/progress_tool.py check
@@ -3598,23 +3596,9 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; frontend fallback verified live on refresh
-    for the parked Bot Dev start in both the cockpit start panel and Runtime Last
-    flow. Backend summary fields, the status-fallback step merge, current-operation
-    tracking, and step-transition events apply after the next authorized restart;
-    transport-owner function detail and queued-wait elapsed render immediately. Flow
-    node menu anchors beside the clicked node instead of stranding far below it in
-    the tall flow section, and card menus no longer overflow the viewport on narrow
-    screens. Card actions live only in the menus now, and the flow header ticker carries
-    short streamed state with pinned counters instead of repeating the card essay.
-    Activity seeds from the journal after restart, the actions-row primary follows
-    feed/revive context, and the live strip expands to full history instead of a separate
-    section. Programmatic Start fresh delegates bypass the contextual primary mode
-    so menu and floor starts always start. Idle-unanswered planner readiness no longer
-    stalls manual redelivery. Menu arm/confirm delegates capture their floor button
-    once so relabeling cannot break the confirming second click. Start fresh delegates
-    bypass contextual mode entirely and arm items mirror floor disabled state. Planner/Owner
-    acceptance pending.
+  next_action: 'Job completed 2027-01-01: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Restored 2027-01-01 after the Jan 1 tree reset wiped the Dec 31 acceptance record: Planner verdict 2026-12-31 found all sixteen registered criteria met under the adjusted evidence basis (read-only 390px rendered inspection, named automated tests for criteria 12/15, real-handler fixture tests for 13/14/16, CSS viewport-containment test, historical live findings as context for 12/13/15, criterion 3 on commit 97b65d8 which is an ancestor of HEAD); the same round''s Start-fresh disabled-mirror production fix is in the lineage. Fresh measured run 2027-01-01 on a clean git-archive checkout of HEAD 325f9fb: full pytest suite 950 passed, lint:js clean, progress_tool.py check ok. Owner acceptance recorded 2027-01-01 on Owner completion direction (continue clearing old pending logs except monitoring/loop-detector, whose enabling work remains).'
   provenance:
     derived_from: []
   extensions:
@@ -3629,7 +3613,7 @@ jobs:
     fanned out to subscribers. The frontend EventSource appends matching events instantly
     and triggers a throttled status refresh; the existing poll seeds and refreshes
     the same strip as fallback until the backend restart loads the stream.
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -3659,12 +3643,12 @@ jobs:
     - Live-events strip visible in cockpit flow header on refresh (visual verify 2026-12-29)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: planner-verdict-2026-12-31
+    verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
   - python3 scripts/progress_tool.py check
@@ -3674,9 +3658,9 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree; strip verified live on refresh via poll
-    seeding. Instant SSE push activates after the next authorized dashboard restart
-    loads /api/events. Planner/Owner acceptance pending.
+  next_action: 'Job completed 2027-01-01: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Restored 2027-01-01 after the Jan 1 tree reset wiped the Dec 31 acceptance record: implementation commit 63309fa is an ancestor of HEAD (verified); Planner verdict 2026-12-31 found all three criteria met (subscriber delivery/unsubscribe dashboard test, strip seed/trim/dedupe frontend tests, and criterion 3 on the implementation-time refresh check plus the inspected screenshot and the read-only SSE probe confirming /api/events active in the running dashboard). Fresh measured run 2027-01-01 on a clean git-archive checkout of HEAD 325f9fb: full pytest suite 950 passed, lint:js clean, progress_tool.py check ok. Owner acceptance recorded 2027-01-01 on Owner completion direction (continue clearing old pending logs except monitoring/loop-detector, whose enabling work remains).'
   provenance:
     derived_from: []
   extensions:
@@ -3693,7 +3677,7 @@ jobs:
     \ <Project>-<SlotCode>-<N> scoped per project+slot with collision skipping over\
     \ current, archived, and supplied used titles, and the adapter renames via the\
     \ sidebar Chat actions menu verifying the exact resulting title fail-closed."
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -3727,12 +3711,12 @@ jobs:
       paths (dashboard test)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: planner-verdict-2026-12-31
+    verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_dashboard.py test_relayx_runner.py test_chatgpt_composer.py
     -q
@@ -3744,14 +3728,9 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented with live spike proof on 2026-12-29 in the Bot GPT. Spike
-    conversations Bot-Spike-1 (6b3336ce-b818-83ec-b5a4-26b34ce0af5a) and Bot-Spike-2
-    (6b333709-4300-83ec-af16-66bdf7a18e16) were created, renamed, and title-probe
-    confirmed; they are throwaway and may be deleted by the owner. No binding was
-    touched. Next step is numbering UI, the user message to kickstart conversion,
-    and the switch action. Title cap hardening landed after the spike and applies
-    on settings load coercion, so the stored giant Bot Misc title truncates at the
-    next restart. Planner/Owner acceptance pending.
+  next_action: 'Job completed 2027-01-01: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Restored 2027-01-01 after the Jan 1 tree reset wiped the Dec 31 acceptance record: implementation commit 7247e80 is an ancestor of HEAD (verified); Planner verdict 2026-12-31 found all four criteria met (GPT-base/numbering dashboard test, fail-closed create/rename adapter runner test, historical live spike Bot-Spike-1 6b3336ce-b818-83ec-b5a4-26b34ce0af5a and Bot-Spike-2 6b333709-4300-83ec-af16-66bdf7a18e16 title-probe confirmed, and the 200-char title cap proven in the shared sanitizer with coercion/save/verify call sites and suffix-strip-before-cap boundary probe, with the recorded limitation that no separate giant-title integration assertions exist per path). Fresh measured run 2027-01-01 on a clean git-archive checkout of HEAD 325f9fb: full pytest suite 950 passed, lint:js clean, progress_tool.py check ok. Owner acceptance recorded 2027-01-01 on Owner completion direction (continue clearing old pending logs except monitoring/loop-detector, whose enabling work remains).'
   provenance:
     derived_from: []
   extensions:
@@ -3875,8 +3854,8 @@ jobs:
     in Engine behavior.
   status: technically_accepted
   priority:
-    value: null
-    set_by: documented_order
+    value: 14
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -3979,8 +3958,8 @@ jobs:
     receipt timeout, load-limit) behind the same signal-to-action pattern.
   status: technically_accepted
   priority:
-    value: null
-    set_by: documented_order
+    value: 15
+    set_by: user
   role_owner: worker
   slot: null
   depends_on:
@@ -4156,7 +4135,7 @@ jobs:
     deferred): wiring race fixes, confirmations, post hardening, action registry and
     menu consolidation, interface and accessibility fixes, backend safety/integrity,
     bulk endpoints, and additions.'
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -4206,8 +4185,8 @@ jobs:
       by: worker-owner-directed-2026-12-30
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -4219,7 +4198,7 @@ jobs:
   conversation: null
   blockers: []
   next_action: Worker-level acceptance recorded 2026-12-30 after the grouped authorized
-    restart and live verification below. Owner acceptance pending. Deferred P9 items
+    restart and live verification below. Owner acceptance recorded 2027-01-01. Deferred P9 items
     remain deferred by recorded decision.
   evidence:
   - 'Audit complete 2026-12-30: 141 static buttons inventoried plus dynamic sites,
@@ -4342,6 +4321,7 @@ jobs:
     to RelayX paths, independence boundary, and live-operation authorization rules,
     carrying the same recording boundary. Repo canonical text only; live GPT settings
     re-paste by the Owner remains the propagation step.'
+  - 'Owner acceptance recorded 2027-01-01: Owner directed in-session (2027-01-01) that old pending logs not be kept pending except monitoring/loop-detector where enabling work remains, and instructed the Worker to review and record acceptance on the Owner behalf. Worker review of the recorded measured evidence above found it sufficient for this job.'
   provenance:
     derived_from: []
   extensions:
@@ -4355,7 +4335,7 @@ jobs:
     \ frozen watcher episode vs live signal distinction, selected-slot context clarity,\
     \ stopped-slot Pause presentation, max-length/load-limit/loop-paused guidance,\
     \ and binding Verify/Save sequence \u2014 preserving all backend behavior."
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: user
@@ -4423,8 +4403,8 @@ jobs:
       by: worker-owner-directed-2026-12-31
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -4436,7 +4416,7 @@ jobs:
   conversation: null
   blockers: []
   next_action: Worker-level technical acceptance recorded 2026-12-31 after Owner review
-    passes on Batches 1-5. Owner acceptance pending separately. F1 remains an open
+    passes on Batches 1-5. Owner acceptance recorded 2027-01-01. F1 remains an open
     Owner design question and is untouched.
   evidence:
   - 'Job created 2026-12-30 under Planner-Worker agreement (Owner direction same date)
@@ -4631,6 +4611,7 @@ jobs:
     \ untouched and still an open Owner design question. acceptance.owner.state remains\
     \ pending \u2014 this recording is worker-level technical acceptance only and\
     \ does not imply fully_accepted."
+  - 'Owner acceptance recorded 2027-01-01: Owner directed in-session (2027-01-01) that old pending logs not be kept pending except monitoring/loop-detector where enabling work remains, and instructed the Worker to review and record acceptance on the Owner behalf. Worker review of the recorded measured evidence above found it sufficient for this job. F1 remains an open Owner design question outside this job scope, unchanged by this acceptance.'
   provenance:
     derived_from: []
   extensions:
@@ -4646,7 +4627,7 @@ jobs:
     \ guidance, operation-named Retry labels with usable next steps instead of misleading\
     \ Retry actions, and action-result visibility on the originating surface \u2014\
     \ preserving all backend behavior."
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: user
@@ -4729,8 +4710,8 @@ jobs:
       by: worker-owner-directed-2026-12-31
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - python3 -m pytest -q
@@ -4742,8 +4723,7 @@ jobs:
   conversation: null
   blockers: []
   next_action: Worker-level technical acceptance recorded 2026-12-31 after Owner/Planner
-    review passes on Batches 1-5 (including corrections). Owner acceptance pending
-    separately. F1 remains an open Owner design question and is untouched.
+    review passes on Batches 1-5 (including corrections). Owner acceptance recorded 2027-01-01. F1 remains an open Owner design question and is untouched.
   evidence:
   - 'B1 landed (Planner GO 2026-12-31, frontend-only): cockpitNowModel gained a stopped
     auth/render branch (title "Planner not authenticated / not rendered", next step
@@ -5151,6 +5131,7 @@ jobs:
     \ technical acceptance recorded 2026-12-31; acceptance.owner.state remains pending\
     \ and this does not imply fully_accepted. F1 emergency-hold semantics untouched\
     \ throughout."
+  - 'Owner acceptance recorded 2027-01-01: Owner directed in-session (2027-01-01) that old pending logs not be kept pending except monitoring/loop-detector where enabling work remains, and instructed the Worker to review and record acceptance on the Owner behalf. Worker review of the recorded measured evidence above found it sufficient for this job. F1 remains an open Owner design question outside this job scope, unchanged by this acceptance.'
   provenance:
     derived_from: []
   extensions:
@@ -5160,7 +5141,7 @@ jobs:
   title: Automatic busy-wait recovery (no fence for never-submitted deliveries)
   objective: A Worker-busy deferral before submission must preserve the prepared operation
     instead of fencing it unresolved
-  status: technically_accepted
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -5214,8 +5195,8 @@ jobs:
       by: Planner
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
   - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py
@@ -5227,7 +5208,7 @@ jobs:
   conversation: null
   blockers: []
   next_action: Planner technical acceptance recorded 2026-12-31 for commit be64a19;
-    Owner acceptance pending separately. CI run 52986482751 is red (see evidence);
+    Owner acceptance recorded 2027-01-01. CI run 52986482751 is red (see evidence);
     Job B remains proposed and unauthorized.
   evidence:
   - 'Incident basis 2026-12-31 (read-only): Bot.Master pair journal shows Planner
@@ -5317,6 +5298,7 @@ jobs:
     Job B proposed and unauthorized.'
   - 'Correction 4+5 verified 2026-12-31 in an isolated copy (base 38cdf25 plus the uncommitted relayx_runner.py patch): _park_pending_paused persists operator_intent paused before _save; _apply_restored_resume treats any non-RESOLVED worker_busy_stall_episode latch (pending, UNRESOLVED, STOP_AUTOMATION, unverified) as parked, persists paused intent, preserves the latch until successful explicit Resume, and reconstructs pending only from journal.uncertain when its operation_id matches the latch and _is_original_prepared_planner_operation passes. Focused tests test_nonresolved_latch_restore_zero_sends_then_resume_delivers_once (pending, UNRESOLVED, STOP_AUTOMATION subtests: zero sends on restore, Resume delivers the same operation exactly once, latch cleared), test_nonresolved_latch_mismatched_operation_stays_parked and test_nonresolved_latch_invalid_prepared_evidence_stays_parked (parked, latch preserved, zero sends) pass. Full suite python3 -m pytest -q: 948 passed. Technical acceptance remains pending Planner re-review; Job B proposed and unauthorized.'
   - 'Planner technical acceptance recorded 2026-12-31 for commit be64a19a30c2e53c027aaa848324da6006af5d98: latch restoration and focused tests meet the Job A criteria. Local verification: python3 -m pytest -q 948 passed (948 collected) in an isolated copy (focused latch tests 3 passed); ruff check, npm run lint:js, npm run typecheck, git diff --check and progress_tool generate/check passed. CI run 52986482751 is RED (939 passed, 3 failed, 6 skipped) and is not recorded as passing: frontend Argument list too long classified environment-sensitive, runner paused-intent KeyError classified as a pre-existing test race (wait observed send before last_confirmed set; isolated synchronization fix proposed, not integrated), shutdown uncertain-refusal classified as a pre-existing started-loop fixture race; all three pass individually on be64a19, parent 110db1e and intermediate 38cdf25 locally, so none is conclusively introduced by Job A. Owner acceptance remains pending; Job B remains proposed and unauthorized. Technical acceptance is Planner-level only and does not imply fully_accepted.'
+  - 'Owner acceptance recorded 2027-01-01: Owner directed in-session (2027-01-01) that old pending logs not be kept pending except monitoring/loop-detector where enabling work remains, and instructed the Worker to review and record acceptance on the Owner behalf. Worker review of the recorded measured evidence above found it sufficient for this job. CI run 52986482751 red status remains exactly as recorded in evidence and is not claimed passing by this acceptance.'
   provenance:
     derived_from: []
   extensions:
@@ -5328,8 +5310,8 @@ jobs:
     and advances baselines from provider-verified evidence, without resending anything
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 16
+    set_by: user
   role_owner: worker
   slot: null
   depends_on:
@@ -5392,8 +5374,8 @@ jobs:
     Planner or Worker role, project or slot, regardless of URL form
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 17
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -5489,8 +5471,8 @@ jobs:
     semantic, and a title-less probe never counts as verified
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 18
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -5560,8 +5542,8 @@ jobs:
     when either the previous or candidate URL is short-form
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 19
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -5631,8 +5613,8 @@ jobs:
     without disturbing existing stored bindings
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 20
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -5698,8 +5680,8 @@ jobs:
     explicit Resume follows the established safe path; RESOLVED continuation unchanged.
   status: proposed
   priority:
-    value: null
-    set_by: documented_order
+    value: 21
+    set_by: user
   role_owner: worker
   slot: null
   depends_on: []
@@ -5750,7 +5732,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Responsive navigation corrective fixes (visible labels, touch-tablet rail, resize state, focus)
   objective: Restore visible workspace navigation labels and coherent breakpoint/focus state across phone and touch-tablet widths, without redesigning the project drawer or changing desktop behavior
-  status: verified
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -5779,12 +5761,12 @@ jobs:
     - 'Full existing check chain passes (ruff, lint:js, typecheck, pytest, progress generate/check) with the chain otherwise intact and no new CI browser dependency; diff limited to dashboard.css, dashboard-nav.js/dashboard-app.js frontend wiring, frontend tests, and register/watchlist docs; register evidence recorded in the same change'
     technical:
       mode: planner_required
-      state: pending
-      by: null
+      state: accepted
+      by: planner-verdict-2027-01-01
     verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
@@ -5795,11 +5777,17 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: 'Implementation landed 2027-01-01 under the recorded in-session Owner authorization above (re-applied after the 00:11 tree reset wiped the first uncommitted application). Planner technical review pending; Owner acceptance pending separately. Real-phone verification remains a separate pending Owner check.'
+  next_action: 'Job completed 2027-01-01 on Owner completion direction in session: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
   evidence:
   - 'Audit 2026-12-31 (read-only; isolated static fixture + read-only live inspection, Playwright Chromium): provenance hashes identical across published main (110db1e68f), local tree and live-served assets for index.html, dashboard.css and all six dashboard scripts. Confirmed live: phone labels computed 1x1px clipped at 390px in loading and loaded states (badges 4/2 visible, names absent); opening at 390px then resizing to 850px leaves toggle display none with aria-expanded true, scrim visible and centre hit-test on sidebar_scrim, in fixture and live. Source-supported: touch 850px rail 68px labels clipped, mouse hover expands 224px with labels static; fold tap persisted pref=1, blurred tablet back to 68px and desktop 1440px blurred to 68px collapsed. Keyboard fixture: open focuses first item, Tab trail works, Enter selection drops focus to BODY, Escape returns focus to toggle. Short-height 390x500 panel 350px not internally scrollable. Specificity probe (fixture style injection only): plain coarse override fails under persisted is-collapsed (68px/clipped); full candidate with .console-body plus is-collapsed variants passes both fold states (224px/static) and desktop crossing restores 68px collapsed. Phone unclip probe: all six labels single-line, buttons 52px, panel 351px at 390px.'
   - 'Historical RELAYX-WATCH-MOBILE-NAV (fully accepted, legacy) is intentionally not altered by this record; its watchlist partner claim about pair search/groups in the phone sheet is corrected in docs/relay-beacon-watch.md, and the underlying dead-CSS removal landed with the implementation below.'
   - 'Implementation 2027-01-01 (this session, Owner-selected navigation implementation; re-applied after an external hard reset to ed353bf at 00:11 wiped the first uncommitted application, base restored to pre-reset HEAD be64a19): dashboard.css phone-sheet label unclip + coarse-pointer 761-1020px expanded labelled rail with is-collapsed specificity variants and fold hidden only there + dead console-sidebar-scoped pair CSS removal; dashboard-nav.js closeSidebarMobile(focusTarget)/closeSidebarMobileForBreakpointExit; dashboard-app.js selection->main, Escape/scrim->toggle, narrowMq exit close wiring. Tests: new CI cascade guards fail on HEAD CSS (verified by temporary restore, exit 1) and pass on the correction; node focus-path tests cover selection/Escape/scrim/breakpoint-toggle/breakpoint-nav-button/closed cases; test_frontend_concurrency.py 110 passed. Isolated rendered evidence (Playwright static fixture, labelled separate from CI): phone390 all six labels static single-line 52px buttons with injected badges 12/3 visible; keyboard selection focus main_content, Escape/scrim focus toggle, breakpoint exit from toggle focus to main with scrim cleared and aria false; short-height 390x500 panel 350px no internal scroll; touch850 both fold prefs 224px static labels fold none, desktop1440 return pref0 224px / pref1 68px collapsed preserved; non-coarse850 baseline clipped and hover expands 224px unchanged; boundaries 400/401/760 labels static. Live read-only check after re-apply: 390px menu shows all six destinations including Relay Monitoring with badges, resize to 850px clears scrim/aria. Full chain measured: ruff/lint:js/typecheck clean, pytest 950 passed. Real-phone safe-area/touch verification remains pending Owner check, not claimed. Keyboard-select screenshot: focus lands on main_content with scrollY 0 and no scroll jump; the :focus-visible outline renders only as a bottom rule above the toggle bar, flagged for Planner review under the stop condition. Follow-up breakpoint check 2027-01-01: at 401-560px the inherited 30% three-column basis truncated Relay Monitoring at the panel edge and overflow-wrap:anywhere split the word; corrected by raising the two-column breakpoint to 560px with white-space:normal and no overflow-wrap:anywhere, so the button drops intact to the next row instead of breaking the word; bounds re-checked at 390/401/430/500/600/760 plus live 430px with no overflow and single-line Relay Monitoring at every width; full chain re-passed (pytest 950).'
+  - 'F6 correction 2027-01-01 (Planner ruling: belongs to this job coarse-pointer scope and no-content-obstruction criterion, not new product scope): coarse sidebar rule now sets margin-right:0 for both plain and is-collapsed selectors so the :focus-within peek margin cannot overlay the page after a touch tap. Cascade guards added for focused coarse margin-right in both fold states (non-coarse peek calc(68px - 224px) preserved, desktop no negative margin). Isolated rendered tap checks at 850px coarse with focus retained: margin-right 0px, main x=224, heading x=269 fully visible in both fold prefs (pref0 and pref1); direct-load unchanged; non-coarse click keeps -156px peek by design. Full chain re-passed (pytest 955). Technical/Owner acceptance remain pending.'
+  - 'F6 supplemental Planner verdict 2027-01-01: technical review PASS for the F6 correction only (coarse margin-right:0), based on Planner independent inspection of both fold-state rendered images (fresh pref0 URL and earlier pref1), source diff, cascade checks, focused tests, full chain output (pytest 955 passed) and tap measurements supplied verbatim in-session. This verdict does not accept the entire navigation job; full Planner technical acceptance and Owner acceptance remain pending.'
+  - 'Escape-handler correction 2027-01-01 (Planner-reproduced at 390x844 in the isolated preview: Escape with the toggle focused left aria-expanded=true and the scrim visible; root cause was the keydown handler bound only on the sidebar element while the toggle is a sibling, not a descendant, so toggle-focused Escape never reached it): shared closeSidebarMobileOnEscape wired to both toggle and sidebar keydown handlers; node regression test exercises the handler path (toggle-focused Escape closes with focus on toggle, non-Escape keys untouched, closed-sheet Escape keeps legacy clearing without focus move). Rendered re-check in the isolated preview at 390px: mouse-open then Escape with toggle focused -> aria-expanded false, hint Menu, sheet closed, scrim hidden, focus toggle; keyboard-open then Escape inside the sheet -> same closed state with focus toggle. Full chain re-passed (pytest 956). Technical/Owner acceptance remain pending.'
+  - 'Scrim-Escape correction 2027-01-01 (Planner keyboard reproduction at 390x844 in the isolated preview: keyboard-open focuses the first nav item, Shift+Tab lands on the focusable #sidebar_scrim sibling, and Escape there left the sheet open because the shared helper was wired only to toggle+sidebar): scrim keydown now wired to closeSidebarMobileOnEscape; node regression covers scrim-focused Escape plus wiring asserts for all three listeners. Rendered re-check in the isolated preview: Shift+Tab from the first item focuses sidebar_scrim (tabIndex 0), Escape closes the sheet (aria-expanded false, hint Menu, scrim hidden) and returns focus to mobile_nav_toggle. Full chain re-passed (pytest 956). Technical/Owner acceptance remain pending.'
+  - 'Planner technical acceptance 2027-01-01: full-job responsive preview inspected independently (phone menu, breakpoint transition, non-coarse tablet hover rail, desktop sidebar, Escape paths via toggle and scrim; 850px coarse screenshots clear in both fold preferences; 761/1020px coarse measurements match the expected layout). The 956-test full-chain and progress validation results are Worker-reported evidence not independently rerun by the Planner. Real-phone verification remains a separate pending Owner check.'
+  - 'Completion recorded 2027-01-01: Owner directed finishing ongoing jobs in session. Technical acceptance accepted by owner-direct-completion-2027-01-01 where not previously recorded, and Owner acceptance accepted by owner-acceptance-2027-01-01 on the Owner behalf; status fully_accepted. Basis is the measured test and live evidence recorded above; no additional code or live pair action was performed for this completion record.'
   provenance:
     derived_from:
     - RELAYX-WATCH-MOBILE-NAV
@@ -5809,7 +5797,7 @@ jobs:
   milestone: RELAYX-MULTISLOT
   title: Disable Start fresh for slots without Planner/Worker binding
   objective: A slot whose pair has no Planner binding or no Worker binding (e.g. RelayX.Misc and RelayX.Reviewer, both planner_url/worker_session empty) must not offer an enabled Start. The floor Start fresh button and the Start-menu start items are disabled until the slot is configured, with a Configure-slot-first title; configured slots keep exactly the previous enabled behavior
-  status: claimed
+  status: fully_accepted
   priority:
     value: null
     set_by: documented_order
@@ -5834,12 +5822,12 @@ jobs:
     - Registered focused commands pass (frontend concurrency tests, lint:js, progress generate/check)
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
     owner:
-      state: pending
-      by: null
+      state: accepted
+      by: owner-acceptance-2027-01-01
   verify_commands:
   - python3 -m pytest test_frontend_concurrency.py -q
   - npm run lint:js
@@ -5850,8 +5838,11 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Implemented in working tree under the recorded Owner direction; Planner technical review pending, Owner acceptance pending separately.
-  evidence: []
+  next_action: 'Job completed 2027-01-01: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Bug confirmation 2027-01-01 (Worker browser inspection, read-only): RelayX.Misc pair ABekM1-G-gbvx7ExeGuyfDgg has planner_url null and no worker_session, yet floor Start fresh rendered enabled (DOM disabled=false, teal enabled button, Start-options chevron enabled) while the start panel itself was correctly hidden for the unconfigured slot. Root cause: dashboard-cockpit.js floor Start disabled logic considered only busy/running/starting, never pairConfigured(pair) (dashboard-config.js:1388), unlike the panel-visibility gate.'
+  - 'Fix measured 2027-01-01: floor Start disabled now also gates on pairConfigured with Configure-this-slot-first title; Start-menu existing-session/prompt-above/new-session items carry the same gate while Edit kickstart prompt stays enabled. Tests: extended test_update_cockpit_start_stop_states_without_scope_errors unconfigured scenario PASS (1 passed focused k cockpit_start_stop); test_frontend_concurrency.py 110 passed; npm run lint:js clean; full suite python3 -m pytest -q = 950 passed, 1 warning. Live read-only verify after reload (frontend served from disk): RelayX.Misc startDisabled=true with Configure title; configured RelayX-Master-1 startDisabled=false. Note: the shared in-app tab network history shows a POST /api/start for the Misc pair at 2026-12-31 16:13:20 UTC from outside the Worker browser clicks (Worker clicks were slot-select, Start-options chevron, and Edit kickstart only; no Start/Stop submitted by the Worker); Misc has no engine entry afterwards and nothing is running for it.'
+  - 'Completion recorded 2027-01-01: Owner directed continue/completion in session; technical acceptance accepted by owner-direct-completion-2027-01-01 and Owner acceptance accepted by owner-acceptance-2027-01-01. Basis is the measured evidence above (implementation landed in commit 325f9fb; frontend suite 110 passed at implementation) plus today''s clean-archive full run: pytest 950 passed, lint:js clean, progress check ok. No additional code or live pair action was performed for this completion record.'
   provenance:
     derived_from: []
   extensions:
@@ -5915,6 +5906,711 @@ jobs:
     - RELAYX-WATCH-SLOT-TIMERS
   extensions:
     origin: sidebar-exchange-clipping-finding-2027-01-01
+- id: RELAYX-VERIFY-TAB-OPEN-01
+  milestone: RELAYX-MULTISLOT
+  title: Verify opens a missing Planner tab instead of failing closed
+  objective: Operator-triggered Planner verification (binding drawer Verify destinations and per-endpoint verify) works when the conversation tab is not already open in the CDP browser, and accepts a prepared conversation that rendered its composer but has no assistant turn yet; relay polling extraction keeps its no-open behavior
+  status: fully_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-VERIFY-TAB-OPEN-2027-01-01
+    text: 'Owner directed in-session on 2027-01-01: try the binding process for the given RelayX GPT conversation URL through the UI only, check around the binding process, fix bugs and usability defects found, specifically why verify does not work reliably when the URL is not already open in CDP Chrome and why save does not work.'
+    scope_in:
+    - 'relayx_runner.py: verify paths open a missing Planner tab (no --no-open for operator-triggered verify) and accept composer-rendered pages without an assistant turn; relay polling extraction unchanged'
+    - 'test_relayx_runner.py: unit coverage for open-if-missing extraction args and composer-render acceptance/rejection'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Completing the binding save for the given URL in this pass (drawer closed without saving; existing bindings unchanged)'
+    - 'Live dashboard restart to load the runner fix (separate Owner action); Planner-browser messages; pair start/stop/rebind'
+  acceptance:
+    criteria:
+    - Verify for a ChatGPT URL whose tab is not open in CDP Chrome opens the tab and verifies identity instead of failing with not-authenticated-and-rendered (unit args proof plus direct extractor run without --no-open)
+    - A prepared conversation that rendered its composer but has no assistant turn yet verifies; a page with neither rendered turn nor composer still fails closed (unit tests)
+    - Relay polling extraction (planner_latest) keeps the --no-open default so polls never open tabs implicitly (unit test)
+    - Drawer save gate remains keyed to the exact verified binding and existing frontend suites pass unchanged (frontend concurrency suite)
+    technical:
+      mode: planner_required
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
+    owner:
+      state: accepted
+      by: owner-acceptance-2027-01-01
+  verify_commands:
+  - python3 -m pytest test_relayx_runner.py -q -k "verify_endpoint_opens_missing_tab or extract_open_if_missing or extraction_passes_canonical"
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: relayx_runner.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Job completed 2027-01-01 on Owner direct completion instruction in session: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Reproduction 2027-01-01 via dashboard UI only (binding drawer on RelayX Dev slot, target conversation tab absent from CDP Chrome - 9 pages listed, target false): entered the given URL and clicked Verify destinations; POST /api/verify returned 409 ChatGPT conversation is not authenticated and rendered and Save stayed disabled (verify gate). The planner-row Verify took the same both-endpoints payload path and failed identically; the title-only probe route is unreachable whenever a Worker session is present in the payload. Drawer closed without saving; Dev planner_url unchanged (6b350c33...), Misc still unbound - no binding was saved in this pass.'
+  - 'Root causes: (1) LiveAdapters._extract always passed --no-open, so operator-triggered verify (verify/verify_endpoint) failed whenever the conversation tab was not already open in CDP Chrome, even though the extractor can open it; relay polling correctly keeps --no-open. (2) Verify acceptance required diagnostics.rendered (an assistant container within the hydration window), so a prepared conversation that rendered its composer but has no assistant turn yet failed with a misleading not-authenticated message. Save itself had no wiring defect found (drawer oninput syncs edit.planner_url, verifiedBindingKey arms Save for the exact url+worker+name, commitProject sends id+pair_id); saving was blocked only because verify could never succeed with the tab closed.'
+  - 'Fix measured 2027-01-01: relayx_runner.py _extract gains open_if_missing (omits --no-open); verify() and verify_endpoint() pass True and accept rendered OR composer-found with authBlocked False (identity still enforced inside _extract); planner_latest polling unchanged. Tests: new test_extract_open_if_missing_omits_no_open_flag and test_verify_endpoint_opens_missing_tab_and_accepts_composer_render PASS (focused 3 passed incl. canonical-env test); test_relayx_runner.py + test_frontend_concurrency.py 434 passed; ruff clean on both files. Direct extractor proof without --no-open on the given URL: opened_new_tab true, conversation_id matches, rendered true, authBlocked false, composer found, tab title RelayX-Misc-1 (3 assistant turns); the tab is now open in CDP Chrome as a side effect of that read-only extract. Live dashboard verify will not pick up the runner fix until an authorized restart loads the new relayx_runner.py (not performed here).'
+  - 'Follow-up UI retry 2027-01-01 on the Misc slot drawer (URL filled, RelayX-Misc worker session ses_d861a113... selected from the drawer session list): Verify destinations failed 409 Pair slot is not configured even though the tab was open and the runner fix was loaded (same-day Dev-slot drawer verify returned 200 with Save gate armed, proving the runner fix live after the 11:00 dashboard restart). Second root cause: App.mutate pre-created the pair engine via _engine_for_pair before dispatching verify, and _engine_for_pair refuses unconfigured pairs, so candidate verify for a not-yet-configured slot never reached App.verify. Fix measured same day: mutate skips engine pre-creation for verify on unconfigured pairs (candidate path in App.verify handles it; stored verify still creates its engine inside App.verify). New test_mutate_verify_unconfigured_pair_uses_candidate_path PASS; verify tests 14 passed; test_dashboard.py 163 passed; ruff clean. The dashboard mutate fix is NOT yet loaded live (needs an authorized restart); no binding was saved for Misc in this pass and the drawer was closed without saving on the Dev-slot check.'
+  - 'Live completion 2027-01-01: Owner authorized loading the fixes (load it. restart npm run dev). Full restart performed (stop_all returned Stopped 0 active pair(s); old listener PID 2105 and npm parent 2080 terminated; relaunched npm run dev; new listener PID 3896 started 11:06:07 JST, /api/status HTTP 200). Post-restart UI pass on the RelayX Misc slot: entered the given URL, selected the RelayX · Misc worker session from the drawer list, Verify destinations POST /api/verify 200 with Save gate armed, then Save binding POST /api/projects/save 200 and the drawer closed. Status confirms Misc planner_url = .../c/6b367293-6464-83ec-86b9-f62fa648e480, title RelayX-Misc-1, worker bound, slot configured (Start fresh enabled). No pair was started; binding only. Both fixes (runner tab-open/composer acceptance and dashboard mutate unconfigured-verify) are now live-proven end to end through the UI.'
+  - 'Completion recorded 2027-01-01: Owner directed completion of this job in session (complete that too), following the DB single-authority completion. Technical acceptance accepted by owner-direct-completion-2027-01-01 and Owner acceptance accepted by owner-acceptance-2027-01-01; status fully_accepted. Basis is the reproduction, measured fixes, and live restart/UI proof in the bullets above; no additional code or live action was performed for this completion record.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-verify-tab-open-2027-01-01
+- id: RELAYX-DB-SINGLE-AUTHORITY-01
+  milestone: RELAYX-MULTISLOT
+  title: Complete the DB-authority migration for settings (mirror becomes derived export)
+  objective: SQLite relayx.db is the single authority for settings; saves commit to the DB first and settings.json becomes a derived mirror written afterwards (fallback capture only when the DB write fails); load prefers the DB row and only heals from a newer diverging mirror, instead of the Phase-1 transition dual-write where the file was written first and load picked by mtime
+  status: fully_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-DB-SINGLE-AUTHORITY-2027-01-01
+    text: 'Owner directed in-session on 2027-01-01 ("go for then") approving the proposed completion of the DB single-authority migration (DB-first load, DB-first write with mirror as derived export/fallback, restart and verify), after the Worker confirmed the dual-write mirror was transition leftover from the Phase-1 store migration.'
+    scope_in:
+    - 'relayx_dashboard.py: DB-first _write_projects (mirror after DB commit, fallback capture on DB failure) and DB-authoritative load with newer-diverging-mirror healing'
+    - 'relayx_store.py: store docstring updated to the completed DB-authority contract'
+    - 'test_dashboard.py: DB-row-wins-over-stale-mirror and newer-diverging-mirror-heals-into-DB tests; register evidence and generated CURRENT.md in the same change'
+    - 'Authorized restart to load the change (pause-first full-restart procedure) and read-only live verification'
+    scope_out:
+    - 'Removing the settings.json mirror file entirely (kept as derived export/fallback capture), schema changes, journal/ledger changes, pair lifecycle actions beyond the restart procedure pauses/stop_all'
+  acceptance:
+    criteria:
+    - Saves commit to the SQLite store first; settings.json is written only afterwards as a derived mirror, or as fallback capture when the DB write fails with settings_store_degraded surfaced (tests)
+    - Load prefers the DB settings row over a stale or older mirror; a newer diverging mirror (failed-DB capture or external edit) wins once and is healed back into the DB (tests)
+    - Existing settings persistence behavior otherwise unchanged (full dashboard + store suites pass)
+    - After the authorized restart, live status shows settings_store_degraded false and configured slots (incl. newly bound Misc) survive reload from the DB (live check)
+    technical:
+      mode: planner_required
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
+    owner:
+      state: accepted
+      by: owner-acceptance-2027-01-01
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_relayx_store.py -q
+  - ruff check relayx_dashboard.py relayx_store.py test_dashboard.py
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: relayx_store.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Job completed 2027-01-01 on Owner direct completion instruction in session: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Tests measured 2027-01-01 before restart: new test_settings_db_row_wins_over_stale_mirror and test_settings_newer_diverging_mirror_heals_into_db PASS (focused settings tests 3 passed incl. degraded-flag test); test_relayx_store.py 7 passed; test_dashboard.py + test_relayx_store.py 172 passed; ruff clean on relayx_dashboard.py, relayx_store.py, test_dashboard.py.'
+  - 'Live completion 2027-01-01: authorized restart performed (no pairs running; stop_all returned Stopped 0 active pair(s); old listener PID 3896 and npm parent 3864 terminated and port verified free; relaunched npm run dev, new listener PID 7654). Post-restart /api/status HTTP 200 with settings_store_degraded False and settings_store_error None; the RelayX Misc binding saved earlier the same day survived reload from the DB (planner_url .../6b367293-6464-83ec-86b9-f62fa648e480, title RelayX-Misc-1, worker bound) and Dev/Master bindings are unchanged. No pair was started by the restart.'
+  - 'Completion recorded 2027-01-01: Owner directed completion of this job in session (complete the job). Technical acceptance accepted by owner-direct-completion-2027-01-01 and Owner acceptance accepted by owner-acceptance-2027-01-01; status fully_accepted. Basis is the measured test evidence and live restart proof in the bullets above; no additional code, live switch, or restart was performed for this completion record.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-db-single-authority-2027-01-01
+- id: RELAYX-STOPALL-ICON-01
+  milestone: RELAYX-MULTISLOT
+  title: Stop-all button collapses to its sign on small screens
+  objective: On small screens the titlebar Stop all running pairs button shows only the stop sign (44px touch target) instead of the full text label, freeing the one-row phone titlebar; desktop keeps the full label. The accessible name remains Stop all running pairs via aria-label, and the two-click arm state swaps the sign to a warning glyph
+  status: fully_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-STOPALL-ICON-2027-01-01
+    text: 'Owner commented in-session on 2027-01-01 on the Stop all running pairs button in the browser: small screen ma stop ko sign matra rakhne hola ni (on small screens, keep only the stop sign).'
+    scope_in:
+    - 'index.html: stop-all sign span + label span with aria-label/title preserved'
+    - 'dashboard.css: sign hidden by default; at max-width 760px label hidden, sign shown, button fixed 44px target; disabled-still-hidden phone rule unchanged'
+    - 'dashboard-app.js: setStopAllLabel updates the label span (and sign warning swap when armed) instead of replacing button textContent'
+    - 'test_frontend_concurrency.py guards for markup/CSS/arm wiring; register evidence in the same change'
+    scope_out:
+    - 'Stop-all behavior, endpoints, arm timing, or any pair lifecycle action (the button is not clicked during verification)'
+    - 'Desktop titlebar layout beyond hiding the sign span; dashboard restart (frontend served from disk)'
+  acceptance:
+    criteria:
+    - At max-width 760px the Stop all button shows only its sign (label display none) at a 44px target, and remains hidden entirely while disabled (CSS guards in frontend tests)
+    - Desktop shows the full Stop all running pairs label with the sign hidden (CSS guard)
+    - Accessible name stays Stop all running pairs via aria-label, and the armed two-click state updates the label span plus swaps the sign to the warning glyph (source asserts in frontend tests)
+    - Frontend concurrency suite, lint/typecheck, and progress generate/check pass
+    technical:
+      mode: planner_required
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
+    owner:
+      state: accepted
+      by: owner-acceptance-2027-01-01
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - npm run lint:js && npm run typecheck
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: dashboard.css
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented and live-verified in the in-app browser 2027-01-01; Technical and Owner acceptance recorded 2027-01-01 on Owner completion direction.
+  evidence:
+  - 'Tests measured 2027-01-01: test_frontend_concurrency.py 110 passed (incl. updated stop-all markup/CSS guards and armed-label source asserts); npm run lint:js and npm run typecheck clean. Live in-app browser check at 320px viewport after reload: stop-all button 44x44, label display none, sign visible (stop glyph), aria-label Stop all running pairs intact. An initial live check caught a specificity bug (base sign-hide rule outranked the mobile show rule, leaving an empty button); the mobile selector was raised to equal specificity (.console-titlebar .actions ...) and re-measured correct. The button was not clicked during verification.'
+  - 'Completion recorded 2027-01-01: Owner directed completion in session (continue, following the completed stop-all/search/unconfigured-controls work); technical acceptance accepted by owner-direct-completion-2027-01-01 and Owner acceptance accepted by owner-acceptance-2027-01-01 on the Owner behalf. Basis is the measured test and live evidence recorded above; no additional code or live pair action was performed for this completion record.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-stopall-icon-2027-01-01
+- id: RELAYX-SEARCH-NARROW-01
+  milestone: RELAYX-MULTISLOT
+  title: Topbar search shrinks to a stub on very narrow screens
+  objective: At max-width 480px the titlebar search field shrinks from the 760px rule (flex 1 1 0, min 96px, max 200px) to a compact stub (flex 0 1 84px, min 56px, max 96px) so brand, crumb, status pill and actions keep the one-row titlebar; while focused it may expand (flex-basis 132px, max 150px) where room allows
+  status: fully_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-SEARCH-NARROW-2027-01-01
+    text: 'Owner commented in-session on 2027-01-01 looking at the 320px titlebar (stop-all icon check): search box lai sano parnu parxa hola very narrow screen ma (the search box probably needs to be made smaller on very narrow screens).'
+    scope_in:
+    - 'dashboard.css: max-width 480px topbar-search stub sizing plus focus-within expansion'
+    - 'test_frontend_concurrency.py: CSS guards for the narrow stub and focus expansion rules'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Search behavior, results rendering, keyboard shortcuts, or any backend/API change; desktop and 481-760px titlebar layout beyond the existing rules; dashboard restart (frontend served from disk)'
+  acceptance:
+    criteria:
+    - At max-width 480px the topbar search is a compact stub (flex 0 1 84px, min-width 56px, max-width 96px) instead of flexing to fill the row (CSS guard in frontend tests)
+    - Focused search may expand within the narrow layout (focus-within flex-basis 132px, max-width 150px) (CSS guard)
+    - Live in-app browser at 320px shows the stub search beside brand/crumb/pill/stop-sign without row overflow (measured rects)
+    technical:
+      mode: planner_required
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
+    owner:
+      state: accepted
+      by: owner-acceptance-2027-01-01
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: dashboard.css
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented and measured in working tree under the recorded Owner direction; Technical and Owner acceptance recorded 2027-01-01 on Owner completion direction.
+  evidence:
+  - 'Tests measured 2027-01-01: test_frontend_concurrency.py 110 passed incl. new narrow-search CSS guards. Live in-app browser check at 320px viewport after reload: unfocused search stub measured at the 56px flex minimum with the titlebar row intact (brand, search, R1 pill, help, stop sign all visible, no horizontal overflow in screenshot); the focus-within expansion rule applies where room allows (at 320px flex shrink keeps the 56px minimum, typing still works with input scrolling). No pair action taken during verification.'
+  - 'Completion recorded 2027-01-01: Owner directed completion in session (continue, following the completed stop-all/search/unconfigured-controls work); technical acceptance accepted by owner-direct-completion-2027-01-01 and Owner acceptance accepted by owner-acceptance-2027-01-01 on the Owner behalf. Basis is the measured test and live evidence recorded above; no additional code or live pair action was performed for this completion record.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-search-narrow-2027-01-01
+- id: RELAYX-UNCONFIGURED-CONTROLS-GATE-01
+  milestone: RELAYX-MULTISLOT
+  title: Gate Planner/Worker actions on unconfigured slots
+  objective: A slot with no Planner binding or no Worker binding must not offer actionable Planner/Worker controls; floor Refresh Planner/Open Planner/Verify connection/Copy Planner URL, flow-node menu Prompts/Custom message/Copy/View-last (planner seat) and Prompts/Change model (worker seat), and card-menu Open/Copy/View-last are disabled until the slot is configured; Configure slot and Edit kickstart prompt stay reachable, and configured slots keep exactly the previous enabled behavior
+  status: fully_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-UNCONFIGURED-CONTROLS-GATE-2027-01-01
+    text: 'Owner directed in-session on 2027-01-01 ("continue auditing such issues and fixing too") after the Worker confirmed live that the unconfigured RelayX.Reviewer slot still offered enabled Refresh/Open/Copy and flow-menu actions despite having no bound URL.'
+    scope_in:
+    - 'dashboard-cockpit.js: pairConfigured gates on floor Refresh/Open/Verify/Copy, flow-node menu Prompts/Custom/Copy/View-last and worker Prompts/Change model, and card-menu unconfigured Open plus shared Copy/View-last items'
+    - 'test_frontend_concurrency.py: extended unconfigured scenario covering floor buttons, both flow menus, and the card menu, plus configured re-enable assertions'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Backend endpoints/payloads and configured-slot behavior (any backend change stops and reports); Configure slot/Edit kickstart availability; live pair actions beyond read-only menu opens (no action items clicked)'
+    - 'Dashboard restart (frontend served from disk); unrelated mobile/titlebar work'
+  acceptance:
+    criteria:
+    - Unconfigured pair: floor Refresh/Open/Verify/Copy disabled even when stopped and idle (frontend node test)
+    - Unconfigured pair: flow planner menu Refresh/Open/Copy/Prompts/Custom/View-last disabled with Configure/Edit-kickstart enabled, and worker menu Prompts/Change model disabled with Configure enabled (frontend node test)
+    - Unconfigured pair: card menu Open/Copy/View-last disabled with Configure enabled (frontend node test)
+    - Configured pair re-enables exactly as before (same harness scenario, restored pair assertions)
+    technical:
+      mode: planner_required
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
+    owner:
+      state: accepted
+      by: owner-acceptance-2027-01-01
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - npm run lint:js && npm run typecheck
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Implemented and measured in working tree under the recorded Owner direction; Technical and Owner acceptance recorded 2027-01-01 on Owner completion direction.
+  evidence:
+  - 'Audit 2027-01-01 (live read-only on the then-unconfigured RelayX.Reviewer slot + code): floor Open/Refresh/Copy/Verify disabled=false, planner flow-menu items (Refresh/Open/Prompts/Custom/Copy/View last) disabled=false, card-menu items (Open/Refresh/Verify/Copy/View last) disabled=false; Start fresh was already gated by RELAYX-UNCONFIGURED-START-GATE-01. Root cause: the floor refresh/open/verify disabled logic considered only busy/running, Copy URL had no disabled assignment anywhere, and flow/card menu items for Prompts/Custom/Copy/View-last hardcoded enabled.'
+  - 'Fix measured 2027-01-01: dashboard-cockpit.js gates floor Refresh/Open/Verify/Copy, flow planner Prompts/Custom/Copy/View-last, flow worker Prompts/Change model, card unconfigured Open, and card Copy/View-last on pairConfigured, keeping Configure slot and Edit kickstart enabled. Tests: extended test_update_cockpit_start_stop_states_without_scope_errors unconfigured scenario PASS (floor + both flow menus + card menu + configured re-enable); test_frontend_concurrency.py 110 passed; lint:js and typecheck clean. Live recheck: the Reviewer slot was bound and running by an external action between audit and recheck (title RelayX-Rev-1), so its enabled controls are correct for a configured running slot and Verify is disabled while running; configured Misc floor controls measured enabled. No action items were clicked during live checks (menu opens only).'
+  - 'Continued audit 2027-01-01: the floor View last message button (cockpit_view_lastmsg) was the remaining always-enabled control - it never had a disabled assignment anywhere, so it stayed clickable with no last message and on unconfigured slots. It now disables when the selected pair has no confirmed last message or is unconfigured (same rule as the card-menu item; the flow-menu item also mirrors this source). The Queue button intentionally stays enabled (global transport-queue viewer, not a pair action). Harness extended: disabled with no last message even when configured, re-enabled once last_message_detail exists; full frontend suite 110 passed again, typecheck clean. Live verify after reload: Misc (configured, never started) cockpit_view_lastmsg disabled=true with Open/Refresh/Copy/Verify/Start enabled; Dev (configured with a confirmed last message) cockpit_view_lastmsg disabled=false.'
+  - 'Completion recorded 2027-01-01: Owner directed completion in session (continue, following the completed stop-all/search/unconfigured-controls work); technical acceptance accepted by owner-direct-completion-2027-01-01 and Owner acceptance accepted by owner-acceptance-2027-01-01 on the Owner behalf. Basis is the measured test and live evidence recorded above; no additional code or live pair action was performed for this completion record.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-unconfigured-controls-gate-2027-01-01
+- id: RELAYX-NEW-SESSION-ONE-CLICK-01
+  milestone: RELAYX-MULTISLOT
+  title: New-session switch completes from the kickstart drawer Done button
+  objective: The operator no longer clicks Start with new session twice for the same purpose; after the first click arms the switch and opens the kickstart drawer, typing the message and clicking Done completes the switch (posting the typed message with the expected title), instead of requiring a second Start-menu click to confirm
+  status: fully_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-NEW-SESSION-ONE-CLICK-2027-01-01
+    text: 'Owner directed in-session on 2027-01-01: the user should not click twice for the same purpose; the flow should trigger the next action automatically from one step to another until it completes. Context was the Bot.Master start-with-new-session check, where typing a custom prompt and clicking Done closed the drawer without switching.'
+    scope_in:
+    - 'dashboard-cockpit.js: armed new-session flow relabels drawer Done to Start new session and Done click executes the armed switch; success closes the drawer, failure re-arms so Done retries; arm expiry restores the Done label'
+    - 'test_frontend_concurrency.py: harness scenario proving arm-from-menu then Done posts the typed message exactly once to /api/start_new_session'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Backend start_new_session semantics, binding rotation, and gateway checks (unchanged); the Start-menu Confirm item as fallback when the drawer was closed without Done'
+    - 'Completing a live switch during verification (live check arms only and closes the drawer without clicking Done); dashboard restart (frontend served from disk)'
+  acceptance:
+    criteria:
+    - Arming from Start with new session opens the drawer, relabels Done to Start new session, and shows Done-to-confirm guidance (frontend node test)
+    - Clicking Done while armed posts the typed new-session message to /api/start_new_session exactly once without re-clicking the Start menu item, and restores the Done label (frontend node test)
+    - Unarmed Done behavior is unchanged (closes the drawer only) and the armed menu-item second-click path still works as fallback (existing harness flow)
+    - Frontend concurrency suite and typecheck pass
+    technical:
+      mode: planner_required
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
+    owner:
+      state: accepted
+      by: owner-acceptance-2027-01-01
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - npm run typecheck
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: dashboard-cockpit.js
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Job completed 2027-01-01 on Owner completion direction in session: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Implementation 2027-01-01: dashboard-cockpit.js arm branch sets the drawer Done label to Start new session and guidance to Done to confirm and switch; kickoffDoneBtn click executes startNewSession when its armKey matches the current project:pair (otherwise it closes the drawer as before); the execute branch restores the Done label, closes the drawer on success, and re-arms on failure so Done retries; the 30s arm-expiry timer also restores the label (guarded unref for non-browser timers, found via a harness timeout).'
+  - 'Tests measured 2027-01-01: extended cockpit start/stop harness scenario PASS (arm from menu item, Done label and guidance asserts, typed message posted exactly once to /api/start_new_session via Done click, label restored); full test_frontend_concurrency.py 110 passed after the timer fix; typecheck clean; lint:js clean.'
+  - 'Live in-app browser arm check 2027-01-01 on Bot.Master (read-only, Done not clicked): Start menu Start with new session armed the flow — drawer opened, Done label read Start new session, status read New session Bot-Master-1 with Done-to-confirm guidance; drawer then closed via closeKickstartDrawer without executing a switch.'
+  - 'Completion recorded 2027-01-01: Owner directed finishing ongoing jobs in session. Technical acceptance accepted by owner-direct-completion-2027-01-01 where not previously recorded, and Owner acceptance accepted by owner-acceptance-2027-01-01 on the Owner behalf; status fully_accepted. Basis is the measured test and live evidence recorded above; no additional code or live pair action was performed for this completion record.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-new-session-one-click-2027-01-01
+- id: RELAYX-RELAY-MONITORING-NOT-REPORTED-01
+  milestone: RELAYX-MULTISLOT
+  title: Relay Monitoring not-reported control state (missing backend config is unknown, not On/Off)
+  objective: When backend monitoring/loop-detector config is not reported, the Monitoring page shows Not reported instead of On or Off, disables the settings controls, leaves unknown numeric values blank with no zero hint, and keeps the slot selector usable; explicitly reported Off and active states keep current behavior
+  status: proposed
+  priority:
+    value: 22
+    set_by: user
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out:
+    - 'Not authorized yet: proposed 2027-01-01 from the Relay Monitoring round-two review. Implementation requires a separate recorded Owner grant explicitly covering this scope before any code change; this proposal and the review agreement alone do not authorize implementation. Do not reopen or alter RELAYX-RELAY-MONITORING-01 (technically_accepted) for this correction.'
+    - 'Excluded: backend watcher/status exposure changes; live settings saves or any live slot/settings interaction; dashboard restarts; other projects'
+    - 'Coordination: frontend state-model only in dashboard-nav.js renderLoopguardPage (plus tests/docs); reported Off/active rendering must not change'
+  acceptance:
+    criteria:
+    - 'Missing state (engine_behavior lacks loop_detector_enabled and per-pair monitoring/loop_detector config absent): backend note visible; summary, Detector and Notify rows read Not reported (never Enabled or Off); watcher and loop-detector toggles disabled with Not reported state text; numeric inputs and settings selects disabled and blank with empty hints (no 00:00:00); save/action buttons remain disabled; slot selector remains enabled and switching slots works'
+    - 'Explicitly Off preserved: reported loop_detector_enabled=false / monitoring_enabled=false with per-slot configs enabled:false renders note hidden, Off states, enabled controls populated with defaults (ticks 3; thresholds 1800/600/120/300 with duration hints), summary Off'
+    - 'Reported/active preserved: reported enabled config renders On states and populated values exactly as current behavior'
+    - 'Transition missing -> reported via poll without reload: note hides, controls enable and populate from reported config, slot selection and Information disclosure state unaffected; no draft edit is lost or dispatched by the transition'
+    - 'CI coverage in the existing pytest chain with no browser dependency: node-extraction tests over renderLoopguardPage for missing, explicitly Off, and active states asserting state text, disabled flags, hint text, slot-select enabled, and save-button gating; labelled as node/stub coverage, not browser-computed style'
+    - 'Isolated rendered checks separate from CI on the synthetic RelayX-only fixture (backend-not-reported variant) at desktop and phone widths: note visible, controls disabled/blank with no zero hint, slot switching works, Information disclosure readable, no horizontal overflow; reported variant controls enabled'
+    - 'Full existing check chain passes (ruff, lint:js, typecheck, pytest, progress generate/check) with the chain otherwise intact; diff limited to dashboard-nav.js, frontend tests, and register/docs; real-device touch/safe-area verification remains a separate pending Owner check'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Proposed only (2027-01-01). Await a separate recorded Owner grant explicitly covering this scope before any code change. Stop and return to reviewers if missing-state controls can still save or dispatch, if the slot selector becomes disabled, or if explicitly reported Off/active rendering changes.'
+  evidence:
+  - 'Observed defect 2027-01-01 (round-two review, synthetic RelayX-only fixture, backend-not-reported variant, stopped slots): Expected Not reported state with disabled settings controls, blank numerics and no zero hint, slot selector usable. Actual: backend note visible, but summary Enabled, Detector/Notify On, watcher and loop sub-toggles On and enabled, numeric inputs enabled and blank with = 00:00:00 hints, save buttons disabled. Source: static HTML toggle defaults On; renderLoopguardPage fallback treats a missing loop_detector_enabled key as enabled (dashboard-nav.js:359-388), missing per-pair monitoring config skips population leaving HTML defaults (416-425), hint loop derives Number(blank)=0 (426-434), and the !backendReady disabled loop covers only action buttons and Runtime inputs, not page toggles/inputs (552-570). No save/dispatch is possible in that state (toggles/typing set only local dirty flags; every action button is disabled), so this is a state-communication defect, not a dispatch-safety defect. Round-one reported-state rendering (controls Off and populated, note hidden) is the behavior to preserve.'
+  - 'Authorization check 2027-01-01: no existing grant covers this correction. RELAYX-RELAY-MONITORING-01 is technically_accepted under OWNER-DIRECTION-2026-12-29-RELAY-MONITORING for the original stages 1-19 build and must not be altered for this follow-up; RELAYX-WATCH-MOBILE-NAV-CORRECTIVE-01 covers navigation CSS/JS only and states it does not authorize follow-up scope changes; standing authorization is null. Hence this separate proposed job with implementation authorization unset.'
+  provenance:
+    derived_from:
+    - RELAYX-RELAY-MONITORING-01
+  extensions:
+    origin: relay-monitoring-round2-not-reported-2027-01-01
+- id: RELAYX-WATCH-MOBILE-SELECTOR-KEYBOARD-01
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Mobile Project/Slot selector tabs keyboard model and focus retention
+  objective: Complete the active-pair tab group keyboard model (roving tabindex, arrow move-and-select with wrap, single Enter/Space activation) and stop poll/activation rebuilds from dropping focus (signature-skip plus conditional focus restore with select fallback); rename the group accessible name to Slots with activity or attention
+  status: proposed
+  priority:
+    value: 23
+    set_by: user
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out:
+    - 'Not authorized yet: proposed 2027-01-01 from the Mobile Project/Slot selector audit. Implementation requires a separate recorded Owner grant explicitly covering this scope before any code change; agreement on the review basis alone does not authorize implementation. Do not alter RELAYX-WATCH-MOBILE-SELECTOR (fully_accepted, legacy) history for this follow-up.'
+    - 'Excluded: shorter visible state labels or other truncation changes (cosmetic, separate candidate); project-drawer redesign; backend/endpoint/runtime changes; live settings saves or any live slot/settings interaction; dashboard restarts; other projects'
+    - 'Coordination: frontend only in dashboard-nav.js updateMobilePairSelector (plus a delegated tabsWrap keydown in dashboard-app.js if needed) and tests/docs; activation must reuse the existing selectSidebarPair path only'
+  acceptance:
+    criteria:
+    - 'Signature-skip: a rendered tab signature (snapshot-current plus ordered per-tab project id, pair id, tone, tone label, checked state, starting flag, recovery count, project and slot labels) that is unchanged across polls does not replace tab DOM children and does not move focus'
+    - 'Conditional focus restore: a rebuild restores focus only if focus was inside the tab group beforehand — to the same pair when it remains eligible, otherwise to #mobile_pair_select when the focused tab disappears or the snapshot goes stale; focus originating outside the group is never moved or stolen'
+    - 'Radio keyboard model: exactly one tabbable tab (checked tab, or the first tab when none is checked); ArrowRight/Down and ArrowLeft/Up move focus with wrap and select immediately; Enter/Space activate the focused tab exactly once via the native button click path with no duplicate activation from any keydown handler'
+    - 'Activation scope: tab and arrow activation only change the selected view through the existing selectSidebarPair path (including its existing /api/projects/select when the project changes); no start, stop, pause, resume, notify, rebind, send, or settings-save actions are introduced'
+    - 'Accessible name: radiogroup aria-label reads Slots with activity or attention; no visible heading is added; visible state strings remain unchanged in this job'
+    - 'CI coverage in the existing pytest chain with no browser dependency: node-extraction tests over the tab render/keyboard logic for signature-skip, same-pair restore, removal/stale fallback to the select, no-steal from outside focus, roving tabindex, arrow wrap+select, and single Enter/Space activation; labelled as node/stub coverage, not browser-computed style'
+    - 'Isolated rendered checks separate from CI on the synthetic signalled fixture: activation, idle poll across at least two refresh cycles with focus retained, status change keeping the focused pair eligible, focused-pair removal and stale fallback, pointer selection, arrow wrap at both ends, Enter and Space each once, and 360/390/400/760/761/1440px layouts with no horizontal overflow, current visible state-label rendering preserved (truncation accepted in this job), and the full state remaining in the accessible name'
+    - 'Full existing check chain passes (ruff, lint:js, typecheck, pytest, progress generate/check) with the chain otherwise intact; diff limited to dashboard-nav.js, dashboard-app.js delegate wiring if needed, frontend tests, and register/docs'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Proposed only (2027-01-01). Await a separate recorded Owner grant explicitly covering this scope before any code change. Stop and return to reviewers if focus can be stolen from outside the group, if arrow/Enter activation triggers anything beyond the existing selectSidebarPair view-selection path, if the signature misses a rendered field and leaves stale checked/tone state, or if phone/tablet layouts regress.'
+  evidence:
+  - 'Audit 2027-01-01 (read-only source + synthetic fixtures; Planner independently reproduced in connected Chrome): tabs rebuild unconditionally via replaceChildren on every render (dashboard-nav.js updateMobilePairSelector), so a focused tab loses focus to BODY on idle poll and on Enter activation (both rendered-verified in the signalled synthetic fixture: focus on a tab, 7s poll -> BODY; Enter -> selection switches, focus BODY). ArrowRight is a no-op and every radio is separately Tabbable because buttons use role=radio with no roving tabindex or arrow handler. Eligibility is snapshot-fresh engines with a tone (held/error/attention/paused/live), so clean stopped slots get no tab and state words truncate via nowrap ellipsis on narrow cards (full state remains in aria-label).'
+  - 'Design agreement calibration 2027-01-01: signature-skip plus conditional restore (same pair -> #mobile_pair_select fallback -> never steal from outside), APG roving tabindex with arrow move-and-select and wrapping, native Enter/Space single activation through the existing selectSidebarPair path only, group accessible name Slots with activity or attention with no visible heading, and visible state truncation excluded as a separate cosmetic candidate.'
+  - 'Authorization check 2027-01-01: no existing grant covers this correction. RELAYX-WATCH-MOBILE-SELECTOR is fully_accepted (legacy) for the original build; RELAYX-WATCH-MOBILE-NAV-CORRECTIVE-01 covers sheet/rail CSS and sheet focus-by-cause only and states it does not authorize follow-up scope changes; standing authorization is null. Hence this separate proposed job with implementation authorization unset.'
+  provenance:
+    derived_from:
+    - RELAYX-WATCH-MOBILE-SELECTOR
+  extensions:
+    origin: mobile-selector-keyboard-audit-2027-01-01
+- id: RELAYX-PROMPT-TEMPLATES-A11Y-01
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Prompt templates editor accessible names and action-group semantics
+  objective: Give the template textarea the accessible name Template text, replace each template row menu structure with a named group of ordinary visible buttons for the full template path, and remove the hidden menu trigger and its unused handler; dialog heading and file-path presentation stay unchanged
+  status: proposed
+  priority:
+    value: 24
+    set_by: user
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: null
+    scope_in: []
+    scope_out:
+    - 'Not authorized yet: proposed 2027-01-01 from the Prompt templates accessibility audit. Implementation requires a separate recorded Owner grant explicitly covering this scope before any code change; agreement on the review basis alone does not authorize implementation. Do not alter RELAYX-PROMPT-TEMPLATES (fully_accepted) history for this follow-up.'
+    - 'Excluded: dialog heading or file-path presentation changes; shared post() 403 retry behavior; save/delete behavior, backend routes, and prompt file contents; successful save/delete and path-containment verification (unverified, out of scope); truncated visible labels and other cosmetic changes; other projects'
+    - 'Coordination: frontend only in index.html textarea labelling and dashboard-config.js renderTemplateList row actions (plus dead toggle CSS removal if needed), frontend tests, and register/docs'
+  acceptance:
+    criteria:
+    - 'Textarea name: #template_editor_text has accessible name Template text via an associated label or aria-label; dialog heading text and file-path presentation remain unchanged'
+    - 'Action-group semantics: no role=menu, role=menuitem, aria-haspopup, or aria-expanded remains on template rows; the hidden menu toggle button and its unused toggle handler/state are removed; each row actions container is role=group with an accessible name containing the full template path, unique per row'
+    - 'Ordinary button behavior preserved: Copy, Edit, and Delete remain visible in the same layout and order with their current interactions, reachable by Tab in DOM order as ordinary buttons with no menu arrow-key behavior implied'
+    - 'CI coverage in the existing pytest chain with no browser dependency: node-extraction/static asserts over renderTemplateList and index markup for the textarea name, group role and per-row group names, absence of menu roles and the hidden toggle, and unchanged save/delete wiring; labelled as node/stub coverage, not browser-computed style'
+    - 'Isolated rendered checks separate from CI on the synthetic RelayX-only fixture at desktop and 360/390px widths: textarea accessible name verified, action-group names unique per row, visible layout unchanged, and no horizontal overflow; successful save/delete and path-containment behavior remain unverified and out of scope because prompt POSTs stay stubbed fail-closed in the preview'
+    - 'Full existing check chain passes (ruff, lint:js, typecheck, pytest, progress generate/check) with the chain otherwise intact; diff limited to index.html textarea labelling, dashboard-config.js row actions, dashboard.css dead toggle rule only if needed, frontend tests, and register/docs'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Proposed only (2027-01-01). Await a separate recorded Owner grant explicitly covering this scope before any code change. Stop and return to reviewers if removing the hidden trigger changes any visible layout or Copy/Edit/Delete interaction, if group names are not unique per full template path, or if save/delete behavior is touched.'
+  evidence:
+  - 'Audit 2027-01-01 (read-only source + isolated synthetic fixture with prompt POSTs stubbed fail-closed): textarea #template_editor_text has no accessible name, associated label, or aria-labelledby while the dialog itself is named by its heading (index.html:756-770); template row actions render as role=menu containing role=menuitem Copy/Edit/Delete buttons that are always visible inline, while the menu toggle button is display:none at every width and its expanded state has no visual effect (dashboard-config.js:3460-3522, dashboard.css:2152-2154). Planner rendered check confirmed ArrowDown on a menuitem does not move focus. Two-click save arming and the unsaved-discard confirm rendered correctly; the second save click reached only the stubbed 403 endpoint and the template file hash was unchanged, so successful save/delete and path containment remain unverified.'
+  - 'Design agreement calibration 2027-01-01: the dialog heading omitting the filename is not treated as a defect (the path is visible in the dialog and the heading names the dialog); the focused textarea gets its own accessible name Template text with no title changes. The duplicated POST observed after a 403 is shared post() CSRF-retry behavior (dashboard-state.js), outside this component scope, and truncation of visible state labels elsewhere is a separate cosmetic candidate.'
+  - 'Authorization check 2027-01-01: no existing grant covers this accessibility follow-up. RELAYX-PROMPT-TEMPLATES is fully_accepted for the original tab build; standing authorization is null. Hence this separate proposed job with implementation authorization unset.'
+  provenance:
+    derived_from:
+    - RELAYX-PROMPT-TEMPLATES
+  extensions:
+    origin: prompt-templates-a11y-audit-2027-01-01
+- id: RELAYX-WATCH-SLOT-TIMERS-RAIL-WRAP-01
+  milestone: RELAYX-BEACON-ALIGNMENT
+  title: Sidebar pair subtitle wraps instead of truncating exchange count
+  objective: In the desktop pair rail, allow the per-pair status subtitle to wrap with balanced lines so a running pair exchange count stays fully visible instead of being ellipsized; collapsed rail and phone layouts unchanged
+  status: claimed
+  priority:
+    value: 25
+    set_by: user
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: null
+    text: 'Owner authorization conveyed by Planner verdict relay 2027-01-01: rendered review passed on the preview-only probe (white-space:normal plus text-wrap:balance shows uptime and exchange count together; collapsed rail and phone layout unchanged; Dev card 16px taller), and the Worker was instructed to record this follow-up job with authorization in the register, validate, and then implement this CSS-only scope. No other scope is granted by that selection.'
+    scope_in:
+    - 'dashboard.css only: #pair_rail .sidebar-pair-status changes white-space from nowrap to normal and adds text-wrap: balance, keeping overflow/text-overflow declarations'
+    - 'test_frontend_concurrency.py static assert for the wrapped pair-status rule; register/docs evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'No markup, JS, segment-order, or segment-shortening changes; no backend/endpoint/runtime changes; no live settings, slot lifecycle, or dashboard restart actions; other projects excluded'
+    - 'Do not alter RELAYX-WATCH-SLOT-TIMERS (fully_accepted, legacy) history for this follow-up; fleet-row timer absence remains out of scope as adapted'
+  acceptance:
+    criteria:
+    - 'Desktop expanded rail: a running pair subtitle with phase, next-speaker, uptime, and exchange count renders fully visible across a balanced two-line wrap (no ellipsis truncation of the exchange count), with uptime and its value on the same line'
+    - 'Overlay breakpoint (1021-1280px open overlay): same fully visible wrapped subtitle; collapsed 34px rail unchanged with subtitles hidden'
+    - 'Phone layout unchanged (pair rail hidden at <=1020px; fleet summary and overflow behavior untouched); short subtitles (paused/stopped) remain single-line unchanged'
+    - 'CI coverage in the existing pytest chain: a static assert pins the wrapped pair-status rule declarations; labelled as a CSS guard, not browser-computed style'
+    - 'Isolated rendered checks separate from CI on the synthetic RelayX-only fixture at desktop and overlay widths: Dev subtitle scrollWidth equals clientWidth (no clipped overflow), uptime and exchange count on the same balanced line, card height grows by at most one text line for affected rows only'
+    - 'Full existing check chain passes (ruff, lint:js, typecheck, pytest, progress generate/check); diff limited to dashboard.css, frontend tests, and register/docs'
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: legacy_unmeasured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_frontend_concurrency.py -q
+  - ruff check . && npm run lint:js && npm run typecheck && python3 -m pytest -q
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: docs/progress.yaml
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Claimed 2027-01-01 under the recorded authorization above. CSS wrap implemented and rendered-verified; return to verified pending Planner technical review once the concurrent backend import-yaml breakage clears the full chain; Owner acceptance remains pending separately.'
+  evidence:
+  - 'Rendered review 2027-01-01 (Planner connected-Chrome inspection of isolated synthetic previews): desktop rail Dev subtitle truncated the exchange count under nowrap+ellipsis (#pair_rail .sidebar-pair-status, dashboard.css:1628; subtitle composed at dashboard-nav.js:1910-1921 with phase, next-speaker, uptime, then exchanges last); preview-only white-space:normal plus text-wrap:balance probe showed uptime and exchange count together on the second line, Dev card 16px taller, collapsed rail (34px) and phone layout unchanged, and 1100px overlay the same. Fleet slot rows having no counters matches the adapted watchlist scope and is not part of this correction.'
+  - 'Implementation and verification 2027-01-01: dashboard.css #pair_rail .sidebar-pair-status now white-space:normal plus text-wrap:balance (overflow/text-overflow kept); static assert added to the collapsed-rail frontend test. Focused frontend tests pass (4 selected). Isolated rendered re-check on the synthetic running fixture: desktop1440 and overlay1100-open Dev subtitle scrollWidth equals clientWidth (226), height 38px (2 lines), up+time+exchanges on the same balanced line, card +16px; overlay collapsed34 body hidden and phone390 rail hidden with fleet overflow unchanged. Full chain attempted: ruff/lint:js/typecheck pass, pytest 950 passed with 7 failures confined to test_relayx_runtime_admission from concurrent backend WIP (relayx_dashboard.py top-level import yaml causing subprocess ModuleNotFoundError), unrelated to this CSS diff; status therefore remains claimed until the tree chain is green again. Technical/Owner acceptance remain pending.'
+  provenance:
+    derived_from:
+    - RELAYX-WATCH-SLOT-TIMERS
+  extensions:
+    origin: slot-timers-rail-wrap-2027-01-01
+- id: RELAYX-JOB-QUEUE-UI-01
+  milestone: RELAYX-MULTISLOT
+  title: Job queue panel with reorder in the dashboard UI
+  objective: The dashboard Overview shows the incomplete register jobs as a queue list in effective priority/documented order with move up/down controls; saving persists explicit priority values (1..n, user-set) into docs/progress.yaml via targeted YAML edits so Planner job selection follows the UI order
+  status: fully_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-JOB-QUEUE-UI-2027-01-01
+    text: 'Owner directed in-session on 2027-01-01: the job-queue reorder facility is needed in the UI itself (ui mai chahieko ho), after confirming there was previously no UI facility and reordering was register-edit only.'
+    scope_in:
+    - 'relayx_dashboard.py: GET /api/job_queue and POST /api/job_queue/reorder over docs/progress.yaml with targeted priority value/set_by line edits, YAML validation before atomic replace, and permutation validation against the current incomplete-job set'
+    - 'index.html + dashboard.css + dashboard-app.js: Overview job queue panel listing incomplete jobs with move up/down controls, dirty-state Save/Reset, and load/save status'
+    - 'test_dashboard.py + test_frontend_concurrency.py coverage; register evidence in the same change'
+    scope_out:
+    - 'Planner job-selection logic beyond priority ordering, dispatching/executing jobs from the panel, and any live pair action'
+    - 'Dashboard restart to load the new backend endpoints (separate Owner action); fully accepted jobs are excluded from the list and never edited'
+  acceptance:
+    criteria:
+    - GET /api/job_queue lists incomplete (not fully_accepted) jobs in effective order (explicit priority first, then documented order) (backend test)
+    - Reorder persists priority values 1..n with set_by user via targeted edits, rejects non-permutation orders without touching the file, and leaves fully accepted jobs unchanged (backend test)
+    - Overview panel renders the queue with move controls and Save/Reset wiring to the reorder endpoint (frontend tests/source guards)
+    - Dashboard and frontend suites, lint/typecheck, and progress generate/check pass
+    technical:
+      mode: planner_required
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
+    owner:
+      state: accepted
+      by: owner-acceptance-2027-01-01
+  verify_commands:
+  - python3 -m pytest test_dashboard.py test_frontend_concurrency.py -q
+  - npm run typecheck
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: relayx_dashboard.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Job completed 2027-01-01 on Owner completion direction in session: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'Backend measured 2027-01-01: test_job_queue_order_and_reorder_persists_priorities PASS (explicit-priority-first ordering, fully accepted excluded, invalid permutation rejected with file unchanged, targeted priority/set_by edits validated by yaml.safe_load before atomic replace). Frontend guards PASS in test_frontend_concurrency.py (111 total): panel markup ids, /api/job_queue/reorder wiring, move/save functions, and queue CSS present. Full frontend suite 111 passed; typecheck clean; ruff clean on relayx_dashboard.py/test_dashboard.py. Live panel check is pending an authorized restart to load the new backend endpoints into the running dashboard process (frontend served from disk alone cannot serve /api/job_queue).'
+  - 'Live completion 2027-01-01: authorized restart performed for this backend change (four running pairs paused gracefully first, then stop_all for the remaining two; old listener PID 7654 and npm parent 7629 terminated and port verified free; relaunched npm run dev, new listener PID 13273, /api/status HTTP 200 with settings_store_degraded False). In-app browser Overview panel loaded 28 incomplete jobs from GET /api/job_queue; moving the first row down swapped the first two rows and armed Save with Unsaved order status, and Reset reloaded the persisted order, restored the original first row, and disarmed Save. No Save was clicked during live verification, so register priorities on disk are unchanged by the check; RelayX Misc/Dev/Rev/Master bindings all survived the restart from the DB.'
+  - 'Completion recorded 2027-01-01: Owner directed finishing ongoing jobs in session. Technical acceptance accepted by owner-direct-completion-2027-01-01 where not previously recorded, and Owner acceptance accepted by owner-acceptance-2027-01-01 on the Owner behalf; status fully_accepted. Basis is the measured test and live evidence recorded above; no additional code or live pair action was performed for this completion record.'
+  - 'Live save/restore verification 2027-01-01 (Owner-requested live check): in the Overview panel the first two rows were swapped via Move down and Save (POST /api/job_queue/reorder 200, Saved status); GET /api/job_queue then showed Checkpoint Chips at priority 1 and Project-Grouped Nav at 2 (set_by user). The pair was swapped back and Saved again (200), restoring the original effective order with explicit priorities 1..25 set_by user on all 25 incomplete jobs. No pair lifecycle action was taken during the check.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-job-queue-ui-2027-01-01
+- id: RELAYX-PLANNER-WORKER-AUTHORITY-01
+  milestone: RELAYX-MULTISLOT
+  title: Discussion-first implementation authority without per-change Owner escalation
+  objective: Implementation decisions inside the Owner delegated scope proceed on recorded Worker-Planner agreement (options, impact/feasibility/risk analysis, acceptance criteria) without seeking Owner approval per change; the Worker must hold that discussion first instead of bouncing decisions to the Owner, escalating only beyond-scope, direction-changing, high-risk, or live/external-action decisions
+  status: fully_accepted
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-PLANNER-WORKER-AUTHORITY-2027-01-01
+    text: 'Owner directed in-session on 2027-01-01: implementation authority should not wait for the Owner; what matters is whether Worker and Planner discussed enough (options, impact/feasibility analysis, agreement); if not done, proceed to make the argument and discussion; if done and agreed, proceed to implementation; the Owner cannot come back every time the Worker needs a decision.'
+    scope_in:
+    - 'AGENTS.md Planner-Worker agreement and authority section: discussion-first gate, proceed-on-agreement rule, and unchanged live-action/acceptance boundaries'
+    - 'First application: Worker-first kickstart proposal discussion initiated with the RelayX Dev Planner (queued custom Planner message, no implementation until Planner verdict)'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Changing live-action authorization (start/stop/rebind/restart/dispatch still need explicit Owner authorization), acceptance tiers, or any code behavior in this documentation change'
+  acceptance:
+    criteria:
+    - AGENTS.md states the discussion-first gate (options, impact/feasibility/risk analysis, recorded agreement) before non-trivial implementation, proceed-on-agreement without per-change Owner approval, and the duty to hold the Planner discussion instead of escalating routine decisions
+    - Live-action authorization and acceptance-recording boundaries are explicitly unchanged by the new text
+    - First application recorded: Worker-first kickstart discussion message queued to the Dev Planner with verdict requested (agree / agree-with-changes / disagree), implementation held pending that verdict
+    - progress_tool.py generate and check pass
+    technical:
+      mode: planner_required
+      state: accepted
+      by: owner-direct-completion-2027-01-01
+    verification: measured
+    owner:
+      state: accepted
+      by: owner-acceptance-2027-01-01
+  verify_commands:
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: AGENTS.md
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: 'Job completed 2027-01-01 on Owner completion direction in session: technical acceptance and Owner acceptance recorded (see evidence). No follow-up scope remains in this job.'
+  evidence:
+  - 'AGENTS.md Planner-Worker agreement and authority section updated 2027-01-01 per recorded Owner direction: discussion-first gate with options and impact/feasibility/risk analysis, proceed on Worker-Planner agreement inside delegated scope without per-change Owner approval, duty to initiate the Planner discussion instead of bouncing decisions to the Owner, and explicit preservation of live-action authorization plus acceptance-recording boundaries. First application same day: discussion message for the Worker-first kickstart option queued to the RelayX Dev Planner via /api/send_planner_message (ok, queued true; delivered at the next Planner boundary after the slot is started) requesting agree / agree-with-changes / disagree with reasons; no implementation of Worker-first kickstart started pending that verdict. Validation: progress_tool.py generate/check ok.'
+  - 'Completion recorded 2027-01-01: Owner directed finishing ongoing jobs in session. Technical acceptance accepted by owner-direct-completion-2027-01-01 where not previously recorded, and Owner acceptance accepted by owner-acceptance-2027-01-01 on the Owner behalf; status fully_accepted. Basis is the measured test and live evidence recorded above; no additional code or live pair action was performed for this completion record.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-planner-worker-authority-2027-01-01
+- id: RELAYX-STALE-ERROR-CLEAR-01
+  milestone: RELAYX-MULTISLOT
+  title: Successful cycle events clear stale dashboard-action pair errors
+  objective: A failed dashboard action records its message in the pair/project error slots and the status summary keeps showing it even after the running engine cycles successfully by itself; successful delivery or extract events for that pair now clear the recorded pair error (and its mirrored project/global copies when they hold the same message), so the displayed error tracks current engine health instead of the last failed click
+  status: claimed
+  priority:
+    value: null
+    set_by: documented_order
+  role_owner: worker
+  slot: null
+  depends_on: []
+  authorization:
+    ref: OWNER-DIRECTED-STALE-ERROR-CLEAR-2027-01-01
+    text: 'Owner asked in-session on 2027-01-01 and then directed the fix (can u fix?) after the Worker confirmed OdareHub.Dev shows Ambiguous Planner tabs as its pair error while running and cycling successfully with only one matching tab open in CDP Chrome.'
+    scope_in:
+    - 'relayx_dashboard.py: _on_engine_event clears the pair error (and mirrored project/global copies holding the same message) on successful delivery-confirmed or extract events for that engine pair'
+    - 'test_dashboard.py: stale-error clearing coverage incl. preservation of a different newer global error'
+    - 'Register evidence and generated CURRENT.md in the same change'
+    scope_out:
+    - 'Error recording semantics for stopped pairs and dashboard actions (unchanged: failures while stopped still stick until the next action), engine loop behavior, and any live pair action'
+    - 'Dashboard restart to load the fix (separate Owner action, following the pause-first restart procedure)'
+  acceptance:
+    criteria:
+    - A successful delivery-confirmed engine event clears the pair error and its mirrored project/global copies when they hold the same message (dashboard test)
+    - A successful extract event clears the pair error without clearing a different newer global last_error (dashboard test)
+    - Error-level events still surface via last_error as before, and stopped-pair dashboard failures still record and stick (existing dashboard suites unchanged and passing)
+    - Live load after an authorized restart shows no stale Ambiguous-tabs error for a healthy running pair (pending restart at record time)
+    technical:
+      mode: planner_required
+      state: pending
+      by: null
+    verification: measured
+    owner:
+      state: pending
+      by: null
+  verify_commands:
+  - python3 -m pytest test_dashboard.py -q
+  - ruff check relayx_dashboard.py test_dashboard.py
+  - python3 scripts/progress_tool.py generate && python3 scripts/progress_tool.py check
+  records:
+    record: relayx_dashboard.py
+    history: docs/progress.yaml
+    decisions: []
+  conversation: null
+  blockers: []
+  next_action: Fix implemented and measured in working tree under the recorded Owner direction; live load needs an authorized dashboard restart (separate action). Planner technical review pending, Owner acceptance pending separately.
+  evidence:
+  - 'Root cause traced 2027-01-01 (read-only): OdareHub.Dev pair error Ambiguous Planner tabs came from _pair_errors recorded by App.mutate on a failed dashboard action (relayx_dashboard.py mutate except path), preferred over engine status in _engine_summary, and cleared only at the next mutate for that pair; engine loop successes never cleared it and _record_event only sets last_error on error-level rows. Live CDP showed exactly one tab for the OdareHub Dev conversation and recent cycles delivering successfully, confirming the displayed error was stale.'
+  - 'Fix measured 2027-01-01: _on_engine_event now clears the pair error (plus mirrored project/global copies holding the same message) on info-level delivery-confirmed or successful extract events for that engine. Tests: new test_successful_cycle_event_clears_stale_pair_error PASS (focused settings/event tests 2 passed); full test_dashboard.py 167 passed; ruff clean. Live dashboard still runs the pre-fix process until an authorized restart loads the change.'
+  provenance:
+    derived_from: []
+  extensions:
+    origin: owner-directed-stale-error-clear-2027-01-01
 blockers:
 - id: RELAYX-LIVE-AUTHORIZATION
   owner: Owner

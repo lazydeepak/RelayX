@@ -2,9 +2,12 @@
 
 Phase-1 migration: existing JSON files in the runtime directory are
 imported once (meta.migrated_v1) and kept as frozen archive/backups.
-Settings are dual-written (SQLite primary, settings.json mirror) during
-transition; journals and ledgers write SQLite only, with file reads as
-fallback when no row exists (pre-migration standalone runners).
+Settings are DB-authoritative: put_settings commits first, and the
+settings.json mirror is a derived export written afterwards (fallback
+capture only when the DB write fails; load heals the DB from a newer
+diverging mirror, then the DB row wins). Journals and ledgers write
+SQLite only, with file reads as fallback when no row exists
+(pre-migration standalone runners).
 
 One blob row per document keeps the existing read-modify-write semantics
 of the JSON store exactly, while removing whole-file temp/replace churn
