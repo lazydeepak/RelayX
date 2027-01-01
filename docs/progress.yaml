@@ -6801,7 +6801,7 @@ jobs:
 - id: RELAYX-PROFILED-CHROME-RELAUNCH-01
   milestone: RELAYX-MULTISLOT
   title: 'Profiled Chrome quit/relaunch action (planning proposal)'
-  objective: 'Plan a possible operator action to quit and relaunch the profiled Chrome used by the Planner transport; planning only, no action designed or authorized for execution yet'
+  objective: 'Plan agreed 2027-01-01: a global, FIFO-enqueued force-restart action for the profiled Chrome (single kickstart -k under exclusive transport ownership with fail-closed execution-time checks); design agreement recorded, implementation not authorized'
   status: proposed
   priority:
     value: null
@@ -6815,15 +6815,22 @@ jobs:
     scope_in:
     - 'Owner-requested queueing 2027-01-01 (item 1 of 4 in the Owner listed order): recorded as a planning-only proposed job with no numeric priority; documented order is the appended register order'
     - 'Design discussion only: examine objective, scope and exclusions, alternatives (including doing nothing and existing verify/open-tab paths), feasibility against the profiled Chrome and transport ownership rules, impact and risks (in-flight cycles, pair bindings, tab state), acceptance evidence, and stop conditions; Planner-Worker agreement is required before any implementation proposal'
+    - 'Planner-Worker design agreement recorded 2027-01-01 (rounds 1-3, D1-D5): FIFO-enqueued global chrome_restart operation; no preemption of active delivery; execution-time fail-closed checks inside the hold; single force-restart command; narrow endpoint-verified success definition that does not prove a changed PID. Recording the agreement grants no implementation authority'
     scope_out:
     - 'No implementation authorized by this record: quitting or relaunching Chrome, and any code, endpoint, UI, settings, or transport change for it, require a separate recorded Owner grant explicitly covering the agreed scope after design discussion'
     - 'Excluded live actions: no live browser, tab, transport, settings, dashboard, pair lifecycle, or Planner/Worker dispatch action is authorized or performed by this record'
     - 'Distinct from RELAYX-VERIFY-TAB-OPEN-01 (fully_accepted: Verify opens a missing Planner tab) and from button-audit relaunch mentions; this record does not reopen either job'
+    - 'Implementation NOT authorized: Owner requested queueing of this feature only. A global force restart can terminate the shared browser and may lose unsaved drafts, so implementation requires escalation under the agreed authority process and a separate recorded Owner grant explicitly covering this force-restart scope before any code, endpoint, UI, settings, process, browser, or transport change'
+    - 'Excluded behaviors: preempting or retiring an active delivery holder, automatic force-restart retry, graceful-close path, draft scanning or clearing, plist or LaunchAgent lifecycle changes, and any live action performed to record this design'
   acceptance:
     criteria:
-    - 'Design discussion record covers objective, scope in/out, alternatives compared, feasibility, risks, acceptance evidence, and stop conditions, with Planner-Worker agreement or an explicit unresolved decision recorded'
-    - 'Duplicate check recorded against RELAYX-VERIFY-TAB-OPEN-01 and other Chrome/tab jobs: profiled Chrome quit/relaunch as a distinct operator action is not covered by any existing open job'
-    - 'No implementation or live browser action performed to create this record; any future implementation proposal requires separate recorded Owner authorization'
+    - 'No restart command is issued before exclusive FIFO transport ownership and execution-time fail-closed checks pass inside the hold: exactly-one LaunchAgent resolution, plist profile equals configured profile, and CDP endpoint ownership verified; any check failure refuses with zero terminate commands issued'
+    - 'Global chrome_restart operation enqueues through the existing FIFO acquisition with a bounded wait and a hold ceiling exceeding the bounded restart duration; wait expiry, operator cancellation before grant, or coalescing reports not_acquired with zero commands issued, and queue position plus request identity remain visible for cancellation before grant'
+    - 'Active delivery is never preempted: the action never calls retire-owner or any preemption path against another holder, never SIGKILLs Chrome process groups, never retries a forced restart automatically, and adds no graceful-close or draft-scan behavior'
+    - 'The action is labelled force restart in UI and reports; confirmation names profile, resolved LaunchAgent label, CDP port 9223, shared-browser impact, running and unresolved counts as warning-only, possible queue delay, and warns unsaved composer drafts in any tab may be lost when the running service is terminated'
+    - 'Success is reported only as force_restart_endpoint_verified and only when the single kickstart -k command exits successfully, the endpoint becomes reachable within the bounded poll, and profile ownership is reverified; this definition does not independently prove a changed PID or a new browser instance'
+    - 'Failure taxonomy is mutually exclusive: refused_<reason> (execution-time check failed, zero commands), not_acquired (expiry/cancel/coalesced before grant, zero commands), relaunch_unconfirmed (command issued but exit failure, endpoint unreachable within the bounded poll, or ownership reverification failure), with recovery by operator retry or existing Start/Open heal and no automatic second forced attempt'
+    - 'Running-but-idle engines remain running and wait behind the restart hold; unresolved or uncertain journal state is warning-only and unchanged by the action; tests use fakes only with no live browser contact and existing suites plus progress generate/check pass'
     technical:
       mode: planner_required
       state: pending
@@ -6841,10 +6848,11 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: 'Proposed planning only (2027-01-01, Owner item 1 in listed order). Await separate recorded Owner authorization to start design discussion and, separately, for any implementation. No numeric priority assigned; documented order only.'
+  next_action: 'Design agreement recorded 2027-01-01 (Planner-Worker rounds 1-3); implementation NOT authorized and no authority is inferred from the agreement or the Owner queueing request. Await escalation and a separate recorded Owner grant explicitly covering this global force-restart scope before any implementation. Stop conditions in criteria apply.'
   evidence:
   - 'Owner-requested item 1 recorded 2027-01-01 in the Owner listed order as a planning-only proposal. Duplicate search of the register (profiled Chrome, quit, relaunch, Chrome quit/relaunch terms) found no existing job for a profiled Chrome quit/relaunch action: RELAYX-VERIFY-TAB-OPEN-01 (fully_accepted) covers Verify opening a missing Planner tab, which is a different action.'
   - 'Authority limited to queueing and design discussion. Implementation and all live browser/tab/transport/settings/dashboard actions are excluded until a separate recorded Owner grant covers the agreed scope.'
+  - 'Design agreement 2027-01-01 (Planner-Worker rounds 1-3, D1-D5): D1 existing FIFO acquisition with bounded wait and not_acquired on timeout/cancel (no new try_acquire primitive); D2 running-but-idle engines remain running behind the restart hold; D3 unresolved/uncertain journal state warning-only and unchanged; D4 draft handling warning-only with no pre-scan and a confirm warning that unsaved drafts may be lost; D5 queue delay and visible queue position with cancellation before grant accepted. Shutdown corrected round 3: Apple launchctl reference describes kickstart -k as killing the running service before restarting it; current source does not establish SIGTERM or graceful shutdown, so the action is labelled force restart. Success renamed from force_restart_verified to force_restart_endpoint_verified and defined narrowly as command success plus endpoint reachable plus profile ownership reverified; this does not independently prove a changed PID or new instance (instance freshness is not provable with existing probes). Authority boundary: Owner requested queueing this feature; the agreed authority process requires escalation for high-risk or live-action scope, and this global force restart can terminate the shared browser and may lose drafts, so implementation needs a separate recorded Owner grant. No code, process, browser, or live action was performed for this design record.'
   provenance:
     derived_from:
     - RELAYX-VERIFY-TAB-OPEN-01
