@@ -5858,7 +5858,7 @@ jobs:
   milestone: RELAYX-BEACON-ALIGNMENT
   title: Sidebar exchange count visibility for running slots
   objective: Make the running sidebar subtitle exchange count fully visible at expanded-rail and overlay-open widths by wrapping the existing label, preserving its exact text and order, within at most 3 rendered lines and no more than 2 measured line-heights of growth.
-  status: claimed
+  status: technically_accepted
   priority:
     value: null
     set_by: documented_order
@@ -5886,9 +5886,9 @@ jobs:
     - 'Focused frontend tests and the repository full check chain pass; rendered screenshots and measurements recorded for independent Planner review before any technical acceptance'
     technical:
       mode: planner_required
-      state: pending
-      by: null
-    verification: null
+      state: accepted
+      by: Planner
+    verification: measured
     owner:
       state: pending
       by: null
@@ -5903,10 +5903,11 @@ jobs:
     decisions: []
   conversation: null
   blockers: []
-  next_action: Bounded CSS wrapping (Option A1 badge line) implemented; Planner technical review pending. Owner acceptance pending separately.
+  next_action: Planner technical acceptance recorded 2027-01-01 for implementation commit 2e99828; Owner acceptance pending separately. Synthetic fixture evidence only; no live pair state tested.
   evidence:
   - 'Finding: running sidebar subtitle appends exchanges last (dashboard-nav.js liveLabel branch) while #pair_rail .sidebar-pair-status clips with nowrap/ellipsis (dashboard.css), hiding the exchange count first at rail width. Adopted watchlist scope (docs/relay-beacon-watch.md Feature mapping, per-slot timers row) explicitly includes per-slot exchanges in sidebar/pair subtitles. Prior preview-only probe reported (not re-verified by this record): white-space normal made the long Dev running label fully visible at expanded and overlay-open widths with one extra line (82px to 98px), other labels and phone layout unchanged.'
   - 'Implementation 2027-01-01 (isolated worktree, pending Planner review): first CSS-wrap attempt without badge-line handling measured 5 lines and 4 line-heights growth for longest+Attention (failed attempt, not committed). Renewed Planner-Worker agreement Option A1: flex-wrap wrap on #pair_rail .sidebar-pair-status plus min-width 0 on its status-text child; label text and order unchanged, no JS, backend, fleet-row, or grouped-navigation change, and RELAYX-WATCH-SLOT-TIMERS unchanged. Rendered synthetic fixture (preview/expanded-a1.png at 1440px and preview/overlay-a1.png at 1200px in the isolated worktree; rail 280px both): longest running with 100 exchanges 3 lines / 2 line-heights growth card 114px; starting with 0 and 100 exchanges 3 lines card 114px; paused/stopped 1 line card 82px; longest+Attention badge on its own flex line with status text 3 lines card 139px and badge within rail; paused+Attention short label stays 1 inline line; longest+Attention+selected arrow shares the badge line within rail; no horizontal overflow and last rail card reachable by scroll at both widths. Tests: test_frontend_concurrency.py 111 passed; ruff, lint:js and typecheck clean; full python3 -m pytest -q 951 passed in the isolated copy. Technical acceptance pending Planner review; Owner acceptance pending separately.'
+  - 'Planner technical acceptance recorded 2027-01-01: reviewed implementation commit 2e998287a85ec1b7f588cffadd7916f5cd8b80ac and the recaptured synthetic rendered evidence in the browser. At exact 1440x900 and 1200x800 viewports (rail 280px both), longest running and starting cases measured 3 status-text lines with 2 line-heights of text growth; paused/stopped 1 line; longest+Attention badge on its own flex line with status text 3 lines; short paused+Attention stays inline; selected arrow shares the badge line; all segments within the rail, no horizontal overflow, last rail card reachable by scroll. The earlier failed attempt (5 lines / 4 line-heights with badge inline) remains recorded as failed and was not committed as implementation. Implementation results recorded at commit time: test_frontend_concurrency.py 111 passed, ruff/lint:js/typecheck clean, full python3 -m pytest -q 951 passed in the isolated copy. Limitation preserved: synthetic fixture evidence only; no live pair state was tested. RELAYX-WATCH-SLOT-TIMERS unchanged. Owner acceptance remains pending; this does not imply fully_accepted.'
   provenance:
     derived_from:
     - RELAYX-WATCH-SLOT-TIMERS

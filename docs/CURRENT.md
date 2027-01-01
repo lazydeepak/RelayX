@@ -14,7 +14,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Counts (fully accepted = Owner accepted)
 
-- Jobs: 78 · fully_accepted: 46 · claimed: 12 · verified: 1 · technically_accepted: 7 · active: 0 · ready: 0 · proposed: 10 · blocked: 0
+- Jobs: 78 · fully_accepted: 46 · claimed: 11 · verified: 1 · technically_accepted: 8 · active: 0 · ready: 0 · proposed: 10 · blocked: 0
 
 ## Promotable now (dependency-satisfied, documented order)
 
@@ -45,7 +45,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 - **RELAYX-BUSY-WAIT-RECOVERY-01** (technically_accepted) — Automatic busy-wait recovery (no fence for never-submitted deliveries)
 - **RELAYX-WATCH-MOBILE-NAV-CORRECTIVE-01** (verified) — Responsive navigation corrective fixes (visible labels, touch-tablet rail, resize state, focus)
 - **RELAYX-UNCONFIGURED-START-GATE-01** (claimed) — Disable Start fresh for slots without Planner/Worker binding
-- **RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01** (claimed) — Sidebar exchange count visibility for running slots
+- **RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01** (technically_accepted) — Sidebar exchange count visibility for running slots
 
 ## Milestones
 
