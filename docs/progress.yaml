@@ -16,10 +16,12 @@ current_assignment:
   id: RELAYX-BEACON-ALIGNMENT
   title: Relay Beacon console alignment (watchlist process)
 next_priority:
-  id: RELAYX-WATCH-CHECKPOINT-CHIPS
-  state: ready
-  reason: Implementation landed 2026-12-31 (Worker/Loop detector/Master rows); Planner
-    technical review pending.
+  id: null
+  state: idle
+  reason: No eligible job - zero ready jobs and no proposed job with recorded authorization
+    and satisfied dependencies is promotable. First release condition is Planner records
+    promotion/authorization for a specific candidate (RELAYX-WATCH-PROJECT-GROUPED-NAV
+    additionally requires its project-count-growth condition to be met).
 slot_assignments: {}
 milestones:
 - id: RELAYX-MULTISLOT

@@ -10,7 +10,7 @@ Project: RelayX · Schema: relay-beacon/progress@v1
 
 ## Next priority
 
-- **RELAYX-WATCH-CHECKPOINT-CHIPS** — Checkpoint chips (LINKGUARD / WORKER / SUPERVISOR) (ready)
+- (none recorded) (idle)
 
 ## Counts (fully accepted = Owner accepted)
 
