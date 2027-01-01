@@ -3027,6 +3027,8 @@ console.log("database panel ok");
         self.assertIn(".active-row-body.is-collapsed", css)
         self.assertIn(".chat-row-body", css)
         self.assertIn(".console-titlebar { height: auto; min-height: 48px; }", css)
+        self.assertIn("@media (min-width: 761px) and (max-width: 1020px)", css)
+        self.assertIn(".console-titlebar { flex-wrap: nowrap; }", css)
         self.assertIn('id="cockpit_start"', html)
         self.assertIn('id="cockpit_stop"', html)
         self.assertIn("function updateSnapshotAge()", source)

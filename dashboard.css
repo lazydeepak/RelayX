@@ -1821,6 +1821,12 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
   .statuscluster { order: 2; flex: 0 1 auto; width: auto; margin-left: auto; justify-content: flex-end; overflow: visible; }
   .console-titlebar .actions { order: 3; flex: 0 0 auto; }
 }
+/* Mid-width titlebar stays on one row: search shrinks first (crumb
+   truncates via its min-width:0 parent) instead of wrapping actions. */
+@media (min-width: 761px) and (max-width: 1020px) {
+  .console-titlebar { flex-wrap: nowrap; }
+  .topbar-search { flex: 1 1 140px; min-width: 56px; }
+}
 @media (max-width: 760px) {
   .titlebar-left { flex: 0 1 auto; }
   .titlebar-crumb { max-width: 52vw; }
