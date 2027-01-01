@@ -939,6 +939,19 @@ console.log("parallel pair names distinct and searchable");
         self.assertIn(".activity-page-group + .activity-page-group { margin-top: var(--space-4); }", css)
         self.assertIn(".tab-panel-heading .sub { flex-basis: 100%; }", css)
 
+    def test_sidebar_pair_status_wraps_so_exchange_count_stays_visible(self):
+        css = (ROOT / "dashboard.css").read_text(encoding="utf8")
+        nav = (ROOT / "dashboard-nav.js").read_text(encoding="utf8")
+        # CSS wrapping only: the pair-rail status row must not clip the
+        # trailing exchange segment behind nowrap ellipsis.
+        self.assertIn("#pair_rail .sidebar-pair-status { white-space: normal; flex-wrap: wrap; }", css)
+        self.assertIn("#pair_rail .sidebar-pair-status > span:first-child { min-width: 0; }", css)
+        self.assertNotIn("#pair_rail .sidebar-pair-status { white-space: nowrap;", css)
+        # Label composition itself is unchanged: running phase+Next+up with
+        # the uniform exchange count appended last in JS.
+        self.assertIn("statusLabel = `${phase}${next}${up}`;", nav)
+        self.assertIn("statusLabel += ` · ${exchanges} exchanges`;", nav)
+
     def test_slice32_flat_chrome_and_compact_header(self):
         source = module_source()
         css = (ROOT / "dashboard.css").read_text(encoding="utf8")

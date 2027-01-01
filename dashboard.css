@@ -1622,8 +1622,10 @@ button, a, input, select, textarea, summary, label { touch-action: manipulation;
 }
 /* Active nav item: heavier weight than the muted idle items. */
 .sidebar-nav-btn[aria-current="page"] { font-weight: 800; }
-/* Drawer pair rows: one line with ellipsis instead of mid-token wraps. */
-#pair_rail .sidebar-pair-status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Drawer pair rows: wrap status text so the trailing exchange count stays
+   visible at rail widths (RELAYX-WATCH-SIDEBAR-EXCHANGE-VISIBILITY-01). */
+#pair_rail .sidebar-pair-status { white-space: normal; flex-wrap: wrap; }
+#pair_rail .sidebar-pair-status > span:first-child { min-width: 0; }
 /* Endpoint strip items wrap as whole items, never inside an item. */
 .ovx-endpoint-item { white-space: nowrap; }
 
