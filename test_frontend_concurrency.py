@@ -1226,8 +1226,12 @@ console.log("next session title preview ok");
         # Auto-resume row lifted out of the Details fold, visible with the panel.
         self.assertLess(html_merged.index('id="cockpit_autoresume_row"'),
                         html_merged.index('id="cockpit_start_details"'))
-        # Single-row auto-resume line: toggle, label, explanatory outcome,
+        # Single-row auto-resume line: label, toggle, explanatory outcome,
         # then the Details fold button on the same row (nowrap CSS).
+        self.assertLess(html_merged.index('id="cockpit_autoresume_label"'),
+                        html_merged.index('id="cockpit_autoresume_toggle"'))
+        self.assertLess(html_merged.index('id="cockpit_autoresume_toggle"'),
+                        html_merged.index('id="cockpit_autoresume_outcome"'))
         self.assertLess(html_merged.index('id="cockpit_autoresume_outcome"'),
                         html_merged.index('id="cockpit_start_details_btn"'))
         self.assertIn(".cockpit-start-autoresume-row { flex-wrap: nowrap; }", css_merged)
