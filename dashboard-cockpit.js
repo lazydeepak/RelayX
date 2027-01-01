@@ -1522,6 +1522,7 @@ function updateCockpit() {
             : effective ? 'Auto-resume on — starts on restart if boundary clean'
             : intent === 'running' ? 'Was running — resumes on restart if boundary clean'
             : 'Not started on restart';
+          outcomeEl.title = outcomeEl.textContent;
         }
         autoToggle.disabled = !!requestBusy;
         autoToggle.onclick = async () => {
@@ -1535,15 +1536,10 @@ function updateCockpit() {
           if (typeof refresh === 'function') await refresh();
         };
       }
-      // Folded start details: the summary bar stays visible; steps and the
-      // auto-resume row fold behind Details unless a start is in progress,
-      // a step failed, or the operator toggled them open for this slot.
-      const summaryMeta = $('cockpit_start_summary_meta');
-      if (summaryMeta) {
-        const autoText = autoToggle && typeof autoToggle.getAttribute === 'function'
-          ? (autoToggle.getAttribute('aria-checked') === 'true' ? 'Auto-resume On' : 'Auto-resume Off') : '';
-        summaryMeta.textContent = autoText;
-      }
+      // Folded start details: the summary bar and the single-row
+      // auto-resume line stay visible; only the steps list folds behind
+      // Details unless a start is in progress, a step failed, or the
+      // operator toggled them open for this slot.
       const detailsEl = $('cockpit_start_details');
       const detailsBtn = $('cockpit_start_details_btn');
       if (detailsEl && detailsBtn) {

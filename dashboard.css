@@ -1093,6 +1093,12 @@ dialog.modal-overlay::backdrop { background: rgba(0,0,0,.55); }
 #cockpit_start_panel[hidden] { display: none !important; }
 #cockpit_start_narration { flex: 1 1 220px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cockpit_start_summary_bar, #cockpit_start_details, .cockpit-start-autoresume-row, #cockpit_start_panel .cockpit-kickoff-drawer { flex: 1 1 100%; }
+.cockpit-start-autoresume-row { flex-wrap: nowrap; }
+.cockpit-start-autoresume-row { min-width: 0; }
+.cockpit-start-autoresume-row #cockpit_autoresume_toggle, .cockpit-start-autoresume-row #cockpit_autoresume_label, .cockpit-start-autoresume-row #cockpit_start_details_btn { flex: 0 0 auto; }
+.cockpit-start-autoresume-row #cockpit_autoresume_label { white-space: nowrap; }
+.cockpit-start-autoresume-row #cockpit_autoresume_outcome { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cockpit_kickoff_summary { min-width: 0; }
 .cockpit-panel[hidden] { display: none !important; }
 .cockpit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
 .cockpit-identity { min-width: 0; }

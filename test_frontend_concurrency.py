@@ -1199,7 +1199,7 @@ console.log("next session title preview ok");
         self.assertNotIn('id="cockpit_new_session_start"', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_new_session_text"', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_start_details"', INDEX.read_text(encoding="utf8"))
-        self.assertIn('id="cockpit_start_summary_meta"', INDEX.read_text(encoding="utf8"))
+        self.assertNotIn('id="cockpit_start_summary_meta"', INDEX.read_text(encoding="utf8"))
         html_now = INDEX.read_text(encoding="utf8")
         self.assertLess(html_now.index('id="cockpit_start_panel"'), html_now.index('id="cockpit_now_payload"'))
         self.assertLess(html_now.index('id="cockpit_now_payload"'), html_now.index('id="cockpit_details_disclosure"'))
@@ -1226,6 +1226,12 @@ console.log("next session title preview ok");
         # Auto-resume row lifted out of the Details fold, visible with the panel.
         self.assertLess(html_merged.index('id="cockpit_autoresume_row"'),
                         html_merged.index('id="cockpit_start_details"'))
+        # Single-row auto-resume line: toggle, label, explanatory outcome,
+        # then the Details fold button on the same row (nowrap CSS).
+        self.assertLess(html_merged.index('id="cockpit_autoresume_outcome"'),
+                        html_merged.index('id="cockpit_start_details_btn"'))
+        self.assertIn(".cockpit-start-autoresume-row { flex-wrap: nowrap; }", css_merged)
+        self.assertIn("#cockpit_autoresume_outcome { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }", css_merged)
         self.assertIn("Hide details ▴", module_source())
         self.assertIn('id="cockpit_kickoff_drawer" class="cockpit-kickoff-drawer" hidden', INDEX.read_text(encoding="utf8"))
         self.assertIn('id="cockpit_kickoff_summary"', INDEX.read_text(encoding="utf8"))
