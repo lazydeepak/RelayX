@@ -254,6 +254,35 @@ Owner permission. The delegated scope is the Owner-stated goal and
 permission scope for the assignment (see Master Worker rule 1); outside
 it, permission is required per task.
 
+### Agreement gate before implementation
+
+A completion claim or one-sided proposal is not an agreement. Planner and
+Worker must exchange substantive analysis and explicitly agree before
+implementation begins. The discussion must cover:
+
+- the goal, bounded scope, exclusions, constraints, acceptance evidence,
+  and stop conditions;
+- viable approaches, including the simplest feasible option, with a
+  reasoned choice based on impact, feasibility, risk/security,
+  dependencies, and maintenance cost as relevant;
+- expected user and system effects, failure handling, and how the result
+  will be verified.
+
+If material questions or disagreements remain, continue targeted
+discussion and analysis until resolved. Either role may challenge the
+proposed approach. Record the agreed objective, scope, exclusions,
+acceptance evidence, and stop condition in the assignment's native
+record before implementation.
+
+After explicit agreement, proceed with implementation, testing, ordinary
+in-scope corrections, and documentation without asking the Owner to
+authorize each change. Agreement uses only authority already delegated by
+the Owner. It never expands that scope or authorizes lifecycle actions,
+external communication, or other work that separately requires Owner
+authorization. Escalate only the exact unresolved decision that exceeds
+delegated authority, materially changes direction, carries significant
+risk, or requires such separate authorization.
+
 Escalate to the Owner only decisions that exceed delegated authority,
 materially change project direction, introduce significant risk, or
 require authorization for external actions. Ordinary technical issues
